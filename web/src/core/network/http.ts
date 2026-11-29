@@ -50,7 +50,8 @@ function detectClientType(): string {
           : /Linux/.test(ua)
             ? 'Linux'
             : ''
-  return [browser, os].filter(Boolean).join(' · ')
+  // 界面/设备名分隔用「 | 」：项目红线禁用中点「·」
+  return [browser, os].filter(Boolean).join(' | ')
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   userApi,
   type AIMessage,
 } from '@/core/network/endpoints'
+import { uuid } from '@/core/network/uuid'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFavoritesStore } from '@/stores/favorites'
@@ -211,7 +212,7 @@ function createHost() {
           useWsStore().send({
             type: 'chat',
             convId: Number(convId),
-            clientMsgId: crypto.randomUUID(),
+            clientMsgId: uuid(),
             content,
             msgType: msgType || 'text',
           })
@@ -1134,7 +1135,7 @@ function createHost() {
     runtime = {
       plugin,
       iframe,
-      token: crypto.randomUUID(),
+      token: uuid(),
       // 初始文档由宿主亲手注入，默认可信；此后每次 load 都要重新确认（见 handleFrameLoad）
       verified: true,
       verifyTimer: null,

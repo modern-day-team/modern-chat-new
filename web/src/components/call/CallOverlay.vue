@@ -5,6 +5,7 @@
  * 本组件自包含 Teleport，父组件只需把 ServerFrame 喂给 handleFrame()、
  * 把 startCall() 接到会话侧入口，并通过 send 事件上行。
  */
+import { uuid } from '@/core/network/uuid'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import {
   CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon,
@@ -207,7 +208,7 @@ async function startCall(toUserId: number, type: MediaType = 'video', convId = 0
   starting = true
   try {
     await loadIceConfig()
-    callId.value = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    callId.value = uuid()
     peerId.value = toUserId
     peerName.value = ''
     mediaType.value = type

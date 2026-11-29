@@ -2,6 +2,7 @@ import { computed, reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { convApi } from '@/core/network/endpoints'
+import { uuid } from '@/core/network/uuid'
 import type { Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
 import { useAuthStore } from './auth'
 import { useSiteStore } from './site'
@@ -572,7 +573,9 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   /** 乐观插入 + 发帧。文本与媒体共用同一条链路，只是 msgType/content 不同。 */
   function pushAndSend(convId: number, msgType: string, content: string, extra?: SendExtra) {
-    const clientMsgId = crypto.randomUUID()
+    // 必须用带兜底的 uuid：crypto.randomUUID 只在安全上下文可用，
+    // 内网 http 访问时不存在，抛错会让发送链路整段静默中断。
+    const clientMsgId = uuid()
     const optimistic: Message = {
       id: -Date.now(),
       conversationId: convId,

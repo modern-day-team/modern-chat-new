@@ -346,8 +346,11 @@ onUnmounted(() => {
       @dblclick="togglePane('conv')"
     />
     <div class="mc-layout__main">
-      <Transition name="mc-swap" mode="out-in">
-        <MessagePane v-if="convStore.currentConv" :key="convStore.currentConv.id" />
+      <!-- 不用 Transition 包裹：mode="out-in" 依赖 requestAnimationFrame 推进离场阶段，
+           标签页在后台/不可见时 rAF 被节流，空态元素会永远卡在 leave-active，
+           新会话面板始终不挂载 —— 表现为「选了会话但主区不动、发消息像没反应」。
+           聊天区切换是高频操作，瞬时切换比过渡动画更可靠。 -->
+      <MessagePane v-if="convStore.currentConv" :key="convStore.currentConv.id" />
         <div v-else class="mc-layout__empty">
           <div class="mc-empty">
             <div class="mc-empty__mark" aria-hidden="true">
@@ -376,7 +379,6 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-      </Transition>
       <!-- 单聊语音/视频通话入口（浮在主区右上角，与详情入口并排） -->
       <UiButton
         v-if="callPeerId && site.config.call.enabled"
@@ -604,6 +606,7 @@ onUnmounted(() => {
   padding: 24px;
   background-color: transparent;
 }
+
 
 /* 空会话页承担产品门面：身份、一句定位、两个可直接执行的动作。
  * 收进一块轻卡片，避免在自定义背景图/纹理上直接读文字。 */
