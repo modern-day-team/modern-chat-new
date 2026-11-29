@@ -352,7 +352,8 @@ onMounted(() => {
 }
 
 .auth-steps__item.is-active .auth-steps__num {
-  background: rgba(255, 255, 255, 0.22);
+  /* 品牌实底上的白 22% 档：反白数字徽章的底 */
+  background: var(--td-brand-color-light);
   color: var(--td-text-color-anti);
 }
 

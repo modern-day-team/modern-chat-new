@@ -22,8 +22,10 @@ const props = withDefaults(
     /** 透传给内部 input：外层 <label for> 与读屏软件都靠它关联 */
     id?: string
     ariaLabel?: string
+    /** 校验失败：红边框（配合持久内联错误文案使用） */
+    invalid?: boolean
   }>(),
-  { modelValue: '', clearable: false, disabled: false, size: 'medium', type: 'text' },
+  { modelValue: '', clearable: false, disabled: false, size: 'medium', type: 'text', invalid: false },
 )
 
 const emit = defineEmits<{
@@ -41,7 +43,9 @@ const wrapCls = computed(() => [
   props.size === 'small' ? 'h-7 px-2' : props.size === 'large' ? 'h-10 px-3' : 'h-8 px-2.5',
   props.disabled
     ? 'border-line opacity-60 cursor-not-allowed'
-    : 'border-line hover:border-brand-line-strong focus-within:border-brand',
+      : props.invalid
+      ? 'border-danger-line-strong'
+      : 'border-line hover:border-brand-line-strong focus-within:border-brand',
 ])
 
 const inputCls = computed(() => [

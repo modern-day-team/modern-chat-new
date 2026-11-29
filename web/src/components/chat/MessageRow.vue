@@ -572,7 +572,8 @@ onBeforeUnmount(clearPressTimer)
   aspect-ratio: 16 / 9;
   border-radius: var(--mc-radius-lg);
   overflow: hidden;
-  background: #000;
+  /* 视频流未就绪时的播放底：灯箱底档（不随主题反转） */
+  background: var(--mc-overlay-deep);
   line-height: 0;
 }
 

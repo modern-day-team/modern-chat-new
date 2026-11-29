@@ -74,7 +74,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgb(0 0 0 / 40%);
+  background: var(--mc-overlay);
 }
 
 .mc-fb-dialog__card {

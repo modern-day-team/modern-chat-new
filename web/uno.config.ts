@@ -45,6 +45,7 @@ export default defineConfig({
       'brand-ring': 'color-mix(in srgb, var(--td-brand-color) 45%, transparent)',
       'danger-soft': 'color-mix(in srgb, var(--td-error-color) 12%, transparent)',
       'danger-line': 'color-mix(in srgb, var(--td-error-color) 40%, transparent)',
+      'danger-line-strong': 'var(--td-error-color)',
       'success-soft': 'color-mix(in srgb, var(--td-success-color) 12%, transparent)',
       'success-line': 'color-mix(in srgb, var(--td-success-color) 40%, transparent)',
       'warning-soft': 'color-mix(in srgb, var(--td-warning-color) 12%, transparent)',
