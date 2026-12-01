@@ -20,7 +20,7 @@ const convStore = useConversationsStore()
 const myConvId = convStore.currentConvId
 const auth = useAuthStore()
 const siteStore = useSiteStore()
-const { t } = useAppI18n()
+const { t, te } = useAppI18n()
 
 /** 消息长度上限跟随后台配置；达到 90% 时计数变警示色 */
 const maxMessageLength = computed(() => siteStore.config.maxMessageLength)
@@ -228,7 +228,7 @@ async function onImageChange(e: Event) {
     const r = await mediaApi.upload('image', payload, name)
     sendMediaMsg(convId, 'image', r.url)
   } catch (err) {
-    void MessagePlugin.error(String(err))
+    void MessagePlugin.error(te(err))
   } finally {
     activeUploads.value -= 1
   }
@@ -260,7 +260,7 @@ async function onVideoChange(e: Event) {
     const r = await mediaApi.upload('video', file, file.name || 'video.mp4')
     sendMediaMsg(convId, 'video', r.url)
   } catch (err) {
-    void MessagePlugin.error(String(err))
+    void MessagePlugin.error(te(err))
   } finally {
     activeUploads.value -= 1
   }
@@ -337,7 +337,7 @@ async function onStickerChange(e: Event) {
       stickers.value = [row, ...stickers.value]
     }
   } catch (err) {
-    void MessagePlugin.error(String(err))
+    void MessagePlugin.error(te(err))
   } finally {
     stickerUploading.value = false
   }
@@ -348,7 +348,7 @@ async function removeSticker(s: Sticker) {
     await stickerApi.remove(s.id)
     stickers.value = stickers.value.filter((x) => x.id !== s.id)
   } catch (err) {
-    void MessagePlugin.error(String(err))
+    void MessagePlugin.error(te(err))
   }
 }
 
@@ -426,7 +426,7 @@ async function toggleRecord() {
       const r = await mediaApi.upload('audio', blob, 'voice.webm')
       sendMediaMsg(convId, 'audio', r.url)
     } catch (err) {
-      void MessagePlugin.error(String(err))
+      void MessagePlugin.error(te(err))
     } finally {
       activeUploads.value -= 1
     }

@@ -390,7 +390,11 @@ onMounted(() => {
     })
 })
 
-onBeforeUnmount(stopQrPolling)
+onBeforeUnmount(() => {
+  stopQrPolling()
+  // 2FA 邮箱倒计时在登录成功后本会自动停，但用户中途离开页面时必须立即清掉
+  stopTwofaEmailTimer()
+})
 </script>
 
 <template>

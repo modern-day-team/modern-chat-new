@@ -87,12 +87,19 @@ export const mcDialog = reactive({
 })
 
 interface ActiveDialog {
+  /** 与调用点持有的 handle 对应：destroy 只关自己那个弹窗 */
+  id: number
   options: DialogOptions
-  confirmed: boolean
+}
+
+interface QueuedDialog {
+  id: number
+  options: DialogOptions
 }
 
 let active: ActiveDialog | null = null
-const queue: DialogOptions[] = []
+let nextDialogId = 0
+const queue: QueuedDialog[] = []
 
 function btnText(b: string | DialogButtonSpec | undefined): string {
   if (!b) return ''
@@ -110,20 +117,24 @@ function showNext() {
     mcDialog.visible = false
     return
   }
-  active = { options: next, confirmed: false }
-  mcDialog.header = next.header
-  mcDialog.body = next.body ?? ''
+  active = { id: next.id, options: next.options }
+  mcDialog.header = next.options.header
+  mcDialog.body = next.options.body ?? ''
   mcDialog.danger =
-    next.theme === 'danger' || next.theme === 'warning' || btnTheme(next.confirmBtn) === 'danger'
-  mcDialog.confirmText = btnText(next.confirmBtn)
-  mcDialog.cancelText = btnText(next.cancelBtn)
+    next.options.theme === 'danger' ||
+    next.options.theme === 'warning' ||
+    btnTheme(next.options.confirmBtn) === 'danger'
+  mcDialog.confirmText = btnText(next.options.confirmBtn)
+  mcDialog.cancelText = btnText(next.options.cancelBtn)
   mcDialog.visible = true
 }
 
-function open(options: DialogOptions, withCancel: boolean) {
-  queue.push(withCancel ? options : { ...options, cancelBtn: undefined, onCancel: undefined })
+function open(options: DialogOptions, withCancel: boolean): number {
+  const id = ++nextDialogId
+  queue.push({ id, options: withCancel ? options : { ...options, cancelBtn: undefined, onCancel: undefined } })
   // 同一时刻只显示一个弹窗：后到的排队（TDesign 是叠层，这里串行更可控）
   if (!mcDialog.visible || !active) showNext()
+  return id
 }
 
 function closeActive() {
@@ -133,13 +144,13 @@ function closeActive() {
 
 export const DialogPlugin = {
   confirm(options: DialogOptions): DialogHandle {
-    open(options, true)
-    return { destroy, hide: destroy }
+    const id = open(options, true)
+    return { destroy: () => destroy(id), hide: () => destroy(id) }
   },
   /** 仅一个确认按钮（如「重置后的新密码」展示框） */
   alert(options: DialogOptions): DialogHandle {
-    open(options, false)
-    return { destroy, hide: destroy }
+    const id = open(options, false)
+    return { destroy: () => destroy(id), hide: () => destroy(id) }
   },
 }
 
@@ -147,7 +158,6 @@ export const DialogPlugin = {
 function onConfirmClick() {
   const a = active
   if (!a) return
-  a.confirmed = true
   void a.options.onConfirm?.()
 }
 
@@ -172,9 +182,20 @@ function onDismiss() {
   showNext()
 }
 
-/** 程序化关闭（调用点持有 handle）：不触发任何回调 */
-function destroy() {
-  if (!active) return
+/**
+ * 程序化关闭（调用点持有 handle）：不触发任何回调。
+ *
+ * 必须按 id 命中自己那个弹窗：异步 onConfirm 期间用户按 ESC 关掉旧弹窗、
+ * 队列里的下一个已经显示时，旧 handle 的 destroy 若直接关「当前活跃弹窗」，
+ * 会把用户正在看的另一个确认框误关掉。
+ */
+function destroy(id: number) {
+  if (!active || active.id !== id) {
+    // 还没轮到显示（仍在队列）：只把自己从队列里移除
+    const qi = queue.findIndex((q) => q.id === id)
+    if (qi >= 0) queue.splice(qi, 1)
+    return
+  }
   closeActive()
   showNext()
 }

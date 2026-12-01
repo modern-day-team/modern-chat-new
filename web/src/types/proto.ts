@@ -436,10 +436,3 @@ export interface AdminGroupMessagesResp {
   /** 是否还有更早的消息（before=当前最早消息 id 继续向上翻） */
   hasMore: boolean
 }
-
-// ===== 插件 SDK 运行时（沙箱内可用的 api 对象，桥接层注入） =====
-
-export type PluginBridgeMessage =
-  | { __mc: 'call'; callId: number; api: string; args: unknown[] }
-  | { __mc: 'event'; event: string; payload: unknown }
-  | { __mc: 'result'; callId: number; ok: boolean; data?: unknown; error?: string }

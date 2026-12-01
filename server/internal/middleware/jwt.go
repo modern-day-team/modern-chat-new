@@ -26,8 +26,6 @@ const TokenTTL = 7 * 24 * time.Hour
 // WebSocket 握手也支持用它替代 query token（避免 token 出现在代理访问日志里）。
 const AuthCookieName = "mc_auth"
 
-type userCtxKey struct{}
-
 // UserFrom 从上下文取当前用户（Auth 之后可用）。
 func UserFrom(c *gin.Context) *model.User {
 	u, _ := c.Get("user")

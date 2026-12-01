@@ -43,14 +43,6 @@ func (s *UserStore) HasUsers() (bool, error) {
 	return one == 1, nil
 }
 
-// CountAdminsBefore 统计 id 小于给定值的站长数。
-// 用于并发注册收敛：id 最小者为站长，其余同时抢到「首个注册」的候选者需降级。
-func (s *UserStore) CountAdminsBefore(id uint) (int64, error) {
-	var n int64
-	err := s.db.Model(&model.User{}).Where("role = ? AND id < ?", "admin", id).Count(&n).Error
-	return n, err
-}
-
 // CreateWithAdminElection 注册时插入用户并完成「首任站长选举」。
 //
 // 修复缺陷：原实现在事务外先 Count() 判 role、再插记录，两个并发请求可能都判到

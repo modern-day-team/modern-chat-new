@@ -413,11 +413,7 @@ func (s *ConversationStore) MemberIDsOfConvs(convIDs []uint) ([]uint, error) {
 	return ids, err
 }
 
-// SingleExists 查找两人已存在的 type=1 会话（单聊幂等复用）。
-func (s *ConversationStore) SingleExists(a, b uint) (*model.Conversation, error) {
-	return singleExists(s.db, a, b)
-}
-
+// singleExists 查找两人已存在的 type=1 会话（单聊幂等复用）。
 func singleExists(db *gorm.DB, a, b uint) (*model.Conversation, error) {
 	var c model.Conversation
 	err := db.Raw(`
@@ -898,11 +894,7 @@ func addMembersIgnoreDuplicate(db *gorm.DB, rows []model.ConversationMember) err
 // systemConvType 系统通知会话（单聊=1 群聊=2）。
 const systemConvType = 3
 
-// EnsureSystemConversation 取系统通知会话，不存在则创建。
-func (s *ConversationStore) EnsureSystemConversation(name string) (*model.Conversation, error) {
-	return ensureSystemConversation(s.db, name)
-}
-
+// ensureSystemConversation 取系统通知会话，不存在则创建。
 func ensureSystemConversation(db *gorm.DB, name string) (*model.Conversation, error) {
 	var c model.Conversation
 	err := db.Where("type = ?", systemConvType).Order("id ASC").First(&c).Error

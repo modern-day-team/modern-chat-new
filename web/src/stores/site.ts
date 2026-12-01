@@ -40,7 +40,13 @@ export const useSiteStore = defineStore('site', () => {
       // 值没变就不要整体替换 config：MessagePane 的 canRecall、输入区字数上限、
       // 上传体积提示等都订阅了 config，替换对象会让它们每 30 秒全部失效重算
       //（表现为整屏消息气泡重渲一次）。
-      const changed = (Object.keys(next) as Array<keyof SiteConfig>).some((k) => next[k] !== prev[k])
+      // call 是对象：服务端每次响应都会新建 `{"enabled":...}`，按引用比较会永远判「变了」，
+      // 所以只比较其中稳定的标量字段（call.enabled），循环里跳过 call 本身。
+      const changed =
+        next.call.enabled !== prev.call.enabled ||
+        (Object.keys(next) as Array<keyof SiteConfig>).some(
+          (k) => k !== 'call' && next[k] !== prev[k],
+        )
       if (changed) config.value = next
       loaded.value = true
       // 标题统一由 App.vue 维护（要叠加未读数，这里直接写会被 30 秒轮询覆盖）

@@ -105,6 +105,11 @@ func (s *EmailCodeStore) Issue(email, purpose string) (code string, retryAfter t
 		}
 		return "", 0, err
 	}
+	// 冷却中：本次生成的 code 没有落库，绝不能返回给调用方发信，
+	// 否则用户收到一个永远校验不过的验证码（且冷却被绕过）。
+	if retryAfter > 0 {
+		return "", retryAfter, nil
+	}
 
 	// 这张表只服务短期验证，不需要长期留存：发码时顺手清掉一天前的记录，
 	// 避免高频注册的站点把它养成垃圾表。

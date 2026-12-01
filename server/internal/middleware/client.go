@@ -35,13 +35,6 @@ func SanitizeHeader(s string) string {
 	return b.String()
 }
 
-// ClientInfo 从请求头采集客户端标识（供 WS 握手等非 Auth 路径使用）。
-func ClientInfo(c *gin.Context) (platform, clientType, appVersion string) {
-	return ClientPlatform(c.GetHeader("X-Client-Platform")),
-		SanitizeHeader(c.GetHeader("X-Client-Type")),
-		SanitizeHeader(c.GetHeader("X-Client-Version"))
-}
-
 // abort401With 带自定义中文消息的 401（如会话已撤销）。
 func abort401With(c *gin.Context, msg string) {
 	c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": msg})

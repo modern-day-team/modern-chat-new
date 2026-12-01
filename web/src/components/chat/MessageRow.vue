@@ -24,6 +24,7 @@ import { useSiteStore } from '@/stores/site'
 import { useConversationsStore } from '@/stores/conversations'
 import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
+import { canRecallMessage } from './messageRules'
 import { messageRowKey } from './messageRowContext'
 
 const props = defineProps<{
@@ -86,12 +87,9 @@ const { t } = useAppI18n()
 
 const mine = computed(() => props.msg.senderId === auth.user?.id)
 
-/** 撤回时限（本地提示用，服务端仍会再校验一次） */
+/** 撤回时限（本地提示用，服务端仍会再校验一次；与 MessagePane 共用同一判断） */
 function canRecall(m: Message): boolean {
-  if (m.isRecalled || m.senderId !== auth.user?.id || m.id <= 0) return false
-  const minutes = siteStore.config.recallMinutes
-  if (minutes <= 0) return false
-  return Date.now() - new Date(m.createdAt).getTime() < minutes * 60 * 1000
+  return canRecallMessage(m, auth.user?.id, siteStore.config.recallMinutes)
 }
 
 /** 引用块里显示的文本：媒体与已撤回要给占位，不能直接甩 URL */
@@ -584,6 +582,15 @@ onBeforeUnmount(clearPressTimer)
   object-fit: contain;
 }
 
+/* 手机：竖屏视频按视口宽度走，别在窄屏里只占 62%。
+   这条规则必须留在行组件内：父组件 MessagePane 的 scoped 样式
+   只会命中本组件根节点，作用不到这里的后代元素。 */
+@media (max-width: 768px) {
+  .mc-msg__video {
+    width: min(70vw, 260px);
+  }
+}
+
 /* 发送失败的重发入口：低调但可点，不用另起一行 */
 .mc-msg__retry {
   padding: 0;
@@ -608,12 +615,6 @@ onBeforeUnmount(clearPressTimer)
   height: 120px;
   object-fit: contain;
   cursor: zoom-in;
-}
-
-.mc-msg__voice audio {
-  height: 34px;
-  max-width: 240px;
-  border-radius: var(--mc-radius-md);
 }
 
 .mc-msg__bubble {

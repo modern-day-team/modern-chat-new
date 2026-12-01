@@ -183,7 +183,7 @@ func WireServerPluginHost(
 								slog.Warn("server plugin message push failed", "uid", id, "err", err.Error())
 							}
 						}
-					}(others, pushPreview(content, msgType))
+					}(others, service.PushPreview(content, msgType))
 				}
 			}
 			return nil
@@ -270,24 +270,4 @@ func WireServerPluginHost(
 	}
 
 	rt.SetHost(host)
-}
-
-// pushPreview 与 ws.pushPreview 同口径：媒体消息给占位文案，文本截前 60 字符。
-func pushPreview(content, msgType string) string {
-	switch msgType {
-	case "image":
-		return "[图片]"
-	case "audio":
-		return "[语音]"
-	case "sticker":
-		return "[表情]"
-	case "video":
-		return "[视频]"
-	case "chatcard":
-		return "[聊天记录]"
-	}
-	if r := []rune(content); len(r) > 60 {
-		return string(r[:60]) + "…"
-	}
-	return content
 }

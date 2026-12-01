@@ -178,9 +178,8 @@ func New(d Deps) *gin.Engine {
 	userH.SetSessions(sessionSvc)
 	sessionH := handler.NewSessionHandler(sessionSvc, d.WS)
 	friendH := handler.NewFriendHandler(users, friends, convs, moderation)
-	convH := handler.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
-	convH.SetFavorites(service.NewFavoriteService(msgs))
+	convH := handler.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := handler.NewModerationHandler(users, convs, msgs, moderation)
 	stickerH := handler.NewStickerHandler(stickers, d.Storage)
 	fileH := handler.NewFileHandler(files, convs, d.Storage)

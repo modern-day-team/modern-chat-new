@@ -358,7 +358,7 @@ func (h *Hub) notifyPush(userIDs []uint, msg *model.Message) {
 	if h.deps == nil || h.deps.Push == nil || !h.deps.Push.Enabled() || h.deps.PushSubs == nil {
 		return
 	}
-	body := pushPreview(msg)
+	body := service.PushPreview(msg.Content, msg.MsgType)
 	payload := ginH{"title": "ModernChat", "body": body, "convId": msg.ConversationID, "url": "/chat"}
 	offline := make([]uint, 0, len(userIDs))
 	for _, uid := range userIDs {
@@ -396,26 +396,6 @@ func (h *Hub) notifyPush(userIDs []uint, msg *model.Message) {
 			}
 		}(list)
 	}
-}
-
-func pushPreview(m *model.Message) string {
-	switch m.MsgType {
-	case "image":
-		return "[图片]"
-	case "audio":
-		return "[语音]"
-	case "sticker":
-		return "[表情]"
-	case "video":
-		return "[视频]"
-	case "chatcard":
-		return "[聊天记录]"
-	}
-	s := m.Content
-	if r := []rune(s); len(r) > 60 {
-		s = string(r[:60]) + "…"
-	}
-	return s
 }
 
 // handleTyping 转发正在输入（不落库）。
@@ -920,8 +900,6 @@ func isSafeMsgType(s string) bool {
 	}
 	return utf8.RuneCountInString(s) > 0
 }
-
-func msgIDPtr(id uint64) *uint64 { return &id }
 
 func withoutID(ids []uint, exclude uint) []uint {
 	out := make([]uint, 0, len(ids))

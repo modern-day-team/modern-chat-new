@@ -23,6 +23,40 @@ func TestCallManagerBusyAndRelease(t *testing.T) {
 	}
 }
 
+// 兜底 GC 只能清理僵尸通话：已接听的通话即使超过 callMaxTTL 也不能被误删，
+// 否则长通话在任意一次 add/snapshot 触发的 gcLocked 中被静默移除，
+// 双方收不到 call.ended、忙线提前释放（回归：gcLocked 曾对所有通话用 5 分钟）。
+func TestCallManagerGCKeepsAcceptedLongCall(t *testing.T) {
+	m := newCallManager()
+	if !m.add("long", 1, 2, "sid-a", nil) {
+		t.Fatal("add long call failed")
+	}
+	if !m.setToSID("long", "sid-b") {
+		t.Fatal("setToSID failed")
+	}
+	m.mu.Lock()
+	m.calls["long"].created = time.Now().Add(-6 * time.Minute)
+	m.mu.Unlock()
+
+	if _, ok := m.snapshot("long"); !ok {
+		t.Fatal("已接听的通话超过 callMaxTTL 后不应被清理")
+	}
+
+	// 未接听的僵尸通话仍按 callMaxTTL 清理，并释放双方忙线。
+	if !m.add("ring", 3, 4, "sid-c", nil) {
+		t.Fatal("add ringing call failed")
+	}
+	m.mu.Lock()
+	m.calls["ring"].created = time.Now().Add(-6 * time.Minute)
+	m.mu.Unlock()
+	if _, ok := m.snapshot("ring"); ok {
+		t.Fatal("未接听的过期通话应被清理")
+	}
+	if !m.add("after", 3, 5, "sid-d", nil) {
+		t.Fatal("清理僵尸通话后应释放忙线")
+	}
+}
+
 // get 取状态；remove 后不可再取。
 func TestCallManagerGetRemove(t *testing.T) {
 	m := newCallManager()

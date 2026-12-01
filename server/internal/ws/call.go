@@ -12,7 +12,12 @@ import (
 // 服务端不落库、不解码、不记录通话内容（后端需求规格 §3.3.1）。
 const (
 	callInviteTTL = 60 * time.Second // 未接听自动超时
-	callMaxTTL    = 5 * time.Minute  // 状态兜底清理（正常挂断会提前删除）
+	// callMaxTTL 未接听通话的兜底清理（正常挂断会提前删除）。
+	callMaxTTL = 5 * time.Minute
+	// callMaxActiveTTL 已接听通话的兜底清理。不能用 callMaxTTL：gcLocked 在
+	// add/snapshot 时全局触发，超过 5 分钟的**正常**通话会被静默删除，
+	// 之后挂断查不到状态，双方收不到 call.ended、忙线也提前释放。
+	callMaxActiveTTL = 12 * time.Hour
 	// callInviteCooldown 同一主叫对被叫的呼叫冷却：挂断/拒绝后立即重呼是
 	// 典型的呼死骚扰，且每次都会让对方响铃。冷却期内直接拒绝，间隔足够被叫反应。
 	callInviteCooldown = 5 * time.Second
@@ -142,12 +147,17 @@ func (m *callManager) remove(id string) {
 	delete(m.calls, id)
 }
 
-// gcLocked 清理超过 callMaxTTL 的僵尸通话（持有 mu 时调用），
+// gcLocked 清理僵尸通话（持有 mu 时调用）：未接听超过 callMaxTTL，或已接听
+// 超过 callMaxActiveTTL（防御性兜底，正常挂断 / 断线都会提前删除）。
 // 并清掉早已过期的呼叫冷却记录，避免 map 随用户对无限增长。
 func (m *callManager) gcLocked() {
 	now := time.Now()
 	for id, info := range m.calls {
-		if now.Sub(info.created) > callMaxTTL {
+		ttl := callMaxTTL
+		if info.toSID != "" {
+			ttl = callMaxActiveTTL
+		}
+		if now.Sub(info.created) > ttl {
 			if info.timer != nil {
 				info.timer.Stop()
 			}

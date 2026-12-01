@@ -142,10 +142,6 @@ export const friendApi = {
 
 // ===== 会话 / 消息 =====
 
-export interface ConversationListResp {
-  conversations: Conversation[]
-}
-
 export interface MessagesPage {
   messages: Message[]
   /** 是否还有更早消息 */

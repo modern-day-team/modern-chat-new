@@ -28,16 +28,6 @@ func (s *FriendStore) EnsureAccepted(userID, friendID uint) error {
 
 func (s *FriendStore) Save(f *model.Friend) error { return s.db.Save(f).Error }
 
-// Between 两人之间的全部关系记录（双向）。
-func (s *FriendStore) Between(a, b uint) ([]model.Friend, error) {
-	var rows []model.Friend
-	err := s.db.Where(
-		"(user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)",
-		a, b, b, a,
-	).Find(&rows).Error
-	return rows, err
-}
-
 // PendingBetween 两人之间指定状态的记录（含双向）。
 func (s *FriendStore) PendingBetween(a, b uint, status int8) ([]model.Friend, error) {
 	var rows []model.Friend

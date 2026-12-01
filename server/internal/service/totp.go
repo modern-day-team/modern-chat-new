@@ -70,7 +70,7 @@ func TwofaVerify(secret, code string, now time.Time) bool {
 	if len(code) != TwofaDigits {
 		return false
 	}
-	for _, d := range []int64{-1, 0, 1} {
+	for d := int64(-TwofaWindow); d <= TwofaWindow; d++ {
 		want, err := TwofaCode(secret, now.Add(time.Duration(d)*time.Duration(TwofaStep)*time.Second), TwofaDigits)
 		if err != nil {
 			return false

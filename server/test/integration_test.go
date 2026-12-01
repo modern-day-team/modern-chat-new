@@ -54,7 +54,9 @@ func setup(t *testing.T) *env {
 	if err := store.EnsureMessageFulltext(db); err != nil {
 		t.Fatalf("ensure fulltext: %v", err)
 	}
-	for _, table := range []string{"system_settings", "message_reactions", "message_reports", "user_blocks", "push_subscriptions", "conversation_invites", "password_resets", "plugins", "friends", "message_favorites", "message_deletions", "user_conversations", "messages", "conversation_members", "conversations", "users"} {
+	// login_attempts 按用户名计数且不随 users 删除：TestAuthFlow 会故意输错一次密码，
+	// 若不清空，连续多次跑套件后该账号达到上限被锁定，下一次登录直接 429。
+	for _, table := range []string{"system_settings", "message_reactions", "message_reports", "user_blocks", "push_subscriptions", "conversation_invites", "password_resets", "login_attempts", "plugins", "friends", "message_favorites", "message_deletions", "user_conversations", "messages", "conversation_members", "conversations", "users"} {
 		if err := db.Exec("DELETE FROM " + table).Error; err != nil {
 			t.Fatalf("清理表 %s: %v", table, err)
 		}

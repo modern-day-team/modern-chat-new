@@ -85,6 +85,27 @@ func (p *PushService) PublicKey() string {
 	return p.publicKey
 }
 
+// PushPreview 消息在浏览器通知里的预览文案：媒体消息给占位，文本截前 60 字符。
+// WS 主链路与服务端插件宿主共用，避免两处文案漂移。
+func PushPreview(content, msgType string) string {
+	switch msgType {
+	case "image":
+		return "[图片]"
+	case "audio":
+		return "[语音]"
+	case "sticker":
+		return "[表情]"
+	case "video":
+		return "[视频]"
+	case "chatcard":
+		return "[聊天记录]"
+	}
+	if r := []rune(content); len(r) > 60 {
+		return string(r[:60]) + "…"
+	}
+	return content
+}
+
 // Send 推送一条 JSON 消息；410/404 视为端点失效。
 func (p *PushService) Send(sub *model.PushSubscription, payload any) error {
 	if !p.Enabled() {

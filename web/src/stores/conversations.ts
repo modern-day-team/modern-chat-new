@@ -547,21 +547,19 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   /**
    * 发送被服务端拒绝（error 帧带 clientMsgId）：立即把对应的乐观消息标记为失败，
-   * 不必等 8 秒超时兜底。clientMsgId 全局唯一，遍历各会话缓存定位即可。
+   * 不必等 8 秒超时兜底。clientMsgId 全局唯一，直接查 msgByClient 索引即可，
+   * 不用遍历所有会话的消息缓存。
    * 返回是否找到对应消息，调用方据此决定是否提示失败原因。
    */
   function markSendFailed(clientMsgId: string): boolean {
-    for (const list of Object.values(messagesByConv)) {
-      const msg = list.find((m) => m.clientMsgId === clientMsgId)
-      if (!msg) continue
-      clearPendingTimer(clientMsgId)
-      if (msg.pending) {
-        msg.pending = false
-        msg.failed = true
-      }
-      return true
+    const msg = msgByClient.get(clientMsgId)
+    if (!msg) return false
+    clearPendingTimer(clientMsgId)
+    if (msg.pending) {
+      msg.pending = false
+      msg.failed = true
     }
-    return false
+    return true
   }
 
   /** 发送附加信息：引用、@、转发标记都是可选 */
@@ -852,7 +850,7 @@ export const useConversationsStore = defineStore('conversations', () => {
    * 每段最多 10 页（约 1000 条），防止超大群一次拉全量历史。
    */
   async function catchUp(convId: number) {
-    const conv = conversations.value.find((c) => c.id === convId)
+    const conv = convById(convId)
     const list = messagesByConv[convId] ?? []
     const lastRead = conv?.lastReadMessageId ?? 0
     const topLoaded = maxMessageId(list)
@@ -1029,7 +1027,7 @@ export const useConversationsStore = defineStore('conversations', () => {
               conv.lastMessageType = last.isRecalled ? 'recalled' : last.msgType
               conv.lastMessageAt = last.createdAt
             } else {
-              void loadConversations()
+              void loadConversations().catch(() => undefined)
             }
           }
         }
@@ -1046,7 +1044,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         if (frame.meta) {
           if (frame.convId) delete membersByConv[frame.convId]
           convChangeTick.value++
-          void loadConversations()
+          void loadConversations().catch(() => undefined)
           break
         }
         // 普通帧只是「有新消息」：message 帧已经把本地摘要（最后一条/未读）更新过了。
@@ -1054,7 +1052,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         // 就是一次全量请求 + 整份会话数组换引用（列表、分组栏、聊天页全部重渲）。
         // 只有「本地还没有这个会话」（新会话/刚被拉进群）时才需要补拉。
         if (frame.convId && !conversations.value.some((c) => c.id === frame.convId)) {
-          void loadConversations()
+          void loadConversations().catch(() => undefined)
         }
         break
       }

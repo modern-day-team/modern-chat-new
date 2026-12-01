@@ -12,6 +12,8 @@ export type SceneEffect = 'aurora' | 'waves' | 'grid' | 'none'
 export type AppBgPattern = 'none' | 'grid' | 'dots' | 'diagonal'
 
 const THEME_KEY = 'mc_theme'
+/** 外观偏好的 localStorage 前缀（跨仓库同源）；导出给各前端共用的 useThemePrefs */
+export const PREFS_STORAGE_KEY = THEME_KEY
 const SCENE_COLOR_KEY = 'mc_scene_color'
 const SCENE_EFFECT_KEY = 'mc_scene_effect'
 const APP_BG_COLOR_KEY = 'mc_app_bg_color'

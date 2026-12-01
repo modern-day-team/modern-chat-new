@@ -19,6 +19,7 @@ import { useFavoritesStore } from '@/stores/favorites'
 import MessageRow from './MessageRow.vue'
 import { messageRowKey, type MessageRowCtx } from './messageRowContext'
 import { buildMergeCard, MERGE_MAX_ITEMS } from './mergeCard'
+import { canRecallMessage } from './messageRules'
 import { ensureRendered } from './pluginRenders'
 import { useLayoutStore } from '@/stores/layout'
 import { usePrefsStore } from '@/stores/prefs'
@@ -366,12 +367,7 @@ watch(
 // ===== 撤回 =====
 
 function canRecall(m: Message): boolean {
-  if (m.isRecalled || m.senderId !== auth.user?.id || m.id <= 0) return false
-  // 撤回时限跟随后台配置（0 = 关闭撤回）；本地判断只做提示，
-  // 服务端仍会再校验一次，两端不一致时以服务端为准
-  const minutes = siteStore.config.recallMinutes
-  if (minutes <= 0) return false
-  return Date.now() - new Date(m.createdAt).getTime() < minutes * 60 * 1000
+  return canRecallMessage(m, auth.user?.id, siteStore.config.recallMinutes)
 }
 
 function recall(m: Message) {
@@ -1491,13 +1487,6 @@ provide(messageRowKey, {
 @media (prefers-reduced-motion: reduce) {
   .mc-msg.is-flash {
     animation: none;
-  }
-}
-
-/* 手机：竖屏视频按视口宽度走，别在窄屏里只占 62% */
-@media (max-width: 768px) {
-  .mc-msg__video {
-    width: min(70vw, 260px);
   }
 }
 

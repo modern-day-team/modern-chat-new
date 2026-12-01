@@ -171,12 +171,8 @@ func (s *MessageStore) AttachReply(rows []model.Message) error {
 	return nil
 }
 
-// MarkMention 把这些用户的收件箱标记为「有未读 @我」。
+// markMention 把这些用户的收件箱标记为「有未读 @我」。
 // 免打扰的会话也靠它显示「有人@我」，所以不能只靠未读数。
-func (s *MessageStore) MarkMention(convID uint, userIDs []uint) error {
-	return markMention(s.db, convID, userIDs)
-}
-
 func markMention(db *gorm.DB, convID uint, userIDs []uint) error {
 	if len(userIDs) == 0 {
 		return nil
@@ -259,14 +255,10 @@ func upsertInbox(db *gorm.DB, rows []model.UserConversation) error {
 	}).Create(&rows).Error
 }
 
-// BumpUnread 对除发送者外的成员未读 +1。
+// bumpUnread 对除发送者外的成员未读 +1。
 // 修复缺陷：原条件 last_message_id = 新消息 id 在并发 upsert 下会漏计/错计
 // （upsert 先写入了更大的 id 时该条件不成立）。改为「该用户尚未读到这条消息」
 // 的语义条件：last_read_message_id < msgID；未读只增不减，重复执行也不会回退。
-func (s *MessageStore) BumpUnread(convID, senderID uint, msgID uint64) error {
-	return bumpUnread(s.db, convID, senderID, msgID)
-}
-
 func bumpUnread(db *gorm.DB, convID, senderID uint, msgID uint64) error {
 	return db.Model(&model.UserConversation{}).
 		Where("conversation_id = ? AND user_id <> ? AND last_read_message_id < ?", convID, senderID, msgID).
@@ -407,22 +399,9 @@ func (s *MessageStore) Favorites(userID uint, limit int) ([]model.FavoriteView, 
 		}
 	}
 	if len(convIDs) > 0 {
-		var peers []struct {
-			ConversationID uint   `gorm:"column:conversation_id"`
-			Nickname       string `gorm:"column:nickname"`
-		}
-		if err := s.db.Table("conversation_members cm").
-			Select("cm.conversation_id, u.nickname").
-			Joins("JOIN users u ON u.id = cm.user_id").
-			Where("cm.conversation_id IN ? AND cm.user_id <> ?", convIDs, userID).
-			Scan(&peers).Error; err != nil {
+		peerNames, err := s.singleConvPeerNames(convIDs, userID)
+		if err != nil {
 			return nil, err
-		}
-		peerNames := make(map[uint]string, len(peers))
-		for _, p := range peers {
-			if peerNames[p.ConversationID] == "" {
-				peerNames[p.ConversationID] = p.Nickname
-			}
 		}
 		for i := range rows {
 			if rows[i].ConvType == 1 {
@@ -455,28 +434,44 @@ func (s *MessageStore) Search(userID, convID uint, kw string, limit int) ([]mode
 		}
 	}
 	if len(singleIDs) > 0 {
-		var peers []struct {
-			ConversationID uint   `gorm:"column:conversation_id"`
-			Nickname       string `gorm:"column:nickname"`
-		}
-		if err := s.db.Table("conversation_members cm").
-			Select("cm.conversation_id, u.nickname").
-			Joins("JOIN users u ON u.id = cm.user_id").
-			Where("cm.conversation_id IN ? AND cm.user_id <> ?", singleIDs, userID).
-			Scan(&peers).Error; err != nil {
+		peerNames, err := s.singleConvPeerNames(singleIDs, userID)
+		if err != nil {
 			return nil, err
-		}
-		names := make(map[uint]string, len(peers))
-		for _, p := range peers {
-			names[p.ConversationID] = p.Nickname
 		}
 		for i := range rows {
 			if rows[i].ConvType == 1 {
-				rows[i].ConvName = names[rows[i].ConversationID]
+				rows[i].ConvName = peerNames[rows[i].ConversationID]
 			}
 		}
 	}
 	return rows, nil
+}
+
+// singleConvPeerNames 为单聊会话补齐对方昵称（一条 IN 查询，避免逐条查库）。
+// 群聊有群名，调用方只对 ConvType==1 的会话调用。
+func (s *MessageStore) singleConvPeerNames(convIDs []uint, userID uint) (map[uint]string, error) {
+	out := make(map[uint]string, len(convIDs))
+	if len(convIDs) == 0 {
+		return out, nil
+	}
+	var peers []struct {
+		ConversationID uint   `gorm:"column:conversation_id"`
+		Nickname       string `gorm:"column:nickname"`
+	}
+	if err := s.db.Table("conversation_members cm").
+		Select("cm.conversation_id, u.nickname").
+		Joins("JOIN users u ON u.id = cm.user_id").
+		Where("cm.conversation_id IN ? AND cm.user_id <> ?", convIDs, userID).
+		Scan(&peers).Error; err != nil {
+		return nil, err
+	}
+	for _, p := range peers {
+		// 单聊只有唯一对端；防御性保留首个非空昵称。
+		if out[p.ConversationID] == "" {
+			out[p.ConversationID] = p.Nickname
+		}
+	}
+	return out, nil
 }
 
 // searchOnce 执行一次搜索查询。fulltext=true 且关键词 ≥2 字符时走 FULLTEXT

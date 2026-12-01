@@ -319,7 +319,7 @@ async function onFileChange(e: Event) {
     // 否则会把新会话的文件列表刷成旧会话的
     if (conv.value?.id === c.id) files.value = await convApi.files(c.id)
   } catch (err) {
-    void MessagePlugin.error(String(err))
+    void MessagePlugin.error(te(err))
   } finally {
     uploadingFile.value = false
   }

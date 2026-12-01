@@ -70,11 +70,6 @@ watch(
     box-shadow var(--mc-dur-fast) var(--mc-ease-out);
 }
 
-.mc-avatar.is-clickable:focus-visible {
-  outline: 2px solid var(--td-brand-color);
-  outline-offset: 2px;
-}
-
 .mc-avatar__img {
   width: 100%;
   height: 100%;

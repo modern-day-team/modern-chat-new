@@ -3015,11 +3015,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   min-width: 0;
 }
 
-/* ===== 危险操作链接 ===== */
-.mc-admin__danger {
-  color: var(--td-error-color, #d54941);
-}
-
 /* ===== 审计详情列（超长省略） ===== */
 .mc-admin__audit-detail {
   display: inline-block;

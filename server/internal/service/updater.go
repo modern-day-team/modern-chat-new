@@ -112,15 +112,6 @@ func NewUpdater(rootDir string, port string, src ReleaseSource) *Updater {
 	return u
 }
 
-// Detect 从进程工作目录推断仓库根（install.sh 的 WorkingDirectory 是 <root>/server）。
-func Detect() *Updater {
-	wd, err := os.Getwd()
-	if err != nil {
-		return NewUpdater("", "", ReleaseSource{})
-	}
-	return NewUpdater(filepath.Dir(wd), os.Getenv("PORT"), ReleaseSource{})
-}
-
 // statusView 传给 handler 的快照。
 type StatusView struct {
 	Available bool     `json:"available"`

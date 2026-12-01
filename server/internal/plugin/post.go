@@ -21,32 +21,17 @@ var outboundMethods = map[string]bool{
 	http.MethodPatch: true, http.MethodDelete: true,
 }
 
-// SafePostJSON 以 JSON POST 调用外部端点，复用与 Fetch 相同的 SSRF 防护：
-// 拨号时解析并校验公网地址（防 DNS rebinding）、逐跳复检重定向、响应体限长。
-// 供服务端插件的事件 / 定时任务使用。
-func SafePostJSON(rawURL string, body []byte, maxBytes int64) (int, []byte, error) {
-	return SafePostJSONWithHeaders(rawURL, body, nil, maxBytes)
-}
-
-// SafePostJSONWithHeaders 同 SafePostJSON，额外允许传入少量安全请求头
-// （服务端插件用来带 X-MC-Plugin / X-MC-Signature）。
-// Authorization / Cookie / Host 等身份类头一律忽略：绝不把用户 JWT 转发给第三方。
-func SafePostJSONWithHeaders(rawURL string, body []byte, headers map[string]string, maxBytes int64) (int, []byte, error) {
-	return SafeRequest(http.MethodPost, rawURL, body, headers, maxBytes)
-}
-
-// SafePostJSONWithAllowedHosts 同 SafePostJSONWithHeaders，并逐跳校验重定向目标：
-// 服务端插件的 events / jobs 端点同样只允许 manifest 的 allowedHosts。
+// SafePostJSONWithAllowedHosts 以 JSON POST 调用外部端点，复用与 Fetch 相同的
+// SSRF 防护：拨号时解析并校验公网地址（防 DNS rebinding）、逐跳复检重定向、
+// 响应体限长。服务端插件的事件 / 定时任务端点同样只允许 manifest 的 allowedHosts。
+// 传入的少量安全请求头用于带 X-MC-Plugin / X-MC-Signature；Authorization /
+// Cookie / Host 等身份类头一律忽略：绝不把用户 JWT 转发给第三方。
 func SafePostJSONWithAllowedHosts(rawURL string, body []byte, headers map[string]string, maxBytes int64, allowedHosts []string) (int, []byte, error) {
 	return SafeRequestWithHosts(http.MethodPost, rawURL, body, headers, maxBytes, allowedHosts)
 }
 
-// SafeRequest 是 SafePostJSON 的通用版本，动态路由代理用它透传方法 / 请求体。
-func SafeRequest(method, rawURL string, body []byte, headers map[string]string, maxBytes int64) (int, []byte, error) {
-	return safeRequest(method, rawURL, body, headers, maxBytes, false, false, outboundTimeout, nil)
-}
-
-// SafeRequestWithHosts 同 SafeRequest，额外把 manifest 的 allowedHosts 带进重定向检查。
+// SafeRequestWithHosts 通用出站请求（动态路由代理用它透传方法 / 请求体），
+// 并把 manifest 的 allowedHosts 带进重定向检查。
 //
 // 初始 URL 只由调用方按白名单校验一次；若这里不逐跳复检，一个白名单域名
 // 用 302 就能把请求带到任意公网主机，allowedHosts 形同虚设。
@@ -54,13 +39,9 @@ func SafeRequestWithHosts(method, rawURL string, body []byte, headers map[string
 	return safeRequest(method, rawURL, body, headers, maxBytes, false, false, outboundTimeout, allowedHosts)
 }
 
-// SafeRequestWithAuth 仅供管理员配置的 AI 代理使用：允许显式 Authorization 头，
-// 但仍然拒绝 Cookie / Host 等身份或连接级头，并保留完整 SSRF 防护。
-func SafeRequestWithAuth(method, rawURL string, body []byte, headers map[string]string, maxBytes int64) (int, []byte, error) {
-	return safeRequest(method, rawURL, body, headers, maxBytes, true, false, outboundTimeout, nil)
-}
-
-// SafeRequestWithAuthTimeout 同 SafeRequestWithAuth，但允许 AI 长响应使用更长超时。
+// SafeRequestWithAuthTimeout 仅供管理员配置的 AI 代理使用：允许显式
+// Authorization 头，但仍然拒绝 Cookie / Host 等身份或连接级头，并保留完整
+// SSRF 防护；允许 AI 长响应使用更长超时。
 func SafeRequestWithAuthTimeout(method, rawURL string, body []byte, headers map[string]string, maxBytes int64, timeout time.Duration, allowPrivate bool) (int, []byte, error) {
 	if timeout <= 0 {
 		timeout = outboundTimeout

@@ -287,13 +287,8 @@ func (h *Hub) sweepConns() {
 	}
 }
 
-// IsOnline 该用户当前是否有任意在线连接。
-func (h *Hub) IsOnline(uid uint) bool {
-	s := h.shards[uid%ShardCount]
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.conns[uid]) > 0
-}
+// IsOnline 该用户当前是否有任意在线连接（与 Online 同义，保留别名供内部调用）。
+func (h *Hub) IsOnline(uid uint) bool { return h.Online(uid) }
 
 // ConnCount 用户当前连接数（握手准入判断用）。
 func (h *Hub) ConnCount(userID uint) int {

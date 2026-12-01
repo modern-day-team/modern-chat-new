@@ -655,15 +655,6 @@ func (l *LegacyDB) recentGroup(userID int32, limit int) ([]legacyMessageRow, err
 
 // ===== 小工具 =====
 
-// int64Keys 取 map 的键（IN 查询参数）。
-func int64Keys(m map[int64]bool) []int64 {
-	out := make([]int64, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
 // sortInt32s 简单升序排序（避免引入 sort 包的重复样板）。
 func sortInt32s(a []int32) {
 	for i := 1; i < len(a); i++ {

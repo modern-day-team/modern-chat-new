@@ -34,7 +34,7 @@ type ConversationHandler struct {
 	friends *store.FriendStore
 	convs   *store.ConversationStore
 	msgs    *store.MessageStore
-	// favorites 收藏业务窄接口；未注入时回退到 msgs 直连（兼容旧调用/测试）。
+	// favorites 收藏业务窄接口（构造时由 service.FavoriteService 实现）。
 	favorites FavoriteManager
 	// mod 拉黑关系：单聊发起前双向拦截
 	mod *store.ModerationStore
@@ -64,54 +64,8 @@ func NewConversationHandler(
 	return &ConversationHandler{
 		users: users, friends: friends, convs: convs, msgs: msgs, mod: mod,
 		settings: settings, storage: storage,
+		favorites: service.NewFavoriteService(msgs),
 	}
-}
-
-// SetFavorites 注入收藏业务服务（组合根调用）；未注入时收藏相关方法回退到 msgs 直连。
-func (h *ConversationHandler) SetFavorites(svc FavoriteManager) {
-	h.favorites = svc
-}
-
-// favoriteSvc 返回收藏业务服务；未注入时用 msgs 适配（保持单测/旧调用兼容）。
-func (h *ConversationHandler) favoriteSvc() FavoriteManager {
-	if h.favorites != nil {
-		return h.favorites
-	}
-	return favoriteFallback{msgs: h.msgs}
-}
-
-// favoriteFallback 把 MessageStore 适配为 FavoriteManager，供未注入 service 时回退。
-type favoriteFallback struct{ msgs *store.MessageStore }
-
-func (f favoriteFallback) MessageByID(messageID uint) (*model.Message, error) {
-	msg, err := f.msgs.ByID(messageID)
-	if err != nil {
-		return nil, err
-	}
-	if msg == nil {
-		return nil, service.ErrMessageNotFound
-	}
-	return msg, nil
-}
-func (f favoriteFallback) Favorite(userID, messageID uint) error {
-	return f.msgs.Favorite(userID, messageID)
-}
-func (f favoriteFallback) Unfavorite(userID, messageID uint) error {
-	return f.msgs.Unfavorite(userID, messageID)
-}
-func (f favoriteFallback) Favorites(userID uint, limit int) ([]model.FavoriteView, error) {
-	n := limit
-	if n < 1 || n > 200 {
-		n = 100
-	}
-	rows, err := f.msgs.Favorites(userID, n)
-	if err != nil {
-		return nil, err
-	}
-	if rows == nil {
-		rows = []model.FavoriteView{}
-	}
-	return rows, nil
 }
 
 // List 会话列表。
@@ -316,7 +270,7 @@ func (h *ConversationHandler) Favorite(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if err := h.favoriteSvc().Favorite(me.ID, msg.ID); err != nil {
+	if err := h.favorites.Favorite(me.ID, msg.ID); err != nil {
 		internal(c, err)
 		return
 	}
@@ -330,7 +284,7 @@ func (h *ConversationHandler) Unfavorite(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if err := h.favoriteSvc().Unfavorite(me.ID, msg.ID); err != nil {
+	if err := h.favorites.Unfavorite(me.ID, msg.ID); err != nil {
 		internal(c, err)
 		return
 	}
@@ -363,7 +317,7 @@ func (h *ConversationHandler) SearchMessages(c *gin.Context) {
 // Favorites 收藏列表（按收藏时间倒序）。
 func (h *ConversationHandler) Favorites(c *gin.Context) {
 	limit := parseUint64Default(c.Query("limit"), 100)
-	rows, err := h.favoriteSvc().Favorites(middleware.UserFrom(c).ID, limit)
+	rows, err := h.favorites.Favorites(middleware.UserFrom(c).ID, limit)
 	if err != nil {
 		internal(c, err)
 		return
@@ -377,7 +331,7 @@ func (h *ConversationHandler) ownedMessage(c *gin.Context) (*model.Message, bool
 	if !ok {
 		return nil, false
 	}
-	msg, err := h.favoriteSvc().MessageByID(msgID)
+	msg, err := h.favorites.MessageByID(msgID)
 	if err != nil {
 		if errors.Is(err, service.ErrMessageNotFound) {
 			fail(c, http.StatusNotFound, "消息不存在")
@@ -452,6 +406,9 @@ func (h *ConversationHandler) Join(c *gin.Context) {
 		internal(c, err)
 		return
 	}
+	// WS 控制帧与消息 fan-out 走成员列表短 TTL 缓存；不失效的话新成员
+	// 最长 30 秒内收不到新消息帧，收件箱也不在 fan-out 目标里。
+	notifyFor(c).InvalidateMembers(convID)
 	ids, err := h.convs.MemberUserIDs(convID)
 	if err != nil {
 		internal(c, err)
@@ -673,6 +630,8 @@ func (h *ConversationHandler) JoinByInvite(c *gin.Context) {
 		internal(c, err)
 		return
 	}
+	// 与 Join 同理：成员列表缓存必须失效，否则新成员短 TTL 内收不到消息帧。
+	notifyFor(c).InvalidateMembers(conv.ID)
 	ids, err := h.convs.MemberUserIDs(conv.ID)
 	if err != nil {
 		internal(c, err)
