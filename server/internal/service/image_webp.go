@@ -101,10 +101,3 @@ func convertToWebP(tmpPath, kind, ext string) string {
 	slog.Info("image converted to webp", "file", filepath.Base(tmpPath), "from", origStat.Size(), "to", buf.Len())
 	return ".webp"
 }
-
-func max(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}

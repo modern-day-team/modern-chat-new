@@ -60,6 +60,8 @@ web/src/
 │   ├── notifications.ts    # desktop notifications / Web Push toggle & delivery
 │   ├── announcement.ts     # local read position of the site-wide announcement
 │   ├── localCache.ts       # local cache stats & cleanup (Cache Storage; never touches preferences)
+│   ├── format.ts           # single home for time/duration formatting (formatHm / formatDateLabel / formatDuration…)
+│   ├── clipboard.ts        # clipboard write with an execCommand fallback (works on plain http intranets)
 │   ├── useOverlay.ts       # overlay focus trap / body scroll lock
 │   └── useAppI18n.ts       # t / te (error message mapping)
 ├── components/
@@ -306,6 +308,14 @@ The "Local cache" section of the settings page manages **Cache Storage only** (P
 - **Back to bottom / new message hint**: `MessagePane` maintains `stickToBottom` + `unseenCount`. When scrolling up through history a "Back to bottom" button appears at the bottom-right; messages arriving meanwhile turn it into "N new messages" (capped at 99+), and clicking it scrolls to the bottom and calls `markRead`.
 - **New messages must not be detected by array length**: loading history upward **prepends** items, so the length grows while the last message id stays unchanged; instead the code watches the "id of the last persisted message" and ignores decrements caused by conversation switches / clears. Messages sent by the current user (`senderId === current user`) jump straight to the bottom, so a sent message never leaves the view stranded mid-history.
 - **Tab title**: `App.vue` aggregates unread counts of non-muted conversations; under `/chat` with unread it sets `(N) site name`, other routes restore the site name; `stores/site.ts` no longer writes `document.title` directly (otherwise the 30-second poll would overwrite the unread prefix).
+
+### 8.8 Shared Formatting & Clipboard (`composables/format.ts` / `composables/clipboard.ts`)
+
+These two modules are the **only** allowed entry points; new pages must not re-implement their logic:
+
+- **`format.ts`**: `formatHm` (HH:mm), `formatMonthDay` (M/D), `formatMonthDayHm` (M/D HH:mm), `formatFullHm` (YYYY/M/D HH:mm), `formatYmd`, `formatLocaleDateTime` (admin tables — `—` for empty, raw text for unparsable input), `formatDateLabel` (message date separators; the today/yesterday labels are passed in by the caller so i18n stays in charge), `formatDuration` (mm:ss) and `dayOffset` (0=today / 1=yesterday / -1=older). All of them accept an ISO string, a timestamp or a `Date`, and return an empty string instead of `Invalid Date`. Before this batch the same `padStart` snippet was duplicated in 10 places and `toLocaleString` in 3, so a format change was easy to miss.
+- **`clipboard.ts`**: `copyText(text): Promise<boolean>`. `navigator.clipboard` only exists in a secure context (https / localhost) and is `undefined` on plain `http://` intranets — six call sites called it directly and only the message bubble had an `execCommand` fallback, so every other "Copy" button failed there. The helper now tries the async API first and falls back to `document.execCommand('copy')` (temporary textarea, cleaned up afterwards); callers only branch on the boolean result.
+- **Avatar fallback colours** live in `config/avatar.ts` (`AVATAR_FALLBACK_COLOR` brand blue / `GROUP_AVATAR_COLOR` group green) instead of being scattered across component templates.
 
 ---
 

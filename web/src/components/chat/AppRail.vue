@@ -8,6 +8,7 @@ import { ChatIcon, NotificationIcon, SettingIcon, StarIcon, UserCircleIcon } fro
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ProfileCard from './ProfileCard.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { AVATAR_FALLBACK_COLOR } from '@/config/avatar'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
@@ -87,7 +88,7 @@ function setView(v: 'chats' | 'contacts') {
           <AvatarBadge
             :name="auth.user?.nickname ?? '?'"
             :src="auth.user?.avatar"
-            :color="auth.user?.avatarColor ?? '#0052d9'"
+            :color="auth.user?.avatarColor ?? AVATAR_FALLBACK_COLOR"
             :online="ws.connected"
           />
         </button>

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/textutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -320,7 +321,7 @@ func (s *MigrateService) ensureLegacyGroupConv(uid uint, g legacyGroupRow) (*mod
 			return nil, err
 		}
 	}
-	name := truncateRunes(strings.TrimSpace(g.Name), 30)
+	name := textutil.TruncateRunes(strings.TrimSpace(g.Name), 30)
 	if name == "" {
 		name = fmt.Sprintf("旧站群聊%d", g.ID)
 	}

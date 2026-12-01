@@ -8,6 +8,7 @@ import { computed, ref } from 'vue'
 
 import UiDrawer from '@/components/ui/UiDrawer.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatMonthDayHm } from '@/composables/format'
 import type { Message } from '@/types/proto'
 import { parseMergeCard, type MergeCardItem } from './mergeCard'
 
@@ -29,9 +30,7 @@ function bodyText(item: MergeCardItem): string {
 }
 
 function itemTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return formatMonthDayHm(iso)
 }
 
 function mediaClass(item: MergeCardItem): string {

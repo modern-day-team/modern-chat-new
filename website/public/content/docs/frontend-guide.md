@@ -60,6 +60,8 @@ web/src/
 │   ├── notifications.ts    # 桌面通知 / Web Push 开关与发送
 │   ├── announcement.ts     # 全站公告本地已读位置
 │   ├── localCache.ts       # 本地缓存统计与清理（Cache Storage，不碰偏好）
+│   ├── format.ts           # 时间/时长格式化唯一出口（formatHm / formatDateLabel / formatDuration…）
+│   ├── clipboard.ts        # 剪贴板写入 + execCommand 回退（http 内网可用）
 │   ├── useOverlay.ts       # 浮层焦点圈定 / body 滚动锁
 │   └── useAppI18n.ts       # t / te（错误消息映射）
 ├── components/
@@ -318,6 +320,14 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 - **回到底部 / 新消息提示**：`MessagePane` 用 `stickToBottom` + `unseenCount` 维护。上翻历史时右下角出现「回到底部」；期间收到别人消息改为「N 条新消息」（最多显示 99+），点击后滚到底并 `markRead`。
 - **判定新消息不能用数组长度**：上翻加载历史是**前插**，长度增加但末条 id 不变；改为监听「最后一条已落库消息 id」，切会话 / 清空导致 id 回退时不计。自己发的消息（`senderId === 当前用户`）直接跳回底部，避免发出去却停在历史中段。
 - **标签页标题**：`App.vue` 汇总非免打扰会话的未读数，`/chat` 下有未读时设为 `(N) 站点名`，其他路由恢复站点名；`stores/site.ts` 不再直接写 `document.title`（否则 30 秒轮询会把未读前缀覆盖）。
+
+### 8.8 共享格式化与剪贴板（`composables/format.ts` / `composables/clipboard.ts`）
+
+这两个模块是**唯一出口**，新增页面不得再手写等价逻辑：
+
+- **`format.ts`**：`formatHm`（HH:mm）、`formatMonthDay`（M/D）、`formatMonthDayHm`（M/D HH:mm）、`formatFullHm`（YYYY/M/D HH:mm）、`formatYmd`、`formatLocaleDateTime`（后台表格，空值给 `—`、非法值原样返回）、`formatDateLabel`（消息日期分隔，今天/昨天的文案由调用方传入以适配 i18n）、`formatDuration`（mm:ss）、`dayOffset`（0=今天 / 1=昨天 / -1=更早）。入参统一接受 ISO 串 / 时间戳 / `Date`，非法时间返回空串而不是 `Invalid Date`。重构前同一套 `padStart` 在 10 处复制、`toLocaleString` 在 3 处复制，改口径极易漏改。
+- **`clipboard.ts`**：`copyText(text): Promise<boolean>`。`navigator.clipboard` 只在安全上下文（https / localhost）可用，内网 `http://` 部署下调用会抛错——重构前全站 6 处直接调用，只有消息气泡一处做了 `execCommand` 回退，导致其余「复制」按钮在内网必然失败。现在统一为先异步 API、失败退回 `document.execCommand('copy')`（临时 textarea 复制后清理 DOM），调用方只按返回值决定成功/失败提示。
+- **头像兜底色**在 `config/avatar.ts`（`AVATAR_FALLBACK_COLOR` 品牌蓝 / `GROUP_AVATAR_COLOR` 群聊绿），不再散落在各组件模板里。
 
 ---
 

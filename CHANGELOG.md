@@ -32,6 +32,16 @@
 - **上传失败提示改为中文错误**：文件、图片/视频/表情/语音上传的错误提示原先直接 `String(err)` 展示 `[object Object]`，现统一走服务端错误映射展示中文。
 - **登录页离开时清理 2FA 倒计时**：中途离开登录页时邮箱验证码倒计时定时器立即停止，避免组件卸载后继续跑。
 - **手机端视频宽度规则归位**：竖屏视频 `min(70vw,260px)` 规则原先写在父组件 scoped 样式里根本命中不到行组件，现移入 `MessageRow.vue` 自身样式块。
+- **内网 http 部署下「复制」按钮必然失败**：`navigator.clipboard` 只在安全上下文（https / localhost）可用，内网 `http://` 下为 `undefined`，而全站 6 处复制逻辑里有 5 处直接调用（仅消息气泡做了 `execCommand` 回退），导致复制邀请链接、邀请码、昵称、版本号、插件 `clipboard.writeText` 一律抛错。现统一走 `composables/clipboard.ts` 的 `copyText()`：先异步 API、失败退回 `execCommand`。
+
+### 重构与清理
+
+本批为无行为变更的结构整理，REST 形状 / WS 帧 / 状态码 / 界面文案均未改动：
+
+- **前端时间格式化收敛**：新增 `composables/format.ts`，统一 `formatHm` / `formatMonthDay` / `formatMonthDayHm` / `formatFullHm` / `formatYmd` / `formatLocaleDateTime` / `formatDateLabel` / `formatDuration` / `dayOffset`。此前同一套 `padStart` 在 10 个组件里各写一遍（`MessageRow` 与 `MessagePane` 的 HH:mm 完全同串）、`toLocaleString` 在 3 处各写一遍，改口径极易漏改。非法时间统一返回空串，不再让 `Invalid Date` 漏到界面。附 `format.test.ts`。
+- **头像兜底色常量化**：新增 `config/avatar.ts`（`AVATAR_FALLBACK_COLOR` / `GROUP_AVATAR_COLOR`），替换 6 个组件模板里散落的 `#0052d9` / `#2ba471` 字面量。
+- **后端 handler 公共工具收敛**：`internal()` / `randomToken()` / `parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` 从 `auth.go`、`conversation.go` 尾部移入 `common.go`（同包移动，调用点零改动）；新增 `parsePaging(c)` 统一后台列表的 page/pageSize 解析与钳制，替换 `admin.go` 三处复写。
+- **文本截断工具下沉**：新增 `internal/textutil`（`TruncateRunes`），合并 `service/migrate.go` 与 `store/audit.go` 各持一份的同名实现；删除 `service/image_webp.go` 中遮蔽 Go 内置 `max` 的自定义函数。
 
 ### 文档与协同
 

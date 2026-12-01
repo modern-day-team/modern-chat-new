@@ -72,14 +72,7 @@ func (h *AdminHandler) audit(c *gin.Context, action, targetType string, targetID
 
 // Users 用户分页列表，支持关键词 / 角色 / 封禁状态筛选。
 func (h *AdminHandler) Users(c *gin.Context) {
-	page := int(parseUint64Default(c.Query("page"), 1))
-	pageSize := int(parseUint64Default(c.Query("pageSize"), 20))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
+	page, pageSize := parsePaging(c)
 	filter := store.AdminUserFilter{
 		Keyword: strings.TrimSpace(c.Query("kw")),
 		Role:    c.Query("role"),
@@ -346,14 +339,7 @@ func (h *AdminHandler) ResetPassword(c *gin.Context) {
 
 // Plugins 插件聚合列表（按 name，含全局下架状态）。
 func (h *AdminHandler) Plugins(c *gin.Context) {
-	page := int(parseUint64Default(c.Query("page"), 1))
-	pageSize := int(parseUint64Default(c.Query("pageSize"), 20))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
+	page, pageSize := parsePaging(c)
 	rows, total, err := h.plugins.AdminList(page, pageSize)
 	if err != nil {
 		internal(c, err)
@@ -564,14 +550,7 @@ func (h *AdminHandler) Announce(c *gin.Context) {
 
 // Audits 操作审计列表（最新在前）。
 func (h *AdminHandler) Audits(c *gin.Context) {
-	page := int(parseUint64Default(c.Query("page"), 1))
-	pageSize := int(parseUint64Default(c.Query("pageSize"), 20))
-	if page < 1 {
-		page = 1
-	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
-	}
+	page, pageSize := parsePaging(c)
 	rows, total, err := h.audits.List(page, pageSize)
 	if err != nil {
 		internal(c, err)

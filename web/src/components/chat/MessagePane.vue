@@ -11,6 +11,9 @@ import MessageComposer from './MessageComposer.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { usePluginHost } from '@/composables/usePluginHost'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatDateLabel, formatHm } from '@/composables/format'
+import { copyText } from '@/composables/clipboard'
+import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, moderationApi } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
@@ -119,27 +122,16 @@ const displayItems = computed<DisplayItem[]>(() => {
     const d = dateKey(m.createdAt)
     if (d !== lastDate) {
       lastDate = d
-      out.push({ key: `date-${d}`, kind: 'date', label: formatDateLabel(m.createdAt) })
+      out.push({
+        key: `date-${d}`,
+        kind: 'date',
+        label: formatDateLabel(m.createdAt, t('message.today'), t('message.yesterday')),
+      })
     }
     out.push({ key: m.clientMsgId || `msg-${m.id}`, kind: 'msg', msg: m })
   }
   return out
 })
-
-function formatDateLabel(ts: string): string {
-  const d = new Date(ts)
-  const now = new Date()
-  if (d.toDateString() === now.toDateString()) return t('message.today')
-  const y = new Date(now)
-  y.setDate(now.getDate() - 1)
-  if (d.toDateString() === y.toDateString()) return t('message.yesterday')
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
-}
-
-function fmtTime(ts: string): string {
-  const d = new Date(ts)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
 
 // ===== 滚动 =====
 
@@ -427,7 +419,7 @@ const announceMeta = computed(() => {
   const d = new Date(c.announcementAt)
   // 日期随界面语言变化：中文「11月28日」、英文「11/28」，不再写死中文
   const day = new Intl.DateTimeFormat(prefs.lang, { month: 'numeric', day: 'numeric' }).format(d)
-  return `${who} | ${day} ${fmtTime(c.announcementAt)}`
+  return `${who} | ${day} ${formatHm(c.announcementAt)}`
 })
 
 // ===== 多选 / 合并转发 =====
@@ -789,22 +781,9 @@ const menuItems = computed<ContextMenuItem[]>(() => {
 async function copyMessage(m: Message) {
   const text = m.content ?? ''
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    void MessagePlugin.success(t('message.copied'))
-  } catch {
-    // 非安全上下文（http）下 clipboard 不可用，退回 execCommand
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(ta)
-    if (ok) void MessagePlugin.success(t('message.copied'))
-    else void MessagePlugin.error(t('message.copyFailed'))
-  }
+  const ok = await copyText(text)
+  if (ok) void MessagePlugin.success(t('message.copied'))
+  else void MessagePlugin.error(t('message.copyFailed'))
 }
 
 function onMenuSelect(key: string) {
@@ -1014,7 +993,7 @@ watch(
 
 const senderOf = (m: Message) => m.senderId === auth.user?.id
 const senderAvatarColor = (m: Message) => {
-  if (senderOf(m)) return auth.user?.avatarColor || '#0052d9'
+  if (senderOf(m)) return auth.user?.avatarColor || AVATAR_FALLBACK_COLOR
   const c = conv.value
   if (c?.type === 1 && c.peer?.id === m.senderId) return c.peer.avatarColor
   return '#7b8290'
@@ -1070,7 +1049,7 @@ provide(messageRowKey, {
         <AvatarBadge
           :name="conv.type === 1 ? (conv.peer?.nickname ?? '?') : (conv.name ?? '#')"
           :src="conv.type === 1 ? conv.peer?.avatar : conv.avatar"
-          :color="conv.type === 1 ? (conv.peer?.avatarColor ?? '#0052d9') : '#2ba471'"
+          :color="conv.type === 1 ? (conv.peer?.avatarColor ?? AVATAR_FALLBACK_COLOR) : GROUP_AVATAR_COLOR"
           :online="conv.type === 1 && conv.peer ? ws.onlineUsers.has(conv.peer.id) : false"
           :size="32"
         />

@@ -19,6 +19,7 @@ import MergeForwardCard from './MergeForwardCard.vue'
 import DeclarativeNodes from '@/components/declarative'
 import { FEATURES } from '@/config/features'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatHm } from '@/composables/format'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { useConversationsStore } from '@/stores/conversations'
@@ -127,11 +128,6 @@ function textParts(m: Message): { t: string; at: boolean }[] {
     .split(re)
     .filter((s) => s !== '')
     .map((s) => ({ t: s, at: names.some((n) => s === `@${n}`) }))
-}
-
-function fmtTime(ts: string): string {
-  const d = new Date(ts)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 /** 失败消息重发：复用 store 的 resend（重置 pending 并重新发帧） */
@@ -422,7 +418,7 @@ onBeforeUnmount(clearPressTimer)
         <template v-else-if="mine && convType === 1">
           {{ ctx!.messageStatus(msg) }} |
         </template>
-        {{ fmtTime(msg.createdAt) }}
+        {{ formatHm(msg.createdAt) }}
         <span v-if="msg.editedAt"> | {{ t('message.edited') }}</span>
       </div>
     </div>

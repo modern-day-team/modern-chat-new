@@ -6,6 +6,7 @@ import { EditIcon } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { AVATAR_FALLBACK_COLOR } from '@/config/avatar'
 import { useAuthStore } from '@/stores/auth'
 
 const emit = defineEmits<{ logout: [] }>()
@@ -87,7 +88,7 @@ function goSettings() {
         <AvatarBadge
           :name="auth.user?.nickname ?? '?'"
           :src="auth.user?.avatar"
-          :color="auth.user?.avatarColor ?? '#0052d9'"
+          :color="auth.user?.avatarColor ?? AVATAR_FALLBACK_COLOR"
           :size="72"
         />
         <span class="profile-card__cam">

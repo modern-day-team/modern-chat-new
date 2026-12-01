@@ -12,6 +12,9 @@ import { AddIcon, ChatIcon, SearchIcon, UserCircleIcon } from 'tdesign-icons-vue
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { dayOffset, formatHm, formatMonthDay } from '@/composables/format'
+import { copyText } from '@/composables/clipboard'
+import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, searchApi, userApi } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
@@ -177,22 +180,20 @@ function convAvatar(c: Conversation): { name: string; color: string; avatar?: st
   return c.type === 1
     ? {
         name: c.peer?.nickname ?? '?',
-        color: c.peer?.avatarColor ?? '#0052d9',
+        color: c.peer?.avatarColor ?? AVATAR_FALLBACK_COLOR,
         avatar: c.peer?.avatarThumb || c.peer?.avatar,
       }
-    : { name: c.name ?? '#', color: '#2ba471', avatar: c.avatar }
+    : { name: c.name ?? '#', color: GROUP_AVATAR_COLOR, avatar: c.avatar }
 }
 
 function fmtTime(ts: string | null): string {
   if (!ts) return ''
   const d = new Date(ts)
-  const now = new Date()
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  if (d.toDateString() === now.toDateString()) return hm
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  if (d.toDateString() === yesterday.toDateString()) return t('message.yesterday')
-  return `${d.getMonth() + 1}/${d.getDate()}`
+  if (Number.isNaN(d.getTime())) return ''
+  const off = dayOffset(d)
+  if (off === 0) return formatHm(d)
+  if (off === 1) return t('message.yesterday')
+  return formatMonthDay(d)
 }
 
 // ===== 新建（加好友 / 建群）=====
@@ -298,12 +299,9 @@ async function markConvRead(c: Conversation) {
 }
 
 async function copyName(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    void MessagePlugin.success(t('chat.copied'))
-  } catch {
-    void MessagePlugin.error(t('chat.copyFailed'))
-  }
+  const ok = await copyText(text)
+  if (ok) void MessagePlugin.success(t('chat.copied'))
+  else void MessagePlugin.error(t('chat.copyFailed'))
 }
 
 function onConvMenuSelect(key: string) {
@@ -450,7 +448,12 @@ const sortedConvs = computed(() => {
           :class="{ 'is-busy': busyKey === `join-${g.id}` }"
           @click="joinGroup(g)"
         >
-          <AvatarBadge :name="g.name ?? '#'" :src="g.avatar" color="#2ba471" :size="32" />
+          <AvatarBadge
+            :name="g.name ?? '#'"
+            :src="g.avatar"
+            :color="GROUP_AVATAR_COLOR"
+            :size="32"
+          />
           <span class="mc-sidebar__result-name">{{ g.name }}</span>
           <span class="text-placeholder num">{{ t('chat.membersCount', { n: g.memberCount }) }}</span>
         </TListItem>

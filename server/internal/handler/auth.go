@@ -1,9 +1,7 @@
 package handler
 
 import (
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -953,18 +951,4 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 // mailerReady 邮件服务是否可用（未配置 SMTP 时注册不强制验证）。
 func (h *AuthHandler) mailerReady() bool {
 	return h.mailer != nil && h.mailer.Config().Enabled()
-}
-
-func randomToken(nBytes int) string {
-	b := make([]byte, nBytes)
-	if _, err := rand.Read(b); err != nil {
-		panic("crypto/rand unavailable: " + err.Error())
-	}
-	return hex.EncodeToString(b)
-}
-
-// internal 500 统一响应，细节进日志。
-func internal(c *gin.Context, err error) {
-	slog.Error("internal error", "path", c.Request.URL.Path, "err", err.Error())
-	fail(c, http.StatusInternalServerError, "服务器开小差了，请稍后再试")
 }

@@ -36,6 +36,7 @@ import { useWsStore } from '@/stores/ws'
 import { validatePage, validatePanel, validateRenderDesc } from './plugin/uiDesc'
 import { API_PERMISSION, EVENT_PERMISSION } from './plugin/permissions'
 import { bootHtml, isForbiddenHost } from './plugin/sandbox'
+import { copyText } from './clipboard'
 
 // 公共校验函数保持原有导出面（外部如有引用不受拆分影响）
 export { validateUIDesc, validatePanel, validatePage } from './plugin/uiDesc'
@@ -534,12 +535,9 @@ function createHost() {
             reply(runtime, callId, false, undefined, 'text too large (max 8192)')
             return
           }
-          try {
-            await navigator.clipboard.writeText(text)
-            reply(runtime, callId, true)
-          } catch {
-            reply(runtime, callId, false, undefined, 'clipboard write failed (requires secure context)')
-          }
+          // 与主界面共用同一套回退，插件在内网 http 部署下也能复制
+          if (await copyText(text)) reply(runtime, callId, true)
+          else reply(runtime, callId, false, undefined, 'clipboard write failed')
           break
         }
         case 'nav.openConversation': {

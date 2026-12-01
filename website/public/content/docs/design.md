@@ -758,3 +758,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **业务规则归位内核（第二批）**：新增 `service/favorite.go`（`favoriteRepo` 窄接口），消息存在校验、收藏/取消收藏、列表空数组兜底与 limit 归一化归内核；`ConversationHandler` 收藏方法改依赖消费方窄接口 `FavoriteManager`，经 `SetFavorites` 显式注入，未注入时回退 `MessageStore` 适配（保持单测兼容）。新增 `service/favorite_test.go`。
 - **前端跨端反向依赖治理**：`AvatarBadge` 原病态归属 `components/chat/` 却被 `JoinView`/`AdminView` 等非 chat 视图反向引用，已上提到 `components/common/`，12 处 import 同步更新；默认头像取色改用 `--td-brand-color` 令牌。chat 模块 README 同步记录边界治理进度。
 - **尚未纳入本批**：handler 直连 store 的大户（conversation 其余 ~70 处、auth ~41、admin ~28）、WS 在线状态的跨实例共享（当前 Presence 仍为本进程内存，多实例下在线列表不聚合）、水平扩展「拉模型」超大群——均按设计 §9.5 的二期边界继续分项推进。
+
+### 13.8 代码结构整理（2026-12-01）
+本批为无行为变更的重构，全部经 `go build` / `go vet` / `gofmt` / `go test ./...` 与前端 `type-check` / `oxlint` / `eslint` / `vitest` / `build` 验证，REST 形状、WS 帧、状态码与文案均未改动：
+
+- **handler 公共工具收敛**：`internal(c, err)`（约 250 处调用）与 `randomToken` 原先寄生在 `handler/auth.go`，`parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` 堆在最大的 `handler/conversation.go` 尾部；现全部移入 `handler/common.go`，与 `fail` / `bind` 同处，`auth.go` 与 `conversation.go` 回归各自职责（同包内移动，调用点零改动）。
+- **分页口径单一出口**：新增 `parsePaging(c)`（page/pageSize 解析 + 钳制 [1,100] + 默认 1/20），替换 `handler/admin.go` 用户 / 插件 / 审计三处完全同构的复写。
+- **文本工具下沉为叶子包**：新增 `internal/textutil`（`TruncateRunes`），取代 `service/migrate.go` 与 `store/audit.go` 各自一份的同名实现——store 与 service 共用同一实现，避免任一方向的反向依赖。
+- **清理冗余**：删除 `service/image_webp.go` 里遮蔽 Go 内置 `max` 的自定义函数（项目为 Go 1.26，内置 `max` 可直接用于 int）。
+- **未纳入本批（需单独立项）**：`cmd/server/main.go` 的建表双轨（`RunMigrations` 与 `AutoMigrate` 并存）、`server/migrations/` 缺失 0028–0030 的版本断号——两者会静默导致 schema 漂移，须先在生产库核对 `schema_migrations` 实际版本，不宜在结构整理中顺手改。

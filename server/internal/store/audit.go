@@ -4,6 +4,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/textutil"
 )
 
 // AuditStore 站长操作审计。
@@ -31,8 +32,8 @@ type AuditEntry struct {
 // 在严格模式下报错。同时保证不突破列宽（500 个 4 字节字符 = 2000 字节仍安全，
 // 这里按「字符数不超过列宽」截断，与数据库列定义一致）。
 func (s *AuditStore) Record(e AuditEntry) error {
-	e.Detail = truncateRunes(e.Detail, 500)
-	e.TargetName = truncateRunes(e.TargetName, 120)
+	e.Detail = textutil.TruncateRunes(e.Detail, 500)
+	e.TargetName = textutil.TruncateRunes(e.TargetName, 120)
 	return s.db.Create(&model.AdminAudit{
 		AdminID:    e.AdminID,
 		Action:     e.Action,
@@ -53,16 +54,4 @@ func (s *AuditStore) List(page, pageSize int) ([]model.AdminAudit, int64, error)
 	var rows []model.AdminAudit
 	err := s.db.Order("id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error
 	return rows, total, err
-}
-
-// truncateRunes 按字符截断，避免切坏多字节字符。
-func truncateRunes(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max])
 }

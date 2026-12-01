@@ -9,6 +9,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import UiTag from '@/components/ui/UiTag.vue'
 import { adminApi } from '@/core/network/endpoints'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatLocaleDateTime } from '@/composables/format'
 import type {
   AdminGroupDetail,
   AdminGroupMember,
@@ -187,10 +188,7 @@ function loadMore() {
 // ---- 其他 ----
 
 function formatDate(iso: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString()
+  return formatLocaleDateTime(iso)
 }
 
 function isDeleted(m: AdminGroupMessage): boolean {

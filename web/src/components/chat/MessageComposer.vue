@@ -6,6 +6,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { mediaApi, stickerApi, type Sticker } from '@/core/network/endpoints'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatMonthDayHm } from '@/composables/format'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useSiteStore } from '@/stores/site'
@@ -69,9 +70,7 @@ const muteAllBlocked = computed(() => {
 const canSpeak = computed(() => !mutedUntil.value && !muteAllBlocked.value)
 
 function fmtMuted(ts: string): string {
-  const d = new Date(ts)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return formatMonthDayHm(ts)
 }
 
 // 群成员变更（被禁言/解禁）后刷新成员缓存

@@ -7,6 +7,7 @@ import { MessagePlugin } from '@/components/ui/feedback'
 
 import { inviteApi, type InviteInfo } from '@/core/network/endpoints'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { useConversationsStore } from '@/stores/conversations'
 
 const route = useRoute()
@@ -70,7 +71,12 @@ function goChat() {
       <div v-if="loading" class="text-placeholder">{{ t('common.loading') }}</div>
 
       <div v-else-if="info" class="mc-join__group">
-        <AvatarBadge :name="info.name ?? '#'" :src="info.avatar" color="#2ba471" :size="56" />
+        <AvatarBadge
+          :name="info.name ?? '#'"
+          :src="info.avatar"
+          :color="GROUP_AVATAR_COLOR"
+          :size="56"
+        />
         <div class="mc-join__meta">
           <div class="mc-join__name">{{ info.name || t('join.untitled') }}</div>
           <div class="text-placeholder">

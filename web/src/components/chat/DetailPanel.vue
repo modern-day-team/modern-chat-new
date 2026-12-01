@@ -12,6 +12,9 @@ import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import PluginPanel from '@/components/declarative/PluginPanel.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatMonthDayHm } from '@/composables/format'
+import { copyText } from '@/composables/clipboard'
+import { GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, mediaApi, searchApi, userApi, type ConversationFile } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
@@ -132,9 +135,7 @@ function searchParts(content: string): { t: string; hit: boolean }[] {
 onBeforeUnmount(() => window.clearTimeout(searchTimer))
 
 function fmtSearchTime(ts: string): string {
-  const d = new Date(ts)
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  return `${d.getMonth() + 1}/${d.getDate()} ${hm}`
+  return formatMonthDayHm(ts)
 }
 
 // ===== 拉黑（仅单聊）=====
@@ -520,8 +521,8 @@ async function copyInviteLink() {
   try {
     const r = await convApi.createInviteLink(c.id, 7)
     const url = `${window.location.origin}${r.path}`
-    await navigator.clipboard.writeText(url)
-    void MessagePlugin.success(t('group.inviteLinkOk'))
+    if (await copyText(url)) void MessagePlugin.success(t('group.inviteLinkOk'))
+    else void MessagePlugin.error(t('chat.copyFailed'))
   } catch (e) {
     void MessagePlugin.error(te(e))
   }
@@ -643,10 +644,10 @@ function onMemberMenuSelect(key: string) {
   const m = memberMenuTarget.value
   if (!m) return
   if (key === 'copyName') {
-    void navigator.clipboard
-      .writeText(m.user.nickname)
-      .then(() => MessagePlugin.success(t('chat.memberCopied')))
-      .catch(() => MessagePlugin.error(t('chat.memberCopyFailed')))
+    void copyText(m.user.nickname).then((ok) => {
+      if (ok) void MessagePlugin.success(t('chat.memberCopied'))
+      else void MessagePlugin.error(t('chat.memberCopyFailed'))
+    })
   }
   if (key === 'kick') kick(m.userId, m.user.nickname)
   if (key === 'mute') openMute(m)
@@ -784,12 +785,23 @@ async function leave() {
           :aria-label="t('group.changeAvatar')"
           @click="pickGroupAvatar"
         >
-          <AvatarBadge :name="conv.name ?? '#'" :src="conv.avatar" color="#2ba471" :size="48" />
+          <AvatarBadge
+            :name="conv.name ?? '#'"
+            :src="conv.avatar"
+            :color="GROUP_AVATAR_COLOR"
+            :size="48"
+          />
           <span class="mc-detail__avatar-edit">
             {{ avatarUploading ? t('message.uploading') : t('group.changeAvatar') }}
           </span>
         </button>
-        <AvatarBadge v-else :name="conv.name ?? '#'" :src="conv.avatar" color="#2ba471" :size="48" />
+        <AvatarBadge
+          v-else
+          :name="conv.name ?? '#'"
+          :src="conv.avatar"
+          :color="GROUP_AVATAR_COLOR"
+          :size="48"
+        />
         <div class="mc-detail__group-meta">
           <span class="mc-detail__group-name">{{ conv.name }}</span>
           <a

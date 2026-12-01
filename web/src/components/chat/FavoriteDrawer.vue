@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatFullHm } from '@/composables/format'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFavoritesStore } from '@/stores/favorites'
 import type { FavoriteItem } from '@/types/proto'
@@ -55,9 +56,7 @@ function previewText(item: FavoriteItem): string {
 }
 
 function fmtTime(ts: string): string {
-  const d = new Date(ts)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return formatFullHm(ts)
 }
 
 const count = computed(() => favorites.items.length)

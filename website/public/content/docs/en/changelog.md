@@ -25,6 +25,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Call teardown consistency**: peer hangup/disconnect now briefly shows the "Call ended" panel too (previously it vanished silently, inconsistent with hanging up yourself); "answered elsewhere" only shows its dedicated toast without the ended panel. The presentation decision is extracted as the pure `endedPresentation` helper with tests.
 - **Re-entrancy guards on start/accept**: `startCall` / `accept` are guarded so rapid double clicks no longer fire two signaling rounds during the await window (previously producing a spurious "busy" toast).
 - **Declarative Select fallback**: if the lazy-loaded TDesign `Select` fails to load, fall back to a native select styled with theme tokens instead of a perpetual loading placeholder.
+- **"Copy" buttons always failed on plain http intranets**: `navigator.clipboard` only exists in a secure context (https / localhost) and is `undefined` on `http://`, yet five of the six copy paths called it directly (only the message bubble had an `execCommand` fallback) — copying invite links, invite codes, nicknames, versions and the plugin `clipboard.writeText` all threw. Everything now goes through `composables/clipboard.ts`'s `copyText()`: async API first, `execCommand` fallback second.
 
 ### Performance
 
@@ -35,6 +36,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - Frontend calls: extracted `components/call/logic.ts` (types, frame-filter rule `shouldHandleFrame`, `formatDuration`, `normalizeMediaType`); `CallOverlay.vue` now consumes pure functions so filtering rules are centralized and testable instead of scattered per-branch `if`s. Added 7 vitest cases.
 - Tests: extracted `newCallTestHub` to remove repeated Hub/Client setup in call tests.
 - Structural cleanup only — behavior and the admin call toggle are unchanged.
+- **Frontend time formatting consolidated**: new `composables/format.ts` (`formatHm` / `formatMonthDay` / `formatMonthDayHm` / `formatFullHm` / `formatYmd` / `formatLocaleDateTime` / `formatDateLabel` / `formatDuration` / `dayOffset`). The same `padStart` snippet was duplicated in 10 components (the HH:mm in `MessageRow` and `MessagePane` was literally identical) and `toLocaleString` in 3. Unparsable input now yields an empty string instead of `Invalid Date`. Covered by `format.test.ts`.
+- **Avatar fallback colours constantised**: new `config/avatar.ts` (`AVATAR_FALLBACK_COLOR` / `GROUP_AVATAR_COLOR`) replaces the `#0052d9` / `#2ba471` literals scattered across six component templates.
+- **Backend handler helpers consolidated**: `internal()` / `randomToken()` / `parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` moved from `auth.go` and the tail of `conversation.go` into `common.go` (same package, no call-site changes); new `parsePaging(c)` centralises admin list page/pageSize parsing and clamping, replacing three copies in `admin.go`.
+- **Text truncation moved to a leaf package**: new `internal/textutil` (`TruncateRunes`) merges the two identical implementations in `service/migrate.go` and `store/audit.go`; removed the custom `max` in `service/image_webp.go` that shadowed the Go builtin.
 
 ### Admin call toggle
 - Added a site setting `site.callEnabled` (default on): admins can turn voice/video calls off in Admin → System settings → Site info with a UiSwitch.

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1340,50 +1339,4 @@ func (h *ConversationHandler) buildSingleView(conv *model.Conversation, target *
 		}
 	}
 	return v
-}
-
-// ---- 通用小工具（包内共享） ----
-
-func parseConvID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "会话 id 不合法")
-		return 0, false
-	}
-	return uint(id), true
-}
-
-func parseUint64(s string) uint64 {
-	n, _ := strconv.ParseUint(s, 10, 64)
-	return n
-}
-
-func parseMessageID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("messageId"), 10, 64)
-	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "消息 id 不合法")
-		return 0, false
-	}
-	return uint(id), true
-}
-
-func parseUint64Default(s string, def int) int {
-	if s == "" {
-		return def
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return def
-	}
-	return n
-}
-
-func without(ids []uint, exclude uint) []uint {
-	out := make([]uint, 0, len(ids))
-	for _, id := range ids {
-		if id != exclude {
-			out = append(out, id)
-		}
-	}
-	return out
 }

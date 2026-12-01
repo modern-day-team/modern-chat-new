@@ -30,6 +30,8 @@ import AdminGroupsPanel from '@/views/admin/AdminGroupsPanel.vue'
 import { ApiError } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { markAnnouncementSeen } from '@/composables/announcement'
+import { formatLocaleDateTime, formatMonthDayHm } from '@/composables/format'
+import { copyText } from '@/composables/clipboard'
 import {
   adminApi,
   systemApi,
@@ -186,12 +188,9 @@ async function toggleInvite(row: InviteCode) {
 }
 
 async function copyInvite(code: string) {
-  try {
-    await navigator.clipboard.writeText(code)
-    void MessagePlugin.success(t('admin.inviteCopied'))
-  } catch {
-    void MessagePlugin.error(t('admin.inviteCopyFailed'))
-  }
+  const ok = await copyText(code)
+  if (ok) void MessagePlugin.success(t('admin.inviteCopied'))
+  else void MessagePlugin.error(t('admin.inviteCopyFailed'))
 }
 
 function inviteExpired(row: InviteCode): boolean {
@@ -201,8 +200,7 @@ function inviteExpired(row: InviteCode): boolean {
 
 function fmtInviteDate(s: string | null): string {
   if (!s) return t('admin.inviteNeverExpires')
-  const d = new Date(s)
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return formatMonthDayHm(s)
 }
 
 // ---- 全站公告 ----
@@ -860,10 +858,7 @@ async function kick(row: AdminUserRow) {
 }
 
 function formatDate(iso: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString()
+  return formatLocaleDateTime(iso)
 }
 
 // ---- 全站公告 ----

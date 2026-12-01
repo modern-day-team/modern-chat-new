@@ -1,9 +1,13 @@
 package handler
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -113,4 +117,87 @@ func validateEmail(s string) string {
 		return "邮箱格式不正确"
 	}
 	return ""
+}
+
+// internal 500 统一响应，细节进日志。
+//
+// 所有 handler 的「未预期错误」都走这里，避免把底层错误文本回显给客户端。
+func internal(c *gin.Context, err error) {
+	slog.Error("internal error", "path", c.Request.URL.Path, "err", err.Error())
+	fail(c, http.StatusInternalServerError, "服务器开小差了，请稍后再试")
+}
+
+// randomToken 生成 nBytes 字节随机数的 hex 串（长度 2*nBytes）。
+func randomToken(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand unavailable: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+// ---- 路由参数与查询串解析 ----
+
+// parseConvID 解析路径参数 :id 为会话 ID。
+func parseConvID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "会话 id 不合法")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+// parseMessageID 解析路径参数 :messageId 为消息 ID。
+func parseMessageID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("messageId"), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "消息 id 不合法")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+// parseUint64 宽松解析：非法值按 0 处理（用于可选游标参数）。
+func parseUint64(s string) uint64 {
+	n, _ := strconv.ParseUint(s, 10, 64)
+	return n
+}
+
+// parseUint64Default 宽松解析并带默认值（用于可选 limit/page 参数）。
+func parseUint64Default(s string, def int) int {
+	if s == "" {
+		return def
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// parsePaging 解析 page/pageSize 并钳制到 [1,100]，默认 1/20。
+//
+// 后台列表接口统一口径，避免每个 handler 各写一遍钳制逻辑。
+func parsePaging(c *gin.Context) (page, pageSize int) {
+	page = parseUint64Default(c.Query("page"), 1)
+	pageSize = parseUint64Default(c.Query("pageSize"), 20)
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	return page, pageSize
+}
+
+// without 返回删掉 exclude 后的新切片（不修改入参）。
+func without(ids []uint, exclude uint) []uint {
+	out := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if id != exclude {
+			out = append(out, id)
+		}
+	}
+	return out
 }

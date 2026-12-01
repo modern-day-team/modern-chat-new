@@ -31,6 +31,7 @@ import {
 
 import AppBackgroundPicker from '@/components/common/AppBackgroundPicker.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { copyText } from '@/composables/clipboard'
 import {
   notificationsEnabled,
   notificationsSupported,
@@ -710,12 +711,9 @@ systemApi
   .catch(() => undefined)
 
 async function copyVersion() {
-  try {
-    await navigator.clipboard.writeText(versionText.value)
-    void MessagePlugin.success(t('settings.versionCopied'))
-  } catch {
-    void MessagePlugin.error(t('settings.versionCopyFailed'))
-  }
+  const ok = await copyText(versionText.value)
+  if (ok) void MessagePlugin.success(t('settings.versionCopied'))
+  else void MessagePlugin.error(t('settings.versionCopyFailed'))
 }
 
 function openChangelog() {

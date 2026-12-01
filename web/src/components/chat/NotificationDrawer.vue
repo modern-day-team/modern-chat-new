@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 
 import { useAppI18n } from '@/composables/useAppI18n'
+import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
 import type { Conversation } from '@/types/proto'
@@ -124,7 +125,7 @@ async function handleRequest(id: number, accept: boolean) {
             <AvatarBadge
               :name="convName(c) || '#'"
               :src="c.type === 1 ? (c.peer?.avatarThumb || c.peer?.avatar) : c.avatar"
-              :color="c.type === 1 ? (c.peer?.avatarColor ?? '#0052d9') : '#2ba471'"
+              :color="c.type === 1 ? (c.peer?.avatarColor ?? AVATAR_FALLBACK_COLOR) : GROUP_AVATAR_COLOR"
               :size="30"
             />
             <div class="mc-notify__body">

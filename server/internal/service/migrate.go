@@ -22,11 +22,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+	"github.com/modern-day-team/modern-chat-new/server/internal/textutil"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -754,7 +754,7 @@ func legacyNickname(raw string, legacyID int32) string {
 	if n == "" {
 		n = fmt.Sprintf("用户%d", legacyID)
 	}
-	return truncateRunes(n, 20)
+	return textutil.TruncateRunes(n, 20)
 }
 
 // legacyAvatarURL 旧站头像地址改写（契约 §5）：
@@ -785,7 +785,7 @@ func isLegacyFileMessage(r legacyMessageRow) bool {
 
 // legacyFilePlaceholder 文件/图片消息转文本占位（契约 §5）。
 func legacyFilePlaceholder(name *string) string {
-	n := truncateRunes(strings.TrimSpace(legacyStr(name)), 80)
+	n := textutil.TruncateRunes(strings.TrimSpace(legacyStr(name)), 80)
 	if n == "" {
 		n = "未命名文件"
 	}
@@ -800,7 +800,7 @@ func legacyMessagePreview(r legacyMessageRow) string {
 	}
 	s := strings.ReplaceAll(legacyStr(r.Content), "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	return truncateRunes(strings.TrimSpace(s), 120)
+	return textutil.TruncateRunes(strings.TrimSpace(s), 120)
 }
 
 // formatLegacyTime 旧站时间 → RFC3339（JSON 示例带 +08:00 时区）。
@@ -817,18 +817,6 @@ func legacyStr(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-// truncateRunes 按字符（而非字节）截断，避免切坏中文。
-func truncateRunes(s string, n int) string {
-	if n <= 0 || s == "" {
-		return ""
-	}
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n])
 }
 
 // hashTicketSecret 票据哈希（sha256 hex，落库前脱敏）。
