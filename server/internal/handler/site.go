@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -43,6 +44,9 @@ func (h *SiteHandler) Get(c *gin.Context) {
 	if h.users != nil {
 		if ok, err := h.users.HasUsers(); err == nil {
 			hasUsers = ok
+		} else {
+			// 查询失败按 false 兜底会让「邮箱验证」入口无声消失，得留排查线索
+			slog.Warn("site hasUsers lookup failed", "err", err.Error())
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{

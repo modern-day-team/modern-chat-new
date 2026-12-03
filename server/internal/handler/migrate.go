@@ -11,6 +11,7 @@ package handler
 import (
 	"crypto/subtle"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -39,6 +40,8 @@ func (h *MigrateHandler) guard(c *gin.Context) bool {
 	}
 	got := c.GetHeader("X-Migrate-Secret")
 	if subtle.ConstantTimeCompare([]byte(got), []byte(h.cfg.LegacyAPISecret)) != 1 {
+		// 密钥试错是安全信号（迁移接口能拖全站用户数据），必须留痕
+		slog.Warn("migrate secret rejected", "remote", c.ClientIP(), "path", c.Request.URL.Path)
 		fail(c, http.StatusUnauthorized, "无效的迁移密钥")
 		return false
 	}
@@ -51,6 +54,8 @@ func (h *MigrateHandler) failMigrate(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrMigrateDisabled):
 		fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
 	case errors.Is(err, service.ErrLegacyUnavailable):
+		// 旧库连不上是运维事故（对用户只是 503），必须落到服务端日志
+		slog.Error("legacy database unavailable", "err", err.Error())
 		fail(c, http.StatusServiceUnavailable, "旧站数据库不可用，请稍后再试")
 	case errors.Is(err, service.ErrLegacyUserNotFound):
 		fail(c, http.StatusNotFound, "旧站用户不存在")

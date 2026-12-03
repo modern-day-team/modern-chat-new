@@ -13,7 +13,7 @@ import { usePluginHost } from '@/composables/usePluginHost'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatDateLabel, formatHm } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
-import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR } from '@/config/avatar'
+import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR, UNKNOWN_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, moderationApi } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
@@ -996,7 +996,7 @@ const senderAvatarColor = (m: Message) => {
   if (senderOf(m)) return auth.user?.avatarColor || AVATAR_FALLBACK_COLOR
   const c = conv.value
   if (c?.type === 1 && c.peer?.id === m.senderId) return c.peer.avatarColor
-  return '#7b8290'
+  return UNKNOWN_AVATAR_COLOR
 }
 
 /** 对方自定义头像（单聊取 peer；群聊成员头像由详情面板展示） */

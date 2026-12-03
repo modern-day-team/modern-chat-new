@@ -230,8 +230,8 @@ onBeforeUnmount(() => {
 .ui-pop-enter-active,
 .ui-pop-leave-active {
   transition:
-    opacity 120ms var(--mc-ease-in-out),
-    transform 120ms var(--mc-ease-in-out);
+    opacity var(--mc-dur-instant) var(--mc-ease-in-out),
+    transform var(--mc-dur-instant) var(--mc-ease-in-out);
 }
 
 .ui-pop-enter-from,

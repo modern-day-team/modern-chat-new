@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -101,6 +102,9 @@ func Fetch(rawURL string, maxSize int64) (string, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		// 底层原因（DNS / 超时 / SSRF 拒绝）只记服务端日志：Fetch 的错误经
+		// FromURL 原样回给客户端，拼进消息会把出站网络细节暴露给安装者。
+		slog.Warn("plugin fetch failed", "host", u.Host, "err", err.Error())
 		return "", fmt.Errorf("%w: 拉取失败", ErrInvalid)
 	}
 	defer resp.Body.Close()
@@ -109,6 +113,7 @@ func Fetch(rawURL string, maxSize int64) (string, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
 	if err != nil {
+		slog.Warn("plugin fetch read failed", "host", u.Host, "err", err.Error())
 		return "", fmt.Errorf("%w: 读取失败", ErrInvalid)
 	}
 	if int64(len(body)) > maxSize {

@@ -69,9 +69,13 @@ func (b *Bus) Subscribe(ctx context.Context, onMessage func(Event)) error {
 }
 
 // subscribeLoop 持有订阅生命周期：建连 → 消费 → 断线退避重连，直到 ctx 取消。
+// 连接丢失与恢复只在状态翻转时各记一条日志：跨实例踢线退化是运营者最需要
+// 知道的事（否则只表现为「别的实例没被踢下线」这种难排查现象），但逐次
+// 重试都记又会在 Redis 停机期间刷屏。
 func (b *Bus) subscribeLoop(ctx context.Context, onMessage func(Event), ready chan<- error) {
 	backoff := subscribeRetryMin
 	first := true
+	down := false // 是否处于断开状态（只在翻转时记日志）
 	for {
 		if ctx.Err() != nil {
 			if first {
@@ -87,6 +91,11 @@ func (b *Bus) subscribeLoop(ctx context.Context, onMessage func(Event), ready ch
 				ready <- err
 				first = false
 			}
+			if !down {
+				down = true
+				slog.Warn("cluster bus subscribe failed, retrying",
+					"channel", b.channel, "err", err.Error(), "backoff", backoff.String())
+			}
 			if !sleepBackoff(ctx, backoff) {
 				return
 			}
@@ -99,9 +108,20 @@ func (b *Bus) subscribeLoop(ctx context.Context, onMessage func(Event), ready ch
 			ready <- nil
 			first = false
 		}
+		if down {
+			down = false
+			backoff = subscribeRetryMin
+			slog.Info("cluster bus subscription restored", "channel", b.channel)
+		}
 		consumePubSub(ctx, pubsub, b.nodeID, onMessage)
 		_ = pubsub.Close()
 		// 连接中断或 ctx 取消：只有 ctx 仍在才退避重连。
+		if ctx.Err() != nil {
+			return
+		}
+		down = true
+		slog.Warn("cluster bus connection lost, retrying",
+			"channel", b.channel, "backoff", backoff.String())
 		if !sleepBackoff(ctx, backoff) {
 			return
 		}

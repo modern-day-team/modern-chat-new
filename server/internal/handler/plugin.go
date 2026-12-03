@@ -117,6 +117,8 @@ func (h *PluginHandler) FromURL(c *gin.Context) {
 			fail(c, http.StatusBadRequest, err.Error())
 			return
 		}
+		// 理论上 Fetch 的错误都包着 ErrInvalid；走到这里说明出现了未知错误形态，留全量日志
+		slog.Warn("plugin fetch failed", "url", req.URL, "err", err.Error())
 		fail(c, http.StatusBadRequest, "插件拉取失败")
 		return
 	}

@@ -11,3 +11,6 @@ export const AVATAR_FALLBACK_COLOR = '#0052d9'
 
 /** 群聊头像兜底色（群聊绿）。 */
 export const GROUP_AVATAR_COLOR = '#2ba471'
+
+/** 群聊中拿不到用户资料（未在成员/好友缓存中）的发送者头像兜底色（中性灰）。 */
+export const UNKNOWN_AVATAR_COLOR = '#7b8290'

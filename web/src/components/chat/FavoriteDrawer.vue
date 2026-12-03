@@ -5,6 +5,7 @@ import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 
+import { UNKNOWN_AVATAR_COLOR } from '@/config/avatar'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatFullHm } from '@/composables/format'
 import { useConversationsStore } from '@/stores/conversations'
@@ -90,7 +91,7 @@ async function unfavorite(item: FavoriteItem) {
       <template v-else>
         <div v-for="item in favorites.items" :key="item.messageId" class="mc-fav__item">
           <div class="mc-fav__head">
-            <AvatarBadge :name="item.senderNickname || '?'" color="#7b8290" :size="28" />
+            <AvatarBadge :name="item.senderNickname || '?'" :color="UNKNOWN_AVATAR_COLOR" :size="28" />
             <span class="mc-fav__sender">{{ item.senderNickname }}</span>
             <span class="mc-fav__conv text-placeholder">{{ convLabel(item) }}</span>
             <span class="mc-fav__time text-placeholder num">{{ fmtTime(item.createdAt) }}</span>

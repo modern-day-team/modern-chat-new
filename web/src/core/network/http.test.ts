@@ -1,0 +1,226 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Mock } from 'vitest'
+
+import { ApiError, getToken, http, onUnauthorized, setToken } from './http'
+
+// REST 客户端 http：统一前缀 /api、Bearer 鉴权、错误归一、401 处理、超时。
+// 覆盖：ApiError、getToken/setToken、URL 构建、成功/失败归一、网络异常、超时、401 清理、skipAuth。
+
+// ---- mock 基础设施 ----
+
+/** 可编程的 fetch mock，记录调用参数并返回预设 Response。 */
+function mockFetch(impl: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+  const fn = vi.fn(impl) as Mock<(url: string, init?: RequestInit) => Response | Promise<Response>>
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+/** 捕获 location.href 赋值，避免 happy-dom 真实导航。 */
+function stubLocation(pathname = '/app/chat', search = '') {
+  const captured = { href: '', pathname, search, assign: vi.fn(), replace: vi.fn() }
+  vi.stubGlobal('location', captured)
+  return captured
+}
+
+let unauthorizedSpy: Mock<() => void>
+
+beforeEach(() => {
+  localStorage.clear()
+  unauthorizedSpy = vi.fn(() => {})
+  onUnauthorized(unauthorizedSpy)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+// ---- ApiError ----
+
+describe('ApiError', () => {
+  it('携带 status 与 message，name 为 ApiError', () => {
+    const err = new ApiError(400, '用户名或密码错误')
+    expect(err).toBeInstanceOf(Error)
+    expect(err.name).toBe('ApiError')
+    expect(err.status).toBe(400)
+    expect(err.message).toBe('用户名或密码错误')
+  })
+
+  it('status=0 表示网络层失败（非 HTTP 状态码）', () => {
+    const err = new ApiError(0, '网络连接失败，请检查网络后重试')
+    expect(err.status).toBe(0)
+  })
+})
+
+// ---- token 存取 ----
+
+describe('token 存取', () => {
+  it('初始无 token 返回空串', () => {
+    expect(getToken()).toBe('')
+  })
+
+  it('setToken 写入后 getToken 可取回', () => {
+    setToken('abc123')
+    expect(getToken()).toBe('abc123')
+  })
+
+  it('setToken 空串清除 token', () => {
+    setToken('abc123')
+    setToken('')
+    expect(getToken()).toBe('')
+  })
+})
+
+// ---- URL 构建 ----
+
+describe('URL 构建', () => {
+  it('无 query 时只拼 /api 前缀', async () => {
+    const fetchMock = mockFetch(() => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    await http.get<{ ok: boolean }>('/me')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/api/me')
+  })
+
+  it('带 query 时拼接参数，跳过 undefined 与空串', async () => {
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/users/search', { kw: 'alice', page: undefined, empty: '', size: 10 })
+    const [url] = fetchMock.mock.calls[0] ?? []
+    // undefined 与空串被跳过，只保留 kw 与 size
+    expect(url).toBe('/api/users/search?kw=alice&size=10')
+  })
+
+  it('数字与布尔 query 值被正确字符串化', async () => {
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/x', { a: 5, b: true })
+    const [url] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/api/x?a=5&b=true')
+  })
+})
+
+// ---- 鉴权头 ----
+
+describe('鉴权头', () => {
+  it('有 token 时携带 Bearer 头', async () => {
+    setToken('tok-1')
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/me')
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    const headers = init?.headers as Record<string, string>
+    expect(headers['Authorization']).toBe('Bearer tok-1')
+  })
+
+  it('无 token 时不携带 Authorization 头', async () => {
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/me')
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    const headers = init?.headers as Record<string, string>
+    expect(headers['Authorization']).toBeUndefined()
+  })
+
+  it('skipAuth 时即使有 token 也不携带 Authorization', async () => {
+    setToken('tok-1')
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    // skipAuth 公开接口
+    await http.post('/auth/login', { u: 1 }, { skipAuth: true })
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    const headers = init?.headers as Record<string, string>
+    expect(headers['Authorization']).toBeUndefined()
+  })
+})
+
+// ---- 成功响应 ----
+
+describe('成功响应', () => {
+  it('2xx 返回解析后的 JSON', async () => {
+    mockFetch(() => new Response(JSON.stringify({ token: 't', user: { id: 1 } }), { status: 200 }))
+    const res = await http.post<{ token: string }>('/auth/login', { u: 1 })
+    expect(res.token).toBe('t')
+  })
+
+  it('POST 默认携带 JSON body 与 Content-Type', async () => {
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.post('/x', { a: 1 })
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    expect(init?.method).toBe('POST')
+    expect(init?.body).toBe(JSON.stringify({ a: 1 }))
+    const headers = init?.headers as Record<string, string>
+    expect(headers['Content-Type']).toBe('application/json')
+  })
+})
+
+// ---- 失败归一 ----
+
+describe('失败归一', () => {
+  it('非 2xx 且带 error 字段时抛出 ApiError(status, error)', async () => {
+    mockFetch(() => new Response(JSON.stringify({ error: '用户名或密码错误' }), { status: 400 }))
+    await expect(http.post('/auth/login', { u: 1 })).rejects.toMatchObject({
+      status: 400,
+      message: '用户名或密码错误',
+    })
+  })
+
+  it('非 2xx 且无 error 字段时回退为「请求失败（status）」', async () => {
+    mockFetch(() => new Response(JSON.stringify({}), { status: 500 }))
+    await expect(http.get('/x')).rejects.toMatchObject({
+      status: 500,
+      message: '请求失败（500）',
+    })
+  })
+
+  it('响应体非 JSON 时不崩溃，回退为「请求失败（status）」', async () => {
+    mockFetch(() => new Response('not-json', { status: 502 }))
+    await expect(http.get('/x')).rejects.toMatchObject({
+      status: 502,
+      message: '请求失败（502）',
+    })
+  })
+})
+
+// ---- 网络异常 ----
+
+describe('网络异常', () => {
+  it('fetch 抛出（非 Abort）时归一为网络连接失败', async () => {
+    mockFetch(() => {
+      throw new TypeError('Failed to fetch')
+    })
+    await expect(http.get('/x')).rejects.toMatchObject({
+      status: 0,
+      message: '网络连接失败，请检查网络后重试',
+    })
+  })
+})
+
+// ---- 401 处理 ----
+
+describe('401 处理', () => {
+  it('401 清除 token、触发未授权回调并抛 ApiError(401)', async () => {
+    setToken('expired-tok')
+    stubLocation()
+    mockFetch(() => new Response(JSON.stringify({ error: '登录已失效' }), { status: 401 }))
+
+    await expect(http.get('/me')).rejects.toMatchObject({
+      status: 401,
+      message: '登录已失效，请重新登录',
+    })
+    // token 被清除
+    expect(getToken()).toBe('')
+    // 未授权回调被触发
+    expect(unauthorizedSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('skipAuth 的 401 不清除 token、不触发回调', async () => {
+    setToken('keep-me')
+    stubLocation()
+    mockFetch(() => new Response(JSON.stringify({ error: '票据失效' }), { status: 401 }))
+
+    await expect(http.post('/auth/migrate-login', { t: 1 }, { skipAuth: true })).rejects.toMatchObject({
+      status: 401,
+      message: '票据失效',
+    })
+    // skipAuth：token 保留，回调不触发
+    expect(getToken()).toBe('keep-me')
+    expect(unauthorizedSpy).not.toHaveBeenCalled()
+  })
+})

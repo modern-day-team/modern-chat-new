@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -123,11 +124,15 @@ func safeRequest(method, rawURL string, body []byte, headers map[string]string, 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		// 底层原因只记日志：错误会经 WASM 宿主回给插件、经 AI handler 回给
+		// 前端，拼进去等于把服务器出站网络细节暴露给调用方。
+		slog.Warn("plugin outbound request failed", "host", u.Host, "method", m, "err", err.Error())
 		return 0, nil, fmt.Errorf("%w: 请求失败", ErrInvalid)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
+		slog.Warn("plugin outbound read failed", "host", u.Host, "err", err.Error())
 		return resp.StatusCode, nil, fmt.Errorf("%w: 读取响应失败", ErrInvalid)
 	}
 	if int64(len(data)) > maxBytes {

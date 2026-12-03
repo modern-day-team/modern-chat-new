@@ -68,6 +68,13 @@ services:
       LOG_LEVEL: info
       MIGRATE: "true"
       FRONTEND_URL: "http://localhost:5173"
+    # 探活走免鉴权的 /api/health（busybox wget，运行镜像自带，无需额外安装 curl）
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 15s
     ports:
       - "8080:8080"
 

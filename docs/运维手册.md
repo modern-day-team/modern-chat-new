@@ -365,6 +365,7 @@ gzip on;          # 没有预压缩文件时实时压缩兜底
 - **旧式单端口部署自动迁移**：检测到旧的 `modernchat.service`（install.sh v1）会自动改写为模板单元并写入 `.hotupdate`，本次升级即走热更新。
 - `--cold` 强制走旧式 `systemctl restart`（有数秒中断，WS 全部重连）。
 - **Docker Compose 部署暂不支持热更新**：`docker compose up -d --build` 会重建容器，有秒级中断（前端断线重连机制兜底，消息不丢）。
+- **Docker Compose 后端探活**：`docker-compose.yml` 已为后端配置 `/api/health` 健康检查（busybox wget，10s 间隔、6 次重试、15s 启动宽限），`docker compose ps` 可据此判断后端是否就绪，异常容器由 compose 按策略重启。
 - **Docker 构建的版本号**：`docker compose` 把环境变量 `VERSION` / `COMMIT` / `BUILD_TIME` 作为 build args 传给 `server/Dockerfile`（未设置时回退 `dev` / `unknown`）；容器内 `curl http://127.0.0.1:8080/api/version` 可核对。
 - **Docker 构建镜像源可配置**：`GO_IMAGE` / `RUNTIME_IMAGE` / `GOPROXY` / `APK_MIRROR` 四个 build arg 默认均为官方源，不传参时行为不变；国内网络示例见 README 的 Docker 章节（第三方源需自行确认可信度）。
 - **容器内的附件持久化**：`docker-compose.yml` 默认**没有**为 `DATA_DIR`（默认 `data`）挂载卷，`docker compose up -d --build` 重建容器后本地上传附件会丢失。生产必须挂持久卷，或改用 S3；`/uploads` 静态服务本身在容器内可正常工作。

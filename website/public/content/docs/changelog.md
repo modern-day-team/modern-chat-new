@@ -43,6 +43,14 @@
 - **后端 handler 公共工具收敛**：`internal()` / `randomToken()` / `parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` 从 `auth.go`、`conversation.go` 尾部移入 `common.go`（同包移动，调用点零改动）；新增 `parsePaging(c)` 统一后台列表的 page/pageSize 解析与钳制，替换 `admin.go` 三处复写。
 - **文本截断工具下沉**：新增 `internal/textutil`（`TruncateRunes`），合并 `service/migrate.go` 与 `store/audit.go` 各持一份的同名实现；删除 `service/image_webp.go` 中遮蔽 Go 内置 `max` 的自定义函数。
 
+### 可观测性与健壮性收敛
+
+- **静默失败补齐服务端日志**：AI 上游失败 / 非 2xx / 响应解析失败（不记响应正文，避免回显用户对话内容）、旧站数据库不可用、迁移密钥试错、`/api/site` 查询用户数失败、跨实例订阅断开与恢复——此前这些路径只回状态码或静默兜底，运维看不到根因。跨实例订阅只在状态翻转时各记一条，Redis 停机期间不会刷屏。
+- **插件出站错误不再泄漏底层细节**：URL 安装与外部请求失败时，DNS / 超时 / 连接拒绝原因原先被拼进错误消息，经 `FromURL` 原样回客户端、经 WASM 宿主回给插件，等于暴露服务器出站网络环境。现底层原因只落服务端日志，调用方只收到干净的中文错误。
+- **Docker Compose 探活**：后端服务新增 `/api/health` 健康检查（busybox wget，10s 间隔 / 6 次重试 / 15s 启动宽限），`docker compose ps` 可正确反映后端就绪状态。
+- **令牌收敛续补**：`UiPopup` 硬编码 `120ms` 改走 `--mc-dur-instant`；头像常量化续补 `UNKNOWN_AVATAR_COLOR`，替换收藏抽屉与消息主区两处 `#7b8290` 字面量。
+- **纯逻辑单测补齐**：新增 7 个测试文件覆盖配置布尔判定、限流 key 与命中、域名白名单（SSRF）、SecretBox 加解密、rune 截断、字节格式化、REST 客户端错误归一与 401；附 `tests/README.md` 说明覆盖范围与运行方式。REST/WS 契约与功能行为不变。
+
 ### 文档与协同
 
 - **新增《项目组架构与集成》总览文档**（`docs/项目组架构与集成.md`）：明确"一个核心，四个组件"的定位关系与双重属性（可独立可联合）；登录拓扑三条路径与 **uid 空间约束警示**（同一主仓库实例只接一个身份源，防止共享 `JWT_SECRET` 时跨库串号）；契约真源索引、部署组合（最小 / 标准 / 全套）、版本与发版协同及跨仓库流程约定。官网文档站同步收录（ecosystem.md，中英双语）。

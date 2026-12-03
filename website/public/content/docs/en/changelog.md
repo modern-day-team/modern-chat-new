@@ -41,6 +41,14 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Backend handler helpers consolidated**: `internal()` / `randomToken()` / `parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` moved from `auth.go` and the tail of `conversation.go` into `common.go` (same package, no call-site changes); new `parsePaging(c)` centralises admin list page/pageSize parsing and clamping, replacing three copies in `admin.go`.
 - **Text truncation moved to a leaf package**: new `internal/textutil` (`TruncateRunes`) merges the two identical implementations in `service/migrate.go` and `store/audit.go`; removed the custom `max` in `service/image_webp.go` that shadowed the Go builtin.
 
+### Observability and robustness
+
+- **Server-side logs for previously silent failures**: AI upstream request failures / non-2xx responses / unparseable responses (response bodies are never logged, to avoid echoing user conversations), legacy database outages, rejected migration secrets, `/api/site` user-count lookup failures, and cross-instance subscription drops/recoveries — these paths used to return only a status code or silently fall back, leaving operators with no root cause. Subscription transitions are logged once per direction, so a Redis outage does not flood the log.
+- **Plugin outbound errors no longer leak internals**: when URL installs or outbound requests failed, DNS / timeout / connection-refused details were spliced into the error message, returned verbatim by `FromURL` and relayed to plugins through the WASM host — exposing the server's outbound network environment. Underlying causes now go to server logs only; callers receive clean error messages.
+- **Docker Compose health check**: the backend service now has an `/api/health` health check (busybox wget, 10s interval / 6 retries / 15s start grace), so `docker compose ps` reflects backend readiness.
+- **Token cleanup continued**: `UiPopup`'s hard-coded `120ms` now uses `--mc-dur-instant`; avatar constants gained `UNKNOWN_AVATAR_COLOR`, replacing two `#7b8290` literals in the favourites drawer and message pane.
+- **Pure-logic unit tests added**: seven new test files cover config boolean gates, rate-limit keys and hits, domain allowlists (SSRF), SecretBox encryption, rune truncation, byte formatting, and REST client error normalisation / 401 handling; `tests/README.md` documents scope and commands. REST/WS contracts and behaviour are unchanged.
+
 ### Admin call toggle
 - Added a site setting `site.callEnabled` (default on): admins can turn voice/video calls off in Admin → System settings → Site info with a UiSwitch.
 - When off, three layers enforce it: the frontend hides both call entries, `GET /api/call/config` returns 403, and all `call.*` WS signaling is rejected with an `error` frame — not just a hidden button.

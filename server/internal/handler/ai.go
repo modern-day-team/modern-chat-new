@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -75,10 +76,13 @@ func (h *AIHandler) Chat(c *gin.Context) {
 		map[string]string{"Authorization": "Bearer " + h.cfg.AIAPIKey, "Content-Type": "application/json"},
 		2<<20, timeout, h.cfg.AIAllowPrivate)
 	if err != nil {
+		// 访问日志只能看到 502，根因（DNS / 超时 / SSRF 拒绝）只有这里有
+		slog.Warn("ai upstream request failed", "err", err.Error())
 		fail(c, http.StatusBadGateway, "AI 上游不可用")
 		return
 	}
 	if status < 200 || status >= 300 {
+		slog.Warn("ai upstream non-2xx", "status", status)
 		fail(c, http.StatusBadGateway, fmt.Sprintf("AI 上游返回 %d", status))
 		return
 	}
@@ -90,6 +94,8 @@ func (h *AIHandler) Chat(c *gin.Context) {
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
+		// 不记 raw（可能回显用户对话内容），只记长度辅助判断空响应/截断
+		slog.Warn("ai upstream response unparseable", "bytes", len(raw))
 		fail(c, http.StatusBadGateway, "AI 响应解析失败")
 		return
 	}
