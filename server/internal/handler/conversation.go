@@ -27,6 +27,17 @@ type FavoriteManager interface {
 	Favorites(userID uint, limit int) ([]model.FavoriteView, error)
 }
 
+// ConversationManager 会话生命周期业务窄接口（由 service.ConversationService 实现）。
+// 创建 / 邀请校验 / 退群 / 收件箱规则归内核，handler 只做传输层与通知副作用。
+type ConversationManager interface {
+	CreateSingle(meID, targetID uint) (*model.Conversation, bool, *model.User, error)
+	CreateGroup(meID uint, rawName string) (*model.Conversation, error)
+	ValidateInvite(token string) (*model.ConversationInvite, error)
+	Leave(convID, meID uint) ([]uint, error)
+	InitInboxes(convID uint, userIDs ...uint) error
+	LeaveCleanup(convID, userID uint) error
+}
+
 // ConversationHandler 会话与消息 REST。
 type ConversationHandler struct {
 	users   *store.UserStore
@@ -35,6 +46,8 @@ type ConversationHandler struct {
 	msgs    *store.MessageStore
 	// favorites 收藏业务窄接口（构造时由 service.FavoriteService 实现）。
 	favorites FavoriteManager
+	// lifecycle 会话生命周期业务窄接口（构造时由 service.ConversationService 实现）。
+	lifecycle ConversationManager
 	// mod 拉黑关系：单聊发起前双向拦截
 	mod *store.ModerationStore
 	// settings 用于读取群人数上限等可运营规则（可为 nil，回落到内置默认值）
@@ -64,6 +77,7 @@ func NewConversationHandler(
 		users: users, friends: friends, convs: convs, msgs: msgs, mod: mod,
 		settings: settings, storage: storage,
 		favorites: service.NewFavoriteService(msgs),
+		lifecycle: service.NewConversationService(convs, users, friends, mod, msgs),
 	}
 }
 
@@ -92,6 +106,24 @@ func (h *ConversationHandler) SearchGroups(c *gin.Context) {
 	c.JSON(http.StatusOK, rows)
 }
 
+// convFail 把会话域哨兵错误映射为状态码，其余按 500。
+func convFail(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrConvSelfChat), errors.Is(err, service.ErrConvNotFriend),
+		errors.Is(err, service.ErrConvOwnerCannotLeave):
+		fail(c, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, service.ErrConvUserNotFound), errors.Is(err, service.ErrConvNotFound),
+		errors.Is(err, service.ErrConvInviteNotFound), errors.Is(err, service.ErrConvInviteExpired):
+		fail(c, http.StatusNotFound, err.Error())
+	case errors.Is(err, service.ErrConvBlocked):
+		fail(c, http.StatusForbidden, err.Error())
+	case errors.Is(err, service.ErrConvGroupName):
+		fail(c, http.StatusBadRequest, err.Error())
+	default:
+		internal(c, err)
+	}
+}
+
 // CreateSingle 发起（或复用）单聊：双方须为好友。
 func (h *ConversationHandler) CreateSingle(c *gin.Context) {
 	var req struct {
@@ -101,44 +133,9 @@ func (h *ConversationHandler) CreateSingle(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if req.ToUserID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能和自己发起单聊")
-		return
-	}
-	target, err := h.users.ByID(req.ToUserID)
+	conv, created, target, err := h.lifecycle.CreateSingle(me.ID, req.ToUserID)
 	if err != nil {
-		internal(c, err)
-		return
-	}
-	if target == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
-		return
-	}
-	friends, err := h.friends.PendingBetween(me.ID, target.ID, 1)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if len(friends) == 0 {
-		fail(c, http.StatusUnprocessableEntity, "只能与好友发起单聊")
-		return
-	}
-	// 拉黑即互不打扰：任一方向拉黑都不允许发起（或复用）单聊
-	if h.mod != nil {
-		if blocked, err := h.mod.BlockedEither(me.ID, target.ID); err != nil {
-			internal(c, err)
-			return
-		} else if blocked {
-			fail(c, http.StatusForbidden, "对方已将你拉黑，无法发起会话")
-			return
-		}
-	}
-
-	// 查重、建会话、加成员、初始化收件箱在同一事务内完成；
-	// direct_key 唯一索引兜底并发双击/两端同时发起，只会留下一个单聊。
-	conv, created, err := h.convs.EnsureSingle(me.ID, target.ID)
-	if err != nil {
-		internal(c, err)
+		convFail(c, err)
 		return
 	}
 	if created {
@@ -157,29 +154,13 @@ func (h *ConversationHandler) CreateGroup(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if n := len([]rune(name)); n < 1 || n > 30 {
-		fail(c, http.StatusBadRequest, "群名称需为 1-30 个字符")
-		return
-	}
 	me := middleware.UserFrom(c)
-
-	conv := &model.Conversation{Type: 2, Name: &name, OwnerID: &me.ID}
-	if err := h.convs.Create(conv); err != nil {
-		internal(c, err)
+	conv, err := h.lifecycle.CreateGroup(me.ID, req.Name)
+	if err != nil {
+		convFail(c, err)
 		return
 	}
-	if err := h.convs.AddMembers([]model.ConversationMember{
-		{ConversationID: conv.ID, UserID: me.ID, Role: "owner"},
-	}); err != nil {
-		internal(c, err)
-		return
-	}
-	if err := h.initInboxes(conv.ID, me.ID); err != nil {
-		internal(c, err)
-		return
-	}
-	slog.Info("conversation created", "type", "group", "conv", conv.ID, "owner", me.ID, "name", name)
+	slog.Info("conversation created", "type", "group", "conv", conv.ID, "owner", me.ID, "name", *conv.Name)
 	c.JSON(http.StatusOK, model.ConversationView{
 		ID: conv.ID, Type: conv.Type, Name: conv.Name, OwnerID: conv.OwnerID, MemberCount: 1,
 	})
@@ -643,17 +624,9 @@ func (h *ConversationHandler) JoinByInvite(c *gin.Context) {
 
 // validInvite 校验 token 长度、存在性、过期与撤销状态；失败时已写响应。
 func (h *ConversationHandler) validInvite(c *gin.Context, token string) (*model.ConversationInvite, bool) {
-	if len(token) != 32 {
-		fail(c, http.StatusNotFound, "邀请链接不存在")
-		return nil, false
-	}
-	inv, err := h.convs.InviteByToken(token)
+	inv, err := h.lifecycle.ValidateInvite(token)
 	if err != nil {
-		internal(c, err)
-		return nil, false
-	}
-	if inv == nil || !inv.Valid() {
-		fail(c, http.StatusNotFound, "邀请链接已失效")
+		convFail(c, err)
 		return nil, false
 	}
 	return inv, true
@@ -666,30 +639,13 @@ func (h *ConversationHandler) Leave(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	m, err := h.convs.MemberOf(convID, me.ID)
+	ids, err := h.lifecycle.Leave(convID, me.ID)
 	if err != nil {
-		internal(c, err)
-		return
-	}
-	if m == nil {
-		fail(c, http.StatusNotFound, "会话不存在")
-		return
-	}
-	if m.Role == "owner" {
-		fail(c, http.StatusUnprocessableEntity, "群主不能退群，请先转让")
-		return
-	}
-	if err := h.leaveCleanup(convID, me.ID); err != nil {
-		internal(c, err)
+		convFail(c, err)
 		return
 	}
 	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
 	notifyFor(c).InvalidateMembers(convID)
-	ids, err := h.convs.MemberUserIDs(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	slog.Info("conversation left", "conv", convID, "uid", me.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -1278,36 +1234,14 @@ func (h *ConversationHandler) requireManager(c *gin.Context, convID, userID uint
 	return m, true
 }
 
-// initInboxes 初始化收件箱行（无历史未读）。
-//
-// 新成员加入时同步当前最新一条消息作为预览，并把 last_read 推到最新：
-// 只插入空行会让会话列表显示「暂无消息」，而点进去又能看到历史消息。
-// unread 仍为 0（不追溯加入前的历史未读）。
+// initInboxes 初始化收件箱行（薄包装，业务规则归 service.ConversationService）。
 func (h *ConversationHandler) initInboxes(convID uint, userIDs ...uint) error {
-	latestID, latestAt, err := h.convs.LatestVisibleMessage(convID)
-	if err != nil {
-		return err
-	}
-	rows := make([]model.UserConversation, 0, len(userIDs))
-	for _, uid := range userIDs {
-		row := model.UserConversation{UserID: uid, ConversationID: convID}
-		if latestID > 0 {
-			row.LastMessageID = &latestID
-			at := latestAt
-			row.LastMessageAt = &at
-			row.LastReadMessageID = latestID
-		}
-		rows = append(rows, row)
-	}
-	return h.msgs.UpsertInbox(rows)
+	return h.lifecycle.InitInboxes(convID, userIDs...)
 }
 
-// leaveCleanup 移除成员与其收件箱行。
+// leaveCleanup 移除成员与其收件箱行（薄包装，业务规则归 service.ConversationService）。
 func (h *ConversationHandler) leaveCleanup(convID, userID uint) error {
-	if err := h.convs.RemoveMember(convID, userID); err != nil {
-		return err
-	}
-	return h.msgs.RemoveInbox(userID, convID)
+	return h.lifecycle.LeaveCleanup(convID, userID)
 }
 
 // buildSingleView 单聊响应视图。

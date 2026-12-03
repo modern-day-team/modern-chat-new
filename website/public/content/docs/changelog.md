@@ -46,6 +46,7 @@
 ### 重构与解耦
 
 - **好友域业务规则归位内核**：新增 `service/friend.go`（三个消费方窄接口 + `FriendService`），把申请冲突判定（自检 / 拉黑 / 双向查重）、拒绝记录的方向复活（只复活 `UserID==me` 的本方向记录）、同意时的双向收编与并发待申请清理、列表空数组兜底从 `handler/friend.go` 收敛到 service；`FriendHandler` 瘦身为参数解析 + 状态码映射 + 通知副作用（删除从未使用的 `convs` 死字段），哨兵错误统一映射 404/422/403/409，GORM 重复键细节隔离在 service。新增 `service/friend_test.go`（拒绝复活方向、互发申请收编、重复键映射等）。REST 形状、状态码与文案不变。
+- **会话生命周期业务规则归位内核**：新增 `service/conversation.go`（`ConversationService` + 五个消费方窄接口），把单聊准入（自检 / 好友 / 拉黑）、建群群名校验与创建者群主初始化、邀请链接有效性（长度 / 存在 / 过期 / 撤销）、退群群主约束、收件箱初始化（新成员同步最新消息预览与已读游标）从 `handler/conversation.go` 收敛到 service；handler 的 `initInboxes` / `leaveCleanup` / `validInvite` 改为薄包装兼容其余调用点，通知副作用（`InvalidateMembers` / `ToUsers`）留在 handler。新增 `service/conversation_test.go`（单聊四类准入、群名边界、邀请过期、群主退群、收件箱预览）。REST 形状、状态码与文案不变。
 
 ### 可观测性与健壮性收敛
 
