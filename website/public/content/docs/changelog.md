@@ -43,6 +43,10 @@
 - **后端 handler 公共工具收敛**：`internal()` / `randomToken()` / `parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` 从 `auth.go`、`conversation.go` 尾部移入 `common.go`（同包移动，调用点零改动）；新增 `parsePaging(c)` 统一后台列表的 page/pageSize 解析与钳制，替换 `admin.go` 三处复写。
 - **文本截断工具下沉**：新增 `internal/textutil`（`TruncateRunes`），合并 `service/migrate.go` 与 `store/audit.go` 各持一份的同名实现；删除 `service/image_webp.go` 中遮蔽 Go 内置 `max` 的自定义函数。
 
+### 重构与解耦
+
+- **好友域业务规则归位内核**：新增 `service/friend.go`（三个消费方窄接口 + `FriendService`），把申请冲突判定（自检 / 拉黑 / 双向查重）、拒绝记录的方向复活（只复活 `UserID==me` 的本方向记录）、同意时的双向收编与并发待申请清理、列表空数组兜底从 `handler/friend.go` 收敛到 service；`FriendHandler` 瘦身为参数解析 + 状态码映射 + 通知副作用（删除从未使用的 `convs` 死字段），哨兵错误统一映射 404/422/403/409，GORM 重复键细节隔离在 service。新增 `service/friend_test.go`（拒绝复活方向、互发申请收编、重复键映射等）。REST 形状、状态码与文案不变。
+
 ### 可观测性与健壮性收敛
 
 - **静默失败补齐服务端日志**：AI 上游失败 / 非 2xx / 响应解析失败（不记响应正文，避免回显用户对话内容）、旧站数据库不可用、迁移密钥试错、`/api/site` 查询用户数失败、跨实例订阅断开与恢复——此前这些路径只回状态码或静默兜底，运维看不到根因。跨实例订阅只在状态翻转时各记一条，Redis 停机期间不会刷屏。

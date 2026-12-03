@@ -7,54 +7,55 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
-	"github.com/modern-day-team/modern-chat-new/server/internal/model"
-	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 )
 
-// FriendHandler 好友关系。
+// FriendHandler 好友关系传输层：参数解析、状态码映射与通知副作用。
+// 业务规则归 service.FriendService，本层不再直连 store。
 type FriendHandler struct {
-	users   *store.UserStore
-	friends *store.FriendStore
-	convs   *store.ConversationStore
-	// mod 拉黑关系：被拉黑后不能再发好友申请
-	mod *store.ModerationStore
+	svc *service.FriendService
 }
 
-func NewFriendHandler(
-	users *store.UserStore,
-	friends *store.FriendStore,
-	convs *store.ConversationStore,
-	mod *store.ModerationStore,
-) *FriendHandler {
-	return &FriendHandler{users: users, friends: friends, convs: convs, mod: mod}
+func NewFriendHandler(svc *service.FriendService) *FriendHandler {
+	return &FriendHandler{svc: svc}
+}
+
+// friendFail 把好友域哨兵错误映射为状态码，其余按 500。
+func friendFail(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrFriendUserNotFound):
+		fail(c, http.StatusNotFound, "用户不存在")
+	case errors.Is(err, service.ErrFriendSelf), errors.Is(err, service.ErrFriendSelfDelete):
+		fail(c, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, service.ErrFriendBlocked):
+		fail(c, http.StatusForbidden, "无法向对方发送好友申请")
+	case errors.Is(err, service.ErrFriendConflict):
+		fail(c, http.StatusConflict, "对方已是好友或申请中")
+	case errors.Is(err, service.ErrFriendRequestGone):
+		fail(c, http.StatusNotFound, "申请不存在或已处理")
+	default:
+		internal(c, err)
+	}
 }
 
 // List 我的好友。
 func (h *FriendHandler) List(c *gin.Context) {
-	rows, err := h.friends.AcceptedByUser(middleware.UserFrom(c).ID)
+	rows, err := h.svc.List(middleware.UserFrom(c).ID)
 	if err != nil {
 		internal(c, err)
 		return
-	}
-	// nil slice 会序列化成 null，客户端 `.filter/.map` 直接抛错；统一给空数组
-	if rows == nil {
-		rows = []model.FriendItemView{}
 	}
 	c.JSON(http.StatusOK, rows)
 }
 
 // Requests 收到的好友申请。
 func (h *FriendHandler) Requests(c *gin.Context) {
-	rows, err := h.friends.PendingToUser(middleware.UserFrom(c).ID)
+	rows, err := h.svc.Requests(middleware.UserFrom(c).ID)
 	if err != nil {
 		internal(c, err)
 		return
-	}
-	if rows == nil {
-		rows = []model.FriendRequestView{}
 	}
 	c.JSON(http.StatusOK, rows)
 }
@@ -68,84 +69,12 @@ func (h *FriendHandler) Apply(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	target, err := h.users.ByUsername(req.ToUsername)
+	targetID, err := h.svc.Apply(me.ID, req.ToUsername)
 	if err != nil {
-		internal(c, err)
+		friendFail(c, err)
 		return
 	}
-	if target == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
-		return
-	}
-	if target.ID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能添加自己为好友")
-		return
-	}
-	if h.mod != nil {
-		if blocked, err := h.mod.BlockedEither(me.ID, target.ID); err != nil {
-			internal(c, err)
-			return
-		} else if blocked {
-			fail(c, http.StatusForbidden, "无法向对方发送好友申请")
-			return
-		}
-	}
-
-	// 已有待申请 / 已通过：拒绝重复
-	rows, err := h.friends.PendingBetween(me.ID, target.ID, 0)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if len(rows) > 0 {
-		fail(c, http.StatusConflict, "对方已是好友或申请中")
-		return
-	}
-	accepted, err := h.friends.PendingBetween(me.ID, target.ID, 1)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if len(accepted) > 0 {
-		fail(c, http.StatusConflict, "对方已是好友或申请中")
-		return
-	}
-
-	// 曾被拒绝：复活原记录（以"我->对方"方向）。
-	// PendingBetween 双向匹配且无排序：只有 UserID==me 的那条才是「我->对方」，
-	// 方向不符（对方曾申请我、被我拒绝）的那条不能复活——复活后它按
-	// friend_id=me 落进我自己的申请列表，对方却收不到任何请求。
-	// 没有本方向残留时按新申请插入（反向残留留着，同意时会由 EnsureAccepted 收编）。
-	rejected, err := h.friends.PendingBetween(me.ID, target.ID, 2)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	for i := range rejected {
-		if rejected[i].UserID != me.ID {
-			continue
-		}
-		rejected[i].Status = 0
-		if err := h.friends.Save(&rejected[i]); err != nil {
-			internal(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-		return
-	}
-
-	f := &model.Friend{UserID: me.ID, FriendID: target.ID, Status: 0}
-	if err := h.friends.Create(f); err != nil {
-		// (user_id, friend_id) 唯一索引挡住并发重复申请：对方已经收到一条，
-		// 这里按「已是好友或申请中」返回，而不是 500。
-		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			fail(c, http.StatusConflict, "对方已是好友或申请中")
-			return
-		}
-		internal(c, err)
-		return
-	}
-	slog.Info("friend request sent", "from", me.ID, "to", target.ID)
+	slog.Info("friend request sent", "from", me.ID, "to", targetID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -159,53 +88,23 @@ func (h *FriendHandler) Handle(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-
-	f, err := h.friends.ByID(req.RequestID)
+	applicantID, err := h.svc.Handle(me.ID, req.RequestID, req.Accept)
 	if err != nil {
-		internal(c, err)
+		friendFail(c, err)
 		return
 	}
-	if f == nil || f.FriendID != me.ID || f.Status != 0 {
-		fail(c, http.StatusNotFound, "申请不存在或已处理")
-		return
+	if req.Accept {
+		slog.Info("friend request accepted", "from", applicantID, "by", me.ID)
+		// 好友关系变化改变 presence / user_change 的广播受众，立即失效双方缓存
+		notifyFor(c).InvalidateRelated(me.ID, applicantID)
+	} else {
+		slog.Info("friend request rejected", "from", applicantID, "by", me.ID)
 	}
-
-	if !req.Accept {
-		f.Status = 2
-		if err := h.friends.Save(f); err != nil {
-			internal(c, err)
-			return
-		}
-		slog.Info("friend request rejected", "from", f.UserID, "by", me.ID)
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-		return
-	}
-
-	// 同意：本记录 0→1，再补一条反向记录
-	f.Status = 1
-	if err := h.friends.Save(f); err != nil {
-		internal(c, err)
-		return
-	}
-	if err := h.friends.EnsureAccepted(me.ID, f.UserID); err != nil {
-		internal(c, err)
-		return
-	}
-	// 收尾：把这对之间其它的待处理记录置为已拒绝。
-	// 两人互发过申请（并发竞态）时会留下第二条 status=0，不清掉的话
-	// 对方会一直看到「好友申请」，同时又出现在「我的好友」里 —— 即重复好友。
-	if err := h.friends.ClosePendingBetween(f.UserID, me.ID, f.ID); err != nil {
-		slog.Warn("friend pending cleanup failed", "a", f.UserID, "b", me.ID, "err", err.Error())
-	}
-	slog.Info("friend request accepted", "from", f.UserID, "by", me.ID)
-	// 好友关系变化改变 presence / user_change 的广播受众，立即失效双方的缓存
-	notifyFor(c).InvalidateRelated(me.ID, f.UserID)
-
 	// 双方各自若无单聊则保持未创建（首次发消息/点开时由前端 createSingle 幂等创建）
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-// Remove 删除好友（路径参数 = 对方 user_id），双向删除 status=1 记录，单聊保留。
+// Remove 删除好友（路径参数 = 对方 user_id），单聊保留。
 func (h *FriendHandler) Remove(c *gin.Context) {
 	friendID, err := strconv.ParseUint(c.Param("friendId"), 10, 64)
 	if err != nil || friendID == 0 {
@@ -213,12 +112,8 @@ func (h *FriendHandler) Remove(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if uint(friendID) == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能删除自己")
-		return
-	}
-	if err := h.friends.DeleteBetween(me.ID, uint(friendID)); err != nil {
-		internal(c, err)
+	if err := h.svc.Remove(me.ID, uint(friendID)); err != nil {
+		friendFail(c, err)
 		return
 	}
 	slog.Info("friend removed", "user", me.ID, "friend", friendID)

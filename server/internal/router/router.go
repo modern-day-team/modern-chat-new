@@ -177,7 +177,7 @@ func New(d Deps) *gin.Engine {
 	userH := handler.NewUserHandler(users)
 	userH.SetSessions(sessionSvc)
 	sessionH := handler.NewSessionHandler(sessionSvc, d.WS)
-	friendH := handler.NewFriendHandler(users, friends, convs, moderation)
+	friendH := handler.NewFriendHandler(service.NewFriendService(friends, users, moderation))
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
 	convH := handler.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := handler.NewModerationHandler(users, convs, msgs, moderation)
