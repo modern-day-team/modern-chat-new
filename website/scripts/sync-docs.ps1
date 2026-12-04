@@ -15,6 +15,7 @@ $map = [ordered]@{
   'CHANGELOG.md'          = 'changelog.md'
   'docs/客户端接入指南.md'  = 'client-guide.md'
   'docs/项目组架构与集成.md' = 'ecosystem.md'
+  'docs/Git开发与提交规范.md' = 'git-workflow.md'
   'docs/设计文档.md'       = 'design.md'
   'docs/后端需求规格.md'   = 'api-spec.md'
   'docs/API文档.md'        = 'api-reference.md'

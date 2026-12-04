@@ -76,6 +76,13 @@ const DOCS: DocItem[] = [
     descZh: '核心与组件关系、登录拓扑、契约金样本、部署组合与发版协同',
     descEn: 'Core/components, login topology, contracts, deploys & releases',
   },
+  {
+    file: 'git-workflow.md',
+    zh: 'Git 开发与提交规范',
+    en: 'Git workflow & commits',
+    descZh: '分支、提交信息、文档同提交、自检清单与协同发版约定',
+    descEn: 'Branches, commit messages, docs-with-code, checks and releases',
+  },
   { group: true, zh: '设计与架构', en: 'Design & architecture' },
   {
     file: 'design.md',
@@ -206,6 +213,7 @@ const LINK_MAP: Record<string, string> = {
   'CHANGELOG.md': 'changelog.md',
   'docs/客户端接入指南.md': 'client-guide.md',
   'docs/项目组架构与集成.md': 'ecosystem.md',
+  'docs/Git开发与提交规范.md': 'git-workflow.md',
   'docs/设计文档.md': 'design.md',
   'docs/后端需求规格.md': 'api-spec.md',
   'docs/API文档.md': 'api-reference.md',

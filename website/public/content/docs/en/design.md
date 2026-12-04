@@ -682,6 +682,7 @@ The first registered account becomes the site admin (`/admin`: ban users / reset
   - Environment variable/deployment/ops changes → `docs/运维手册.md`
   - User-visible feature increments → `CHANGELOG.md` (the `[Unreleased]` section)
 - `.gitignore` ignores `node_modules/`, `dist/`, `.env`, build artifacts, logs.
+- Full rules: [Git开发与提交规范.md](Git开发与提交规范.md) — branches, commit messages, pre-commit checks, don'ts, component collaboration and AI conventions.
 
 ## 13. Review Conclusions & Implementation Log
 

@@ -705,6 +705,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
   - 环境变量/部署/运维变化 → `docs/运维手册.md`
   - 用户可见的功能增量 → `CHANGELOG.md`（[未发布] 段）
 - `.gitignore` 已忽略 `node_modules/`、`dist/`、`.env`、编译产物、日志。
+- 完整规则见 [Git开发与提交规范.md](Git开发与提交规范.md)：分支与提交信息、自检清单、禁止事项、组件协同与 AI 协作约定。
 
 ## 13. 评审结论与实施记录
 
