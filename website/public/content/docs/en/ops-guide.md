@@ -544,10 +544,12 @@ The repo uses `.github/workflows/ai-review.yml` to run [PR-Agent](https://github
 - Runs `review`; `describe` and `improve` are disabled to avoid editing PR descriptions or generating commits.
 - A new push cancels the previous run (`concurrency`) to control duplicate cost.
 - Review language is `zh-CN`; security, contracts, docs, frontend, errors and migrations are prioritized in `extra_instructions` in `.pr_agent.toml`, so changing rules does not require touching the workflow.
-- The workflow only comments; it never approves or merges. To enforce it, add `AI PR Review / PR-Agent` as a required status check.
+- The `PR-Agent` job includes an AI gate: unresolved AI `Possible Issue` / `Security` / `Bug` findings on the current head fail the job and block merging; a clean review passes.
+- After the gate passes, the `Auto Merge` job runs `gh pr merge --auto --squash`. Auto-merge is enabled and the ruleset requires `PR-Agent` plus the four CI jobs, so the PR merges automatically once everything is green.
+- The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the `PR-Agent` job.
 
 ### 9.3 Cost & boundaries
 
 - Each review consumes model tokens; large PRs are split into chunks and PR-Agent reports files it could not cover. Prefer small PRs.
-- AI review is a first pass, not a replacement for human review; the user still merges (consistent with the Git workflow rules).
+- AI review is an automatic gate: a bug fails the job and blocks merging; a clean review auto-merges. The user retains override control (resolve the finding or temporarily adjust the ruleset).
 - If `AI_REVIEW_API_KEY` is missing, the workflow emits a warning and skips instead of failing CI; once configured, it runs on the next PR event.

@@ -18,6 +18,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 - **AI PR review via GitHub Actions**: new `.github/workflows/ai-review.yml` runs PR-Agent (community v0.51.0, pinned to a commit) on pull requests and posts a Chinese review comment — no self-hosted server. It defaults to DeepSeek's OpenAI-compatible endpoint `https://api.deepseek.com` + `openai/deepseek-flash`; the key is read from repository secret `AI_REVIEW_API_KEY`, and `AI_REVIEW_API_BASE` / `AI_REVIEW_MODEL` can override endpoint and model. Draft / Bot / fork PRs are skipped, and a new push cancels the previous run. Review focus (security / contracts / docs / frontend / errors / migrations) lives in `.pr_agent.toml`; AI only comments, never approves or merges. Missing key yields a warning and skips instead of failing CI.
 
+- **AI review auto-merge**: the `AI 审查门禁` job blocks while `PR-Agent` reports `Possible Issue` / `Security` / `Bug`; once `PR-Agent` and the four CI jobs pass, `Auto Merge` runs `gh pr merge --auto --squash`. The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block merges.
+
 ### Docs & collaboration
 
 - **Added "Git Development & Commit Rules"** (`docs/Git开发与提交规范.md`): consolidated rules that were scattered across design doc §12, AGENTS.md and verbal conventions into a single source of truth — single remote and `main` delivery, Conventional Commits with Chinese descriptions, docs shipped with code, pre-commit checks, don'ts, component collaboration and release order, plus the boundaries for AI auto-commits. Mirrored on the docs site (git-workflow.md, zh/en); design doc §12 now points to it.
