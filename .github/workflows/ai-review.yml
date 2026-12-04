@@ -7,7 +7,7 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
 
 permissions:
-  contents: read
+  contents: write
   issues: write
   pull-requests: write
 
@@ -60,3 +60,42 @@ jobs:
           github_action_config.auto_describe: 'false'
           github_action_config.auto_improve: 'false'
           github_action_config.pr_actions: '["opened","reopened","ready_for_review","synchronize"]'
+
+      - name: AI 审查门禁
+        id: gate
+        if: steps.secret.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -e
+          owner="${GITHUB_REPOSITORY%/*}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          threads=$(gh api graphql \
+            -f query='query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{isResolved isOutdated comments(first:10){nodes{author{login} body commit{oid}}}}}}}}' \
+            -f owner="$owner" -f repo="$repo" -F pr="$PR_NUMBER")
+          count=$(echo "$threads" | jq --arg head "$HEAD_SHA" '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false and .isOutdated==false) | .comments.nodes[] | select(.author.login=="github-actions[bot]") | select(.commit.oid==$head) | select(.body | test("Possible Issue|Security|Bug"))] | length')
+          if [ "$count" -gt 0 ]; then
+            echo "::error::AI 审查发现 $count 个未解决问题，阻止自动合并"
+            exit 1
+          fi
+          echo "AI 审查未发现阻塞问题"
+
+  auto-merge:
+    name: Auto Merge
+    needs: review
+    if: |
+      always() &&
+      needs.review.result == 'success' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: 开启自动合并
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr merge ${{ github.event.pull_request.number }} --auto --squash --repo ${{ github.repository }}
