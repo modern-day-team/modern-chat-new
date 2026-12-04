@@ -546,3 +546,31 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - [ ] 防火墙只暴露 80/443，后端 8080 仅本机可达
 - [ ] `server/.env` 未被提交进版本库（`git check-ignore server/.env` 应有输出）
 
+---
+
+## 9. CI 与 AI PR 审查
+
+仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（社区版 Docker Action）分析 diff，并在 PR 留下中文审查评论。不需要自建服务器，只需要一个工作流文件 + 仓库 Secret。
+
+### 9.1 配置
+
+1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `AI_REVIEW_API_KEY`，值为模型 API Key。
+2. 可选 **Repository variables**（同一页面 Variables 页签）：
+   - `AI_REVIEW_API_BASE`：OpenAI Chat Completions 兼容端点，默认 `https://api.openai.com/v1`；DeepSeek 填 `https://api.deepseek.com/v1`。
+   - `AI_REVIEW_MODEL`：模型名，默认 `openai/gpt-4o-mini`；DeepSeek 填 `openai/deepseek-chat`（`openai/` 前缀表示走 OpenAI 兼容通道）。
+3. 模型必须兼容 OpenAI Chat Completions；密钥只放 Secret，禁止写进工作流、`.pr_agent.toml` 或仓库。
+
+### 9.2 触发与行为
+
+- 触发：PR `opened` / `reopened` / `ready_for_review` / `synchronize`；draft、Bot、fork PR 跳过——fork 读不到 secrets，改用 `pull_request_target` 会把密钥暴露给不可信代码。
+- 自动执行 `review`；`describe` / `improve` 关闭，避免自动改 PR 描述或生成提交。
+- 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
+- 评论语言为 `zh-CN`；审查重点（安全 / 契约 / 文档 / 前端 / 错误 / 迁移）写在 `.pr_agent.toml` 的 `extra_instructions`，改规则无需改工作流。
+- 工作流只在评论里给建议，不会 approve 或 merge；要在合并前强制拦截，需把 `AI PR Review / PR-Agent` 配成分支保护的 required check。
+
+### 9.3 成本与边界
+
+- 每次审查消耗模型 token；超大 PR 会被分块，PR-Agent 会提示未覆盖的文件。建议把大改动拆成小 PR。
+- AI 审查是初筛，不替代人工评审；最终合并仍由用户完成（与 Git 规范一致）。
+- 未配置 `AI_REVIEW_API_KEY` 时工作流只输出 warning 并跳过，不会把 CI 变红；配置后下一次 PR 事件自动生效。
+
