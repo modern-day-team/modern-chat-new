@@ -34,7 +34,7 @@ Use `<type>/<scope>-<short-english-slug>`, lowercase kebab-case, no Chinese or s
 - Default merge strategy is **Squash Merge** — one clean commit per PR on `main`, with the PR title as the message. Use Rebase Merge only when preserving commit semantics matters, and say why in the PR.
 - **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it never manually approves or merges.** Merging is done by the repository auto-merge policy: `PR-Agent` gate + green CI triggers an automatic Squash; the user still has override control.
 - Hotfixes also use a `hotfix/*` branch and an expedited PR — never a direct push to `main`.
-- After merge, delete the remote branch and run `git switch main && git pull --rebase && git branch -d <branch>` locally.
+- The repository enables `delete_branch_on_merge`, so the remote head branch is deleted automatically after merge; locally run `git switch main && git pull --rebase && git branch -d <branch>`.
 
 Component repos may have their own PR policy, but unmerged work is not a delivery.
 

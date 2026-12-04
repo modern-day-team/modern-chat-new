@@ -34,7 +34,7 @@
 - 合并方式默认 **Squash Merge**：一个 PR 在 `main` 上留一条干净的提交，PR 标题就是最终提交信息。确需保留多提交语义时用 Rebase Merge，并在 PR 中说明原因。
 - **AI 只负责开发、推送分支、创建 PR、贴自检结果，然后停下；不得手动 approve 或 merge。** 合并由仓库自动合并策略执行：`PR-Agent` 门禁 + CI 全绿后自动 Squash；需要人工干预时由用户操作。
 - 紧急修复也走 `hotfix/*` 分支 + 加急 PR，不直接 push `main`。
-- 合并后删除远端分支，本地执行 `git switch main && git pull --rebase && git branch -d <branch>`。
+- 仓库已开启 `delete_branch_on_merge`，PR 合并后自动删除远端 head 分支；本地执行 `git switch main && git pull --rebase && git branch -d <branch>`。
 
 组件仓库若另有 PR 约定，以各自约定为准，但未合入其交付分支的改动不算交付。
 
