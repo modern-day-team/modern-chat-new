@@ -566,11 +566,13 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - 自动执行 `review`；`describe` / `improve` 关闭，避免自动改 PR 描述或生成提交。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
 - 评论语言为 `zh-CN`；审查重点（安全 / 契约 / 文档 / 前端 / 错误 / 迁移）写在 `.pr_agent.toml` 的 `extra_instructions`，改规则无需改工作流。
-- 工作流只在评论里给建议，不会 approve 或 merge；要在合并前强制拦截，需把 `AI PR Review / PR-Agent` 配成分支保护的 required check。
+- `PR-Agent` job 内含 AI 门禁：当前 head 上存在未解决的 AI `Possible Issue` / `Security` / `Bug` 时 job 失败，阻断合并；无阻塞问题则通过。
+- 门禁通过后，`Auto Merge` job 调用 `gh pr merge --auto --squash`；仓库已开启 auto-merge，规则集把 `PR-Agent` 与四项 CI 设为必过，全部绿后自动 Squash 合并。
+- 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 `PR-Agent` job。
 
 ### 9.3 成本与边界
 
 - 每次审查消耗模型 token；超大 PR 会被分块，PR-Agent 会提示未覆盖的文件。建议把大改动拆成小 PR。
-- AI 审查是初筛，不替代人工评审；最终合并仍由用户完成（与 Git 规范一致）。
+- AI 审查负责自动门禁：发现 bug 会失败并阻断；未发现则自动合并。用户保留 override 能力（解决 finding 或临时调整规则集）。
 - 未配置 `AI_REVIEW_API_KEY` 时工作流只输出 warning 并跳过，不会把 CI 变红；配置后下一次 PR 事件自动生效。
 

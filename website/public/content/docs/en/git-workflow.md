@@ -30,9 +30,9 @@ Use `<type>/<scope>-<short-english-slug>`, lowercase kebab-case, no Chinese or s
 
 - Base is always `main`, compare is the topic branch. The PR title becomes the final commit message and follows §3 (Conventional Commits + Chinese description).
 - Body must state **motivation / impact**, verification commands and results, linked docs or issues, and whether contracts changed. Docs and code must already be committed on the branch (§4).
-- Merge gates: all CI jobs green (`repo` / `server` / `web` / `website`), no unresolved review comments, branch rebased onto the latest `main`.
+- Merge gates: all CI jobs green (`repo` / `server` / `web` / `website`), the `PR-Agent` gate passes (no `Possible Issue` / `Security` / `Bug` from AI review), branch rebased onto the latest `main`.
 - Default merge strategy is **Squash Merge** — one clean commit per PR on `main`, with the PR title as the message. Use Rebase Merge only when preserving commit semantics matters, and say why in the PR.
-- **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it must never approve or merge. The user reviews and merges.**
+- **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it never manually approves or merges.** Merging is done by the repository auto-merge policy: `PR-Agent` gate + green CI triggers an automatic Squash; the user still has override control.
 - Hotfixes also use a `hotfix/*` branch and an expedited PR — never a direct push to `main`.
 - After merge, delete the remote branch and run `git switch main && git pull --rebase && git branch -d <branch>` locally.
 
@@ -44,8 +44,8 @@ Component repos may have their own PR policy, but unmerged work is not a deliver
 2. Branch from the latest `main` (naming in §1); work in small steps — one commit, one concern.
 3. Run the checks in §5 so the result runs immediately.
 4. Update docs and `CHANGELOG.md` in the **same commit** (§4).
-5. Explicit `git add <paths>` → `git commit` → `git push -u origin <branch>` → open a PR to `main`. **AI does this automatically up to PR-ready after each module; the user performs the merge.**
-6. Post self-check results and doc links on the PR, wait for review; after the user merges, sync local `main` and delete the branch.
+5. Explicit `git add <paths>` → `git commit` → `git push -u origin <branch>` → open a PR to `main`. **AI does this automatically up to PR-ready after each module; merging is handled by the auto-merge policy (`PR-Agent` gate + green CI), not by a manual AI merge.**
+6. Post self-check results and doc links on the PR; after auto-merge completes, sync local `main` and delete the branch.
 
 If the worktree contains changes unrelated to the current task, add files by explicit path — never `git add -A`.
 
@@ -168,7 +168,7 @@ If `web/src/types/proto.ts` or `contracts/` golden samples changed, sync compone
 
 - After finishing a module, AI automatically branches from the latest `main`, runs `git add` → `commit` → `push -u origin <branch>` and opens a PR to `main`, without waiting to be told.
 - Docs and code land in the same commit; user-visible increments go into `CHANGELOG.md [Unreleased]`.
-- Post verification commands/results and doc links on the PR; **AI stops there — never approve or merge. The user reviews and merges.**
+- Post verification commands/results and doc links on the PR; **AI stops there — never manually approve or merge.** The repository auto-merges after the `PR-Agent` gate and CI are green.
 - Do not touch unrelated uncommitted changes; add files by explicit path.
 - AI-local rule files never enter the remote.
 - Reverts also go through a `revert` branch + PR; explain the plan and wait for user confirmation before merging or reverting.
