@@ -4,21 +4,48 @@ This document is the baseline for every repository in the ModernChat project gro
 
 > Gitee references in historical docs are background only. The old Gitee repositories are closed; **GitHub is the only authoritative remote**.
 
-## 1. Remote & branches
+## 1. Remote, branches & pull requests
 
-- Single remote: `origin` → `https://github.com/modern-day-team/modern-chat-new.git`. Local `main` tracks `origin/main`; push directly with `git push origin main`.
-- `main` is the delivery branch. No long-lived feature branches; this repo does not require PRs — deliver one module at a time. Component repos may follow their own PR policy, but unmerged work is not a delivery.
-- Before starting, sync the trunk: `git fetch origin` then `git rebase origin/main` (or `git pull --rebase`). Never stack commits on a stale `main`.
-- Never force-push `main` or rewrite published history with `reset --hard`. Use `git revert` and explain why.
+- Single remote: `origin` → `https://github.com/modern-day-team/modern-chat-new.git`. Local `main` tracks `origin/main`.
+- **`main` is a protected delivery branch: never push to it directly. Work on a short-lived branch, open a Pull Request, pass CI and get review before merging.**
+- Before starting, sync the trunk: `git fetch origin` then `git rebase origin/main` (or `git pull --rebase`). Branch from the latest `main`, never from a stale baseline.
+- Never force-push `main` or rewrite published history with `reset --hard`. Reverts also go through a PR.
+
+### Branch naming
+
+Use `<type>/<scope>-<short-english-slug>`, lowercase kebab-case, no Chinese or spaces. One branch, one concern, short-lived (one module / one fix).
+
+| Type | Format | Example |
+|---|---|---|
+| Feature | `feat/<scope>-<slug>` | `feat/web-call-noise-guard` |
+| Fix | `fix/<scope>-<slug>` | `fix/server-reset-token-log` |
+| Docs | `docs/<slug>` | `docs/git-workflow-rules` |
+| Refactor | `refactor/<scope>-<slug>` | `refactor/server-friend-service` |
+| Test / chore | `test/<slug>` / `chore/<slug>` | `test/contract-samples` |
+| Hotfix | `hotfix/<slug>` | `hotfix/login-500` |
+
+`scope` matches commit messages: `server`, `web`, `website`, `docs`, `plugins`, `scripts`, `deploy`, `contracts`; omit for cross-module work. Put issue numbers in the slug when available (e.g. `fix/server-123-token-log`).
+
+### Pull requests
+
+- Base is always `main`, compare is the topic branch. The PR title becomes the final commit message and follows §3 (Conventional Commits + Chinese description).
+- Body must state **motivation / impact**, verification commands and results, linked docs or issues, and whether contracts changed. Docs and code must already be committed on the branch (§4).
+- Merge gates: all CI jobs green (`repo` / `server` / `web` / `website`), no unresolved review comments, branch rebased onto the latest `main`.
+- Default merge strategy is **Squash Merge** — one clean commit per PR on `main`, with the PR title as the message. Use Rebase Merge only when preserving commit semantics matters, and say why in the PR.
+- **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it must never approve or merge. The user reviews and merges.**
+- Hotfixes also use a `hotfix/*` branch and an expedited PR — never a direct push to `main`.
+- After merge, delete the remote branch and run `git switch main && git pull --rebase && git branch -d <branch>` locally.
+
+Component repos may have their own PR policy, but unmerged work is not a delivery.
 
 ## 2. Development loop
 
 1. Clarify the task and acceptance criteria from the source doc (§4).
-2. Work in small steps — one commit, one concern.
+2. Branch from the latest `main` (naming in §1); work in small steps — one commit, one concern.
 3. Run the checks in §5 so the result runs immediately.
 4. Update docs and `CHANGELOG.md` in the **same commit** (§4).
-5. Explicit `git add <paths>` → `git commit` → `git push origin main`. **AI agents do this automatically after each module, without waiting to be reminded.**
-6. Confirm with `git status --short --branch` that the tree is clean and in sync.
+5. Explicit `git add <paths>` → `git commit` → `git push -u origin <branch>` → open a PR to `main`. **AI does this automatically up to PR-ready after each module; the user performs the merge.**
+6. Post self-check results and doc links on the PR, wait for review; after the user merges, sync local `main` and delete the branch.
 
 If the worktree contains changes unrelated to the current task, add files by explicit path — never `git add -A`.
 
@@ -126,7 +153,7 @@ If `web/src/types/proto.ts` or `contracts/` golden samples changed, sync compone
 - Never hand-edit generated website doc copies or plugin market copies.
 - Never echo raw underlying English errors to clients; use `{"error": "<中文消息>"}`.
 - Never hard-code colors / radii / motion outside design tokens; no `v-html`; no `loading="lazy"` on message images.
-- Never force-push `main`, rewrite history, or commit unchecked code.
+- Never push directly to `main`, force-push it, rewrite history, or merge without a PR.
 - Never commit AI-local rule files.
 - Never add placeholder migration versions with no file (e.g. 0028–0030; those numbers are legacy upgrade-script records).
 
@@ -139,8 +166,9 @@ If `web/src/types/proto.ts` or `contracts/` golden samples changed, sync compone
 
 ## 8. AI collaboration
 
-- After finishing a module, AI automatically runs `git add` → `commit` → `push` without waiting to be told.
+- After finishing a module, AI automatically branches from the latest `main`, runs `git add` → `commit` → `push -u origin <branch>` and opens a PR to `main`, without waiting to be told.
 - Docs and code land in the same commit; user-visible increments go into `CHANGELOG.md [Unreleased]`.
+- Post verification commands/results and doc links on the PR; **AI stops there — never approve or merge. The user reviews and merges.**
 - Do not touch unrelated uncommitted changes; add files by explicit path.
 - AI-local rule files never enter the remote.
-- This repo does not merge branches autonomously; explain the plan and wait for user confirmation before merging or reverting.
+- Reverts also go through a `revert` branch + PR; explain the plan and wait for user confirmation before merging or reverting.
