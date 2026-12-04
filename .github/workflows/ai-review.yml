@@ -52,6 +52,8 @@ jobs:
           config.fallback_models: '[]'
           # SenseNova 6.8 Flash Lite 上下文 262K；PR-Agent 内置表没有该模型，必须显式给上限。
           config.custom_model_max_tokens: '262144'
+          # SenseNova 推理较慢，默认 120s 会超时；放宽到 10 分钟（job 上限 20 分钟）。
+          config.ai_timeout: '600'
           config.response_language: 'zh-CN'
           # 只做 review，不自动 describe / improve，避免改写 PR 描述或生成提交。
           github_action_config.auto_review: 'true'
