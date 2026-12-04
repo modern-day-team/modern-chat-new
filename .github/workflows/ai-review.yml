@@ -7,7 +7,7 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
 
 permissions:
-  contents: read
+  contents: write
   issues: write
   pull-requests: write
 
@@ -45,14 +45,57 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
-          # 任意 OpenAI Chat Completions 兼容端点；DeepSeek 填 https://api.deepseek.com/v1
-          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://api.openai.com/v1' }}
-          # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；DeepSeek 填 openai/deepseek-chat
-          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/gpt-4o-mini' }}
+          # 默认 DeepSeek 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
+          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://api.deepseek.com' }}
+          # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；可用 AI_REVIEW_MODEL 覆盖
+          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/deepseek-flash' }}
           config.fallback_models: '[]'
+          # DeepSeek Flash 上下文按 128K 保守声明；PR-Agent 内置表没有该模型时必须显式给上限。
+          config.custom_model_max_tokens: '128000'
+          # 默认 120s 对长 diff 偏紧，放宽到 10 分钟（job 上限 20 分钟）。
+          config.ai_timeout: '600'
           config.response_language: 'zh-CN'
           # 只做 review，不自动 describe / improve，避免改写 PR 描述或生成提交。
           github_action_config.auto_review: 'true'
           github_action_config.auto_describe: 'false'
           github_action_config.auto_improve: 'false'
           github_action_config.pr_actions: '["opened","reopened","ready_for_review","synchronize"]'
+
+      - name: AI 审查门禁
+        id: gate
+        if: steps.secret.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -e
+          owner="${GITHUB_REPOSITORY%/*}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          threads=$(gh api graphql \
+            -f query='query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{isResolved isOutdated comments(first:10){nodes{author{login} body commit{oid}}}}}}}}' \
+            -f owner="$owner" -f repo="$repo" -F pr="$PR_NUMBER")
+          count=$(echo "$threads" | jq --arg head "$HEAD_SHA" '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false and .isOutdated==false) | .comments.nodes[] | select(.author.login=="github-actions[bot]") | select(.commit.oid==$head) | select(.body | test("Possible Issue|Security|Bug"))] | length')
+          if [ "$count" -gt 0 ]; then
+            echo "::error::AI 审查发现 $count 个未解决问题，阻止自动合并"
+            exit 1
+          fi
+          echo "AI 审查未发现阻塞问题"
+
+  auto-merge:
+    name: Auto Merge
+    needs: review
+    if: |
+      always() &&
+      needs.review.result == 'success' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: 开启自动合并
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr merge ${{ github.event.pull_request.number }} --auto --squash --repo ${{ github.repository }}
