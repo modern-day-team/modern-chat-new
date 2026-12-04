@@ -45,10 +45,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
-          # 任意 OpenAI Chat Completions 兼容端点；DeepSeek 填 https://api.deepseek.com/v1
-          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://api.openai.com/v1' }}
-          # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；DeepSeek 填 openai/deepseek-chat
-          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/gpt-4o-mini' }}
+          # 默认 SenseNova 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
+          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://token.sensenova.cn/v1' }}
+          # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；可用 AI_REVIEW_MODEL 覆盖
+          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/sensenova-6.8-flash-lite' }}
           config.fallback_models: '[]'
           config.response_language: 'zh-CN'
           # 只做 review，不自动 describe / improve，避免改写 PR 描述或生成提交。

@@ -3,6 +3,8 @@
 
 [config]
 response_language = "zh-CN"
+# SenseNova 6.8 Flash Lite 上下文 262K；模型不在 PR-Agent 内置表时显式声明上限。
+custom_model_max_tokens = 262144
 
 [pr_reviewer]
 # 只报告可定位的问题，控制评论噪声与 token 成本。
