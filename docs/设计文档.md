@@ -697,7 +697,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 ## 12. 交付与 Git 约定
 - 远端：GitHub `https://github.com/modern-day-team/modern-chat-new.git`，分支 `main`。
-- 每完成一个模块自动 `git add -A` → commit → push，无需提醒。
+- `main` 为受保护分支：从最新 `main` 建短生命周期分支，完成后自动 commit → push 分支 → 创建 PR 到 `main`，CI 全绿且用户审查后合并；不直接 push `main`，AI 不自行合并。
 - **文档与代码同步更新**：用户不会去看提交记录，文档是了解功能变更的唯一窗口。每次提交涉及内容更新（新功能、行为变更、入口位置调整、配置项增删、部署方式变化等）时，必须在**同一次提交内**把变更写进对应文档，不得拖延或事后补写：
   - 功能/架构/协议变化 → `docs/设计文档.md`（必要时同步 §13 实施记录）
   - 接口字段/校验/错误码变化 → `docs/后端需求规格.md`（先改文档再改代码）
