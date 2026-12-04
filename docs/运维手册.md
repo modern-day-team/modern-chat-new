@@ -556,8 +556,8 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `AI_REVIEW_API_KEY`，值为模型 API Key。
 2. 可选 **Repository variables**（同一页面 Variables 页签）：
-   - `AI_REVIEW_API_BASE`：OpenAI Chat Completions 兼容端点，默认 `https://token.sensenova.cn/v1`。
-   - `AI_REVIEW_MODEL`：模型名，默认 `openai/sensenova-6.8-flash-lite`（`openai/` 前缀表示走 OpenAI 兼容通道）。
+   - `AI_REVIEW_API_BASE`：OpenAI Chat Completions 兼容端点，默认 `https://api.deepseek.com/v1`。
+   - `AI_REVIEW_MODEL`：模型名，默认 `openai/deepseek-flash`（`openai/` 前缀表示走 OpenAI 兼容通道）。
 3. 模型必须兼容 OpenAI Chat Completions；密钥只放 Secret，禁止写进工作流、`.pr_agent.toml` 或仓库。
 
 ### 9.2 触发与行为

@@ -45,14 +45,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
-          # 默认 SenseNova 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
-          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://token.sensenova.cn/v1' }}
+          # 默认 DeepSeek 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
+          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://api.deepseek.com/v1' }}
           # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；可用 AI_REVIEW_MODEL 覆盖
-          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/sensenova-6.8-flash-lite' }}
+          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/deepseek-flash' }}
           config.fallback_models: '[]'
-          # SenseNova 6.8 Flash Lite 上下文 262K；PR-Agent 内置表没有该模型，必须显式给上限。
-          config.custom_model_max_tokens: '262144'
-          # SenseNova 推理较慢，默认 120s 会超时；放宽到 10 分钟（job 上限 20 分钟）。
+          # DeepSeek Flash 上下文按 128K 保守声明；PR-Agent 内置表没有该模型时必须显式给上限。
+          config.custom_model_max_tokens: '128000'
+          # 默认 120s 对长 diff 偏紧，放宽到 10 分钟（job 上限 20 分钟）。
           config.ai_timeout: '600'
           config.response_language: 'zh-CN'
           # 只做 review，不自动 describe / improve，避免改写 PR 描述或生成提交。
