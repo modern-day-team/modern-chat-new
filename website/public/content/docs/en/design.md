@@ -674,7 +674,7 @@ The first registered account becomes the site admin (`/admin`: ban users / reset
 
 ## 12. Delivery & Git Conventions
 - Remote: GitHub `https://github.com/modern-day-team/modern-chat-new.git`, branch `main`.
-- After each finished module, automatically `git add -A` → commit → push, no reminders needed.
+- `main` is protected: branch from the latest `main`, then automatically commit → push the branch → open a PR to `main` after each module. Merge only after CI is green and the user has reviewed; never push directly to `main`, and AI never merges on its own.
 - **Docs and code update together**: users do not read commit logs, and docs are the only window into feature changes. Whenever a commit involves a content update (new feature, behavior change, entry-point move, config addition/removal, deployment change, etc.), the change must be written into the corresponding doc **in the same commit**, never deferred or backfilled:
   - Feature/architecture/protocol changes → `docs/设计文档.md` (and §13 implementation log when necessary)
   - API field/validation/error-code changes → `docs/后端需求规格.md` (change the doc before the code)
