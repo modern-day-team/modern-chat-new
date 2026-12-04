@@ -67,10 +67,9 @@ type clientFrame struct {
 	Emoji  string `json:"emoji"`
 	Action string `json:"action"`
 	// 通话信令（§3.3.1）：callId 一路通话 ID；toUserId / mediaType 用于 invite；
-	// toSid 为精确投递的目标设备；sdp / candidate 为 WebRTC 信令载荷。
+	// sdp / candidate 为 WebRTC 信令载荷。目标设备由服务端按 callId 与发送方身份推导。
 	CallID    string `json:"callId"`
 	ToUserID  uint   `json:"toUserId"`
-	ToSid     string `json:"toSid"`
 	MediaType string `json:"mediaType"`
 	SDP       string `json:"sdp"`
 	Candidate string `json:"candidate"`

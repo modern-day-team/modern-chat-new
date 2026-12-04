@@ -368,7 +368,7 @@ GITHUB_TOKEN=               # GitHub API 令牌（可选，防匿名 60 次/小�
 VAPID_PUBLIC_KEY= VAPID_PRIVATE_KEY= VAPID_SUBJECT=mailto:admin@localhost
 # Redis 可选：配置后限流使用共享配额（多实例）；连接失败自动降级为内存
 REDIS_ADDR= REDIS_PASSWORD= REDIS_DB=0
-# 邮件可选；缺省时 forgot 走日志输出（release 默认不打印完整令牌）
+# 邮件可选；缺省时 forgot 不发信，令牌永不写日志
 SMTP_HOST= SMTP_PORT= SMTP_USER= SMTP_PASS= SMTP_FROM= LOG_RESET_LINK=false
 MAIL_PROVIDER=smtp             # smtp | api | ses
 MAIL_API_URL= MAIL_API_KEY=    # api 通道：通用 JSON 投递地址 + Bearer

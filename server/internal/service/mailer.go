@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/smtp"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,14 +55,13 @@ func (m *Mailer) Config() config.SMTPConfig {
 func (m *Mailer) SendResetLink(to, link, token string) {
 	cfg := m.Config()
 	if !cfg.Enabled() {
-		// 日志里出现完整链接 = 把可用的重置令牌暴露给所有能读日志的人
-		//（日志平台、运维脚本、备份）。生产默认只记「未配置」，需要排查时
-		// 显式设置 LOG_RESET_LINK=true。
+		// 令牌绝不进入日志（无论放在 query 还是 path）：能读日志的人不应
+		// 因此获得账户接管入口。LOG_RESET_LINK 仅保留旧配置兼容，开启时
+		// 也只记录目标站点的 scheme + host，便于排查走错前端。
 		if cfg.LogResetLink {
-			slog.Warn("mail(SMTP 未配置) password reset link", "to", to, "link", link)
+			slog.Warn("mail(SMTP 未配置) 重置邮件未发送", "to", to, "target", resetTarget(link))
 		} else {
-			slog.Warn("mail(SMTP 未配置) 重置邮件未发送；如需在日志中查看链接请设置 LOG_RESET_LINK=true",
-				"to", to)
+			slog.Warn("mail(SMTP 未配置) 重置邮件未发送；令牌不会写入日志，请配置 SMTP 后重试", "to", to)
 		}
 		return
 	}
@@ -170,6 +170,16 @@ func sesTestMail(cfg config.SMTPConfig, to, text string) sesMail {
 		},
 		text: text,
 	}
+}
+
+// resetTarget 只保留 URL 的 scheme + host；token 可能在 query 也可能在 path，
+// 两者都不写入日志。解析失败返回固定占位，不回显原始链接。
+func resetTarget(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "(无效地址)"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // usernameOfEmail 模板里用于称呼的昵称：取邮箱 @ 前的部分。

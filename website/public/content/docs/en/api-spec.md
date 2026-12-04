@@ -372,7 +372,7 @@ GITHUB_TOKEN=               # GitHub API token (optional, avoids the 60/hour ano
 VAPID_PUBLIC_KEY= VAPID_PRIVATE_KEY= VAPID_SUBJECT=mailto:admin@localhost
 # Redis optional: when set, rate limits share a quota (multi-instance); on failure falls back to memory
 REDIS_ADDR= REDIS_PASSWORD= REDIS_DB=0
-# Mail optional; without it, forgot logs the link (release doesn't print the full token by default)
+# Mail optional; without it, forgot sends nothing and tokens are never logged
 SMTP_HOST= SMTP_PORT= SMTP_USER= SMTP_PASS= SMTP_FROM= LOG_RESET_LINK=false
 MAIL_PROVIDER=smtp             # smtp | api | ses
 MAIL_API_URL= MAIL_API_KEY=    # api: generic JSON delivery URL + Bearer

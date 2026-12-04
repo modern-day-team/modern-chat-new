@@ -35,6 +35,12 @@
 - **手机端视频宽度规则归位**：竖屏视频 `min(70vw,260px)` 规则原先写在父组件 scoped 样式里根本命中不到行组件，现移入 `MessageRow.vue` 自身样式块。
 - **内网 http 部署下「复制」按钮必然失败**：`navigator.clipboard` 只在安全上下文（https / localhost）可用，内网 `http://` 下为 `undefined`，而全站 6 处复制逻辑里有 5 处直接调用（仅消息气泡做了 `execCommand` 回退），导致复制邀请链接、邀请码、昵称、版本号、插件 `clipboard.writeText` 一律抛错。现统一走 `composables/clipboard.ts` 的 `copyText()`：先异步 API、失败退回 `execCommand`。
 - **后台密钥「已设置」提示显示 i18n 键字面量**：系统设置页用 `t('admin.secretSaved')`，但该键实际定义在 `me` 命名空间下，SMTP 密码 / API Key / SES SecretKey / Redis 密码 / 对象存储 SecretKey 的提示全部显示 `admin.secretSaved`。已在 admin 命名空间补齐中英文案。
+- **密码重置令牌永不进入日志**：未配置邮件服务时原会在日志打印含可用令牌的完整重置链接（release 下也仅靠 `ALLOW_RESET_LINK_IN_LOGS` 兜底）。现在彻底移除该路径：`LOG_RESET_LINK` 仅保留旧配置兼容，开启时也只记录脱敏后的目标站点（scheme + host），令牌无论放在 query 还是 path 都不落日志；移除 `ALLOW_RESET_LINK_IN_LOGS` 例外开关，并补脱敏回归测试。
+- **列表接口空结果统一为 `[]`**：后台用户 / 插件 / 审计三个分页列表在 GORM 返回 nil slice 时会序列化成 `null`，现统一经 `nonNil` 归一，恒返回空数组。
+- **插件相关 400 错误文案统一中文**：插件拉取 / 编译 / SDK 校验、服务端 manifest 解析、WASM 校验原先会把底层英文错误（如 `invalid plugin`、`WASM 编译失败: ...`）直接回显给客户端；现由 `clientErr` 剥掉英文哨兵前缀并用中文兜底，细节只保留在服务端日志。
+- **WS 上行帧移除契约外字段**：`clientFrame` 删除已不使用的 `toSid`，与 `contracts/ws-frames.json` 和前端口径一致；目标设备仍由服务端按 `callId` 与发送方身份推导。
+- **设计令牌审计补齐**：`web/src/assets/main.css` 三处硬编码 `#fff` 改为 `var(--td-text-color-anti)`。
+- **数据库迁移编号口径对齐**：明确仓库现存 0026 / 0027 后直接到 0031，0028–0030 无迁移文件；历史文档中的 0029 / 0030 是旧站升级脚本写入 `schema_migrations` 的记录，不新增占位迁移，避免误建表。
 
 ### 重构与清理
 

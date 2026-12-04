@@ -59,7 +59,8 @@ func (h *ServerPluginHandler) Install(c *gin.Context) {
 	}
 	m, err := serverplugin.ParseManifest(raw)
 	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		slog.Warn("server plugin manifest parse failed", "err", err.Error())
+		fail(c, http.StatusBadRequest, clientErr(err, "插件 manifest 不合法"))
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -131,7 +132,8 @@ func (h *ServerPluginHandler) UploadWASM(c *gin.Context) {
 		return
 	}
 	if err := serverplugin.ValidateWASM(c.Request.Context(), data); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		slog.Warn("server plugin wasm validation failed", "id", id, "err", err.Error())
+		fail(c, http.StatusBadRequest, "WASM 文件校验失败，请确认文件完整且由官方工具链编译")
 		return
 	}
 	sum := sha256.Sum256(data)

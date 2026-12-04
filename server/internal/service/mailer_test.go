@@ -21,6 +21,19 @@ func TestNormalizeEmail(t *testing.T) {
 	}
 }
 
+func TestResetTargetNeverContainsToken(t *testing.T) {
+	for _, link := range []string{
+		"https://chat.example.com/forgot?token=abc123",
+		"https://chat.example.com/reset/abc123",
+		"not a url with abc123",
+	} {
+		got := resetTarget(link)
+		if strings.Contains(got, "abc123") || strings.Contains(got, "?") {
+			t.Fatalf("resetTarget(%q) 泄露了令牌或查询串: %q", link, got)
+		}
+	}
+}
+
 func TestBuildResetMessage(t *testing.T) {
 	m := NewMailer(config.SMTPConfig{Host: "smtp.qq.com", Port: "465", From: "no-reply@example.com"})
 	link := "https://chat.example.com/forgot?token=abc123"

@@ -766,7 +766,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **分页口径单一出口**：新增 `parsePaging(c)`（page/pageSize 解析 + 钳制 [1,100] + 默认 1/20），替换 `handler/admin.go` 用户 / 插件 / 审计三处完全同构的复写。
 - **文本工具下沉为叶子包**：新增 `internal/textutil`（`TruncateRunes`），取代 `service/migrate.go` 与 `store/audit.go` 各自一份的同名实现——store 与 service 共用同一实现，避免任一方向的反向依赖。
 - **清理冗余**：删除 `service/image_webp.go` 里遮蔽 Go 内置 `max` 的自定义函数（项目为 Go 1.26，内置 `max` 可直接用于 int）。
-- **未纳入本批（需单独立项）**：`cmd/server/main.go` 的建表双轨（`RunMigrations` 与 `AutoMigrate` 并存）、`server/migrations/` 缺失 0028–0030 的版本断号——两者会静默导致 schema 漂移，须先在生产库核对 `schema_migrations` 实际版本，不宜在结构整理中顺手改。
+- **迁移断号口径已对齐（2026-12-04）**：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`、0031 起；0028–0030 没有文件，历史文档里的「0029 旧站迁移表 / 0030 群聊管理列」是旧站升级脚本写入 `schema_migrations` 的记录，不补占位迁移。`golang-migrate` 按版本号执行、不要求连续，新库以 `server/migrations/` 现有文件为准。`cmd/server/main.go` 的建表双轨（`RunMigrations` 与 `AutoMigrate` 并存）仍按二期边界单独立项，改动前须在生产库核对 `schema_migrations` 实际版本。
 
 ### 13.9 好友域业务规则归位（2026-12-04）
 延续 §13.6 / §13.7 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把好友关系从 handler 直连 store 收敛为 service 内核，REST 形状、状态码与文案均未改动：

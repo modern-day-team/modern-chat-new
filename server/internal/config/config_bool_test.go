@@ -52,9 +52,9 @@ func TestConfig_LegacyEnabled_WhitespaceOnly(t *testing.T) {
 func TestConfig_SSOEnabled(t *testing.T) {
 	// 统一登录：站点地址、中心地址、客户端 ID、客户端密钥都非空才启用
 	full := Config{
-		SSOSiteURL:     "https://chat.example.com",
-		SSOHubURL:      "https://hub.example.com",
-		SSOClientID:    "client-id",
+		SSOSiteURL:      "https://chat.example.com",
+		SSOHubURL:       "https://hub.example.com",
+		SSOClientID:     "client-id",
 		SSOClientSecret: "client-secret",
 	}
 	if !full.SSOEnabled() {

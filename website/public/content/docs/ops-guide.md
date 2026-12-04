@@ -76,7 +76,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `MAIL_SES_REGION` | `ap-hongkong` | 否 | SES 所在地域，默认香港；国内站填 `ap-guangzhou` / `ap-shanghai`。模板与发件域名按地域隔离，填错会报找不到模板；后台可改 |
 | `MAIL_SES_TEMPLATE_ID` | 空 | 否 | **验证码模板** ID（数字），变量：`code` / `minutes` / `email` / `username` / `year`。腾讯云要求模板体现具体业务、变量:文字 ≤ 1:5，不接受全变量模板；留空走 Simple 正文（需申请非模板发送权限） |
 | `MAIL_SES_RESET_TEMPLATE_ID` | 空 | 否 | **重置密码模板** ID（数字），变量：`token` / `minutes` / `email` / `username` / `year`。站点域名由模板正文写死（腾讯云要求 URL 域名确定）；留空走 Simple 正文 |
-| `LOG_RESET_LINK` | release 下 `false`，其他模式 `true` | 否 | 未配置邮件服务时是否把**完整重置链接**写进日志。生产默认关闭：日志里的可用令牌等于账户接管入口（日志平台/备份都能看到）。确实要靠日志取链接时再显式开 |
+| `LOG_RESET_LINK` | `false` | 否 | 旧配置兼容项：开启时未配置邮件服务也**只记录目标站点**（scheme + host），令牌与完整链接永不写入日志。排查邮件通道请用后台「发送测试邮件」，不要依赖日志取令牌 |
 | `WEB_UPDATE` | `true` | 否 | 站长后台「在线更新」开关。`false` 时 `/api/admin/update/*` 全部不可用，自动更新也一并关闭；Docker / 裸机部署自动不可用（见 §4.2） |
 | `AUTO_UPDATE` | `true` | 否 | 自动更新开关：发行版 + systemd 部署定时查 GitHub Release，发现新 tag 自动升级（与后台一键更新同一条链路）。仅发行版部署生效，源码 / Docker / 裸机自动跳过；每次触发写 `auto_update` 审计。设 `false` 关闭 |
 | `AUTO_UPDATE_INTERVAL` | `30` | 否 | 自动更新检查间隔（分钟），下限 5、上限 1440；低于 5 或非法值回退 30。GitHub 匿名 API 限流 60 次/小时/IP，多实例同 IP 建议配 `GITHUB_TOKEN` 或调大间隔 |
@@ -425,7 +425,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | `friends (friend_id, status)` 复合索引 | 只建索引，无数据变更；低峰执行即可（MySQL 8 Online DDL 不锁表） | 删索引即可，好友反查退回全表扫描（性能退化，无数据风险） |
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
-> 编号说明：0026–0030 已在生产库的历史升级 / 旧站迁移中使用（0026 legacy_migration、0027 twofa、0029 旧站迁移表、0030 群聊管理列），本索引顺延到 0031，避免与 `schema_migrations` 已有版本冲突。
+> 编号说明：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`，之后直接到 0031；**0028–0030 无迁移文件**。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。
@@ -468,7 +468,7 @@ grep -E 'rate|ban|kick' server/logs/*.log | tail -30
 **Q1：用户说没收到重置密码邮件**
 先确认邮件通道。`MAIL_PROVIDER=smtp` 要配 `SMTP_HOST/PORT/USER/PASS/FROM`，其中 `SMTP_FROM` 必须与 `SMTP_USER` 一致，QQ / 163 用**授权码**；`api` 要配 `MAIL_API_URL/MAIL_API_KEY`；`ses` 要配 SecretId / SecretKey / 发件人，并在腾讯云控制台验证发件人身份。后台「系统设置 → 邮件服务」可点「发送测试邮件」直接看错误。
 
-未配置邮件服务时，链接**默认不再写日志**（`LOG_RESET_LINK` 在 release 模式下为 false，避免日志里的可用令牌变成账户接管入口）。确需排查时临时设 `LOG_RESET_LINK=true` 并重启，取完链接立刻关掉：`grep "password reset link" server/logs/*.log`。
+未配置邮件服务时，重置邮件不会发出；**令牌和完整链接永不写入日志**（即使 `LOG_RESET_LINK=true` 也只记目标站点 scheme + host）。排查请核对 SMTP/SES 配置并用后台「系统设置 → 邮件服务 → 发送测试邮件」，不要试图从日志取令牌。
 
 **Q1b：腾讯云 SES 报 `MissingTemplate` / `Simple` 相关错误**
 SES 官方 `SendEmail` 默认只接受模板发送。后台模板 ID 留空会走 Simple 纯文本通道，**需先向腾讯云申请非模板发送权限**。正常配置是**两个模板**：验证码模板（变量 `code` / `minutes` / `email` / `username` / `year`）填进「验证码模板 ID」，重置密码模板（变量 `token` / `minutes` / `email` / `username` / `year`）填进「重置密码模板 ID」，无需改代码。

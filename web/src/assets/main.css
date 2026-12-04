@@ -251,7 +251,7 @@ a {
 
 .mc-dsegmented__item.is-active {
   background: var(--td-brand-color);
-  color: #fff;
+  color: var(--td-text-color-anti);
   font-weight: 500;
 }
 
@@ -385,7 +385,7 @@ a {
 
 .mc-dtabs__item.is-active {
   background: var(--td-brand-color);
-  color: #fff;
+  color: var(--td-text-color-anti);
   font-weight: 500;
 }
 
@@ -441,7 +441,7 @@ a {
 .mc-dsteps__item.is-active .mc-dsteps__dot {
   border-color: var(--td-brand-color);
   background: var(--td-brand-color);
-  color: #fff;
+  color: var(--td-text-color-anti);
 }
 
 .mc-dempty {

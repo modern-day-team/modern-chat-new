@@ -142,9 +142,8 @@ type SMTPConfig struct {
 	SESRegion          string
 	SESTemplateID      string // 验证码模板（变量：code / email / minutes / username / year）
 	SESResetTemplateID string // 重置密码模板（变量：token / email / minutes / username / year）
-	// LogResetLink 未配置邮件服务时，是否把完整的重置链接写进日志。
-	// 默认仅在非 release 模式开启：日志里出现可用令牌等于把账户接管入口
-	// 暴露给所有能看日志的人（含日志采集平台）。
+	// LogResetLink 旧配置兼容项：开启时未配置邮件服务也只记录重置链接的
+	// 目标站点（scheme + host），令牌与完整链接永不写入日志。默认关闭。
 	LogResetLink bool
 }
 
@@ -256,8 +255,8 @@ func Load() (Config, error) {
 			User:               os.Getenv("SMTP_USER"),
 			Pass:               os.Getenv("SMTP_PASS"),
 			From:               getv("SMTP_FROM", "modernchat@localhost"),
-			// 生产默认不把可用令牌写进日志；本地开发保留便利
-			LogResetLink: getBool("LOG_RESET_LINK", getv("GIN_MODE", "release") != "release"),
+			// 令牌永不写日志；此项仅控制是否额外记目标站点，默认关闭
+			LogResetLink: getBool("LOG_RESET_LINK", false),
 		},
 		TLSCertFile: os.Getenv("TLS_CERT_FILE"),
 		TLSKeyFile:  os.Getenv("TLS_KEY_FILE"),
@@ -302,17 +301,6 @@ func Load() (Config, error) {
 		}
 		cfg.JWTSecret = randomHex(32)
 		fmt.Fprintln(os.Stderr, "WARN: JWT_SECRET 未设置，已生成随机值（重启后所有登录态失效；仅限本地开发）")
-	}
-	// 生产模式开启 LOG_RESET_LINK 会把含可用令牌的重置链接写入日志，
-	// 任何能读日志的人都能拿到该链接重置密码。默认强制关闭；确需开启
-	// （如临时排查）必须显式设置 ALLOW_RESET_LINK_IN_LOGS=true。
-	if cfg.GinMode == "release" && cfg.SMTP.LogResetLink {
-		if os.Getenv("ALLOW_RESET_LINK_IN_LOGS") != "true" {
-			cfg.SMTP.LogResetLink = false
-			fmt.Fprintln(os.Stderr, "WARN: 生产模式已强制关闭 LOG_RESET_LINK（含可用令牌的重置链接会写入日志）；确需开启请显式设置 ALLOW_RESET_LINK_IN_LOGS=true 并限制日志访问。")
-		} else {
-			fmt.Fprintln(os.Stderr, "WARN: 生产模式 LOG_RESET_LINK=true 且已显式允许，日志将含可用密码重置链接，请确保日志访问权限受控。")
-		}
 	}
 	// DB_DSN 无弱默认值：未显式设置时拒绝启动，避免静默以 root:root 等弱凭据连接数据库
 	if strings.TrimSpace(cfg.DBDSN) == "" {
