@@ -523,3 +523,31 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 - [ ] nginx `client_max_body_size` ≥ **32 MB** (video default cap is 30 MB; nginx's default 1 MB returns 413 outright. Raising the video cap requires raising this too; leave ~2 MB headroom)
 - [ ] Firewall exposes only 80/443; backend 8080 reachable from localhost only
 - [ ] `server/.env` not committed (`git check-ignore server/.env` prints a path)
+
+---
+
+## 9. CI & AI PR Review
+
+The repo uses `.github/workflows/ai-review.yml` to run [PR-Agent](https://github.com/The-PR-Agent/pr-agent) (community Docker Action) on pull requests. It analyzes the diff and posts a Chinese review comment. No self-hosted server is required; only a workflow file and repository secrets.
+
+### 9.1 Setup
+
+1. **Settings → Secrets and variables → Actions → New repository secret**: create `AI_REVIEW_API_KEY` with your model API key.
+2. Optional **Repository variables**:
+   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://api.openai.com/v1`; for DeepSeek use `https://api.deepseek.com/v1`.
+   - `AI_REVIEW_MODEL`: model name, default `openai/gpt-4o-mini`; for DeepSeek use `openai/deepseek-chat` (the `openai/` prefix selects the OpenAI-compatible adapter).
+3. The model must support OpenAI Chat Completions. Keep the key in Secrets; never write it into the workflow, `.pr_agent.toml`, or the repo.
+
+### 9.2 Triggers & behavior
+
+- Triggers on PR `opened` / `reopened` / `ready_for_review` / `synchronize`; draft, Bot and fork PRs are skipped — forks cannot read secrets, and `pull_request_target` would widen the attack surface.
+- Runs `review`; `describe` and `improve` are disabled to avoid editing PR descriptions or generating commits.
+- A new push cancels the previous run (`concurrency`) to control duplicate cost.
+- Review language is `zh-CN`; security, contracts, docs, frontend, errors and migrations are prioritized in `extra_instructions` in `.pr_agent.toml`, so changing rules does not require touching the workflow.
+- The workflow only comments; it never approves or merges. To enforce it, add `AI PR Review / PR-Agent` as a required status check.
+
+### 9.3 Cost & boundaries
+
+- Each review consumes model tokens; large PRs are split into chunks and PR-Agent reports files it could not cover. Prefer small PRs.
+- AI review is a first pass, not a replacement for human review; the user still merges (consistent with the Git workflow rules).
+- If `AI_REVIEW_API_KEY` is missing, the workflow emits a warning and skips instead of failing CI; once configured, it runs on the next PR event.

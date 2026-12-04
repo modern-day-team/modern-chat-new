@@ -1,0 +1,58 @@
+# AI PR 审查：PR-Agent 社区版 Docker Action，在 PR 打开/更新时分析 diff 并留下中文评论。
+# 不需要自建服务器；模型密钥只读仓库 Secret，禁止写入仓库。
+name: AI PR Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: PR-Agent
+    # draft、Bot、fork PR 跳过：fork 读不到 secrets，用 pull_request_target 换密钥会扩大攻击面。
+    if: |
+      github.event.pull_request.draft == false &&
+      github.event.sender.type != 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检查模型密钥
+        id: secret
+        env:
+          AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
+        run: |
+          if [ -z "$AI_REVIEW_API_KEY" ]; then
+            echo "::warning::未配置 AI_REVIEW_API_KEY，跳过 AI 审查。请在 Settings → Secrets and variables → Actions 添加。"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: PR-Agent review
+        if: steps.secret.outputs.enabled == 'true'
+        # 固定到 v0.51.0 的 commit，避免 @main 漂移；升级时同时更新注释与 SHA。
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
+          # 任意 OpenAI Chat Completions 兼容端点；DeepSeek 填 https://api.deepseek.com/v1
+          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://api.openai.com/v1' }}
+          # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；DeepSeek 填 openai/deepseek-chat
+          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/gpt-4o-mini' }}
+          config.fallback_models: '[]'
+          config.response_language: 'zh-CN'
+          # 只做 review，不自动 describe / improve，避免改写 PR 描述或生成提交。
+          github_action_config.auto_review: 'true'
+          github_action_config.auto_describe: 'false'
+          github_action_config.auto_improve: 'false'
+          github_action_config.pr_actions: '["opened","reopened","ready_for_review","synchronize"]'
