@@ -32,15 +32,16 @@ type smtpSetting struct {
 	APIKey    string `json:"apiKey,omitempty"`
 	HasAPIKey bool   `json:"hasApiKey"`
 	// 腾讯云 SES：SecretId 回显；SecretKey 只提交不回显。
-	SESSecretID     string `json:"sesSecretId"`
-	SESSecretKey    string `json:"sesSecretKey,omitempty"`
-	HasSESSecretKey bool   `json:"hasSesSecretKey"`
-	SESRegion       string `json:"sesRegion"`
-	SESTemplateID   string `json:"sesTemplateId"`
-	Host            string `json:"host"`
-	Port            string `json:"port"`
-	User            string `json:"user"`
-	From            string `json:"from"`
+	SESSecretID        string `json:"sesSecretId"`
+	SESSecretKey       string `json:"sesSecretKey,omitempty"`
+	HasSESSecretKey    bool   `json:"hasSesSecretKey"`
+	SESRegion          string `json:"sesRegion"`
+	SESTemplateID      string `json:"sesTemplateId"`
+	SESResetTemplateID string `json:"sesResetTemplateId"`
+	Host               string `json:"host"`
+	Port               string `json:"port"`
+	User               string `json:"user"`
+	From               string `json:"from"`
 	// Pass 仅用于提交；读取时为空 → omitempty 不出现在响应里
 	Pass    string `json:"pass,omitempty"`
 	HasPass bool   `json:"hasPass"`
@@ -140,18 +141,19 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	}
 	view := settingsView{
 		SMTP: smtpSetting{
-			Provider:        all[store.KeyMailProvider],
-			APIURL:          all[store.KeyMailAPIURL],
-			HasAPIKey:       all[store.KeyMailAPIKey] != "",
-			SESSecretID:     all[store.KeyMailSESSecretID],
-			HasSESSecretKey: all[store.KeyMailSESSecretKey] != "",
-			SESRegion:       all[store.KeyMailSESRegion],
-			SESTemplateID:   all[store.KeyMailSESTemplateID],
-			Host:            all[store.KeySMTPHost],
-			Port:            all[store.KeySMTPPort],
-			User:            all[store.KeySMTPUser],
-			From:            all[store.KeySMTPFrom],
-			HasPass:         all[store.KeySMTPPass] != "",
+			Provider:           all[store.KeyMailProvider],
+			APIURL:             all[store.KeyMailAPIURL],
+			HasAPIKey:          all[store.KeyMailAPIKey] != "",
+			SESSecretID:        all[store.KeyMailSESSecretID],
+			HasSESSecretKey:    all[store.KeyMailSESSecretKey] != "",
+			SESRegion:          all[store.KeyMailSESRegion],
+			SESTemplateID:      all[store.KeyMailSESTemplateID],
+			SESResetTemplateID: all[store.KeyMailSESResetTemplateID],
+			Host:               all[store.KeySMTPHost],
+			Port:               all[store.KeySMTPPort],
+			User:               all[store.KeySMTPUser],
+			From:               all[store.KeySMTPFrom],
+			HasPass:            all[store.KeySMTPPass] != "",
 		},
 		Redis: redisSetting{
 			Addr:    all[store.KeyRedisAddr],
@@ -309,18 +311,19 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 
 	updates := map[string]string{
-		store.KeyMailProvider:      strings.TrimSpace(req.SMTP.Provider),
-		store.KeyMailAPIURL:        strings.TrimSpace(req.SMTP.APIURL),
-		store.KeyMailAPIKey:        req.SMTP.APIKey,
-		store.KeyMailSESSecretID:   strings.TrimSpace(req.SMTP.SESSecretID),
-		store.KeyMailSESSecretKey:  req.SMTP.SESSecretKey,
-		store.KeyMailSESRegion:     strings.TrimSpace(req.SMTP.SESRegion),
-		store.KeyMailSESTemplateID: strings.TrimSpace(req.SMTP.SESTemplateID),
-		store.KeySMTPHost:          strings.TrimSpace(req.SMTP.Host),
-		store.KeySMTPPort:          strings.TrimSpace(req.SMTP.Port),
-		store.KeySMTPUser:          strings.TrimSpace(req.SMTP.User),
-		store.KeySMTPFrom:          strings.TrimSpace(req.SMTP.From),
-		store.KeySMTPPass:          req.SMTP.Pass,
+		store.KeyMailProvider:           strings.TrimSpace(req.SMTP.Provider),
+		store.KeyMailAPIURL:             strings.TrimSpace(req.SMTP.APIURL),
+		store.KeyMailAPIKey:             req.SMTP.APIKey,
+		store.KeyMailSESSecretID:        strings.TrimSpace(req.SMTP.SESSecretID),
+		store.KeyMailSESSecretKey:       req.SMTP.SESSecretKey,
+		store.KeyMailSESRegion:          strings.TrimSpace(req.SMTP.SESRegion),
+		store.KeyMailSESTemplateID:      strings.TrimSpace(req.SMTP.SESTemplateID),
+		store.KeyMailSESResetTemplateID: strings.TrimSpace(req.SMTP.SESResetTemplateID),
+		store.KeySMTPHost:               strings.TrimSpace(req.SMTP.Host),
+		store.KeySMTPPort:               strings.TrimSpace(req.SMTP.Port),
+		store.KeySMTPUser:               strings.TrimSpace(req.SMTP.User),
+		store.KeySMTPFrom:               strings.TrimSpace(req.SMTP.From),
+		store.KeySMTPPass:               req.SMTP.Pass,
 
 		store.KeyRedisAddr: strings.TrimSpace(req.Redis.Addr),
 		store.KeyRedisDB:   strings.TrimSpace(req.Redis.DB),

@@ -132,13 +132,16 @@ type SMTPConfig struct {
 	APIURL string
 	APIKey string
 	// 腾讯云 SES 通道（Provider=ses 时必填）：
-	// SecretID / SecretKey 来自腾讯云访问管理；Region 留空默认 ap-guangzhou。
-	// TemplateID 留空走 Simple 正文（需向腾讯云申请非模板发送权限）；
-	// 填了则走模板通道，模板变量为 {{subject}} 与 {{content}}。
-	SESSecretID   string
-	SESSecretKey  string
-	SESRegion     string
-	SESTemplateID string
+	// SecretID / SecretKey 来自腾讯云访问管理；Region 留空默认 ap-hongkong（国内站填 ap-guangzhou）。
+	//
+	// 腾讯云要求模板必须体现具体业务、变量与文字比不超过 1:5，因此验证码与重置密码
+	// 各用一个模板（变量分别是 code / token），不能共用一个「全内容」变量。
+	// SESTemplateID 未填时走 Simple 正文（需向腾讯云申请非模板发送权限）。
+	SESSecretID        string
+	SESSecretKey       string
+	SESRegion          string
+	SESTemplateID      string // 验证码模板（变量：code / email / minutes / username / year）
+	SESResetTemplateID string // 重置密码模板（变量：token / email / minutes / username / year）
 	// LogResetLink 未配置邮件服务时，是否把完整的重置链接写进日志。
 	// 默认仅在非 release 模式开启：日志里出现可用令牌等于把账户接管入口
 	// 暴露给所有能看日志的人（含日志采集平台）。
@@ -240,18 +243,19 @@ func Load() (Config, error) {
 			DB:       int(geti("REDIS_DB", 0)),
 		},
 		SMTP: SMTPConfig{
-			Provider:      getv("MAIL_PROVIDER", "smtp"),
-			APIURL:        os.Getenv("MAIL_API_URL"),
-			APIKey:        os.Getenv("MAIL_API_KEY"),
-			SESSecretID:   os.Getenv("MAIL_SES_SECRET_ID"),
-			SESSecretKey:  os.Getenv("MAIL_SES_SECRET_KEY"),
-			SESRegion:     getv("MAIL_SES_REGION", "ap-guangzhou"),
-			SESTemplateID: os.Getenv("MAIL_SES_TEMPLATE_ID"),
-			Host:          os.Getenv("SMTP_HOST"),
-			Port:          getv("SMTP_PORT", "587"),
-			User:          os.Getenv("SMTP_USER"),
-			Pass:          os.Getenv("SMTP_PASS"),
-			From:          getv("SMTP_FROM", "modernchat@localhost"),
+			Provider:           getv("MAIL_PROVIDER", "smtp"),
+			APIURL:             os.Getenv("MAIL_API_URL"),
+			APIKey:             os.Getenv("MAIL_API_KEY"),
+			SESSecretID:        os.Getenv("MAIL_SES_SECRET_ID"),
+			SESSecretKey:       os.Getenv("MAIL_SES_SECRET_KEY"),
+			SESRegion:          getv("MAIL_SES_REGION", "ap-hongkong"),
+			SESTemplateID:      os.Getenv("MAIL_SES_TEMPLATE_ID"),
+			SESResetTemplateID: os.Getenv("MAIL_SES_RESET_TEMPLATE_ID"),
+			Host:               os.Getenv("SMTP_HOST"),
+			Port:               getv("SMTP_PORT", "587"),
+			User:               os.Getenv("SMTP_USER"),
+			Pass:               os.Getenv("SMTP_PASS"),
+			From:               getv("SMTP_FROM", "modernchat@localhost"),
 			// 生产默认不把可用令牌写进日志；本地开发保留便利
 			LogResetLink: getBool("LOG_RESET_LINK", getv("GIN_MODE", "release") != "release"),
 		},

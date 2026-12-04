@@ -1,8 +1,8 @@
 package service
 
 import (
-	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 )
@@ -39,19 +39,47 @@ func TestSESConfigured(t *testing.T) {
 	}
 }
 
-func TestSESTemplateData(t *testing.T) {
-	data, err := sesTemplateData("验证码 \"通知\"", "你的验证码是 123456\n请勿转发")
-	if err != nil {
-		t.Fatal(err)
+func TestSESTemplateVars(t *testing.T) {
+	cfg := config.SMTPConfig{
+		Provider:           "ses",
+		SESTemplateID:      "240868",
+		SESResetTemplateID: "240870",
+		From:               "noreply@example.com",
 	}
-	var got map[string]string
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
+
+	verify := sesVerifyMail(cfg, "user@example.com", "123456", 10*time.Minute)
+	if verify.templateID != "240868" {
+		t.Fatalf("验证码模板 ID 错误: %s", verify.templateID)
 	}
-	if got["subject"] != "验证码 \"通知\"" || got["content"] != "你的验证码是 123456\n请勿转发" {
-		t.Fatalf("模板变量不一致: %#v", got)
+	if verify.vars["code"] != "123456" || verify.vars["minutes"] != "10" ||
+		verify.vars["email"] != "user@example.com" || verify.vars["username"] != "user" {
+		t.Fatalf("验证码模板变量错误: %#v", verify.vars)
 	}
-	if len(got) != 2 {
-		t.Fatalf("模板变量应只有 subject/content: %#v", got)
+	if verify.vars["year"] == "" {
+		t.Fatal("验证码模板缺少 year")
+	}
+
+	reset := sesResetMail(cfg, "user@example.com", "tok123")
+	if reset.templateID != "240870" {
+		t.Fatalf("重置模板 ID 错误: %s", reset.templateID)
+	}
+	if reset.vars["token"] != "tok123" || reset.vars["minutes"] != "15" ||
+		reset.vars["username"] != "user" {
+		t.Fatalf("重置模板变量错误: %#v", reset.vars)
+	}
+
+	// 未配置重置模板时退回 Simple，正文兜底仍在
+	plain := sesResetMail(config.SMTPConfig{Provider: "ses"}, "user@example.com", "tok123")
+	if plain.templateID != "" || plain.text == "" {
+		t.Fatal("未配模板应退回 Simple 并保留正文")
+	}
+}
+
+func TestUsernameOfEmail(t *testing.T) {
+	if got := usernameOfEmail("abc@example.com"); got != "abc" {
+		t.Fatalf("应取 @ 前部分: %q", got)
+	}
+	if got := usernameOfEmail("plainaddress"); got != "plainaddress" {
+		t.Fatalf("无 @ 时原样返回: %q", got)
 	}
 }

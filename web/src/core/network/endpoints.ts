@@ -624,7 +624,10 @@ export interface AdminSettings {
     sesSecretId: string
     hasSesSecretKey: boolean
     sesRegion: string
+    /** 验证码模板（变量 code / minutes） */
     sesTemplateId: string
+    /** 重置密码模板（变量 token / minutes） */
+    sesResetTemplateId: string
     host: string; port: string; user: string; from: string; hasPass: boolean
   }
   redis: { addr: string; db: string; hasPass: boolean }
@@ -723,6 +726,7 @@ export interface AdminSettingsPayload {
     sesSecretKey?: string
     sesRegion: string
     sesTemplateId: string
+    sesResetTemplateId: string
     host: string; port: string; user: string; from: string; pass?: string
   }
   redis: { addr: string; db: string; pass?: string }

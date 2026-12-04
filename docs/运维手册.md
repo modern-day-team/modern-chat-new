@@ -73,8 +73,9 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `MAIL_PROVIDER` | `smtp` | 否 | 邮件通道：`smtp`（用上方 `SMTP_*`）、`api`（通用 HTTP API）或 `ses`（腾讯云 SES 官方 SDK）。后台配置优先 |
 | `MAIL_API_URL` / `MAIL_API_KEY` | 空 | 否 | `MAIL_PROVIDER=api` 时必填：通用 JSON 投递地址与 Bearer 令牌。可填 SendGrid / Resend / Mailgun 等端点；后台配置加密落库、不回显 |
 | `MAIL_SES_SECRET_ID` / `MAIL_SES_SECRET_KEY` | 空 | 否 | `MAIL_PROVIDER=ses` 时必填：腾讯云访问管理的 SecretId / SecretKey。后台配置加密落库、不回显 |
-| `MAIL_SES_REGION` | `ap-guangzhou` | 否 | SES 所在地域，如 `ap-shanghai`；后台可改 |
-| `MAIL_SES_TEMPLATE_ID` | 空 | 否 | SES 模板 ID（数字）。填了走模板通道（模板变量 `{{subject}}` / `{{content}}`，默认可用）；留空走 Simple 纯文本正文，**需向腾讯云申请非模板发送权限** |
+| `MAIL_SES_REGION` | `ap-hongkong` | 否 | SES 所在地域，默认香港；国内站填 `ap-guangzhou` / `ap-shanghai`。模板与发件域名按地域隔离，填错会报找不到模板；后台可改 |
+| `MAIL_SES_TEMPLATE_ID` | 空 | 否 | **验证码模板** ID（数字），变量：`code` / `minutes` / `email` / `username` / `year`。腾讯云要求模板体现具体业务、变量:文字 ≤ 1:5，不接受全变量模板；留空走 Simple 正文（需申请非模板发送权限） |
+| `MAIL_SES_RESET_TEMPLATE_ID` | 空 | 否 | **重置密码模板** ID（数字），变量：`token` / `minutes` / `email` / `username` / `year`。站点域名由模板正文写死（腾讯云要求 URL 域名确定）；留空走 Simple 正文 |
 | `LOG_RESET_LINK` | release 下 `false`，其他模式 `true` | 否 | 未配置邮件服务时是否把**完整重置链接**写进日志。生产默认关闭：日志里的可用令牌等于账户接管入口（日志平台/备份都能看到）。确实要靠日志取链接时再显式开 |
 | `WEB_UPDATE` | `true` | 否 | 站长后台「在线更新」开关。`false` 时 `/api/admin/update/*` 全部不可用，自动更新也一并关闭；Docker / 裸机部署自动不可用（见 §4.2） |
 | `AUTO_UPDATE` | `true` | 否 | 自动更新开关：发行版 + systemd 部署定时查 GitHub Release，发现新 tag 自动升级（与后台一键更新同一条链路）。仅发行版部署生效，源码 / Docker / 裸机自动跳过；每次触发写 `auto_update` 审计。设 `false` 关闭 |
@@ -470,7 +471,16 @@ grep -E 'rate|ban|kick' server/logs/*.log | tail -30
 未配置邮件服务时，链接**默认不再写日志**（`LOG_RESET_LINK` 在 release 模式下为 false，避免日志里的可用令牌变成账户接管入口）。确需排查时临时设 `LOG_RESET_LINK=true` 并重启，取完链接立刻关掉：`grep "password reset link" server/logs/*.log`。
 
 **Q1b：腾讯云 SES 报 `MissingTemplate` / `Simple` 相关错误**
-SES 官方 `SendEmail` 默认只接受模板发送。后台「模板 ID」留空会走 Simple 纯文本通道，**需先向腾讯云申请非模板发送权限**；未申请时请在控制台建一个包含 `{{subject}}` 与 `{{content}}` 两个变量的模板，把模板 ID 填进后台即可，无需改代码。地域默认 `ap-guangzhou`，其他地域需同步修改。`SecretKey` 加密落库，更换 `JWT_SECRET` 后必须重填。
+SES 官方 `SendEmail` 默认只接受模板发送。后台模板 ID 留空会走 Simple 纯文本通道，**需先向腾讯云申请非模板发送权限**。正常配置是**两个模板**：验证码模板（变量 `code` / `minutes` / `email` / `username` / `year`）填进「验证码模板 ID」，重置密码模板（变量 `token` / `minutes` / `email` / `username` / `year`）填进「重置密码模板 ID」，无需改代码。
+
+**Q1c：SES 模板审核被拒**
+最常见原因是**业务场景模糊**（一个通用模板同时承载验证码、重置、测试）或**变量可填充范围过宽**（用一个 `content` 变量装整篇正文）。腾讯云要求：模板必须体现具体业务，变量与文字比例不超过 1:5，不支持全变量模板；URL 的域名必须确定（如 `https://站点域名/reset?token={{token}}`），整条链接放进变量会被拒。因此**验证码与重置密码要分别建模板**，变量只放 `code` / `token` 这类短值。触发类邮件无字数下限，但比例要求同样适用。审核通常在一个工作日内完成，结果可在控制台「邮件配置 → 发信模板」红色感叹号处查看原因。
+
+**Q1d：模板建好了，发信仍报找不到模板**
+模板与发件域名**按地域隔离**。服务部署在香港时地域必须填 `ap-hongkong`，填成 `ap-guangzhou` 会查不到香港建的模板。发件地址同样要在对应地域完成验证。`SecretKey` 加密落库，更换 `JWT_SECRET` 后必须重填。
+
+**Q1e：重置密码邮件里的链接怎么来的**
+模板正文里由站长写死站点域名与路径（如 `https://你的域名/reset?token={{token}}`），程序只负责把令牌填进 `token` 变量。这样既满足腾讯云「URL 域名必须确定」的要求，又让链接可点击。SMTP / API 通道则发送程序拼好的完整链接。
 
 **Q2：WebSocket 连不上，控制台报 403**
 `FRONTEND_URL` 没包含实际访问的域名。浏览器的 Origin 必须与白名单**完全一致**（不带尾斜杠）。另外 nginx 的 `/ws` 必须配 `Upgrade` / `Connection` 头。

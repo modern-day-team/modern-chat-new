@@ -181,8 +181,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/announce` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写入系统会话（`conversations.type=3`）并 WS 推送给全部用户 |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
 | GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值** |
-| GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
-| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
+| GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
+| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
 | GET `/api/admin/invites` | — | `InviteCode[]`（`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`，新→旧） |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]`；码为 crypto/rand 12 字节 hex（24 位） |
 | POST `/api/admin/invites/:id/disable` | `{disabled}` | `{ok:true}`；停用 / 启用，不删除（保留审计线索） |
@@ -373,8 +373,9 @@ SMTP_HOST= SMTP_PORT= SMTP_USER= SMTP_PASS= SMTP_FROM= LOG_RESET_LINK=false
 MAIL_PROVIDER=smtp             # smtp | api | ses
 MAIL_API_URL= MAIL_API_KEY=    # api 通道：通用 JSON 投递地址 + Bearer
 MAIL_SES_SECRET_ID= MAIL_SES_SECRET_KEY=   # ses 通道：腾讯云凭证
-MAIL_SES_REGION=ap-guangzhou   # ses 地域
-MAIL_SES_TEMPLATE_ID=          # ses 模板 ID；留空走 Simple（需腾讯云非模板发送权限）
+MAIL_SES_REGION=ap-hongkong   # ses 地域（香港填 ap-hongkong，国内站 ap-guangzhou）
+MAIL_SES_TEMPLATE_ID=         # 验证码模板 ID（变量 code/minutes/email/username/year）；留空走 Simple
+MAIL_SES_RESET_TEMPLATE_ID=   # 重置密码模板 ID（变量 token/minutes/email/username/year）；留空走 Simple
 ```
 
 - 启动：读 env（JWT/前端来源校验）→ 连 DB（重试 10 次×2s）→ `MIGRATE=true` 跑迁移否则 AutoMigrate → 起 WS Hub → 监听

@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net"
 	"net/smtp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -64,7 +65,7 @@ func (m *Mailer) SendResetLink(to, link, token string) {
 		}
 		return
 	}
-	if err := deliver(cfg, to, "ModernChat 密码重置", resetBody(link, token)); err != nil {
+	if err := deliver(cfg, to, "ModernChat 密码重置", resetBody(link, token), sesResetMail(cfg, to, token)); err != nil {
 		slog.Error("mail send failed", "to", to, "provider", cfg.Provider, "err", err.Error())
 		return
 	}
@@ -84,7 +85,7 @@ func (m *Mailer) SendVerifyCode(to, code string, ttl time.Duration) error {
 	body := "你的注册验证码是：" + code + "\r\n\r\n" +
 		fmt.Sprintf("有效期 %d 分钟，仅可使用一次，请勿转发给他人。\r\n\r\n", int(ttl.Minutes())) +
 		"若非本人操作，请忽略本邮件。\r\n"
-	if err := deliver(cfg, to, "ModernChat 注册验证码", body); err != nil {
+	if err := deliver(cfg, to, "ModernChat 注册验证码", body, sesVerifyMail(cfg, to, code, ttl)); err != nil {
 		slog.Error("mail send failed", "to", to, "provider", cfg.Provider, "err", err.Error())
 		return err
 	}
@@ -99,13 +100,16 @@ func (m *Mailer) SendTest(to string) error {
 	if !cfg.Enabled() {
 		return errors.New("SMTP 尚未配置（host / from 为空）")
 	}
-	return deliver(cfg, to, "ModernChat 邮件测试",
-		"这是一封来自 ModernChat 后台的测试邮件。\r\n\r\n收到它说明邮件服务配置可用。\r\n")
+	testBody := "这是一封来自 ModernChat 后台的测试邮件。\r\n\r\n收到它说明邮件服务配置可用。\r\n"
+	return deliver(cfg, to, "ModernChat 邮件测试", testBody, sesTestMail(cfg, to, testBody))
 }
 
 // deliver 按 Provider 分派：smtp 用原 net/smtp 实现，api 用通用 HTTP JSON 通道，
 // ses 走腾讯云官方 SDK。配置不完整时回落 SMTP，保留原有安全语义（调用点决定失败是静默还是返回错误）。
-func deliver(cfg config.SMTPConfig, to, subject, body string) error {
+//
+// body 是 SMTP / API 通道的完整正文；ses 是给 SES 的模板化内容。
+// 腾讯云要求模板体现具体业务、变量占比不超过 1:5，因此验证码与重置密码各用一个模板。
+func deliver(cfg config.SMTPConfig, to, subject, body string, ses sesMail) error {
 	switch cfg.Provider {
 	case "api":
 		if apiConfigured(cfg) {
@@ -113,10 +117,67 @@ func deliver(cfg config.SMTPConfig, to, subject, body string) error {
 		}
 	case "ses":
 		if sesConfigured(cfg) {
-			return sendSESMail(cfg, to, subject, body)
+			return sendSESMail(cfg, to, subject, ses)
 		}
 	}
 	return sendMail(cfg, to, buildPlainMessage(cfg, to, subject, body))
+}
+
+// sesVerifyMail 注册验证码邮件的模板内容（模板 240868 一类，变量 code / minutes）。
+func sesVerifyMail(cfg config.SMTPConfig, to, code string, ttl time.Duration) sesMail {
+	minutes := int(ttl.Minutes())
+	return sesMail{
+		templateID: cfg.SESTemplateID,
+		vars: map[string]string{
+			"code":     code,
+			"email":    to,
+			"minutes":  strconv.Itoa(minutes),
+			"username": usernameOfEmail(to),
+			"year":     strconv.Itoa(time.Now().Year()),
+		},
+		text: "您的注册验证码是 " + code + "，" + strconv.Itoa(minutes) + " 分钟内有效，仅可使用一次，请勿转发给他人。",
+	}
+}
+
+// sesResetMail 重置密码邮件的模板内容（模板 240870 一类，变量 token / minutes）。
+//
+// 模板正文里由站长写死站点域名，变量只放令牌：腾讯云要求 URL 域名必须确定，
+// 而部署域名随站点而变，整条链接放进变量会被判为「变量可填充范围过宽」。
+func sesResetMail(cfg config.SMTPConfig, to, token string) sesMail {
+	return sesMail{
+		templateID: cfg.SESResetTemplateID,
+		vars: map[string]string{
+			"token":    token,
+			"email":    to,
+			"minutes":  "15",
+			"username": usernameOfEmail(to),
+			"year":     strconv.Itoa(time.Now().Year()),
+		},
+		text: "请打开 ModernChat 网站的「忘记密码」页面，把下面的重置令牌粘贴到输入框（15 分钟内有效）：\r\n\r\n" + token,
+	}
+}
+
+// sesTestMail 测试邮件复用验证码模板（目的是确认通道可用，不追求业务语义）。
+func sesTestMail(cfg config.SMTPConfig, to, text string) sesMail {
+	return sesMail{
+		templateID: cfg.SESTemplateID,
+		vars: map[string]string{
+			"code":     "000000",
+			"email":    to,
+			"minutes":  "10",
+			"username": usernameOfEmail(to),
+			"year":     strconv.Itoa(time.Now().Year()),
+		},
+		text: text,
+	}
+}
+
+// usernameOfEmail 模板里用于称呼的昵称：取邮箱 @ 前的部分。
+func usernameOfEmail(email string) string {
+	if i := strings.Index(email, "@"); i > 0 {
+		return email[:i]
+	}
+	return email
 }
 
 // resetBody 重置邮件正文（链接 + 令牌原文，兼容客户端改写链接的场景）。

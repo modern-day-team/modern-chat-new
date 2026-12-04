@@ -309,7 +309,7 @@ func TestSESMailConfig(t *testing.T) {
 		mail.SESTemplateID != "12345" || mail.From != "noreply@example.com" {
 		t.Fatalf("SES 环境变量未正确读取: %#v", mail)
 	}
-	if mail.SESRegion != "ap-guangzhou" {
+	if mail.SESRegion != "ap-hongkong" {
 		t.Fatalf("SES 区域默认值错误: %q", mail.SESRegion)
 	}
 	if !(SMTPConfig{Provider: "ses", SESSecretID: "id", SESSecretKey: "key", From: "a@b.com"}).Enabled() {

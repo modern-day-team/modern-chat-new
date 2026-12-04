@@ -255,7 +255,7 @@ async function testStorageConnection() {
 const settingsForm = ref<AdminSettingsPayload>({
   smtp: {
     provider: 'smtp', apiUrl: '', apiKey: '',
-    sesSecretId: '', sesSecretKey: '', sesRegion: 'ap-guangzhou', sesTemplateId: '',
+    sesSecretId: '', sesSecretKey: '', sesRegion: 'ap-hongkong', sesTemplateId: '', sesResetTemplateId: '',
     host: '', port: '465', user: '', from: '', pass: '',
   },
   redis: { addr: '', db: '0', pass: '' },
@@ -308,8 +308,9 @@ async function fetchSettings() {
         apiKey: '',
         sesSecretId: s.smtp.sesSecretId || '',
         sesSecretKey: '',
-        sesRegion: s.smtp.sesRegion || 'ap-guangzhou',
+        sesRegion: s.smtp.sesRegion || 'ap-hongkong',
         sesTemplateId: s.smtp.sesTemplateId || '',
+        sesResetTemplateId: s.smtp.sesResetTemplateId || '',
         host: s.smtp.host,
         port: s.smtp.port || '465',
         user: s.smtp.user,
@@ -1941,12 +1942,18 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </label>
               <label class="mc-settings__field">
                 <span>{{ t('admin.sesRegion') }}</span>
-                <UiInput v-model="settingsForm.smtp.sesRegion" placeholder="ap-guangzhou" />
+                <UiInput v-model="settingsForm.smtp.sesRegion" placeholder="ap-hongkong" />
+                <span class="mc-settings__note">{{ t('admin.sesRegionHint') }}</span>
               </label>
               <label class="mc-settings__field">
                 <span>{{ t('admin.sesTemplateId') }}</span>
                 <UiInput v-model="settingsForm.smtp.sesTemplateId" placeholder="12345" />
                 <span class="mc-settings__note">{{ t('admin.sesTemplateHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesResetTemplateId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesResetTemplateId" placeholder="12345" />
+                <span class="mc-settings__note">{{ t('admin.sesResetTemplateHint') }}</span>
               </label>
               <label class="mc-settings__field">
                 <span>{{ t('admin.smtpFrom') }}</span>
