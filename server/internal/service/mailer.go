@@ -65,7 +65,7 @@ func (m *Mailer) SendResetLink(to, link, token string) {
 		return
 	}
 	if err := deliver(cfg, to, "ModernChat 密码重置", resetBody(link, token)); err != nil {
-		slog.Error("mail send failed", "to", to, "host", cfg.Host, "port", cfg.Port, "err", err.Error())
+		slog.Error("mail send failed", "to", to, "provider", cfg.Provider, "err", err.Error())
 		return
 	}
 	slog.Info("mail sent", "to", to)
@@ -85,7 +85,7 @@ func (m *Mailer) SendVerifyCode(to, code string, ttl time.Duration) error {
 		fmt.Sprintf("有效期 %d 分钟，仅可使用一次，请勿转发给他人。\r\n\r\n", int(ttl.Minutes())) +
 		"若非本人操作，请忽略本邮件。\r\n"
 	if err := deliver(cfg, to, "ModernChat 注册验证码", body); err != nil {
-		slog.Error("mail send failed", "to", to, "host", cfg.Host, "port", cfg.Port, "err", err.Error())
+		slog.Error("mail send failed", "to", to, "provider", cfg.Provider, "err", err.Error())
 		return err
 	}
 	slog.Info("mail sent", "to", to, "kind", "verify-code")
@@ -103,11 +103,18 @@ func (m *Mailer) SendTest(to string) error {
 		"这是一封来自 ModernChat 后台的测试邮件。\r\n\r\n收到它说明邮件服务配置可用。\r\n")
 }
 
-// deliver 按 Provider 分派：smtp 用原 net/smtp 实现，api 用通用 HTTP JSON 通道。
-// 两种通道都保留原来的安全语义（调用点决定失败是静默还是返回错误）。
+// deliver 按 Provider 分派：smtp 用原 net/smtp 实现，api 用通用 HTTP JSON 通道，
+// ses 走腾讯云官方 SDK。配置不完整时回落 SMTP，保留原有安全语义（调用点决定失败是静默还是返回错误）。
 func deliver(cfg config.SMTPConfig, to, subject, body string) error {
-	if apiConfigured(cfg) {
-		return sendAPIMail(cfg, to, subject, body)
+	switch cfg.Provider {
+	case "api":
+		if apiConfigured(cfg) {
+			return sendAPIMail(cfg, to, subject, body)
+		}
+	case "ses":
+		if sesConfigured(cfg) {
+			return sendSESMail(cfg, to, subject, body)
+		}
 	}
 	return sendMail(cfg, to, buildPlainMessage(cfg, to, subject, body))
 }

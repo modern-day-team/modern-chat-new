@@ -14,6 +14,7 @@
 - **市场元数据单一真源**：新增 `scripts/sync-plugins.mjs`——从 `plugins/examples/` 源码的 manifest（首个块注释 JSON）校验并生成官网 `content/plugins/index.json`，同时同步源码副本；官网市场卡片的名称 / 版本 / 权限改为运行时以 index.json 为准（缺失文案用 manifest 描述兜底），版本号不再手写。CI 新增 `sync-plugins --check` 步骤，副本或索引与源码漂移直接红。
 - **升级版本过渡可见**：`POST /api/plugins/upload|from-url` 升级响应新增 `X-Plugin-Old-Version` 头，前端确认框展示「v旧 → v新」；降级安装（市场旧包覆盖更高版本）额外警告提示。
 - **表情回应开放**：消息气泡下的 emoji 表态（👍 ❤️ 😂 😮 😢 🎉）正式可用。链路此前已完整实现——WS `reaction` 帧（每人每条消息最多一个表情，set/remove，服务端幂等广播）、REST 历史分页聚合 `{emoji,count,mine}`、气泡下方回应条与预设表情选择器——原按设计文档划在二期、以 `FEATURES.reactions=false` 隐藏；现打开开关默认展示。WS/REST 契约无任何变化，跨端契约金样本已含 reaction 帧。
+- **邮件通道接入腾讯云 SES**：后台「系统设置 → 邮件服务」发送通道新增 `ses`（官方 SDK `v20201002`），填 SecretId / SecretKey / 地域 / 发件人即可发信。模板 ID 留空走 Simple 纯文本（需向腾讯云申请非模板发送权限），填了走模板通道（变量 `subject` / `content`，默认可用）。SecretKey 加密落库、永不回显；保存即热生效并可直接发测试邮件。环境变量 `MAIL_SES_SECRET_ID` / `SECRET_KEY` / `REGION` / `TEMPLATE_ID` 等价可用。REST 形状不变，`smtp.provider` 新增 `ses` 取值。
 
 ### 修复
 
@@ -33,6 +34,7 @@
 - **登录页离开时清理 2FA 倒计时**：中途离开登录页时邮箱验证码倒计时定时器立即停止，避免组件卸载后继续跑。
 - **手机端视频宽度规则归位**：竖屏视频 `min(70vw,260px)` 规则原先写在父组件 scoped 样式里根本命中不到行组件，现移入 `MessageRow.vue` 自身样式块。
 - **内网 http 部署下「复制」按钮必然失败**：`navigator.clipboard` 只在安全上下文（https / localhost）可用，内网 `http://` 下为 `undefined`，而全站 6 处复制逻辑里有 5 处直接调用（仅消息气泡做了 `execCommand` 回退），导致复制邀请链接、邀请码、昵称、版本号、插件 `clipboard.writeText` 一律抛错。现统一走 `composables/clipboard.ts` 的 `copyText()`：先异步 API、失败退回 `execCommand`。
+- **后台密钥「已设置」提示显示 i18n 键字面量**：系统设置页用 `t('admin.secretSaved')`，但该键实际定义在 `me` 命名空间下，SMTP 密码 / API Key / SES SecretKey / Redis 密码 / 对象存储 SecretKey 的提示全部显示 `admin.secretSaved`。已在 admin 命名空间补齐中英文案。
 
 ### 重构与清理
 

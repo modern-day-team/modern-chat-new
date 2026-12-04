@@ -121,15 +121,24 @@ type RedisConfig struct {
 func (r RedisConfig) Enabled() bool { return r.Addr != "" }
 
 // SMTPConfig 邮件发送配置；为空时打日志（开发期）。
-// Provider=smtp（默认）走原有 SMTP 实现；Provider=api 走通用 HTTP 邮件 API。
+// Provider=smtp（默认）走原有 SMTP 实现；api 走通用 HTTP 邮件 API；
+// ses 走腾讯云 SES 官方 SDK。
 type SMTPConfig struct {
-	Provider                     string // smtp | api
+	Provider                     string // smtp | api | ses
 	Host, Port, User, Pass, From string
 	// HTTP API 通道（Provider=api 时必填）：
 	// APIURL 形如 https://api.resend.com/emails，APIKey 走 Bearer 头。
 	// 只做通用 JSON 投递，不绑定任何厂商私有字段。
 	APIURL string
 	APIKey string
+	// 腾讯云 SES 通道（Provider=ses 时必填）：
+	// SecretID / SecretKey 来自腾讯云访问管理；Region 留空默认 ap-guangzhou。
+	// TemplateID 留空走 Simple 正文（需向腾讯云申请非模板发送权限）；
+	// 填了则走模板通道，模板变量为 {{subject}} 与 {{content}}。
+	SESSecretID   string
+	SESSecretKey  string
+	SESRegion     string
+	SESTemplateID string
 	// LogResetLink 未配置邮件服务时，是否把完整的重置链接写进日志。
 	// 默认仅在非 release 模式开启：日志里出现可用令牌等于把账户接管入口
 	// 暴露给所有能看日志的人（含日志采集平台）。
@@ -137,10 +146,14 @@ type SMTPConfig struct {
 }
 
 func (c SMTPConfig) Enabled() bool {
-	if c.Provider == "api" {
+	switch c.Provider {
+	case "api":
 		return c.APIURL != "" && c.APIKey != ""
+	case "ses":
+		return c.SESSecretID != "" && c.SESSecretKey != "" && c.From != ""
+	default:
+		return c.Host != ""
 	}
-	return c.Host != ""
 }
 
 // LegacyEnabled 旧站迁移功能是否启用：两个配置项都非空才启用。
@@ -227,14 +240,18 @@ func Load() (Config, error) {
 			DB:       int(geti("REDIS_DB", 0)),
 		},
 		SMTP: SMTPConfig{
-			Provider: getv("MAIL_PROVIDER", "smtp"),
-			APIURL:   os.Getenv("MAIL_API_URL"),
-			APIKey:   os.Getenv("MAIL_API_KEY"),
-			Host:     os.Getenv("SMTP_HOST"),
-			Port:     getv("SMTP_PORT", "587"),
-			User:     os.Getenv("SMTP_USER"),
-			Pass:     os.Getenv("SMTP_PASS"),
-			From:     getv("SMTP_FROM", "modernchat@localhost"),
+			Provider:      getv("MAIL_PROVIDER", "smtp"),
+			APIURL:        os.Getenv("MAIL_API_URL"),
+			APIKey:        os.Getenv("MAIL_API_KEY"),
+			SESSecretID:   os.Getenv("MAIL_SES_SECRET_ID"),
+			SESSecretKey:  os.Getenv("MAIL_SES_SECRET_KEY"),
+			SESRegion:     getv("MAIL_SES_REGION", "ap-guangzhou"),
+			SESTemplateID: os.Getenv("MAIL_SES_TEMPLATE_ID"),
+			Host:          os.Getenv("SMTP_HOST"),
+			Port:          getv("SMTP_PORT", "587"),
+			User:          os.Getenv("SMTP_USER"),
+			Pass:          os.Getenv("SMTP_PASS"),
+			From:          getv("SMTP_FROM", "modernchat@localhost"),
 			// 生产默认不把可用令牌写进日志；本地开发保留便利
 			LogResetLink: getBool("LOG_RESET_LINK", getv("GIN_MODE", "release") != "release"),
 		},

@@ -355,8 +355,8 @@ modernchat-new/
 ### system_settings (runtime configuration)
 `key(PK,size:64), value(text), encrypted(bool), updated_by, updated_at`
 > Key-value configuration written by admin "System Settings", **taking precedence over environment variables** (on startup the DB values override `Mailer` etc.).
-> Only keys in the `store.IsKnownKey` whitelist are allowed: `smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`.
-> Secret fields (`smtp.pass`, `redis.pass`, `storage.secretKey`) are stored **AES-256-GCM encrypted**,
+> Only keys in the `store.IsKnownKey` whitelist are allowed: `mail.*` / `smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`.
+> Secret fields (`smtp.pass`, `mail.apiKey`, `mail.sesSecretKey`, `redis.pass`, `storage.secretKey`) are stored **AES-256-GCM encrypted**,
 > with the key derived from `JWT_SECRET` (`store/secretbox.go`) — **changing `JWT_SECRET` makes these values undecryptable**.
 > Public APIs never echo secret plaintext and only return `hasPass` / `hasSecretKey`; an empty value on submit means "do not modify".
 
@@ -445,8 +445,8 @@ Everything except register/login/forgot/reset/logout requires `Authorization: Be
 | GET | `/api/admin/invites` | site admin: invite code list (newest→oldest, with creator nickname) |
 | POST | `/api/admin/invites` `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | batch-generate invite codes (`expiresDays=0` permanent) |
 | POST | `/api/admin/invites/:id/disable` `{disabled}` | disable / enable (no deletion, audit trail kept) |
-| GET/PUT | `/api/admin/settings` | system settings (SMTP / Redis / object storage / site / chat rules / upload caps / login security / sensitive words / storage quota). Secrets only return `hasXxx`, empty means no change; out-of-range numbers return 400 rather than silently clamping |
-| POST | `/api/admin/settings/smtp/test` `{to}` | send a test email; failure returns the mail server's raw error |
+| GET/PUT | `/api/admin/settings` | system settings (mail transport smtp/api/ses / Redis / object storage / site / chat rules / upload caps / login security / sensitive words / storage quota). Secrets only return `hasXxx`, empty means no change; out-of-range numbers return 400 rather than silently clamping |
+| POST | `/api/admin/settings/smtp/test` `{to}` | send a test mail over the current transport; failure returns a generic Chinese error with details only in the server log (no credential leakage) |
 | GET | `/api/admin/storage/stats` | local attachment usage (file count / bytes / orphan count) |
 | POST | `/api/admin/storage/gc` `{dryRun}` | clean up orphan files not referenced by messages / stickers / group files / avatars |
 | GET/POST | `/api/admin/backups` | backup file list / back up now (requires `mysqldump`) |
@@ -622,7 +622,7 @@ Images / audio / video in messages store **URLs only**; where they actually live
 
 ### 9.6 Operational switches (`store.Ops`, all take effect immediately)
 
-The operational parameters in the admin "System Settings" and infrastructure configuration such as SMTP / Redis / storage ("needs a restart") are two different classes:
+The operational parameters in the admin "System Settings" and infrastructure configuration such as Redis / storage ("needs a restart") are two different classes (mail transports smtp/api/ses take effect immediately and belong to the former):
 the former reads `store.SettingStore.Ops()` — typed reads with defaults and range clamping; after `Save` invalidates the cache, the next request sees the new value.
 
 | Group | Setting | Wiring point |
@@ -659,7 +659,7 @@ saving in the admin console validates ranges explicitly (out of range 400) witho
 - **Install (release-build mode, recommended)**: `scripts/package-release.sh` tags on the build machine and produces a precompiled package (ldflags injects the version; contains the backend binary + frontend dist + migration SQL), uploaded as a GitHub Release attachment; on the server `scripts/install.sh` downloads and deploys with one command (auto-detects architecture/distro, sha256 verification), **no Go / Node / git needed — the server compiles nothing** (details in Ops Manual §3.1).
 - **Upgrades**: three equivalent paths — ① `scripts/update.sh` (source deployment, blue-green two-instance hot swap); ② the `scripts/update.sh` inside the release package (release deployment, download a new Release, replace and restart gracefully); ③ the site admin console's "Online Update" tab (`server/internal/service/updater.go`: in release mode it checks the latest Release tag against `/api/version` → downloads and verifies → atomic replace → systemd restart; in source mode it git-pulls and builds locally). Security boundary: only the site admin can trigger it (Admin middleware + audit), the URL and commands are all fixed (version numbers come from the Release server / `origin/main`, with no user input accepted), and `WEB_UPDATE=false` disables it entirely. This endpoint is essentially "an admin account can trigger a code update", so a leaked account equals server control — the early design omitted in-app upgrade to avoid that risk and later added it at the user's request, with the risk narrowed by the boundary above.
 - **Automatic updates** (`server/internal/service/autoupdate.go`): enabled by default on release + systemd deployments (`AUTO_UPDATE=true`). Every `AUTO_UPDATE_INTERVAL` minutes (default 30) it checks GitHub Release and, on a new tag, reuses `Updater.Start()` — the same path as the admin console (download → verify → replace → restart) — writing an `auto_update` audit entry each time. Source / Docker / bare-metal deployments do not auto-update (tags have no meaning in source mode, auto-compiling is riskier, and there is no systemd for self-restart); `WEB_UPDATE=false` disables it as well. The switch is `.env`-only and deliberately not exposed in the UI, so a compromised admin account cannot toggle it. Runtime state is returned in the `auto` field of `/api/admin/update/status`.
-- Config (DB DSN, JWT_SECRET, SMTP) goes through environment variables, never committed.
+- Config (DB DSN, JWT_SECRET, mail transport credentials) goes through environment variables, never committed.
 
 ## 11. Local Run
 ```bash

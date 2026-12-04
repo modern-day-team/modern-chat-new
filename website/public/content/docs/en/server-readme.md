@@ -45,7 +45,7 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 | `LOG_DIR` | log directory, default `logs` (relative to the working directory); empty = stdout only |
 | `LOG_RETAIN_DAYS` | log retention days, default **15**; expired files auto-deleted |
 | `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | optional. When set, rate limiting uses a Redis shared quota (multi-instance); **on connection failure it falls back to the in-memory limiter with a WARN log**, startup unaffected |
-| `SMTP_*` | optional; when empty, recovery links print to logs. Port `465` = implicit TLS (QQ/163 recommended), `587` = STARTTLS; QQ/163 need an **auth code**, and `SMTP_FROM` must equal `SMTP_USER` |
+| `SMTP_*` / `MAIL_PROVIDER` | three mail transports: `smtp` (default, port `465` implicit TLS / `587` STARTTLS; QQ/163 need an **auth code** and `SMTP_FROM` must equal `SMTP_USER`), `api` (`MAIL_API_URL/MAIL_API_KEY`), `ses` (Tencent Cloud SDK, `MAIL_SES_SECRET_ID/SECRET_KEY/REGION/TEMPLATE_ID`). When unset, recovery links print to logs |
 | `LOG_RESET_LINK` | whether the full reset link is written to logs when SMTP is not configured; defaults to `false` in release mode (a usable token in logs is an account-takeover entry point) |
 | `DATA_DIR` | upload directory, default `data`; images / voice / video / group files land in `DATA_DIR/uploads/<year>/<month>/`. With S3-compatible object storage configured in the admin console, new files go to the bucket and this directory only serves legacy URLs |
 | `TRUSTED_PROXIES` | trusted reverse-proxy CIDRs, default `127.0.0.1,::1`; an explicit empty string = trust no proxy |

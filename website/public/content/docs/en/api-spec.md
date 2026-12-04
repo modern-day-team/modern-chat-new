@@ -181,12 +181,12 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/announce` | `{content}` (1-1000 chars) | `{ok:true, convId, messageId, recipients}`; writes into the system conversation (`conversations.type=3`) and pushes to all users via WS |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`; `AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`, descending |
 | GET `/api/site` | **no login required** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`; `call.enabled` reflects the admin-controlled voice/video call switch (default on). Public fields only, still available in maintenance mode (the frontend maintenance page gets its copy from it). `requireEmail` = whether email is required at registration (true whenever the switch is on, including the first account); `requireEmailVerify` = whether a code is also needed (switch && SMTP available && accounts already exist; the first account is exempt). Both are the **effective values** |
-| GET `/api/admin/settings` | — | `{smtp, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`; **secrets are only exposed as hasXxx, never echoed back**; the site / chat / upload / security parts show the **currently effective values** (including defaults) |
-| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`; empty secret fields = unchanged; SMTP takes effect immediately after saving, Redis needs a restart; site / chat / upload / security **take effect immediately**; out-of-range values return 400 (no silent clamping); writes the audit `save_settings` |
+| GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`; **secrets are only exposed as hasXxx, never echoed back** (`sesSecretId` is a public identifier and is echoed); the site / chat / upload / security parts show the **currently effective values** (including defaults) |
+| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`, where `smtp.provider` ∈ `smtp` / `api` / `ses` and ses additionally accepts `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`; empty secret fields = unchanged; mail transports (SMTP / API / SES) take effect immediately after saving, Redis needs a restart; site / chat / upload / security **take effect immediately**; out-of-range values return 400 (no silent clamping); writes the audit `save_settings`. `smtp.from` is required for SES |
 | GET `/api/admin/invites` | — | `InviteCode[]` (`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`, newest→oldest) |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]`; the code is a crypto/rand 12-byte hex string (24 chars) |
 | POST `/api/admin/invites/:id/disable` | `{disabled}` | `{ok:true}`; disable / re-enable, never delete (keeps the audit trail) |
-| POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`; failure returns 400 with the mail server's raw error in `error`; writes the audit `test_smtp` |
+| POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`; sends a test mail over the current transport (SMTP / API / SES); failure returns 400 "发送失败，请检查邮件服务器配置" with details only in the server log (no credential leakage); writes the audit `test_smtp` |
 | GET `/api/admin/storage/stats` | — | `{files,bytes,referenced,orphans,orphanBytes}`; local storage only |
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | `{ok:true,dryRun,deleted,freedBytes}`; deletes files not referenced by messages / stickers / group files / avatars |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`; `BackupFile = {name,size,createdAt}` |
@@ -372,8 +372,13 @@ GITHUB_TOKEN=               # GitHub API token (optional, avoids the 60/hour ano
 VAPID_PUBLIC_KEY= VAPID_PRIVATE_KEY= VAPID_SUBJECT=mailto:admin@localhost
 # Redis optional: when set, rate limits share a quota (multi-instance); on failure falls back to memory
 REDIS_ADDR= REDIS_PASSWORD= REDIS_DB=0
-# SMTP optional; without it, forgot logs the link (release doesn't print the full token by default)
+# Mail optional; without it, forgot logs the link (release doesn't print the full token by default)
 SMTP_HOST= SMTP_PORT= SMTP_USER= SMTP_PASS= SMTP_FROM= LOG_RESET_LINK=false
+MAIL_PROVIDER=smtp             # smtp | api | ses
+MAIL_API_URL= MAIL_API_KEY=    # api: generic JSON delivery URL + Bearer
+MAIL_SES_SECRET_ID= MAIL_SES_SECRET_KEY=   # ses: Tencent Cloud credentials
+MAIL_SES_REGION=ap-guangzhou   # ses region
+MAIL_SES_TEMPLATE_ID=          # ses template ID; empty = Simple (needs Tencent Cloud non-template permission)
 ```
 
 - Startup: read env (JWT/frontend-origin validation) → connect DB (10 retries × 2s) → run `migrations/` if `MIGRATE=true` else AutoMigrate → start WS Hub → listen

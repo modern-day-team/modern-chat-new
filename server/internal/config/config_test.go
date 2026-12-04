@@ -13,6 +13,8 @@ var envKeys = []string{
 	"PLUGIN_MAX_SIZE", "FRONTEND_URL", "TRUSTED_PROXIES", "LOG_DIR", "LOG_RETAIN_DAYS",
 	"REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB",
 	"SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "LOG_RESET_LINK", "ALLOW_RESET_LINK_IN_LOGS",
+	"MAIL_PROVIDER", "MAIL_API_URL", "MAIL_API_KEY",
+	"MAIL_SES_SECRET_ID", "MAIL_SES_SECRET_KEY", "MAIL_SES_REGION", "MAIL_SES_TEMPLATE_ID",
 }
 
 // isolateEnv 清空 Load 相关的环境变量，按 set 设置，测试结束自动还原。
@@ -284,5 +286,36 @@ func TestEnabledFlags(t *testing.T) {
 	}
 	if !(SMTPConfig{Host: "smtp.qq.com"}).Enabled() {
 		t.Fatal("有 Host 时 SMTP 应启用")
+	}
+}
+
+func TestSESMailConfig(t *testing.T) {
+	isolateEnv(t, map[string]string{
+		"MAIL_PROVIDER":        "ses",
+		"MAIL_SES_SECRET_ID":   "AKIDEXAMPLE",
+		"MAIL_SES_SECRET_KEY":  "secret",
+		"MAIL_SES_TEMPLATE_ID": "12345",
+		"SMTP_FROM":            "noreply@example.com",
+	})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := cfg.SMTP
+	if !mail.Enabled() {
+		t.Fatal("SES 配置完整时应启用")
+	}
+	if mail.SESSecretID != "AKIDEXAMPLE" || mail.SESSecretKey != "secret" ||
+		mail.SESTemplateID != "12345" || mail.From != "noreply@example.com" {
+		t.Fatalf("SES 环境变量未正确读取: %#v", mail)
+	}
+	if mail.SESRegion != "ap-guangzhou" {
+		t.Fatalf("SES 区域默认值错误: %q", mail.SESRegion)
+	}
+	if !(SMTPConfig{Provider: "ses", SESSecretID: "id", SESSecretKey: "key", From: "a@b.com"}).Enabled() {
+		t.Fatal("SES 三要素齐全应启用")
+	}
+	if (SMTPConfig{Provider: "ses", SESSecretID: "id", SESSecretKey: "key"}).Enabled() {
+		t.Fatal("SES 缺发件人不应启用")
 	}
 }

@@ -352,8 +352,8 @@ modernchat-new/
 ### system_settings（运行时配置）
 `key(主键,size:64), value(text), encrypted(bool), updated_by, updated_at`
 > 后台「系统设置」写入的键值配置，**优先级高于环境变量**（启动时用库里的值覆盖 `Mailer` 等）。
-> 仅允许 `store.IsKnownKey` 白名单中的键：`smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`。
-> 密钥类字段（`smtp.pass`、`redis.pass`、`storage.secretKey`）以 **AES-256-GCM 加密**存储，
+> 仅允许 `store.IsKnownKey` 白名单中的键：`mail.*` / `smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`。
+> 密钥类字段（`smtp.pass`、`mail.apiKey`、`mail.sesSecretKey`、`redis.pass`、`storage.secretKey`）以 **AES-256-GCM 加密**存储，
 > 密钥由 `JWT_SECRET` 派生（`store/secretbox.go`）——**更换 `JWT_SECRET` 会导致这些值无法解密**。
 > 对外接口永不回显密钥明文，只返回 `hasPass` / `hasSecretKey`；提交时空值表示不修改。
 
@@ -442,8 +442,8 @@ modernchat-new/
 | GET | `/api/admin/invites` | 站长：邀请码列表（新→旧，附创建者昵称） |
 | POST | `/api/admin/invites` `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | 批量生成邀请码（`expiresDays=0` 永久） |
 | POST | `/api/admin/invites/:id/disable` `{disabled}` | 停用 / 启用（不删除，保留审计线索） |
-| GET/PUT | `/api/admin/settings` | 系统设置（SMTP / Redis / 对象存储 / 站点 / 聊天规则 / 上传上限 / 登录安全 / 敏感词 / 存储配额）。密钥类只回 `hasXxx`、留空表示不修改；数值越界返回 400 而非静默收敛 |
-| POST | `/api/admin/settings/smtp/test` `{to}` | 发送测试邮件，失败返回邮件服务器原始错误 |
+| GET/PUT | `/api/admin/settings` | 系统设置（邮件通道 smtp/api/ses / Redis / 对象存储 / 站点 / 聊天规则 / 上传上限 / 登录安全 / 敏感词 / 存储配额）。密钥类只回 `hasXxx`、留空表示不修改；数值越界返回 400 而非静默收敛 |
+| POST | `/api/admin/settings/smtp/test` `{to}` | 用当前通道发测试邮件；失败只回笼统中文错误，具体原因落服务端日志（避免回显凭证） |
 | GET | `/api/admin/storage/stats` | 本地附件用量（文件数 / 字节 / 孤儿数） |
 | POST | `/api/admin/storage/gc` `{dryRun}` | 清理未被消息 / 表情 / 群文件 / 头像引用的孤儿文件 |
 | GET/POST | `/api/admin/backups` | 备份文件列表 / 立即备份（依赖 `mysqldump`） |
@@ -645,7 +645,7 @@ type ServerFrame =
 
 ### 9.6 运营开关（`store.Ops`，全部即时生效）
 
-后台「系统设置」里的可运营参数与 SMTP / Redis / 存储这类「改了要重启」的基础设施配置是两类：
+后台「系统设置」里的可运营参数与 Redis / 存储这类「改了要重启」的基础设施配置是两类（邮件通道 smtp/api/ses 保存即热生效，归入前者）：
 前者读 `store.SettingStore.Ops()`——带默认值与范围收敛的类型化读取，`Save` 失效缓存后下一次请求即拿到新值。
 
 | 分组 | 配置项 | 接线点 |
