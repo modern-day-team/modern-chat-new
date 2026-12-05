@@ -184,6 +184,9 @@ func (h *AuthHandler) TwofaEmailCode(c *gin.Context) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(*me.Email))
+	if !h.mailGuard(c, email, "code") {
+		return
+	}
 	code, retryAfter, err := h.emailCodes.Issue(email, twofaEmailPurpose)
 	if err != nil {
 		internal(c, err)
@@ -194,10 +197,11 @@ func (h *AuthHandler) TwofaEmailCode(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(retryAfter.Seconds()) + 1})
 		return
 	}
-	if err := h.mailer.SendVerifyCode(email, code, store.EmailCodeTTL); err != nil {
+	if err := h.mailer.SendVerifyCode(email, me.Username, code, store.EmailCodeTTL); err != nil {
 		fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
 		return
 	}
+	h.mailRecord(email, c.ClientIP(), "code")
 	slog.Info("2fa email code sent", "uid", me.ID, "ip", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(store.EmailCodeCooldown.Seconds())})
 }
@@ -313,6 +317,9 @@ func (h *AuthHandler) TwofaEmailCodeForLogin(c *gin.Context) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(*u.Email))
+	if !h.mailGuard(c, email, "code") {
+		return
+	}
 	code, retryAfter, err := h.emailCodes.Issue(email, twofaEmailPurpose)
 	if err != nil {
 		internal(c, err)
@@ -322,10 +329,11 @@ func (h *AuthHandler) TwofaEmailCodeForLogin(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(retryAfter.Seconds()) + 1})
 		return
 	}
-	if err := h.mailer.SendVerifyCode(email, code, store.EmailCodeTTL); err != nil {
+	if err := h.mailer.SendVerifyCode(email, u.Username, code, store.EmailCodeTTL); err != nil {
 		fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
 		return
 	}
+	h.mailRecord(email, c.ClientIP(), "code")
 	slog.Info("2fa login email code sent", "uid", uid, "ip", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(store.EmailCodeCooldown.Seconds())})
 }
@@ -406,6 +414,7 @@ func (h *AuthHandler) TwofaVerify(c *gin.Context) {
 		return
 	}
 	middleware.SetAuthCookie(c.Writer, c.Request, token)
+	h.afterLogin(c, u)
 	slog.Info("2fa login ok", "uid", u.ID)
 	c.JSON(http.StatusOK, gin.H{"token": token, "user": u})
 }

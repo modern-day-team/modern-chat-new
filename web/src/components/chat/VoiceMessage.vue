@@ -103,6 +103,8 @@ function claimPlayback() {
 }
 
 function toggle() {
+    // 每次点击都重置失败态：上一次可能只是加载被中断，不应永久锁死
+    failed.value = false
   const el = audioEl.value
   if (!el || failed.value) return
   if (playing.value) {
@@ -112,6 +114,11 @@ function toggle() {
   }
   // 按需加载：首次点击才绑定 src，浏览器此时才发请求
   if (!audioSrc.value) audioSrc.value = props.src
+      // 直接命令式写入 src 并 load：Vue 的属性更新在下一个微任务，play() 若在此前执行会因无源而失败
+      if (el.getAttribute('src') !== props.src) {
+        el.src = props.src
+        el.load()
+      }
   // 停掉正在播的语音（含合并转发里的原生 audio）
   document.querySelectorAll('audio').forEach((a) => {
     if (a !== el) (a as HTMLAudioElement).pause()
@@ -182,7 +189,7 @@ onBeforeUnmount(() => {
     <audio
       ref="audioEl"
       data-voice
-      :src="audioSrc || undefined"
+      :src="props.src"
       preload="none"
       @loadedmetadata="onMeta"
       @timeupdate="onTime"

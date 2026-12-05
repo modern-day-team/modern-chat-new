@@ -179,6 +179,11 @@ function onSubmit({ validateResult }: { validateResult: boolean | Record<string,
 }
 
 function switchMode(m: 'login' | 'register') {
+  // 聚合登录启用时，注册统一由聚合中心承担：本站不再提供注册表单，直接发起授权流程
+  if (m === 'register' && ssoEnabled.value) {
+    startSso()
+    return
+  }
   mode.value = m
 }
 
@@ -225,6 +230,9 @@ async function tryMigrateLogin() {
 
 /** 后端配置了 SSO_* 才展示入口；接口失败按未启用处理，不影响密码登录 */
 const ssoEnabled = ref(false)
+
+/** 聚合登录可用时，账号密码表单默认收起（只露聚合登录按钮），这里控制是否展开备用通道 */
+const showPasswordForm = ref(false)
 
 /** 发起统一登录：302 到聚合中心授权页，回调后经 /sso/callback 换票据登录 */
 function startSso() {
@@ -536,6 +544,7 @@ onBeforeUnmount(() => {
         </div>
 
         <TForm
+          v-if="mode === 'register' || !ssoEnabled || showPasswordForm"
           ref="form"
           :key="mode"
           class="auth-card__form"
@@ -665,12 +674,14 @@ onBeforeUnmount(() => {
           </UiButton>
         </TForm>
 
-        <!-- 统一登录：状态异步探测，先占住按钮位置（visibility 切换而非插入），避免推低下方链接 -->
+        <!-- 聚合登录：配置后作为主入口（账号密码表单折叠进下方「使用账号密码登录」），
+             状态异步探测，先占住按钮位置（visibility 切换而非插入），避免推低下方链接 -->
         <UiButton
           v-if="mode === 'login'"
           class="auth-card__sso"
-          :class="{ 'is-placeholder': !ssoEnabled }"
-          variant="outline"
+          :class="{ 'is-placeholder': !ssoEnabled, 'is-primary': ssoEnabled }"
+          :variant="ssoEnabled ? 'base' : 'outline'"
+          :theme="ssoEnabled ? 'primary' : 'default'"
           size="large"
           block
           :disabled="migrating"
@@ -678,13 +689,33 @@ onBeforeUnmount(() => {
         >
           {{ t('auth.ssoLogin') }}
         </UiButton>
+        <p v-if="mode === 'login' && ssoEnabled" class="auth-card__sso-hint">
+          {{ t('auth.ssoOnlyHint') }}
+        </p>
 
         <div class="auth-card__links">
           <template v-if="mode === 'login'">
-            <RouterLink to="/forgot">{{ t('auth.forgot') }}</RouterLink>
-            <!-- 站点关闭注册时不再露出入口；配置没拉回来之前也不露出（默认值已改为 false） -->
+            <!-- 聚合登录可用时，账号密码是备用通道：先给「使用账号密码登录」，展开后再给「返回聚合登录」 -->
             <button
-              v-if="site.loaded && site.config.allowRegister"
+              v-if="ssoEnabled && !showPasswordForm"
+              type="button"
+              class="auth-card__link-btn"
+              @click="showPasswordForm = true"
+            >
+              {{ t('auth.usePasswordLogin') }}
+            </button>
+            <button
+              v-else-if="ssoEnabled && showPasswordForm"
+              type="button"
+              class="auth-card__link-btn"
+              @click="showPasswordForm = false"
+            >
+              {{ t('auth.backToSso') }}
+            </button>
+            <RouterLink to="/forgot">{{ t('auth.forgot') }}</RouterLink>
+            <!-- 站点关闭注册时不再露出入口；聚合登录启用时注册走聚合中心，本站也不露出 -->
+            <button
+              v-if="site.loaded && site.config.allowRegister && !ssoEnabled"
               type="button"
               class="auth-card__link-btn"
               @click="switchMode('register')"
@@ -872,20 +903,23 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 验证码行：输入框占满剩余宽度，按钮固定不换行 */
+/* 验证码行：输入框占满剩余宽度，按钮固定不换行；
+   容器过窄时整行换行，按钮落到下一行，绝不横向溢出卡片 */
 .auth-card__code-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--mc-sp-2);
+  max-width: 100%;
 }
 
 .auth-card__code-row > :first-child {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
 }
 
 .auth-card__code-row > :last-child {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
@@ -909,6 +943,19 @@ onBeforeUnmount(() => {
 .auth-card__sso.is-placeholder {
   visibility: hidden;
   pointer-events: none;
+}
+
+/* 聚合登录可用时它是唯一主入口：上移一点，与折叠后的链接区留出呼吸 */
+.auth-card__sso.is-primary {
+  margin-top: var(--mc-sp-1);
+}
+
+.auth-card__sso-hint {
+  margin: var(--mc-sp-1) 0 0;
+  font-size: var(--mc-fs-caption);
+  line-height: var(--mc-lh-normal);
+  color: var(--mc-text-faint);
+  text-align: center;
 }
 
 .auth-card__links {

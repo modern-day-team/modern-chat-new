@@ -660,7 +660,7 @@ export const useConversationsStore = defineStore('conversations', () => {
    */
   function sendMedia(
     convId: number,
-    msgType: 'image' | 'audio' | 'sticker' | 'video',
+    msgType: 'image' | 'audio' | 'sticker' | 'video' | 'file',
     url: string,
     extra?: SendExtra,
   ) {

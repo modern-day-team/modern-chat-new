@@ -255,7 +255,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	// 媒体消息（图片/语音/表情/视频）的 content 必须是本站上传目录下的地址。
 	// 不校验的话用户可以塞 https://evil.com/x.mp4，接收方客户端会去加载外部资源
 	// （泄露 IP、可被打点统计），而消息看起来完全正常。
-	if msgType == "image" || msgType == "audio" || msgType == "sticker" || msgType == "video" {
+	if msgType == "image" || msgType == "audio" || msgType == "sticker" || msgType == "video" || msgType == "file" {
 		if !ownsMedia(string(content)) {
 			h.sendError(c, "媒体消息的内容必须是本站上传地址", f.ClientMsgID)
 			return

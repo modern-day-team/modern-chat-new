@@ -94,6 +94,24 @@ function canRecall(m: Message): boolean {
 }
 
 /** 引用块里显示的文本：媒体与已撤回要给占位，不能直接甩 URL */
+function fileHref(content: string): string {
+  const i = content.indexOf('?name=')
+  return i >= 0 ? content.slice(0, i) : content
+}
+
+function fileName(content: string): string {
+  const i = content.indexOf('?name=')
+  if (i >= 0) {
+    try {
+      return decodeURIComponent(content.slice(i + 6))
+    } catch {
+      return t('message.fileFallbackName')
+    }
+  }
+  const base = (content.split('?')[0] ?? '').split('/').pop() || ''
+  return base || t('message.fileFallbackName')
+}
+
 function quoteText(r: ReplyBrief): string {
   if (r.isRecalled) return t('message.quoteRecalled')
   if (r.msgType === 'image') return t('message.quoteImage')
@@ -101,6 +119,9 @@ function quoteText(r: ReplyBrief): string {
   if (r.msgType === 'sticker') return t('message.quoteSticker')
   if (r.msgType === 'video') return t('message.quoteVideo')
   if (r.msgType === 'chatcard') return t('message.quoteCard')
+  if (r.msgType === 'file') return t('message.quoteFile')
+
+
   return r.content
 }
 
@@ -335,7 +356,37 @@ onBeforeUnmount(clearPressTimer)
       </div>
 
       <!-- 合并转发卡片：固定高度摘要，详情走抽屉 -->
-      <MergeForwardCard v-else-if="msg.msgType === 'chatcard'" :msg="msg" />
+      <div v-else-if="msg.msgType === 'file'" class="mc-msg__file">
+              <a
+                :href="fileHref(msg.content)"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mc-msg__file-link"
+                download
+              >
+                <span class="mc-msg__file-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M14 3v5h5"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span class="mc-msg__file-meta">
+                  <span class="mc-msg__file-name">{{ fileName(msg.content) }}</span>
+                  <span class="mc-msg__file-hint text-placeholder">{{ t('message.fileDownload') }}</span>
+                </span>
+              </a>
+            </div>
+            <MergeForwardCard v-else-if="msg.msgType === 'chatcard'" :msg="msg" />
 
       <!-- 自定义类型：插件白名单渲染 -->
       <div v-else-if="msg.msgType !== 'text'" class="mc-msg__bubble custom">
@@ -890,5 +941,59 @@ onBeforeUnmount(clearPressTimer)
   .mc-msg__reaction-add {
     opacity: 1;
   }
+}
+
+.mc-msg__file {
+  max-width: 320px;
+}
+
+.mc-msg__file-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--mc-radius-md);
+  border: 1px solid var(--mc-hairline);
+  background: var(--td-bg-color-page);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.mc-msg__file-link:hover {
+  border-color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+}
+
+.mc-msg__file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 9px;
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+}
+
+.mc-msg__file-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mc-msg__file-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mc-text-strong, var(--td-text-color-primary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-msg__file-hint {
+  font-size: 11px;
 }
 </style>

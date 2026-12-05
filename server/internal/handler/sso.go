@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,18 @@ type ssoTicketEntry struct {
 	userID  uint
 	expires time.Time
 	used    bool
+	// bind 绑定发起浏览器：票据必须与同一浏览器持有的 mc_sso_bind cookie 一致才可核销。
+	// 否则「把带 ?ticket= 的链接转给受害者」即可直接完成换号（登录 CSRF / 会话固定）。
+	bind string
+}
+
+// ssoNewTicketBind 生成票据与浏览器的绑定串。
+func ssoNewTicketBind() (string, error) {
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 // ssoTickets 一次性票据表（进程内）。站点为单实例部署，
@@ -60,7 +73,7 @@ var ssoTickets = struct {
 }{m: map[string]ssoTicketEntry{}}
 
 // ssoIssueTicket 签发一次性票据，返回明文票据（只此一次可见）。
-func ssoIssueTicket(userID uint) (string, error) {
+func ssoIssueTicket(userID uint, bind string) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -75,12 +88,12 @@ func ssoIssueTicket(userID uint) (string, error) {
 			delete(ssoTickets.m, k)
 		}
 	}
-	ssoTickets.m[token] = ssoTicketEntry{userID: userID, expires: now.Add(ssoTicketTTL)}
+	ssoTickets.m[token] = ssoTicketEntry{userID: userID, expires: now.Add(ssoTicketTTL), bind: bind}
 	return token, nil
 }
 
-// ssoConsumeTicket 核销票据（一次性）：返回用户 ID。
-func ssoConsumeTicket(token string) (uint, error) {
+// ssoConsumeTicket 核销票据（一次性）：票据须与浏览器持有的 bind 一致，返回用户 ID。
+func ssoConsumeTicket(token, bind string) (uint, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return 0, fmt.Errorf("缺少登录票据")
@@ -90,6 +103,9 @@ func ssoConsumeTicket(token string) (uint, error) {
 	e, ok := ssoTickets.m[token]
 	if !ok || e.used || time.Now().After(e.expires) {
 		return 0, fmt.Errorf("登录票据无效或已过期")
+	}
+	if e.bind == "" || subtle.ConstantTimeCompare([]byte(e.bind), []byte(bind)) != 1 {
+		return 0, fmt.Errorf("登录票据不属于当前浏览器")
 	}
 	e.used = true
 	ssoTickets.m[token] = e
@@ -137,6 +153,9 @@ func ssoIssueStateNonce() string {
 
 // ssoStateCookie 保存本次浏览器会话持有的 state 随机串。
 const ssoStateCookie = "mc_sso_state"
+
+// ssoTicketBindCookie 把票据与发起浏览器绑定（同浏览器才能核销票据）。
+const ssoTicketBindCookie = "mc_sso_bind"
 
 // ssoConsumeStateNonce 校验并作废 state 随机串（一次性，防登录 CSRF）。
 func ssoConsumeStateNonce(nonce string) bool {
@@ -291,11 +310,21 @@ func (h *AuthHandler) SSOCallback(c *gin.Context) {
 		internal(c, err)
 		return
 	}
-	ticket, err := ssoIssueTicket(u.ID)
+	bind, err := ssoNewTicketBind()
 	if err != nil {
 		internal(c, err)
 		return
 	}
+	ticket, err := ssoIssueTicket(u.ID, bind)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	// 票据只对发起本次登录的浏览器有效：把绑定串写进 HttpOnly cookie，
+	// 路径限定在换取接口，5 分钟后过期（与 ssoTicketTTL 一致）。
+	secureCookie := strings.HasPrefix(strings.ToLower(h.cfg.SSOSiteURL), "https://")
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(ssoTicketBindCookie, bind, 300, "/api/auth/sso/exchange", "", secureCookie, true)
 	slog.Info("sso login", "uid", u.ID, "username", u.Username)
 	q := url.Values{}
 	q.Set("ticket", ticket)
@@ -311,7 +340,9 @@ func (h *AuthHandler) SSOExchange(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	uid, err := ssoConsumeTicket(req.Ticket)
+	bindCookie, _ := c.Cookie(ssoTicketBindCookie)
+	c.SetCookie(ssoTicketBindCookie, "", -1, "/api/auth/sso/exchange", "", false, true)
+	uid, err := ssoConsumeTicket(req.Ticket, bindCookie)
 	if err != nil {
 		fail(c, http.StatusUnauthorized, "登录票据无效或已过期，请重新登录")
 		return

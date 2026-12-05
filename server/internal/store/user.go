@@ -164,6 +164,13 @@ func (s *UserStore) List(page, pageSize int) ([]model.User, error) {
 }
 
 // BumpTokenVersion token_version+1：旧 JWT 全部失效。
+// TouchLogin 记录本次登录来源，供下一次登录判定是否异地（IPv4 前两段变化）。
+// 只更新这两列，避免整行 Save 覆盖别处并发修改的字段。
+func (s *UserStore) TouchLogin(id uint, ip string, at time.Time) error {
+	return s.db.Model(&model.User{}).Where("id = ?", id).
+		Updates(map[string]any{"last_login_ip": ip, "last_login_at": at}).Error
+}
+
 func (s *UserStore) BumpTokenVersion(id uint) error {
 	return s.db.Model(&model.User{}).Where("id = ?", id).
 		UpdateColumn("token_version", gorm.Expr("token_version + 1")).Error
@@ -239,23 +246,30 @@ var ErrLastAdmin = errors.New("cannot demote the last admin")
 // 修复缺陷：原实现「先 CountByRole 再 Save」不是原子的，两个管理员同时
 // 降级对方时都看到 n=2 并各自成功，最终一个站长都不剩。这里在事务内按 id
 // 顺序 FOR UPDATE 锁住全部 admin 行：并发请求串行化，第二个会看到只剩一人。
+// SetRole 更新账号角色（admin / user）。站长（role=owner）不参与这里调整。
+// 若这次改动会把站点最后一名可管理账号降级，则返回 ErrLastAdmin 拒绝操作——
+// 注意站长也算「可管理账号」（站长是管理员的超集），否则「站长 + 0 管理员」这种
+// 完全合法的状态会被误判成无人可管。
 func (s *UserStore) SetRole(id uint, role string) (bool, error) {
 	var changed bool
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var adminIDs []uint
-		if err := tx.Raw("SELECT id FROM users WHERE role = ? ORDER BY id FOR UPDATE", "admin").
-			Scan(&adminIDs).Error; err != nil {
+		var u model.User
+		if err := tx.Where("id = ?", id).Take(&u).Error; err != nil {
 			return err
 		}
-		var target model.User
-		if err := tx.First(&target, id).Error; err != nil {
-			return err
-		}
-		if target.Role == role {
+		if u.Role == role {
 			return nil
 		}
-		if target.Role == "admin" && role != "admin" && len(adminIDs) <= 1 {
-			return ErrLastAdmin
+		if role != "admin" {
+			var n int64
+			if err := tx.Model(&model.User{}).
+				Where("role IN ? AND id <> ?", []string{"owner", "admin"}, id).
+				Count(&n).Error; err != nil {
+				return err
+			}
+			if n == 0 {
+				return ErrLastAdmin
+			}
 		}
 		if err := tx.Model(&model.User{}).Where("id = ?", id).Update("role", role).Error; err != nil {
 			return err
@@ -265,8 +279,6 @@ func (s *UserStore) SetRole(id uint, role string) (bool, error) {
 	})
 	return changed, err
 }
-
-// CountByRole 按角色统计用户数。
 func (s *UserStore) CountByRole(role string) (int64, error) {
 	var n int64
 	err := s.db.Model(&model.User{}).Where("role = ?", role).Count(&n).Error
@@ -284,4 +296,24 @@ func (s *UserStore) AllIDs() ([]uint, error) {
 	var ids []uint
 	err := s.db.Model(&model.User{}).Order("id ASC").Pluck("id", &ids).Error
 	return ids, err
+}
+
+// AnnounceRecipient 公告邮件的收件人（只取有邮箱、且未被封禁的账号）。
+type AnnounceRecipient struct {
+	ID       uint
+	Username string
+	Email    string
+}
+
+// AnnounceRecipients 全站公告发邮件用：只查需要的三列，
+// 封禁中的账号跳过（给封禁用户发全站公告没有意义，也容易被判滥用）。
+func (s *UserStore) AnnounceRecipients() ([]AnnounceRecipient, error) {
+	var out []AnnounceRecipient
+	err := s.db.Model(&model.User{}).
+		Select("id, username, email").
+		Where("email IS NOT NULL AND email <> ''").
+		Where("banned_until IS NULL OR banned_until < ?", time.Now()).
+		Order("id ASC").
+		Scan(&out).Error
+	return out, err
 }

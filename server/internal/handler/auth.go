@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -32,6 +33,8 @@ type AuthHandler struct {
 	storage service.Storage
 	// settings 用于读取「是否开放注册」这类可运营开关（可为 nil）
 	settings *store.SettingStore
+	// mailSends 发信风控计数（日限额 / 发送间隔；可为 nil）
+	mailSends *store.MailSendStore
 	// invites 邀请码核销（注册需要邀请码时使用）
 	invites *store.InviteStore
 	// loginAttempts 账号级登录失败锁定
@@ -73,6 +76,40 @@ func (h *AuthHandler) SetStorage(s service.Storage) { h.storage = s }
 
 // SetSessions 注入会话存储（router 装配时调用）。
 func (h *AuthHandler) SetSessions(s *store.SessionStore) { h.sessions = s }
+
+// SetMailGuard 装配发信风控（可为 nil：测试环境不限流）。
+func (h *AuthHandler) SetMailGuard(g *store.MailSendStore) { h.mailSends = g }
+
+// mailGuard 发信前闸门：日限额（单邮箱 24h）与「邮箱+IP」发送间隔。
+// 命中时直接写 429 与产品统一的提示文案并返回 false；
+// 风控自身故障（查库失败）只记日志、放行 —— 不能因为统计表出问题就没人能注册。
+func (h *AuthHandler) mailGuard(c *gin.Context, email, kind string) bool {
+	if h.mailSends == nil || h.settings == nil {
+		return true
+	}
+	restriction, err := h.mailSends.Guard(h.settings.Ops(), email, c.ClientIP(), time.Now())
+	if err != nil {
+		slog.Warn("mail guard unavailable", "err", err, "kind", kind)
+		return true
+	}
+	if restriction == nil {
+		return true
+	}
+	slog.Warn("mail send restricted", "email", email, "ip", c.ClientIP(), "kind", kind,
+		"reason", restriction.Reason, "until", restriction.Until)
+	fail(c, http.StatusTooManyRequests, restriction.Message())
+	return false
+}
+
+// mailRecord 记一封成功发出的邮件（失败的不占额度）。
+func (h *AuthHandler) mailRecord(email, ip, kind string) {
+	if h.mailSends == nil {
+		return
+	}
+	if err := h.mailSends.Record(email, ip, kind); err != nil {
+		slog.Warn("mail record failed", "err", err, "kind", kind)
+	}
+}
 
 // issueLoginToken 登录签发统一入口：按设备指纹生成稳定 sid，并在签发前激活会话行。
 // 所有登录/注册/2FA/扫码/SSO/迁移路径都必须走这里，否则仍会刷出重复设备。
@@ -405,6 +442,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 	middleware.SetAuthCookie(c.Writer, c.Request, token)
 	slog.Info("user login", "uid", u.ID)
+	h.afterLogin(c, u)
 	c.JSON(http.StatusOK, gin.H{"token": token, "user": u})
 }
 
@@ -476,13 +514,18 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 		return
 	}
 	if u != nil {
+		// 风控在生成令牌之前：被限额拦下的请求不该往库里写一条可用令牌
+		if !h.mailGuard(c, req.Email, "reset") {
+			return
+		}
 		token := randomToken(32)
 		if err := h.resets.Create(u.ID, token); err != nil {
 			internal(c, err)
 			return
 		}
 		link := h.cfg.FrontendURLs[0] + "/forgot?token=" + token
-		h.mailer.SendResetLink(req.Email, link, token)
+		h.mailer.SendResetLink(req.Email, u.Username, link, token)
+		h.mailRecord(req.Email, c.ClientIP(), "reset")
 	} else {
 		// 均衡耗时：执行一次等价的 bcrypt 比对
 		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Email))
@@ -600,6 +643,10 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 		return
 	}
 
+	// 发信风控先于发码：被限额时不生成可用验证码，也不留冷却状态
+	if !h.mailGuard(c, email, "code") {
+		return
+	}
 	code, retryAfter, err := h.emailCodes.Issue(email, store.EmailVerifyPurposeRegister)
 	if err != nil {
 		internal(c, err)
@@ -609,11 +656,12 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(retryAfter.Seconds()) + 1})
 		return
 	}
-	if err := h.mailer.SendVerifyCode(email, code, store.EmailCodeTTL); err != nil {
+	if err := h.mailer.SendVerifyCode(email, "", code, store.EmailCodeTTL); err != nil {
 		// 发不出去必须明说：否则用户会一直等一封不会来的邮件
 		fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
 		return
 	}
+	h.mailRecord(email, c.ClientIP(), "code")
 	slog.Info("email verify code sent", "ip", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(store.EmailCodeCooldown.Seconds())})
 }
@@ -931,6 +979,9 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 		return
 	}
 
+	if !h.mailGuard(c, email, "code") {
+		return
+	}
 	code, retryAfter, err := h.emailCodes.Issue(email, store.EmailVerifyPurposeChange)
 	if err != nil {
 		internal(c, err)
@@ -940,15 +991,161 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(retryAfter.Seconds()) + 1})
 		return
 	}
-	if err := h.mailer.SendVerifyCode(email, code, store.EmailCodeTTL); err != nil {
+	if err := h.mailer.SendVerifyCode(email, u.Username, code, store.EmailCodeTTL); err != nil {
 		fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请稍后重试")
 		return
 	}
+	h.mailRecord(email, c.ClientIP(), "code")
 	slog.Info("email change code sent", "uid", u.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(store.EmailCodeCooldown.Seconds())})
 }
 
-// mailerReady 邮件服务是否可用（未配置 SMTP 时注册不强制验证）。
+// mailerReady 邮件服务是否可用（SES 或 SMTP 任一可用；都不可用时注册不强制验证）。
 func (h *AuthHandler) mailerReady() bool {
-	return h.mailer != nil && h.mailer.Config().Enabled()
+	return h.mailer != nil && h.mailer.Ready()
+}
+
+// afterLogin 登录成功后的收尾：记录来源 IP，并异步发登录类邮件。
+//
+// 顺序很关键：先取旧的 last_login_* 再落库，否则「异地」永远判不出来。
+// 任何失败都只记日志——登录成功不能被邮件链路拖累。
+func (h *AuthHandler) afterLogin(c *gin.Context, u *model.User) {
+	if u == nil {
+		return
+	}
+	ip := c.ClientIP()
+	prevIP, prevAt := u.LastLoginIP, u.LastLoginAt
+	if err := h.users.TouchLogin(u.ID, ip, time.Now()); err != nil {
+		slog.Warn("record login source failed", "err", err.Error(), "uid", u.ID)
+	}
+	if !h.mailerReady() {
+		return
+	}
+	go h.mailLoginNotice(u, ip, c.Request.UserAgent(), prevIP, prevAt)
+}
+
+// mailLoginNotice 登录通知邮件（异步）。
+//
+//  1. 异地登录提醒：上一次登录与本跳 IP 的 IPv4 前两段不同才发，用「通知」模板（240871），
+//     内容信息量更大，所以优先，且不受「N 分钟去重」限制（异地是安全事件）；
+//  2. 账号登录通知：常规通知，同一邮箱在去重窗口内只发一封。
+//
+// 两封都要过发信风控（单邮箱日上限 / 邮箱+IP 间隔）。
+func (h *AuthHandler) mailLoginNotice(u *model.User, ip, ua, prevIP string, prevAt *time.Time) {
+	if u == nil || u.Email == nil || *u.Email == "" || h.mailSends == nil {
+		return
+	}
+	to := *u.Email
+	device := deviceSummary(ua)
+	location := service.LookupIPLocation(ip).String()
+
+	// 异地登录：先把位置信息发出去（同一登录通知模板，登录地点即为异地归属地），
+	// 这一步不受「去重窗口」约束，保证换网络环境时一定收到提醒。
+	if isFreshIP(prevIP, ip) {
+		if h.mailGuardByEmail(to, ip, "login") {
+			if err := h.mailer.SendLoginNotice(to, u.Username, ip, device, location); err != nil {
+				slog.Error("remote login notice failed", "user", u.Username, "err", err)
+			} else {
+				h.mailRecord(to, ip, "login")
+			}
+		}
+	}
+
+	// 常规登录通知：窗口内只发一次，避免刷新页面/多次登录把邮箱打爆。
+	if dup, err := h.mailSends.DuplicateNotice(h.settings.Ops(), to, "login", time.Now()); err == nil && dup {
+		return
+	}
+	if !h.mailGuardByEmail(to, ip, "login") {
+		return
+	}
+	if err := h.mailer.SendLoginNotice(to, u.Username, ip, device, location); err != nil {
+		slog.Error("login notice failed", "user", u.Username, "err", err)
+		return
+	}
+	h.mailRecord(to, ip, "login")
+}
+
+// mailGuardByEmail 只读风控判定（不写响应），供邮件 goroutine 使用。
+// 返回 true 表示允许发送。
+func (h *AuthHandler) mailGuardByEmail(email, ip, kind string) bool {
+	if h.mailSends == nil {
+		return true
+	}
+	ops := store.DefaultOps()
+	if h.settings != nil {
+		ops = h.settings.Ops()
+	}
+	r, err := h.mailSends.Guard(ops, email, ip, time.Now())
+	if err != nil {
+		slog.Warn("mail guard unavailable, allow", "err", err.Error(), "kind", kind)
+		return true
+	}
+	if r != nil {
+		slog.Warn("mail restricted", "kind", kind, "reason", r.Reason, "until", r.Until)
+		return false
+	}
+	return true
+}
+
+// isFreshIP IPv4 前两段变化即视为异地；首次登录（无历史 IP）返回 false。
+func isFreshIP(prevIP, curIP string) bool {
+	prevIP, curIP = strings.TrimSpace(prevIP), strings.TrimSpace(curIP)
+	if prevIP == "" || curIP == "" || prevIP == curIP {
+		return false
+	}
+	p, pok := prefix16(prevIP)
+	c, cok := prefix16(curIP)
+	if pok && cok {
+		return p != c
+	}
+	return prevIP != curIP
+}
+
+// prefix16 取 IPv4 前两段（203.0.113.7 → "203.0"）。
+func prefix16(ip string) (string, bool) {
+	parts := strings.Split(ip, ".")
+	if len(parts) != 4 {
+		return "", false
+	}
+	return parts[0] + "." + parts[1], true
+}
+
+// deviceSummary 把 User-Agent 概括成一句人能看懂的话（浏览器 / 系统）。
+func deviceSummary(ua string) string {
+	browser := ""
+	switch {
+	case strings.Contains(ua, "MicroMessenger"):
+		browser = "微信"
+	case strings.Contains(ua, "Edg"):
+		browser = "Edge"
+	case strings.Contains(ua, "Firefox"):
+		browser = "Firefox"
+	case strings.Contains(ua, "Chrome") || strings.Contains(ua, "CriOS"):
+		browser = "Chrome"
+	case strings.Contains(ua, "Safari"):
+		browser = "Safari"
+	}
+	osName := ""
+	switch {
+	case strings.Contains(ua, "Windows"):
+		osName = "Windows"
+	case strings.Contains(ua, "Android"):
+		osName = "Android"
+	case strings.Contains(ua, "iPhone"), strings.Contains(ua, "iPad"):
+		osName = "iOS"
+	case strings.Contains(ua, "Mac OS X"):
+		osName = "macOS"
+	case strings.Contains(ua, "Linux"):
+		osName = "Linux"
+	}
+	switch {
+	case browser == "" && osName == "":
+		return "未知设备"
+	case browser == "":
+		return osName
+	case osName == "":
+		return browser
+	default:
+		return browser + " / " + osName
+	}
 }

@@ -582,3 +582,25 @@
     flex: 1;
   }
 }
+
+
+/* 首屏改为上下堆叠：文案在上、产品预览在下。
+   宽屏下 .hero__stage 里的预览（左侧栏 + 会话列表 + 聊天区 + 详情栏）最小内容宽度
+   超过 7 栅格列宽，会向两侧溢出并压住标题与按钮，所以把它整体放到文案下方并放宽。 */
+.hero__grid {
+  display: block;
+}
+
+.hero__stage {
+  position: relative;
+  margin: var(--sp-8) auto 0;
+  max-width: 1100px;
+  min-width: 0;
+  padding-bottom: 0;
+}
+
+@media (max-width: 720px) {
+  .hero__stage {
+    margin-top: var(--sp-6);
+  }
+}

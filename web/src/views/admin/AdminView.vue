@@ -2,6 +2,7 @@
 import UiInputNumber from '@/components/ui/UiInputNumber.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import OwnerTransferPanel from '@/components/admin/OwnerTransferPanel.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
@@ -46,6 +47,7 @@ import {
   type AdminUserRow,
   type BackupFile,
   type InviteCode,
+  type MailTemplateItem,
   type ServerPluginRow,
   type StorageStats,
   type VersionInfo,
@@ -100,6 +102,7 @@ function switchTab(next: AdminTab) {
   if (next === 'settings' && !settingsLoaded.value && !settingsLoading.value) {
     void fetchSettings()
     void loadStorageProviders()
+    void fetchMailTemplates()
   }
   // 更新页签：进入时拉状态（available/phase 决定界面形态）
   if (next === 'updates') void fetchUpdateStatus()
@@ -253,7 +256,10 @@ async function testStorageConnection() {
   }
 }
 const settingsForm = ref<AdminSettingsPayload>({
-  smtp: { provider: 'smtp', apiUrl: '', apiKey: '', host: '', port: '465', user: '', from: '', pass: '' },
+  smtp: {
+    provider: 'smtp', apiUrl: '', apiKey: '', host: '', port: '465', user: '', from: '', pass: '',
+    noticeDedupMinutes: 5, dailyLimit: 50, intervalSeconds: 60,
+  },
   redis: { addr: '', db: '0', pass: '' },
   storage: {
     provider: 'custom',
@@ -308,6 +314,9 @@ async function fetchSettings() {
         from: s.smtp.from,
         // 密码永不回显：留空 = 不修改
         pass: '',
+        noticeDedupMinutes: s.smtp.noticeDedupMinutes ?? 5,
+        dailyLimit: s.smtp.dailyLimit ?? 50,
+        intervalSeconds: s.smtp.intervalSeconds ?? 60,
       },
       redis: { addr: s.redis.addr, db: s.redis.db || '0', pass: '' },
       storage: {
@@ -578,6 +587,54 @@ async function sendTestMail() {
   }
 }
 
+// ---- 邮件模板（SMTP 通道的本地 HTML：缺失自动从云端下载）----
+const mailTemplates = ref<MailTemplateItem[]>([])
+const mailTemplatesLoading = ref(false)
+const mailTemplateSyncing = ref(false)
+const mailTemplateSyncingKind = ref('')
+const mailTemplateStatus = ref('')
+
+async function fetchMailTemplates() {
+  mailTemplatesLoading.value = true
+  try {
+    mailTemplates.value = (await adminApi.mailTemplates()).items
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    mailTemplatesLoading.value = false
+  }
+}
+
+/** 逐类同步：进度实时回传给按钮旁文案，全部完成后显示「下载完成」。 */
+async function syncMailTemplates(kinds: string[]) {
+  if (mailTemplateSyncing.value || kinds.length === 0) return
+  mailTemplateSyncing.value = true
+  mailTemplateSyncingKind.value = kinds.length === 1 ? (kinds[0] ?? '') : ''
+  const failed: string[] = []
+  mailTemplateStatus.value = t('admin.mailTemplateSyncing', { done: 0, total: kinds.length })
+  try {
+    for (const [i, kind] of kinds.entries()) {
+      mailTemplateStatus.value = t('admin.mailTemplateSyncing', { done: i, total: kinds.length })
+      try {
+        const res = await adminApi.syncMailTemplates(kind)
+        if (res.items.some((it) => it.status === 'failed')) failed.push(kind)
+      } catch {
+        failed.push(kind)
+      }
+    }
+    mailTemplateStatus.value = failed.length
+      ? t('admin.mailTemplateSyncFailed', { total: kinds.length, failed: failed.length })
+      : t('admin.mailTemplateSyncDone', { total: kinds.length })
+    await fetchMailTemplates()
+  } finally {
+    mailTemplateSyncing.value = false
+    mailTemplateSyncingKind.value = ''
+  }
+}
+
+const syncAllMailTemplates = () => syncMailTemplates(mailTemplates.value.map((it) => it.kind))
+const syncOneMailTemplate = (kind: string) => syncMailTemplates([kind])
+
 // ---- 操作审计 ----
 const audits = ref<AdminAudit[]>([])
 const auditsLoading = ref(false)
@@ -599,10 +656,17 @@ const manifestText = ref('')
 const manifestInstalling = ref(false)
 /** WASM 插件安装时选中的二进制；可留空用于声明式插件 */
 const wasmFile = ref<File | null>(null)
+const wasmInput = ref<HTMLInputElement | null>(null)
 
 function onWasmFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   wasmFile.value = input.files?.[0] ?? null
+}
+
+/** 安装完成后清空选择：ref 置空只改了展示，原生控件里还留着文件名，必须一起清掉 */
+function resetWasmFile() {
+  wasmFile.value = null
+  if (wasmInput.value) wasmInput.value.value = ''
 }
 
 // 当前构建版本（升级后刷新本页即可确认是否生效）
@@ -900,6 +964,24 @@ function confirmDialog(header: string, body: string): Promise<boolean> {
   })
 }
 
+// 角色展示与可编辑性：站长 > 管理员 > 用户。
+// 站长身份由后端 owner 标记给出（DB 里 role=owner，接口归一成 admin + owner:true），
+// 因此这里必须用 owner 区分站长与管理员，否则两者在界面上无法分辨。
+function roleLabel(row: { role: string; owner?: boolean }) {
+  if (row.owner) return t('admin.roleOwner')
+  return row.role === 'admin' ? t('admin.roleAdmin') : t('admin.roleUser')
+}
+
+function roleActionLabel(row: { role: string }) {
+  return row.role === 'admin' ? t('admin.revokeAdmin') : t('admin.grantAdmin')
+}
+
+// 站长不能被降级（要换站长只能走转让），自己也不能改自己的角色。
+function canChangeRole(row: { id: number; owner?: boolean }) {
+  if (row.owner) return false
+  return row.id !== auth.user?.id
+}
+
 async function setRole(row: AdminUserRow) {
   const next = row.role === 'admin' ? 'user' : 'admin'
   const ok = await confirmDialog(
@@ -1041,7 +1123,7 @@ async function installServerPlugin() {
     }
     void MessagePlugin.success(t('admin.serverInstallOk'))
     manifestText.value = ''
-    wasmFile.value = null
+    resetWasmFile()
     await fetchServerPlugins()
     refreshAfterWrite()
   } catch (e) {
@@ -1173,6 +1255,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
 <template>
   <div class="mc-admin">
+  <OwnerTransferPanel />
     <header class="mc-admin__header">
       <div class="mc-admin__brand">
         <span class="mc-admin__brand-icon" aria-hidden="true"><SettingIcon /></span>
@@ -1336,8 +1419,8 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </template>
 
           <template #role="{ row }">
-            <UiTag :theme="row.role === 'admin' ? 'primary' : 'default'" variant="light" size="small">
-              {{ row.role === 'admin' ? t('admin.roleAdmin') : t('admin.roleUser') }}
+            <UiTag :theme="row.owner ? 'warning' : row.role === 'admin' ? 'primary' : 'default'" variant="light" size="small">
+              {{ roleLabel(row) }}
             </UiTag>
           </template>
 
@@ -1381,8 +1464,8 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               <UiButton variant="text" theme="danger" size="small" @click="kick(row)">
                 {{ t('admin.kick') }}
               </UiButton>
-              <UiButton variant="text" size="small" @click="setRole(row)">
-                {{ row.role === 'admin' ? t('admin.revokeAdmin') : t('admin.grantAdmin') }}
+              <UiButton variant="text" size="small" v-if="canChangeRole(row)" @click="setRole(row)">
+                {{ roleActionLabel(row) }}
               </UiButton>
               <UiButton variant="text" size="small" @click="resetPassword(row)">
                 {{ t('admin.resetPassword') }}
@@ -1459,7 +1542,21 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </label>
           <label class="mc-serverplugins__field">
             <span>{{ t('admin.serverWasmLabel') }}</span>
-            <input type="file" accept=".wasm,application/wasm" @change="onWasmFileChange" />
+            <!-- 原生 file 控件各浏览器样式不一（深色页面里会出现白底方块），
+                 这里整体隐藏原生控件、用同尺寸的外框展示文件名与按钮，视觉与 textarea 一致。 -->
+            <span class="mc-serverplugins__file" :class="{ 'is-empty': !wasmFile }">
+              <span class="mc-serverplugins__filename">
+                {{ wasmFile ? wasmFile.name : t('admin.serverNoFile') }}
+              </span>
+              <span class="mc-serverplugins__filebtn">{{ t('admin.serverChooseFile') }}</span>
+              <input
+                ref="wasmInput"
+                type="file"
+                accept=".wasm,application/wasm"
+                class="mc-serverplugins__fileinput"
+                @change="onWasmFileChange"
+              />
+            </span>
           </label>
           <UiButton theme="primary" :loading="manifestInstalling" @click="installServerPlugin">
             {{ t('admin.serverInstall') }}
@@ -1940,6 +2037,38 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               <span>{{ t('admin.smtpFrom') }}</span>
               <UiInput v-model="settingsForm.smtp.from" :placeholder="t('admin.smtpFromHint')" />
             </label>
+            <div class="mc-settings__grid mc-settings__grid--policy">
+              <label class="mc-settings__field">
+                <span>{{ t('admin.mailNoticeDedup') }}</span>
+                <UiInputNumber
+                  v-model="settingsForm.smtp.noticeDedupMinutes"
+                  :min="0"
+                  :max="1440"
+                  :step="1"
+                />
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.mailDailyLimit') }}</span>
+                <UiInputNumber
+                  v-model="settingsForm.smtp.dailyLimit"
+                  :min="0"
+                  :max="1000"
+                  :step="1"
+                />
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.mailInterval') }}</span>
+                <UiInputNumber
+                  v-model="settingsForm.smtp.intervalSeconds"
+                  :min="0"
+                  :max="3600"
+                  :step="1"
+                />
+              </label>
+            </div>
+            <p class="mc-settings__hint">
+              {{ t('admin.mailPolicyHint') }}
+            </p>
             </template>
           </div>
           <div class="mc-settings__actions">
@@ -1951,6 +2080,54 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
             <UiButton variant="outline" :loading="testingSMTP" @click="sendTestMail">
               {{ t('admin.sendTestMail') }}
             </UiButton>
+          </div>
+        </section>
+
+        <!-- 邮件模板：SMTP 通道的本地 HTML -->
+        <section class="mc-settings">
+          <div class="mc-settings__head">
+            <h3 class="mc-settings__title">{{ t('admin.mailTemplateTitle') }}</h3>
+          </div>
+          <p class="mc-settings__desc">{{ t('admin.mailTemplateDesc') }}</p>
+          <div v-if="mailTemplatesLoading" class="mc-settings__loading">
+            <div class="settings-skeleton" />
+          </div>
+          <ul v-else class="mail-template-list">
+            <li v-for="item in mailTemplates" :key="item.kind" class="mail-template-row">
+              <div class="mail-template-row__info">
+                <span class="mail-template-row__title">{{ item.title }}</span>
+                <code class="mail-template-row__file">{{ item.name }}</code>
+              </div>
+              <span class="mail-template-row__state" :class="{ 'is-ok': item.exists }">
+                {{
+                  item.exists
+                    ? t('admin.mailTemplateLocal', { bytes: item.bytes })
+                    : t('admin.mailTemplateMissing')
+                }}
+              </span>
+              <UiButton
+                variant="outline"
+                size="small"
+                :loading="mailTemplateSyncingKind === item.kind"
+                :disabled="mailTemplateSyncing"
+                @click="syncOneMailTemplate(item.kind)"
+              >
+                {{ item.exists ? t('admin.mailTemplateRedownload') : t('admin.mailTemplateDownload') }}
+              </UiButton>
+            </li>
+          </ul>
+          <div class="mc-settings__actions">
+            <UiButton
+              variant="outline"
+              :loading="mailTemplateSyncing && !mailTemplateSyncingKind"
+              :disabled="mailTemplateSyncing || mailTemplatesLoading"
+              @click="syncAllMailTemplates"
+            >
+              {{ t('admin.mailTemplateSyncAll') }}
+            </UiButton>
+            <span v-if="mailTemplateStatus" class="mail-template-status" role="status">
+              {{ mailTemplateStatus }}
+            </span>
           </div>
         </section>
 
@@ -2284,6 +2461,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 </template>
 
 <style scoped>
+.mc-settings__grid--policy {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 720px) {
+  .mc-settings__grid--policy {
+    grid-template-columns: 1fr;
+  }
+}
 .mc-admin {
   /* 后台是数据密集页：栅格 wide 档（1440）留出统计卡与表格的呼吸空间 */
   max-width: var(--mc-container-wide);
@@ -2545,6 +2730,66 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   resize: vertical;
   background: var(--td-bg-color-page);
   color: var(--td-text-color-primary);
+}
+
+/* 自绘文件选择框：外框与 textarea 同风格，原生 input 整层透明覆盖，点击即选文件 */
+.mc-serverplugins__file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--mc-hairline);
+  border-radius: var(--mc-radius-md);
+  background: var(--td-bg-color-page);
+  font-size: var(--mc-fs-body);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.mc-serverplugins__file:hover,
+.mc-serverplugins__file:focus-within {
+  border-color: var(--td-brand-color);
+  box-shadow: 0 0 0 2px var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
+}
+
+.mc-serverplugins__filename {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--td-text-color-primary);
+}
+
+.mc-serverplugins__file.is-empty .mc-serverplugins__filename {
+  color: var(--td-text-color-placeholder);
+}
+
+.mc-serverplugins__filebtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  font-size: var(--mc-fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.mc-serverplugins__fileinput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .mc-admin__empty > svg {
@@ -3172,6 +3417,85 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
   .mc-admin__detail-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* 邮件模板列表（SMTP 本地 HTML） */
+.mc-settings__loading {
+  padding: var(--mc-sp-3) 0;
+}
+
+.mail-template-list {
+  display: grid;
+  gap: var(--mc-sp-3);
+  margin: var(--mc-sp-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-template-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mc-sp-3);
+  padding-bottom: var(--mc-sp-3);
+  border-bottom: 1px solid var(--mc-hairline);
+}
+
+.mail-template-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.mail-template-row__info {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: baseline;
+  gap: var(--mc-sp-3);
+  min-width: 0;
+}
+
+.mail-template-row__title {
+  font-size: var(--mc-fs-body);
+  color: var(--td-text-color-primary);
+}
+
+.mail-template-row__file {
+  font-family: var(--mc-font-mono);
+  font-size: var(--mc-fs-caption);
+  color: var(--mc-text-faint);
+}
+
+.mail-template-row__state {
+  font-size: var(--mc-fs-caption);
+  color: var(--mc-text-faint);
+}
+
+.mail-template-row__state.is-ok {
+  color: var(--td-success-color);
+}
+
+.mail-template-status {
+  font-size: var(--mc-fs-caption);
+  color: var(--td-text-color-secondary);
+}
+
+.settings-skeleton {
+  height: 88px;
+  border-radius: var(--mc-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+  animation: mail-template-pulse 1.6s var(--mc-ease-out) infinite;
+}
+
+@keyframes mail-template-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-skeleton {
+    animation: none;
   }
 }
 </style>

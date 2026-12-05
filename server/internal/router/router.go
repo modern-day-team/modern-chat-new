@@ -38,6 +38,8 @@ type Deps struct {
 	// LimiterFactory 为其余按用途隔离的限流点创建后端。main 在 Redis 可用时
 	// 注入共享配额工厂，否则回退内存；测试未注入时按内存处理。
 	LimiterFactory middleware.LimiterFactory
+	// MailSends 发信风控计数（日限额 / 发送间隔；测试可为 nil）
+	MailSends *store.MailSendStore
 	// Settings 与 Storage 由 main 装配（Hub 也要用同一个 Storage 做 URL 归属校验）
 	Settings *store.SettingStore
 	Storage  service.Storage
@@ -171,6 +173,7 @@ func New(d Deps) *gin.Engine {
 	authH.SetSessions(sessions)
 	// 头像转存：跟随当前存储实现（本地磁盘 / 对象存储），与上传接口共用一套。
 	authH.SetStorage(d.Storage)
+	authH.SetMailGuard(d.MailSends)
 	inviteSvc := service.NewInviteService(invites)
 	inviteH := handler.NewInviteHandler(inviteSvc)
 	sessionSvc := service.NewSessionService(sessions)
@@ -401,6 +404,9 @@ func New(d Deps) *gin.Engine {
 		if uploadH != nil {
 			uploadLimit := middleware.RateLimit(newLimiter("upload", 10, 10), middleware.KeyByUID)
 			authed.POST("/upload", uploadLimit, uploadH.Upload)
+
+	// 浏览器直传：签发预签名 PUT 地址（本地存储返回 supported=false，前端回退 multipart）。
+	authed.POST("/upload/presign", uploadLimit, uploadH.Presign)
 		}
 		authed.POST("/plugins/from-url", pluginLimit, pluginH.FromURL)
 		authed.PATCH("/plugins/:id", pluginH.SetEnabled)
@@ -442,6 +448,11 @@ func New(d Deps) *gin.Engine {
 		admin.PATCH("/server-plugins/:id", serverPluginH.SetEnabled)
 		admin.DELETE("/server-plugins/:id", serverPluginH.Delete)
 		admin.POST("/users/:id/role", adminH.SetRole)
+		admin.GET("/ownership/pending", adminH.PendingOwnership)
+		admin.POST("/ownership/transfer", adminH.TransferOwnership)
+		admin.POST("/ownership/respond", adminH.RespondOwnership)
+		admin.POST("/ownership/cancel", adminH.CancelOwnership)
+		admin.GET("/ownership/staff", adminH.StaffList)
 		// 注册邀请码
 		admin.GET("/invites", inviteH.List)
 		admin.POST("/invites", inviteH.Create)
@@ -459,6 +470,10 @@ func New(d Deps) *gin.Engine {
 		// 对象存储服务商预设 + 只读连通性自检（HEAD Bucket，不写对象）
 		admin.GET("/settings/storage/providers", adminH.StorageProviders)
 		admin.POST("/settings/storage/test", adminH.TestStorage)
+		// 邮件模板（本地优先 + 云端下载；SMTP 发信使用本地 HTML）
+		mailTplH := handler.NewMailTemplateHandler()
+		admin.GET("/mail-templates", mailTplH.List)
+		admin.POST("/mail-templates/sync", mailTplH.Sync)
 
 		// 运维：附件统计/孤儿清理、数据库备份
 		admin.GET("/storage/stats", opsH.StorageStats)

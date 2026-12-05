@@ -22,7 +22,7 @@ func TestNormalizeEmail(t *testing.T) {
 }
 
 func TestBuildResetMessage(t *testing.T) {
-	m := NewMailer(config.SMTPConfig{Host: "smtp.qq.com", Port: "465", From: "no-reply@example.com"})
+	m := NewMailer(config.SMTPConfig{Host: "smtp.qq.com", Port: "465", From: "no-reply@example.com"}, config.SESConfig{})
 	link := "https://chat.example.com/forgot?token=abc123"
 	token := "abc123"
 	msg := string(buildResetMessage(m.Config(), "user@example.com", link, token))
@@ -73,14 +73,14 @@ func TestBuildResetMessage(t *testing.T) {
 
 // TestSendResetLinkWithoutSMTP 未配置 SMTP 时只打日志：不得 panic、不得外发。
 func TestSendResetLinkWithoutSMTP(t *testing.T) {
-	m := NewMailer(config.SMTPConfig{})
-	m.SendResetLink("user@example.com", "https://chat.example.com/forgot?token=t", "t")
+	m := NewMailer(config.SMTPConfig{}, config.SESConfig{})
+	m.SendResetLink("user@example.com", "tester", "https://chat.example.com/forgot?token=t", "t")
 }
 
 // TestSendResetLinkDialFailure 服务端不可达时失败只记日志，不 panic、不影响调用方。
 func TestSendResetLinkDialFailure(t *testing.T) {
 	m := NewMailer(config.SMTPConfig{
 		Host: "127.0.0.1", Port: "1", User: "u", Pass: "p", From: "no-reply@example.com",
-	})
-	m.SendResetLink("user@example.com", "https://chat.example.com/forgot?token=t", "t")
+	}, config.SESConfig{})
+	m.SendResetLink("user@example.com", "tester", "https://chat.example.com/forgot?token=t", "t")
 }

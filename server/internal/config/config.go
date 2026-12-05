@@ -28,6 +28,9 @@ type Config struct {
 	// 仅作提示：各端通过 /api/client/version 探测，不阻断旧端登录。
 	MinClientVersion string
 	TrustedProxies   []string // 可信反向代理网段；空表示不信任任何代理（不使用 XFF 判定 ClientIP）
+	// CookieDomain 登录 cookie 的作用域；留空为 host-only。填 .example.com 时，
+	// 同父域的管理面板可以在服务端读到当前登录态，实现「登录过聊天站即自动进入面板」。
+	CookieDomain     string
 	LogDir           string   // 日志目录；留空则只输出 stdout
 	DataDir          string   // 数据目录（图片/语音等上传文件），默认 ./data
 	LogRetainDays    int      // 日志保留天数（默认 15）
@@ -91,6 +94,8 @@ type Config struct {
 	Call  CallConfig
 	Redis RedisConfig
 	SMTP  SMTPConfig
+	// SES 腾讯云邮件推送（模板发送制）。只在环境变量里配，凭据严禁入库。
+	SES SESConfig
 	// TLSCertFile / TLSKeyFile：可选 TLS 证书路径。两项都设置时服务端启用 HTTPS，
 	// 否则以明文 HTTP 运行（依赖前置反向代理终止 TLS）。
 	TLSCertFile string
@@ -143,6 +148,60 @@ func (c SMTPConfig) Enabled() bool {
 	return c.Host != ""
 }
 
+// SESConfig 腾讯云邮件推送（SES）——模板发送制。
+//
+// 与 SMTPConfig 分开是因为：SES 的凭据（SecretId/SecretKey）只允许来自环境变量，
+// 不进数据库、不进后台设置页；而 SMTP 那套是可以在后台改并加密落库的。
+// 模板 ID 是控制台审核通过后固定下来的，按用途各一个；
+// 变量名必须与模板正文里的 {{...}} 完全一致，改模板就得同步改这里的 map。
+type SESConfig struct {
+	SecretID  string
+	SecretKey string
+	Region    string // 缺省 ap-guangzhou
+	From      string // 发件地址（须已在 SES 控制台验证，可带别名）
+	// 各用途的模板 ID（控制台审核通过后固定）
+	TemplateCode     string // 注册/换绑/二次验证的验证码
+	TemplateReset    string // 重置密码
+	TemplateNotice   string // 单人通知
+	TemplateLogin    string //账号登录通知（240879）
+	TemplateAnnounce string // 全站公告
+}
+
+// Enabled 凭据与发件地址齐全即具备真实投递能力（模板 ID 缺失时该用途单独失败）。
+func (c SESConfig) Enabled() bool {
+	return strings.TrimSpace(c.SecretID) != "" &&
+		strings.TrimSpace(c.SecretKey) != "" &&
+		strings.TrimSpace(c.From) != ""
+}
+
+// TemplateFor 按用途取模板 ID；未配置返回空串（调用方据此回退其它通道）。
+func (c SESConfig) TemplateFor(purpose SESPurpose) string {
+	switch purpose {
+	case SESPurposeCode:
+		return c.TemplateCode
+	case SESPurposeReset:
+		return c.TemplateReset
+	case SESPurposeNotice:
+		return c.TemplateNotice
+	case SESPurposeLogin:
+		return c.TemplateLogin
+	case SESPurposeAnnounce:
+		return c.TemplateAnnounce
+	}
+	return ""
+}
+
+// SESPurpose 邮件用途（决定用哪个模板与哪组变量）。
+type SESPurpose string
+
+const (
+	SESPurposeCode     SESPurpose = "code"     // 验证码
+	SESPurposeReset    SESPurpose = "reset"    // 重置密码
+	SESPurposeNotice   SESPurpose = "notice"   // 单人通知
+	SESPurposeLogin    SESPurpose = "login" //账号登录通知
+	SESPurposeAnnounce SESPurpose = "announce" // 全站公告
+)
+
 // LegacyEnabled 旧站迁移功能是否启用：两个配置项都非空才启用。
 // 任一为空时迁移相关接口统一返回 503，且不会建立旧库连接（不影响正常启动）。
 func (c Config) LegacyEnabled() bool {
@@ -182,6 +241,7 @@ func Load() (Config, error) {
 		Migrate:             getv("MIGRATE", "false") == "true",
 		PluginMaxSize:       geti("PLUGIN_MAX_SIZE", 1<<20),
 		MinClientVersion:    strings.TrimSpace(os.Getenv("MIN_CLIENT_VERSION")),
+		CookieDomain:        strings.TrimSpace(os.Getenv("COOKIE_DOMAIN")),
 		LogDir:              getv("LOG_DIR", "logs"),
 		DataDir:             getv("DATA_DIR", "data"),
 		LogRetainDays:       int(geti("LOG_RETAIN_DAYS", 15)),
@@ -240,6 +300,18 @@ func Load() (Config, error) {
 		},
 		TLSCertFile: os.Getenv("TLS_CERT_FILE"),
 		TLSKeyFile:  os.Getenv("TLS_KEY_FILE"),
+		// 腾讯云 SES：只走环境变量（凭据不入库）。模板 ID 缺省即线上已过审的那几套。
+		SES: SESConfig{
+			SecretID:         os.Getenv("TENCENT_SES_SECRET_ID"),
+			SecretKey:        os.Getenv("TENCENT_SES_SECRET_KEY"),
+			Region:           getv("TENCENT_SES_REGION", "ap-guangzhou"),
+			From:             os.Getenv("TENCENT_SES_FROM"),
+			TemplateCode:     getv("TENCENT_SES_TEMPLATE_CODE", "240868"),
+			TemplateReset:    getv("TENCENT_SES_TEMPLATE_RESET", "240870"),
+			TemplateNotice:   getv("TENCENT_SES_TEMPLATE_NOTICE", "240871"),
+			TemplateLogin:   getv("TENCENT_SES_TEMPLATE_LOGIN", "240879"),
+			TemplateAnnounce: getv("TENCENT_SES_TEMPLATE_ANNOUNCE", "240872"),
+		},
 	}
 	// 前端来源：逗号分隔，用于 WS Origin 白名单与找回密码链接。
 	// 必须先 TrimSpace 再 TrimSuffix：配置项写成 "https://a.com/, https://b.com/ " 时，

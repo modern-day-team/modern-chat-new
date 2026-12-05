@@ -38,6 +38,12 @@ type smtpSetting struct {
 	// Pass 仅用于提交；读取时为空 → omitempty 不出现在响应里
 	Pass    string `json:"pass,omitempty"`
 	HasPass bool   `json:"hasPass"`
+
+	// 发信风控（0 = 关闭该项）：登录类通知去重窗口（分钟）、单邮箱 24h 上限、
+	// 同一「邮箱 + IP」两次发信的最小间隔（秒）。改完即时生效。
+	NoticeDedupMinutes int `json:"noticeDedupMinutes"`
+	DailyLimit         int `json:"dailyLimit"`
+	IntervalSeconds    int `json:"intervalSeconds"`
 }
 
 type redisSetting struct {
@@ -132,6 +138,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		internal(c, err)
 		return
 	}
+	ops := h.settings.Ops()
 	view := settingsView{
 		SMTP: smtpSetting{
 			Provider:  all[store.KeyMailProvider],
@@ -142,6 +149,10 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 			User:      all[store.KeySMTPUser],
 			From:      all[store.KeySMTPFrom],
 			HasPass:   all[store.KeySMTPPass] != "",
+
+			NoticeDedupMinutes: ops.MailNoticeDedupMin,
+			DailyLimit:         ops.MailDailyLimit,
+			IntervalSeconds:    ops.MailIntervalSec,
 		},
 		Redis: redisSetting{
 			Addr:    all[store.KeyRedisAddr],
@@ -157,7 +168,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 			HasSecretKey: all[store.KeyStorageSecretKey] != "",
 			PublicBase:   all[store.KeyStoragePublicBase],
 		},
-		SMTPEnabled:       h.mailer.Config().Enabled(),
+		SMTPEnabled:       h.mailer.Ready(),
 		RedisEnabled:      all[store.KeyRedisAddr] != "",
 		StorageApplied:    all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "",
 		RedisNeedsRestart: true,
@@ -165,7 +176,6 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 
 	// 站点 / 聊天 / 上传：走 Ops() 拿到的是「填过就是填的值，没填就是默认值」，
 	// 所以表单永远显示当前真实生效的数值，而不是空。
-	ops := h.settings.Ops()
 	view.Site = siteSetting{
 		Name:               ops.SiteName,
 		AllowRegister:      ops.AllowRegister,
@@ -238,7 +248,7 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	// 邮箱验证依赖 SMTP：没配邮件服务就开启，注册页会卡在「收不到验证码」。
 	// 本次提交里带了 SMTP host 也算配好（站长可以一次填完再开启）。
 	if req.Site.RequireEmailVerify {
-		smtpReady := h.mailer.Config().Enabled() || strings.TrimSpace(req.SMTP.Host) != ""
+		smtpReady := h.mailer.Ready() || strings.TrimSpace(req.SMTP.Host) != ""
 		if !smtpReady {
 			fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置 SMTP（邮件服务）")
 			return
@@ -250,6 +260,19 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 	if v := req.Security.LoginLockMinutes; v < 1 || v > 1440 {
 		fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
+		return
+	}
+	// 发信风控：0 = 关闭该项，其余收敛到产品口径的上限
+	if v := req.SMTP.NoticeDedupMinutes; v < 0 || v > 1440 {
+		fail(c, http.StatusBadRequest, "登录通知去重窗口需为 0（每次都发）或 1-1440 分钟")
+		return
+	}
+	if v := req.SMTP.DailyLimit; v < 0 || v > 1000 {
+		fail(c, http.StatusBadRequest, "单邮箱日发信上限需为 0（不限制）或 1-1000")
+		return
+	}
+	if v := req.SMTP.IntervalSeconds; v < 0 || v > 3600 {
+		fail(c, http.StatusBadRequest, "发信间隔需为 0（不限制）或 1-3600 秒")
 		return
 	}
 	checks := []struct {
@@ -303,6 +326,10 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 		store.KeySMTPUser:     strings.TrimSpace(req.SMTP.User),
 		store.KeySMTPFrom:     strings.TrimSpace(req.SMTP.From),
 		store.KeySMTPPass:     req.SMTP.Pass,
+
+		store.KeyMailNoticeDedupMin: strconv.Itoa(req.SMTP.NoticeDedupMinutes),
+		store.KeyMailDailyLimit:     strconv.Itoa(req.SMTP.DailyLimit),
+		store.KeyMailIntervalSec:    strconv.Itoa(req.SMTP.IntervalSeconds),
 
 		store.KeyRedisAddr: strings.TrimSpace(req.Redis.Addr),
 		store.KeyRedisDB:   strings.TrimSpace(req.Redis.DB),

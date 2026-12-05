@@ -37,7 +37,7 @@ func (h *SiteHandler) Get(c *gin.Context) {
 	//   requireEmail       —— 注册是否必填邮箱（开关开启即必填，首个账号也是）
 	//   requireEmailVerify —— 是否还需要验证码（开关 && SMTP 可用 && 已有账号；
 	//                         首个账号豁免、未配 SMTP 也不强制，否则会把部署者锁在门外）
-	mailerReady := h.mailer != nil && h.mailer.Config().Enabled()
+	mailerReady := h.mailer != nil && h.mailer.Ready()
 	// 只需要「是否已有账号」这一个布尔值：用 EXISTS/ LIMIT 1，避免每 30 秒
 	// 每个在线客户端都触发一次 users 全表 COUNT
 	hasUsers := false

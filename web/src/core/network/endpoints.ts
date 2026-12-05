@@ -495,6 +495,13 @@ export const adminApi = {
       payload,
     ),
   testSMTP: (to: string) => http.post<{ ok: true }>('/admin/settings/smtp/test', { to }),
+  /** 邮件模板（SMTP 通道的本地 HTML）：查看本地状态 / 下载缺失模板 */
+  mailTemplates: () => http.get<{ items: MailTemplateItem[] }>('/admin/mail-templates'),
+  syncMailTemplates: (kind?: string) =>
+    http.post<{ ok: true; items: MailTemplateSyncItem[] }>(
+      '/admin/mail-templates/sync',
+      kind ? { kind } : {},
+    ),
   /** 对象存储服务商预设 */
   storageProviders: () =>
     http.get<{ providers: S3ProviderView[] }>('/admin/settings/storage/providers'),
@@ -615,12 +622,36 @@ export interface S3ProviderView {
   pathStyle: boolean
 }
 
+/** 邮件模板（SMTP 通道的本地 HTML，存 data/email-templates/） */
+export interface MailTemplateItem {
+  kind: string
+  /** 本地文件名 */
+  name: string
+  /** 模板用途，与云端模板同名 */
+  title: string
+  exists: boolean
+  bytes: number
+  url: string
+}
+
+/** 同步结果：local = 本地已有；downloaded = 本次下载；builtin = 下载失败退回内置；failed = 出错 */
+export interface MailTemplateSyncItem {
+  kind: string
+  status: 'local' | 'downloaded' | 'builtin' | 'failed'
+  bytes?: number
+  error?: string
+}
+
 export interface AdminSettings {
   smtp: {
     provider: string
     apiUrl: string
     hasApiKey: boolean
     host: string; port: string; user: string; from: string; hasPass: boolean
+    /** 发信风控（0 = 关闭该策略） */
+    noticeDedupMinutes: number
+    dailyLimit: number
+    intervalSeconds: number
   }
   redis: { addr: string; db: string; hasPass: boolean }
   storage: {
@@ -714,6 +745,9 @@ export interface AdminSettingsPayload {
     apiUrl: string
     apiKey?: string
     host: string; port: string; user: string; from: string; pass?: string
+    noticeDedupMinutes: number
+    dailyLimit: number
+    intervalSeconds: number
   }
   redis: { addr: string; db: string; pass?: string }
   storage: {
@@ -819,4 +853,45 @@ export interface AdminPluginsPage {
   total: number
   page: number
   pageSize: number
+}
+
+/** 站长转让记录（站长发起，目标账号确认后生效） */
+export interface OwnerTransfer {
+  id: number
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'expired'
+  fromUserId: number
+  fromUsername: string
+  fromNickname: string
+  toUserId: number
+  toUsername: string
+  toNickname: string
+  createdAt: string
+  expiresAt?: string
+}
+
+/** 与我相关的转让状态：incoming 等我确认、outgoing 等我撤回或对方确认 */
+export interface OwnerPending {
+  incoming: OwnerTransfer[]
+  outgoing: OwnerTransfer | null
+  isOwner: boolean
+}
+
+/** 可以接手站长的账号（站长与管理员） */
+export interface OwnerStaff {
+  id: number
+  username: string
+  nickname: string
+  role: 'user' | 'admin'
+  owner: boolean
+}
+
+/** 站长转让接口：发起、确认、撤回都要求登录态 */
+export const ownerApi = {
+  pending: () => http.get<OwnerPending>('/admin/ownership/pending'),
+  staff: () => http.get<{ staff: OwnerStaff[] }>('/admin/ownership/staff'),
+  transfer: (toUserId: number) =>
+    http.post<{ ok: boolean; transfer: OwnerTransfer }>('/admin/ownership/transfer', { toUserId }),
+  respond: (id: number, accept: boolean) =>
+    http.post<{ ok: boolean; accepted: boolean }>('/admin/ownership/respond', { id, accept }),
+  cancel: (id: number) => http.post<{ ok: boolean }>('/admin/ownership/cancel', { id }),
 }

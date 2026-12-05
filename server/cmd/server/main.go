@@ -74,6 +74,8 @@ func main() {
 	// 限流后端：优先 Redis（多实例共享配额），不可用时降级为内存。
 	// 按用途生成独立键前缀，避免认证/消息/插件/上传等接口共用同一 IP/UID 键时
 	// 互相挤占配额（例如登录失败多次后，同 IP 的迁移接口也被连带限流）。
+	// 登录 cookie 的作用域：配置了父域（.example.com）时，同父域的管理面板能读到登录态。
+	middleware.CookieDomain = cfg.CookieDomain
 	var limiterFactory middleware.LimiterFactory = middleware.MemoryLimiterFactory
 	rdb, redisErr := store.OpenRedis(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB)
 	if rdb != nil {
@@ -96,6 +98,16 @@ func main() {
 		slog.Error("init secretbox failed", "err", boxErr.Error())
 	}
 	settings := store.NewSettingStore(db, box)
+
+	// 发信风控计数表：纯运行期数据，不进 golang-migrate 版本序列，
+	// 启动时幂等建表并清掉两天前的计数（窗口只要 24h，留一倍冗余便于排查）。
+	mailSends := store.NewMailSendStore(db)
+	if err := mailSends.AutoMigrate(); err != nil {
+		slog.Warn("mail send log migrate failed", "err", err)
+	}
+	if err := mailSends.Prune(time.Now().Add(-48 * time.Hour)); err != nil {
+		slog.Warn("mail send log prune failed", "err", err)
+	}
 
 	storageCfg := service.StorageConfig{Kind: "local", DataDir: cfg.DataDir}
 	if ss := settings.StorageSettings(); ss.Configured {
@@ -251,7 +263,8 @@ func main() {
 	r := router.New(router.Deps{
 		Cfg:            cfg,
 		DB:             db,
-		Mailer:         service.NewMailer(cfg.SMTP),
+		Mailer:         service.NewMailer(cfg.SMTP, cfg.SES),
+		MailSends:      mailSends,
 		Notifier:       hub,
 		WS:             hub,
 		Settings:       settings,
