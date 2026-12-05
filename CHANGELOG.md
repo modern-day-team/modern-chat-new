@@ -74,6 +74,8 @@
 - **新增跨端契约金样本**（`contracts/`）：`ws-frames.json`（WS `ClientFrame` / `ServerFrame` 全帧金样本，与 `proto.ts` 逐字段对应）与 `rest-samples.json`（版本协商 / 当前用户 / 会话列表 / 消息分页关键 REST 响应金样本）。desktop / mobile 各持同步副本并用 `.sha256` 指纹接入 CI 校验——客户端测试直接消费金样本断言"解析口径与主仓库一致"，防止契约漂移。同步流程见 `contracts/README.md`。
 - **新增《Git 开发与提交规范》**（`docs/Git开发与提交规范.md`）：把此前散落在设计文档 §12、AGENTS.md 与口头约定里的规则收敛成单一真源——唯一远端与 `main` 交付、Conventional Commits + 中文描述、文档与代码同提交、提交前自检清单、禁止事项、组件协同与发版顺序，以及 AI 自动提交的边界。官网文档站同步收录（git-workflow.md，中英双语），设计文档 §12 改为引用。
 - **Git 流程补齐分支与 PR**：规范明确 `main` 为受保护分支，所有改动从最新 `main` 建短生命周期分支（`feat/*`、`fix/*`、`docs/*`、`hotfix/*` 等），经 PR 评审 + CI 全绿后以 Squash Merge 合入；禁止直接 push `main`。AI 自动做到「推分支 + 开 PR + 贴自检结果」即停下，不 approve / 不 merge，由用户审查后合并；回滚同样走 `revert` 分支 + PR。设计文档 §12 与官网中英文镜像同步更新。
+- **新增《代码审查技能》**（`docs/代码审查技能.md`）：把安全审计、正确性与边界、契约与文档、测试与输出要求固化为 PR-Agent 的 `extra_instructions`，每次 PR 审查按同一清单执行。
+- **新增《邮件模板》**（`docs/邮件模板.md` + `docs/email-templates/`）：导入 7 个 HTML 邮件模板（验证码 / 重置密码 / 账号中心验证码 / 账号中心重置密码 / 公告 / 通知 / 账号登录通知），记录变量、写死域名与 SES 控制台使用方式；不改动任何发送逻辑。官网文档站同步收录（code-review-skills.md / email-templates.md，中英双语）。
 
 ### 性能优化
 

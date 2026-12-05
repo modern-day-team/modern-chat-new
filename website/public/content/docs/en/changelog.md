@@ -24,6 +24,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 - **Added "Git Development & Commit Rules"** (`docs/Git开发与提交规范.md`): consolidated rules that were scattered across design doc §12, AGENTS.md and verbal conventions into a single source of truth — single remote and `main` delivery, Conventional Commits with Chinese descriptions, docs shipped with code, pre-commit checks, don'ts, component collaboration and release order, plus the boundaries for AI auto-commits. Mirrored on the docs site (git-workflow.md, zh/en); design doc §12 now points to it.
 - **Git workflow now covers branches & PRs**: `main` is protected — every change starts on a short-lived branch from the latest `main` (`feat/*`, `fix/*`, `docs/*`, `hotfix/*`, …) and lands via a PR with green CI and user review, default Squash Merge. Direct pushes to `main` are forbidden. AI stops at "branch pushed + PR opened + self-check posted" and never approves or merges; the user merges. Reverts go through a `revert` branch + PR too. Design doc §12 and both website mirrors updated.
+- **Added Code review skills** (`docs/代码审查技能.md`): security audit, correctness, contracts, tests and output rules are now fixed in PR-Agent `extra_instructions`, so every review follows the same checklist.
+- **Added Email templates** (`docs/邮件模板.md` + `docs/email-templates/`): imported 7 HTML email templates (code, password reset, account-center variants, announcement, notification, login alert) with variables, hard-coded domains and SES console usage. No sending logic changed. Mirrored on the docs site (code-review-skills.md / email-templates.md, zh/en).
 
 ### Fixes
 
