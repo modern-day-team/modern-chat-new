@@ -30,6 +30,30 @@ func fail(c *gin.Context, status int, msg string) {
 	c.JSON(status, gin.H{"error": msg})
 }
 
+// nonNil 把 nil slice 归一为空数组：列表接口恒返回 []，不能是 null。
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// clientErr 收敛底层错误文案：剥掉哨兵错误的英文前缀，无法归一时用中文兜底。
+// 细节仍由调用点的服务端日志保留，不回显给客户端。
+func clientErr(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	msg := strings.TrimSpace(err.Error())
+	for _, prefix := range []string{"invalid plugin: ", "invalid server plugin manifest: "} {
+		msg = strings.TrimPrefix(msg, prefix)
+	}
+	if msg == "" || msg == "invalid plugin" || msg == "invalid server plugin manifest" {
+		return fallback
+	}
+	return msg
+}
+
 // bind 解析 JSON 请求体，失败回 400。
 func bind(c *gin.Context, obj any) bool {
 	if err := c.ShouldBindJSON(obj); err != nil {

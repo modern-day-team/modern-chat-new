@@ -52,7 +52,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `PORT` | `8080` | 否 | 后端监听端口 |
 | `GIN_MODE` | `release` | 否 | 生产固定 `release`；`debug` 时允许自动生成随机 `JWT_SECRET` |
 | `DB_DSN` | `root:root@tcp(127.0.0.1:3306)/modernchat?...` | **是** | MySQL 连接串，建议带 `utf8mb4&parseTime=True&loc=Local` |
-| `JWT_SECRET` | 无 | **是**（生产） | 签名密钥，**≥32 字节**；生产未设置会拒绝启动。生成：`openssl rand -hex 32`。**更换它会导致后台已保存的 SMTP / Redis / 对象存储密钥无法解密**（详见 §2.1） |
+| `JWT_SECRET` | 无 | **是**（生产） | 签名密钥，**≥32 字节**；生产未设置会拒绝启动。生成：`openssl rand -hex 32`。**更换它会导致后台已保存的 SMTP / 腾讯云 SES / Redis / 对象存储密钥无法解密**（详见 §2.1） |
 | `MIGRATE` | `false` | 否 | `true` 时启动自动执行 `migrations/`（生产建议用版本化 SQL 手工执行） |
 | `FRONTEND_URL` | `http://localhost:5173` | **是** | 允许的前端来源，逗号分隔。用于 **WS Origin 白名单 + CORS 白名单 + 找回密码链接**里的站点地址。多端接入时把各端来源都列入（如桌面端开发 `http://localhost:1420`、移动端调试地址）；漏配会导致该端 WS 握手被拒、REST 跨源被浏览器拦截 |
 | `MIN_CLIENT_VERSION` | 空 | 否 | 最低客户端版本（如 `0.2.0`）。各端通过 `GET /api/client/version` 探测并提示升级；**空 = 不限制**，不阻断旧端登录 |
@@ -70,9 +70,13 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `SMTP_USER` | 空 | 否 | 登录用户名；QQ / 163 填**授权码**不是登录密码。**可在后台改** |
 | `SMTP_PASS` | 空 | 否 | 授权码 / 密码。**可在后台改**（加密存储） |
 | `SMTP_FROM` | `modernchat@localhost` | 否 | 发件人，**QQ / 163 必须与 `SMTP_USER` 一致**，否则被拒信。**可在后台改** |
-| `MAIL_PROVIDER` | `smtp` | 否 | 邮件通道：`smtp`（用上方 `SMTP_*`）或 `api`（HTTP API）。后台配置优先 |
+| `MAIL_PROVIDER` | `smtp` | 否 | 邮件通道：`smtp`（用上方 `SMTP_*`）、`api`（通用 HTTP API）或 `ses`（腾讯云 SES 官方 SDK）。后台配置优先 |
 | `MAIL_API_URL` / `MAIL_API_KEY` | 空 | 否 | `MAIL_PROVIDER=api` 时必填：通用 JSON 投递地址与 Bearer 令牌。可填 SendGrid / Resend / Mailgun 等端点；后台配置加密落库、不回显 |
-| `LOG_RESET_LINK` | release 下 `false`，其他模式 `true` | 否 | 未配置 SMTP 时是否把**完整重置链接**写进日志。生产默认关闭：日志里的可用令牌等于账户接管入口（日志平台/备份都能看到）。确实要靠日志取链接时再显式开 |
+| `MAIL_SES_SECRET_ID` / `MAIL_SES_SECRET_KEY` | 空 | 否 | `MAIL_PROVIDER=ses` 时必填：腾讯云访问管理的 SecretId / SecretKey。后台配置加密落库、不回显 |
+| `MAIL_SES_REGION` | `ap-hongkong` | 否 | SES 所在地域，默认香港；国内站填 `ap-guangzhou` / `ap-shanghai`。模板与发件域名按地域隔离，填错会报找不到模板；后台可改 |
+| `MAIL_SES_TEMPLATE_ID` | 空 | 否 | **验证码模板** ID（数字），变量：`code` / `minutes` / `email` / `username` / `year`。腾讯云要求模板体现具体业务、变量:文字 ≤ 1:5，不接受全变量模板；留空走 Simple 正文（需申请非模板发送权限） |
+| `MAIL_SES_RESET_TEMPLATE_ID` | 空 | 否 | **重置密码模板** ID（数字），变量：`token` / `minutes` / `email` / `username` / `year`。站点域名由模板正文写死（腾讯云要求 URL 域名确定）；留空走 Simple 正文 |
+| `LOG_RESET_LINK` | `false` | 否 | 旧配置兼容项：开启时未配置邮件服务也**只记录目标站点**（scheme + host），令牌与完整链接永不写入日志。排查邮件通道请用后台「发送测试邮件」，不要依赖日志取令牌 |
 | `WEB_UPDATE` | `true` | 否 | 站长后台「在线更新」开关。`false` 时 `/api/admin/update/*` 全部不可用，自动更新也一并关闭；Docker / 裸机部署自动不可用（见 §4.2） |
 | `AUTO_UPDATE` | `true` | 否 | 自动更新开关：发行版 + systemd 部署定时查 GitHub Release，发现新 tag 自动升级（与后台一键更新同一条链路）。仅发行版部署生效，源码 / Docker / 裸机自动跳过；每次触发写 `auto_update` 审计。设 `false` 关闭 |
 | `AUTO_UPDATE_INTERVAL` | `30` | 否 | 自动更新检查间隔（分钟），下限 5、上限 1440；低于 5 或非法值回退 30。GitHub 匿名 API 限流 60 次/小时/IP，多实例同 IP 建议配 `GITHUB_TOKEN` 或调大间隔 |
@@ -102,7 +106,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 
 | 优先级 | 来源 | 何时生效 |
 |---|---|---|
-| 高 | 后台「系统设置」 | SMTP：**保存即热生效**；Redis：需重启；**站点 / 聊天规则 / 上传上限 / 登录安全：即时生效（无需重启）** |
+| 高 | 后台「系统设置」 | 邮件（SMTP / API / SES）：**保存即热生效**；Redis：需重启；**站点 / 聊天规则 / 上传上限 / 登录安全：即时生效（无需重启）** |
 | 低 | 环境变量 | 启动时读取 |
 
 所以环境变量仍可作为兜底（容器化部署不改数据库也能跑），但**只要后台配过，就以数据库为准**。启动日志里会打印 `smtp config loaded from database` 表示走了数据库配置。
@@ -116,7 +120,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | 站点 | 维护模式 + 提示文案 | 默认关 | 非管理员 503 + 维护页（见下） |
 | 站点 | 语音 / 视频通话 | 开 / 关（默认开） | 关闭后：前端隐藏入口、`GET /api/call/config` 403、WS `call.*` 信令拒绝（即时生效，无需重启） |
 | 站点 | 注册需邀请码 | 默认关 | 注册必须携带有效邀请码 |
-| 站点 | 注册需邮箱验证 | 默认开（需 SMTP） | 注册页出现邮箱（必填）+ 验证码；同邮箱 60 秒冷却、10 分钟有效、连错 5 次作废。**未配 SMTP 时自动不要求验证码**（否则所有人都注册不了），后台保存该开关为开时会直接报错提示先配 SMTP。首个账号免验证码但**仍必须填邮箱**（邮箱会保存，便于日后找回密码）。用户「改邮箱」同样走验证码（发往新邮箱），未配置 SMTP 时该操作会被拒绝 |
+| 站点 | 注册需邮箱验证 | 默认开（需邮件服务） | 注册页出现邮箱（必填）+ 验证码；同邮箱 60 秒冷却、10 分钟有效、连错 5 次作废。**未配邮件服务时自动不要求验证码**（否则所有人都注册不了），后台保存该开关为开时会直接报错提示先配 SMTP / API / SES。首个账号免验证码但**仍必须填邮箱**（邮箱会保存，便于日后找回密码）。用户「改邮箱」同样走验证码（发往新邮箱），未配置邮件服务时该操作会被拒绝 |
 | 聊天 | 单条消息长度 | 100–5000，默认 1000 | WS 校验 + 输入框计数 |
 | 聊天 | 撤回时限 | 0–60 分钟，默认 2；**0 = 关闭撤回** | WS 校验 + 右键菜单 |
 | 聊天 | 群成员上限 | 2–2000，默认 200 | 入群事务校验 |
@@ -126,13 +130,13 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 
 **安全设计**：
 
-- **密钥类字段加密落库**（`smtp.pass` / `redis.pass` / `storage.secretKey`），算法 AES-256-GCM，密钥由 `JWT_SECRET` 派生。
-- 接口**永不回显**密钥明文，只返回 `hasPass: true/false`；提交时留空表示「不修改」。
+- **密钥类字段加密落库**（`smtp.pass` / `mail.apiKey` / `mail.sesSecretKey` / `redis.pass` / `storage.secretKey`），算法 AES-256-GCM，密钥由 `JWT_SECRET` 派生。
+- 接口**永不回显**密钥明文，只返回 `hasPass` / `hasApiKey` / `hasSesSecretKey: true/false`；提交时留空表示「不修改」。`mail.sesSecretId` 只是公开标识，会正常回显。
 - 所有保存与测试发信都会写入操作审计（`admin_audits`）。
 - 数值越界**直接返回 400**（不静默收敛）；读取时缺失 / 脏值回落默认，不会因一个错值卡死功能。
 
-> ⚠️ **更换 `JWT_SECRET` 的副作用**：加密密钥由它派生，换掉之后**已保存的密钥无法解密**，表现为这些配置项读不出来、SMTP 失效、Redis 密码丢失。
-> 处理方式：换 `JWT_SECRET` 后，去后台把 SMTP / Redis / 对象存储的密码**重新填一遍**。
+> ⚠️ **更换 `JWT_SECRET` 的副作用**：加密密钥由它派生，换掉之后**已保存的密钥无法解密**，表现为这些配置项读不出来、SMTP / SES 失效、Redis 密码丢失。
+> 处理方式：换 `JWT_SECRET` 后，去后台把 SMTP 密码 / API Key / SES SecretKey / Redis 密码 / 对象存储 SecretKey **重新填一遍**。
 > 如果只是想让所有人重新登录，用「重置密码」或改 `token_version` 即可，**不需要**换 `JWT_SECRET`。
 
 ### 2.2 对象存储（图片 / 语音存哪）
@@ -421,7 +425,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | `friends (friend_id, status)` 复合索引 | 只建索引，无数据变更；低峰执行即可（MySQL 8 Online DDL 不锁表） | 删索引即可，好友反查退回全表扫描（性能退化，无数据风险） |
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
-> 编号说明：0026–0030 已在生产库的历史升级 / 旧站迁移中使用（0026 legacy_migration、0027 twofa、0029 旧站迁移表、0030 群聊管理列），本索引顺延到 0031，避免与 `schema_migrations` 已有版本冲突。
+> 编号说明：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`，之后直接到 0031；**0028–0030 无迁移文件**。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。
@@ -462,9 +466,21 @@ grep -E 'rate|ban|kick' server/logs/*.log | tail -30
 ## 7. 常见问题（FAQ）
 
 **Q1：用户说没收到重置密码邮件**
-要真正发信，需配置 `SMTP_HOST/PORT/USER/PASS/FROM`，其中 `SMTP_FROM` 必须与 `SMTP_USER` 一致。QQ / 163 用**授权码**。
+先确认邮件通道。`MAIL_PROVIDER=smtp` 要配 `SMTP_HOST/PORT/USER/PASS/FROM`，其中 `SMTP_FROM` 必须与 `SMTP_USER` 一致，QQ / 163 用**授权码**；`api` 要配 `MAIL_API_URL/MAIL_API_KEY`；`ses` 要配 SecretId / SecretKey / 发件人，并在腾讯云控制台验证发件人身份。后台「系统设置 → 邮件服务」可点「发送测试邮件」直接看错误。
 
-未配置 SMTP 时，链接**默认不再写日志**（`LOG_RESET_LINK` 在 release 模式下为 false，避免日志里的可用令牌变成账户接管入口）。确需排查时临时设 `LOG_RESET_LINK=true` 并重启，取完链接立刻关掉：`grep "password reset link" server/logs/*.log`。
+未配置邮件服务时，重置邮件不会发出；**令牌和完整链接永不写入日志**（即使 `LOG_RESET_LINK=true` 也只记目标站点 scheme + host）。排查请核对 SMTP/SES 配置并用后台「系统设置 → 邮件服务 → 发送测试邮件」，不要试图从日志取令牌。
+
+**Q1b：腾讯云 SES 报 `MissingTemplate` / `Simple` 相关错误**
+SES 官方 `SendEmail` 默认只接受模板发送。后台模板 ID 留空会走 Simple 纯文本通道，**需先向腾讯云申请非模板发送权限**。正常配置是**两个模板**：验证码模板（变量 `code` / `minutes` / `email` / `username` / `year`）填进「验证码模板 ID」，重置密码模板（变量 `token` / `minutes` / `email` / `username` / `year`）填进「重置密码模板 ID」，无需改代码。
+
+**Q1c：SES 模板审核被拒**
+最常见原因是**业务场景模糊**（一个通用模板同时承载验证码、重置、测试）或**变量可填充范围过宽**（用一个 `content` 变量装整篇正文）。腾讯云要求：模板必须体现具体业务，变量与文字比例不超过 1:5，不支持全变量模板；URL 的域名必须确定（如 `https://站点域名/reset?token={{token}}`），整条链接放进变量会被拒。因此**验证码与重置密码要分别建模板**，变量只放 `code` / `token` 这类短值。触发类邮件无字数下限，但比例要求同样适用。审核通常在一个工作日内完成，结果可在控制台「邮件配置 → 发信模板」红色感叹号处查看原因。
+
+**Q1d：模板建好了，发信仍报找不到模板**
+模板与发件域名**按地域隔离**。服务部署在香港时地域必须填 `ap-hongkong`，填成 `ap-guangzhou` 会查不到香港建的模板。发件地址同样要在对应地域完成验证。`SecretKey` 加密落库，更换 `JWT_SECRET` 后必须重填。
+
+**Q1e：重置密码邮件里的链接怎么来的**
+模板正文里由站长写死站点域名与路径（如 `https://你的域名/reset?token={{token}}`），程序只负责把令牌填进 `token` 变量。这样既满足腾讯云「URL 域名必须确定」的要求，又让链接可点击。SMTP / API 通道则发送程序拼好的完整链接。
 
 **Q2：WebSocket 连不上，控制台报 403**
 `FRONTEND_URL` 没包含实际访问的域名。浏览器的 Origin 必须与白名单**完全一致**（不带尾斜杠）。另外 nginx 的 `/ws` 必须配 `Upgrade` / `Connection` 头。
@@ -529,4 +545,34 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - [ ] nginx `client_max_body_size` ≥ **32 MB**（视频默认上限 30 MB；nginx 默认 1 MB 会直接 413。调大视频上限时要同步调大这一项，建议留 2 MB 余量）
 - [ ] 防火墙只暴露 80/443，后端 8080 仅本机可达
 - [ ] `server/.env` 未被提交进版本库（`git check-ignore server/.env` 应有输出）
+
+---
+
+## 9. CI 与 AI PR 审查
+
+仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（社区版 Docker Action）分析 diff，并在 PR 留下中文审查评论。不需要自建服务器，只需要一个工作流文件 + 仓库 Secret。
+
+### 9.1 配置
+
+1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `AI_REVIEW_API_KEY`，值为模型 API Key。
+2. 可选 **Repository variables**（同一页面 Variables 页签）：
+   - `AI_REVIEW_API_BASE`：OpenAI Chat Completions 兼容端点，默认 `https://token.sensenova.cn/v1`。
+   - `AI_REVIEW_MODEL`：模型名，默认 `openai/sensenova-6.8-flash-lite`（`openai/` 前缀表示走 OpenAI 兼容通道）。
+3. 模型必须兼容 OpenAI Chat Completions；密钥只放 Secret，禁止写进工作流、`.pr_agent.toml` 或仓库。
+
+### 9.2 触发与行为
+
+- 触发：PR `opened` / `reopened` / `ready_for_review` / `synchronize`；draft、Bot、fork PR 跳过——fork 读不到 secrets，改用 `pull_request_target` 会把密钥暴露给不可信代码。
+- 自动执行 `review`；`describe` / `improve` 关闭，避免自动改 PR 描述或生成提交。
+- 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
+- 评论语言为 `zh-CN`；审查重点（安全 / 契约 / 文档 / 前端 / 错误 / 迁移）写在 `.pr_agent.toml` 的 `extra_instructions`，改规则无需改工作流。
+- `PR-Agent` job 内含 AI 门禁：当前 head 上存在未解决的 AI `Possible Issue` / `Security` / `Bug` 时 job 失败，阻断合并；无阻塞问题则通过。
+- 门禁通过后，`Auto Merge` job 调用 `gh pr merge --auto --squash`；仓库已开启 auto-merge，规则集把 `PR-Agent` 与四项 CI 设为必过，全部绿后自动 Squash 合并。
+- 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 `PR-Agent` job。
+
+### 9.3 成本与边界
+
+- 每次审查消耗模型 token；超大 PR 会被分块，PR-Agent 会提示未覆盖的文件。建议把大改动拆成小 PR。
+- AI 审查负责自动门禁：发现 bug 会失败并阻断；未发现则自动合并。用户保留 override 能力（解决 finding 或临时调整规则集）。
+- 未配置 `AI_REVIEW_API_KEY` 时工作流只输出 warning 并跳过，不会把 CI 变红；配置后下一次 PR 事件自动生效。
 

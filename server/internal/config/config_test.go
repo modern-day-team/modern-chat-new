@@ -12,7 +12,9 @@ var envKeys = []string{
 	"PORT", "GIN_MODE", "DB_DSN", "JWT_SECRET", "LOG_LEVEL", "MIGRATE",
 	"PLUGIN_MAX_SIZE", "FRONTEND_URL", "TRUSTED_PROXIES", "LOG_DIR", "LOG_RETAIN_DAYS",
 	"REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB",
-	"SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "LOG_RESET_LINK", "ALLOW_RESET_LINK_IN_LOGS",
+	"SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "LOG_RESET_LINK",
+	"MAIL_PROVIDER", "MAIL_API_URL", "MAIL_API_KEY",
+	"MAIL_SES_SECRET_ID", "MAIL_SES_SECRET_KEY", "MAIL_SES_REGION", "MAIL_SES_TEMPLATE_ID",
 }
 
 // isolateEnv 清空 Load 相关的环境变量，按 set 设置，测试结束自动还原。
@@ -243,32 +245,31 @@ func TestLoadRequiresExplicitDBDSN(t *testing.T) {
 	}
 }
 
-// TestLoadReleaseForcesLogResetLinkOff 生产模式默认强制关闭重置链接写日志，
-// 仅显式 ALLOW_RESET_LINK_IN_LOGS=true 才允许（审计 F-02）。
-func TestLoadReleaseForcesLogResetLinkOff(t *testing.T) {
+// TestLoadLogResetLinkNeverLogsToken 日志开关只影响是否记录目标站点，
+// 不再有生产例外；令牌本身由 mailer 的脱敏逻辑保证不进日志。
+func TestLoadLogResetLinkNeverLogsToken(t *testing.T) {
 	secret := strings.Repeat("a", 32)
-	base := map[string]string{
+	isolateEnv(t, map[string]string{
 		"GIN_MODE": "release", "JWT_SECRET": secret, "DB_DSN": "root:pw@tcp(127.0.0.1:3306)/x",
 		"LOG_RESET_LINK": "true",
-	}
-
-	isolateEnv(t, base)
+	})
 	c, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.SMTP.LogResetLink {
-		t.Fatal("生产模式未显式允许时 LOG_RESET_LINK 应被强制关闭")
+	if !c.SMTP.LogResetLink {
+		t.Fatal("LOG_RESET_LINK=true 应按配置保留（仅记录脱敏后的目标站点）")
 	}
 
-	base["ALLOW_RESET_LINK_IN_LOGS"] = "true"
-	isolateEnv(t, base)
+	isolateEnv(t, map[string]string{
+		"GIN_MODE": "release", "JWT_SECRET": secret, "DB_DSN": "root:pw@tcp(127.0.0.1:3306)/x",
+	})
 	c, err = Load()
 	if err != nil {
-		t.Fatalf("Load with override: %v", err)
+		t.Fatalf("Load without flag: %v", err)
 	}
-	if !c.SMTP.LogResetLink {
-		t.Fatal("显式 ALLOW_RESET_LINK_IN_LOGS=true 时应保留 LOG_RESET_LINK")
+	if c.SMTP.LogResetLink {
+		t.Fatal("LOG_RESET_LINK 未设置时应默认关闭")
 	}
 }
 
@@ -284,5 +285,36 @@ func TestEnabledFlags(t *testing.T) {
 	}
 	if !(SMTPConfig{Host: "smtp.qq.com"}).Enabled() {
 		t.Fatal("有 Host 时 SMTP 应启用")
+	}
+}
+
+func TestSESMailConfig(t *testing.T) {
+	isolateEnv(t, map[string]string{
+		"MAIL_PROVIDER":        "ses",
+		"MAIL_SES_SECRET_ID":   "AKIDEXAMPLE",
+		"MAIL_SES_SECRET_KEY":  "secret",
+		"MAIL_SES_TEMPLATE_ID": "12345",
+		"SMTP_FROM":            "noreply@example.com",
+	})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := cfg.SMTP
+	if !mail.Enabled() {
+		t.Fatal("SES 配置完整时应启用")
+	}
+	if mail.SESSecretID != "AKIDEXAMPLE" || mail.SESSecretKey != "secret" ||
+		mail.SESTemplateID != "12345" || mail.From != "noreply@example.com" {
+		t.Fatalf("SES 环境变量未正确读取: %#v", mail)
+	}
+	if mail.SESRegion != "ap-hongkong" {
+		t.Fatalf("SES 区域默认值错误: %q", mail.SESRegion)
+	}
+	if !(SMTPConfig{Provider: "ses", SESSecretID: "id", SESSecretKey: "key", From: "a@b.com"}).Enabled() {
+		t.Fatal("SES 三要素齐全应启用")
+	}
+	if (SMTPConfig{Provider: "ses", SESSecretID: "id", SESSecretKey: "key"}).Enabled() {
+		t.Fatal("SES 缺发件人不应启用")
 	}
 }

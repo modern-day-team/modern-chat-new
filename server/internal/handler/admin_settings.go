@@ -25,25 +25,26 @@ import (
 //     图片 / 语音上传会随新配置写入对象存储。
 
 type smtpSetting struct {
-	// Provider smtp（默认，走 host/port/user/pass）或 api（走 apiUrl/apiKey）。
+	// Provider smtp（默认，走 host/port/user/pass）、api（走 apiUrl/apiKey）或 ses（腾讯云 SES）。
 	Provider string `json:"provider"`
 	APIURL   string `json:"apiUrl"`
 	// APIKey 仅用于提交；留空表示不修改
 	APIKey    string `json:"apiKey,omitempty"`
 	HasAPIKey bool   `json:"hasApiKey"`
-	Host      string `json:"host"`
-	Port      string `json:"port"`
-	User      string `json:"user"`
-	From      string `json:"from"`
+	// 腾讯云 SES：SecretId 回显；SecretKey 只提交不回显。
+	SESSecretID        string `json:"sesSecretId"`
+	SESSecretKey       string `json:"sesSecretKey,omitempty"`
+	HasSESSecretKey    bool   `json:"hasSesSecretKey"`
+	SESRegion          string `json:"sesRegion"`
+	SESTemplateID      string `json:"sesTemplateId"`
+	SESResetTemplateID string `json:"sesResetTemplateId"`
+	Host               string `json:"host"`
+	Port               string `json:"port"`
+	User               string `json:"user"`
+	From               string `json:"from"`
 	// Pass 仅用于提交；读取时为空 → omitempty 不出现在响应里
 	Pass    string `json:"pass,omitempty"`
 	HasPass bool   `json:"hasPass"`
-
-	// 发信风控（0 = 关闭该项）：登录类通知去重窗口（分钟）、单邮箱 24h 上限、
-	// 同一「邮箱 + IP」两次发信的最小间隔（秒）。改完即时生效。
-	NoticeDedupMinutes int `json:"noticeDedupMinutes"`
-	DailyLimit         int `json:"dailyLimit"`
-	IntervalSeconds    int `json:"intervalSeconds"`
 }
 
 type redisSetting struct {
@@ -138,21 +139,21 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		internal(c, err)
 		return
 	}
-	ops := h.settings.Ops()
 	view := settingsView{
 		SMTP: smtpSetting{
-			Provider:  all[store.KeyMailProvider],
-			APIURL:    all[store.KeyMailAPIURL],
-			HasAPIKey: all[store.KeyMailAPIKey] != "",
-			Host:      all[store.KeySMTPHost],
-			Port:      all[store.KeySMTPPort],
-			User:      all[store.KeySMTPUser],
-			From:      all[store.KeySMTPFrom],
-			HasPass:   all[store.KeySMTPPass] != "",
-
-			NoticeDedupMinutes: ops.MailNoticeDedupMin,
-			DailyLimit:         ops.MailDailyLimit,
-			IntervalSeconds:    ops.MailIntervalSec,
+			Provider:           all[store.KeyMailProvider],
+			APIURL:             all[store.KeyMailAPIURL],
+			HasAPIKey:          all[store.KeyMailAPIKey] != "",
+			SESSecretID:        all[store.KeyMailSESSecretID],
+			HasSESSecretKey:    all[store.KeyMailSESSecretKey] != "",
+			SESRegion:          all[store.KeyMailSESRegion],
+			SESTemplateID:      all[store.KeyMailSESTemplateID],
+			SESResetTemplateID: all[store.KeyMailSESResetTemplateID],
+			Host:               all[store.KeySMTPHost],
+			Port:               all[store.KeySMTPPort],
+			User:               all[store.KeySMTPUser],
+			From:               all[store.KeySMTPFrom],
+			HasPass:            all[store.KeySMTPPass] != "",
 		},
 		Redis: redisSetting{
 			Addr:    all[store.KeyRedisAddr],
@@ -168,7 +169,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 			HasSecretKey: all[store.KeyStorageSecretKey] != "",
 			PublicBase:   all[store.KeyStoragePublicBase],
 		},
-		SMTPEnabled:       h.mailer.Ready(),
+		SMTPEnabled:       h.mailer.Config().Enabled(),
 		RedisEnabled:      all[store.KeyRedisAddr] != "",
 		StorageApplied:    all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "",
 		RedisNeedsRestart: true,
@@ -176,6 +177,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 
 	// 站点 / 聊天 / 上传：走 Ops() 拿到的是「填过就是填的值，没填就是默认值」，
 	// 所以表单永远显示当前真实生效的数值，而不是空。
+	ops := h.settings.Ops()
 	view.Site = siteSetting{
 		Name:               ops.SiteName,
 		AllowRegister:      ops.AllowRegister,
@@ -245,12 +247,16 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "维护提示最多 200 个字符")
 		return
 	}
-	// 邮箱验证依赖 SMTP：没配邮件服务就开启，注册页会卡在「收不到验证码」。
-	// 本次提交里带了 SMTP host 也算配好（站长可以一次填完再开启）。
+	// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
+	// 当前 mailer 已启用，或本次提交带齐了对应通道的必填项，都算配好。
 	if req.Site.RequireEmailVerify {
-		smtpReady := h.mailer.Ready() || strings.TrimSpace(req.SMTP.Host) != ""
-		if !smtpReady {
-			fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置 SMTP（邮件服务）")
+		p := strings.TrimSpace(req.SMTP.Provider)
+		ready := h.mailer.Config().Enabled() || strings.TrimSpace(req.SMTP.Host) != "" ||
+			(p == "api" && strings.TrimSpace(req.SMTP.APIURL) != "" && strings.TrimSpace(req.SMTP.APIKey) != "") ||
+			(p == "ses" && strings.TrimSpace(req.SMTP.SESSecretID) != "" &&
+				strings.TrimSpace(req.SMTP.SESSecretKey) != "" && strings.TrimSpace(req.SMTP.From) != "")
+		if !ready {
+			fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置邮件服务（SMTP / API / 腾讯云 SES）")
 			return
 		}
 	}
@@ -260,19 +266,6 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 	if v := req.Security.LoginLockMinutes; v < 1 || v > 1440 {
 		fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
-		return
-	}
-	// 发信风控：0 = 关闭该项，其余收敛到产品口径的上限
-	if v := req.SMTP.NoticeDedupMinutes; v < 0 || v > 1440 {
-		fail(c, http.StatusBadRequest, "登录通知去重窗口需为 0（每次都发）或 1-1440 分钟")
-		return
-	}
-	if v := req.SMTP.DailyLimit; v < 0 || v > 1000 {
-		fail(c, http.StatusBadRequest, "单邮箱日发信上限需为 0（不限制）或 1-1000")
-		return
-	}
-	if v := req.SMTP.IntervalSeconds; v < 0 || v > 3600 {
-		fail(c, http.StatusBadRequest, "发信间隔需为 0（不限制）或 1-3600 秒")
 		return
 	}
 	checks := []struct {
@@ -308,8 +301,8 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 	// 邮件 / 存储服务商 ID 白名单：拒绝任意值（避免把错拼的字符串存进去，
 	// 下次启动时静默走错通道）。
-	if p := strings.TrimSpace(req.SMTP.Provider); p != "" && p != "smtp" && p != "api" {
-		fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp 或 api")
+	if p := strings.TrimSpace(req.SMTP.Provider); p != "" && p != "smtp" && p != "api" && p != "ses" {
+		fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp、api 或 ses")
 		return
 	}
 	if p := strings.TrimSpace(req.Storage.Provider); p != "" && !validStorageProvider(p) {
@@ -318,18 +311,19 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 
 	updates := map[string]string{
-		store.KeyMailProvider: strings.TrimSpace(req.SMTP.Provider),
-		store.KeyMailAPIURL:   strings.TrimSpace(req.SMTP.APIURL),
-		store.KeyMailAPIKey:   req.SMTP.APIKey,
-		store.KeySMTPHost:     strings.TrimSpace(req.SMTP.Host),
-		store.KeySMTPPort:     strings.TrimSpace(req.SMTP.Port),
-		store.KeySMTPUser:     strings.TrimSpace(req.SMTP.User),
-		store.KeySMTPFrom:     strings.TrimSpace(req.SMTP.From),
-		store.KeySMTPPass:     req.SMTP.Pass,
-
-		store.KeyMailNoticeDedupMin: strconv.Itoa(req.SMTP.NoticeDedupMinutes),
-		store.KeyMailDailyLimit:     strconv.Itoa(req.SMTP.DailyLimit),
-		store.KeyMailIntervalSec:    strconv.Itoa(req.SMTP.IntervalSeconds),
+		store.KeyMailProvider:           strings.TrimSpace(req.SMTP.Provider),
+		store.KeyMailAPIURL:             strings.TrimSpace(req.SMTP.APIURL),
+		store.KeyMailAPIKey:             req.SMTP.APIKey,
+		store.KeyMailSESSecretID:        strings.TrimSpace(req.SMTP.SESSecretID),
+		store.KeyMailSESSecretKey:       req.SMTP.SESSecretKey,
+		store.KeyMailSESRegion:          strings.TrimSpace(req.SMTP.SESRegion),
+		store.KeyMailSESTemplateID:      strings.TrimSpace(req.SMTP.SESTemplateID),
+		store.KeyMailSESResetTemplateID: strings.TrimSpace(req.SMTP.SESResetTemplateID),
+		store.KeySMTPHost:               strings.TrimSpace(req.SMTP.Host),
+		store.KeySMTPPort:               strings.TrimSpace(req.SMTP.Port),
+		store.KeySMTPUser:               strings.TrimSpace(req.SMTP.User),
+		store.KeySMTPFrom:               strings.TrimSpace(req.SMTP.From),
+		store.KeySMTPPass:               req.SMTP.Pass,
 
 		store.KeyRedisAddr: strings.TrimSpace(req.Redis.Addr),
 		store.KeyRedisDB:   strings.TrimSpace(req.Redis.DB),
@@ -493,6 +487,10 @@ func describeSettings(req settingsPayload) string {
 	parts := make([]string, 0, 3)
 	if req.SMTP.Host != "" {
 		parts = append(parts, "smtp="+req.SMTP.Host)
+	}
+	if req.SMTP.Provider == "ses" {
+		// 审计只记通道，不记 SecretId / SecretKey
+		parts = append(parts, "mail=ses")
 	}
 	if req.Redis.Addr != "" {
 		parts = append(parts, "redis="+req.Redis.Addr)

@@ -84,7 +84,7 @@ func (h *AdminHandler) Users(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"users":    rows,
+		"users":    nonNil(rows),
 		"total":    total,
 		"page":     page,
 		"pageSize": pageSize,
@@ -346,7 +346,7 @@ func (h *AdminHandler) Plugins(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"plugins":  rows,
+		"plugins":  nonNil(rows),
 		"total":    total,
 		"page":     page,
 		"pageSize": pageSize,
@@ -604,7 +604,7 @@ func (h *AdminHandler) Audits(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"audits":   rows,
+		"audits":   nonNil(rows),
 		"total":    total,
 		"page":     page,
 		"pageSize": pageSize,

@@ -218,7 +218,7 @@ const testEmail = ref('')
 /** 服务器实际生效状态（与表单值不是一回事：Redis 改了要重启才生效） */
 const settingsMeta = ref({ smtpEnabled: false, redisEnabled: false, storageApplied: false })
 /** 密钥字段是否已设置：接口只回 hasXxx，密码框永远空白，不提示的话站长无从判断 */
-const secretMeta = ref({ smtpPass: false, smtpApiKey: false, redisPass: false, storageKey: false })
+const secretMeta = ref({ smtpPass: false, smtpApiKey: false, sesSecretKey: false, redisPass: false, storageKey: false })
 
 const storageProviders = ref<S3ProviderView[]>([])
 const testingStorage = ref(false)
@@ -257,7 +257,9 @@ async function testStorageConnection() {
 }
 const settingsForm = ref<AdminSettingsPayload>({
   smtp: {
-    provider: 'smtp', apiUrl: '', apiKey: '', host: '', port: '465', user: '', from: '', pass: '',
+    provider: 'smtp', apiUrl: '', apiKey: '',
+    sesSecretId: '', sesSecretKey: '', sesRegion: 'ap-hongkong', sesTemplateId: '', sesResetTemplateId: '',
+    host: '', port: '465', user: '', from: '', pass: '',
     noticeDedupMinutes: 5, dailyLimit: 50, intervalSeconds: 60,
   },
   redis: { addr: '', db: '0', pass: '' },
@@ -308,6 +310,11 @@ async function fetchSettings() {
         provider: s.smtp.provider || 'smtp',
         apiUrl: s.smtp.apiUrl,
         apiKey: '',
+        sesSecretId: s.smtp.sesSecretId || '',
+        sesSecretKey: '',
+        sesRegion: s.smtp.sesRegion || 'ap-hongkong',
+        sesTemplateId: s.smtp.sesTemplateId || '',
+        sesResetTemplateId: s.smtp.sesResetTemplateId || '',
         host: s.smtp.host,
         port: s.smtp.port || '465',
         user: s.smtp.user,
@@ -343,6 +350,7 @@ async function fetchSettings() {
     secretMeta.value = {
       smtpPass: s.smtp.hasPass,
       smtpApiKey: s.smtp.hasApiKey,
+      sesSecretKey: s.smtp.hasSesSecretKey,
       redisPass: s.redis.hasPass,
       storageKey: s.storage.hasSecretKey,
     }
@@ -563,6 +571,7 @@ async function saveSettings() {
     // 保存后清空密码输入框（已落库，不需要留在表单里）
     settingsForm.value.smtp.pass = ''
     settingsForm.value.smtp.apiKey = ''
+    settingsForm.value.smtp.sesSecretKey = ''
     settingsForm.value.redis.pass = ''
     settingsForm.value.storage.secretKey = ''
     await fetchSettings()
@@ -856,6 +865,7 @@ function mailProviderOptions() {
   return [
     { label: t('admin.mailProviderSmtp'), value: 'smtp' },
     { label: t('admin.mailProviderApi'), value: 'api' },
+    { label: t('admin.mailProviderSes'), value: 'ses' },
   ]
 }
 
@@ -2009,6 +2019,42 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
                 </span>
               </label>
             </template>
+            <template v-else-if="settingsForm.smtp.provider === 'ses'">
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesSecretId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesSecretId" placeholder="AKIDXXXXXXXX" />
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesSecretKey') }}</span>
+                <UiInput
+                  v-model="settingsForm.smtp.sesSecretKey"
+                  type="password"
+                  :placeholder="t('admin.secretPlaceholder')"
+                />
+                <span v-if="secretMeta.sesSecretKey" class="mc-settings__hint">
+                  {{ t('admin.secretSaved') }}
+                </span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesRegion') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesRegion" placeholder="ap-hongkong" />
+                <span class="mc-settings__note">{{ t('admin.sesRegionHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesTemplateId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesTemplateId" placeholder="12345" />
+                <span class="mc-settings__note">{{ t('admin.sesTemplateHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesResetTemplateId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesResetTemplateId" placeholder="12345" />
+                <span class="mc-settings__note">{{ t('admin.sesResetTemplateHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.smtpFrom') }}</span>
+                <UiInput v-model="settingsForm.smtp.from" :placeholder="t('admin.smtpFromHint')" />
+              </label>
+            </template>
             <template v-else>
             <label class="mc-settings__field">
               <span>{{ t('admin.smtpHost') }}</span>
@@ -3129,6 +3175,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin-top: 4px;
   font-size: 12px;
   color: var(--td-success-color);
+}
+
+/* 说明性小字：中性色，与上面「密钥已设置」的绿色成功态区分 */
+.mc-settings__note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--td-text-color-placeholder);
 }
 
 /* 邀请码管理 */

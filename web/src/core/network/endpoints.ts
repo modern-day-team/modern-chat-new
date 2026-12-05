@@ -647,6 +647,14 @@ export interface AdminSettings {
     provider: string
     apiUrl: string
     hasApiKey: boolean
+    /** 腾讯云 SES（provider=ses）；SecretKey 永不回显 */
+    sesSecretId: string
+    hasSesSecretKey: boolean
+    sesRegion: string
+    /** 验证码模板（变量 code / minutes） */
+    sesTemplateId: string
+    /** 重置密码模板（变量 token / minutes） */
+    sesResetTemplateId: string
     host: string; port: string; user: string; from: string; hasPass: boolean
     /** 发信风控（0 = 关闭该策略） */
     noticeDedupMinutes: number
@@ -744,6 +752,12 @@ export interface AdminSettingsPayload {
     provider: string
     apiUrl: string
     apiKey?: string
+    /** 腾讯云 SES：SecretKey 留空表示不修改 */
+    sesSecretId: string
+    sesSecretKey?: string
+    sesRegion: string
+    sesTemplateId: string
+    sesResetTemplateId: string
     host: string; port: string; user: string; from: string; pass?: string
     noticeDedupMinutes: number
     dailyLimit: number

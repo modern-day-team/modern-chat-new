@@ -114,7 +114,7 @@ func (h *PluginHandler) FromURL(c *gin.Context) {
 	code, err := plugin.Fetch(req.URL, h.cfg.PluginMaxSize)
 	if err != nil {
 		if errors.Is(err, plugin.ErrInvalid) {
-			fail(c, http.StatusBadRequest, err.Error())
+			fail(c, http.StatusBadRequest, clientErr(err, "插件地址不合法或拉取失败"))
 			return
 		}
 		// 理论上 Fetch 的错误都包着 ErrInvalid；走到这里说明出现了未知错误形态，留全量日志
@@ -144,7 +144,7 @@ func (h *PluginHandler) Validate(c *gin.Context) {
 	}
 	compiled, m, err := plugin.Compile(string(body), c.Query("lang"))
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"ok": false, "errors": []string{err.Error()}})
+		c.JSON(http.StatusOK, gin.H{"ok": false, "errors": []string{clientErr(err, "插件代码不合法")}})
 		return
 	}
 	resp := gin.H{"ok": true, "compiledBytes": len(compiled), "manifest": m}
@@ -152,7 +152,7 @@ func (h *PluginHandler) Validate(c *gin.Context) {
 	// 安装本来允许先装使用者，所以放在 notes 里，不判失败。
 	if eErr := m.CheckEngines(plugin.SDKLevel); eErr != nil {
 		resp["ok"] = false
-		resp["errors"] = []string{eErr.Error()}
+		resp["errors"] = []string{clientErr(eErr, "插件 SDK 版本与当前宿主不兼容")}
 	}
 	if unmet := m.CheckDependencies(h.depLookup(middleware.UserFrom(c).ID)); len(unmet) > 0 {
 		resp["notes"] = []string{"依赖尚未就绪（安装不受影响，启用前需装好并启用）：" + strings.Join(unmet, "、")}
@@ -192,7 +192,7 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 	compiled, m, err := plugin.Compile(code, lang)
 	if err != nil {
 		if errors.Is(err, plugin.ErrInvalid) {
-			fail(c, http.StatusBadRequest, err.Error())
+			fail(c, http.StatusBadRequest, clientErr(err, "插件代码不合法"))
 			return
 		}
 		internal(c, err)
@@ -202,7 +202,7 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 	// SDK 兼容性是「相对当前宿主」的判断，必须在落库前挡住；不满足的插件装上
 	// 只会到处抛 undefined，让作者以为是自己的代码问题。
 	if err := m.CheckEngines(plugin.SDKLevel); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		fail(c, http.StatusBadRequest, clientErr(err, "插件 SDK 版本与当前宿主不兼容"))
 		return
 	}
 	perms, _ := json.Marshal(m.Permissions)

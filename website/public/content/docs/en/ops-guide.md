@@ -33,7 +33,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `PORT` | `8080` | no | backend listen port |
 | `GIN_MODE` | `release` | no | keep `release` in production; `debug` allows an auto-generated random `JWT_SECRET` |
 | `DB_DSN` | `root:root@tcp(127.0.0.1:3306)/modernchat?...` | **yes** | MySQL DSN, keep `utf8mb4&parseTime=True&loc=Local` |
-| `JWT_SECRET` | none | **yes** (prod) | signing key, **≥32 bytes**; production refuses to start unset. Generate: `openssl rand -hex 32`. **Changing it makes stored SMTP / Redis / object storage secrets undecryptable** (see §2.1) |
+| `JWT_SECRET` | none | **yes** (prod) | signing key, **≥32 bytes**; production refuses to start unset. Generate: `openssl rand -hex 32`. **Changing it makes stored SMTP / Tencent Cloud SES / Redis / object storage secrets undecryptable** (see §2.1) |
 | `MIGRATE` | `false` | no | `true` runs `migrations/` at startup (prod recommended to run versioned SQL manually) |
 | `FRONTEND_URL` | `http://localhost:5173` | **yes** | allowed frontend origins, comma-separated. Used for the **WS Origin whitelist + CORS whitelist** and the site base of recovery links. List every client origin (e.g. desktop dev `http://localhost:1420`, mobile debug address); omissions cause that client's WS handshake and cross-origin REST to be rejected |
 | `MIN_CLIENT_VERSION` | empty | no | minimum client version (e.g. `0.2.0`). Clients probe `GET /api/client/version` and prompt upgrades; **empty = no limit**, never blocks older clients |
@@ -51,9 +51,13 @@ The backend reads all config from environment variables (`server/internal/config
 | `SMTP_USER` | empty | no | login user; QQ / 163 use an **auth code**, not the account password. **Editable in the admin console** |
 | `SMTP_PASS` | empty | no | auth code / password. **Editable in the admin console** (stored encrypted) |
 | `SMTP_FROM` | `modernchat@localhost` | no | sender, **QQ / 163 require it to equal `SMTP_USER`**, otherwise mail is rejected. **Editable in the admin console** |
-| `MAIL_PROVIDER` | `smtp` | no | mail transport: `smtp` (uses `SMTP_*`) or `api` (HTTP API). Admin-console settings take precedence |
+| `MAIL_PROVIDER` | `smtp` | no | mail transport: `smtp` (uses `SMTP_*`), `api` (generic HTTP API), or `ses` (official Tencent Cloud SES SDK). Admin-console settings take precedence |
 | `MAIL_API_URL` / `MAIL_API_KEY` | empty | no | required when `MAIL_PROVIDER=api`: generic JSON delivery URL and Bearer token. Works with SendGrid / Resend / Mailgun endpoints; the admin-console key is encrypted at rest and never echoed |
-| `LOG_RESET_LINK` | `false` under release, `true` otherwise | no | whether to write the **full reset link** into the log when SMTP is unset. Off by default in production: a usable token in the log is an account-takeover entry point (log platforms and backups can see it). Turn it on explicitly only when you really need to fetch the link from the log |
+| `MAIL_SES_SECRET_ID` / `MAIL_SES_SECRET_KEY` | empty | no | required when `MAIL_PROVIDER=ses`: Tencent Cloud SecretId / SecretKey. The admin-console key is encrypted at rest and never echoed |
+| `MAIL_SES_REGION` | `ap-hongkong` | no | SES region, default Hong Kong; mainland China sites use `ap-guangzhou` / `ap-shanghai`. Templates and sender domains are isolated per region, so a wrong region cannot find them; editable in the admin console |
+| `MAIL_SES_TEMPLATE_ID` | empty | no | **verification code template** ID (numeric), variables: `code` / `minutes` / `email` / `username` / `year`. Tencent Cloud requires templates to reflect a concrete business case and keeps a variable:text ratio of 1:5 or less; all-variable templates are rejected. When empty, sends plain text via `Simple` (requires non-template sending permission) |
+| `MAIL_SES_RESET_TEMPLATE_ID` | empty | no | **password reset template** ID (numeric), variables: `token` / `minutes` / `email` / `username` / `year`. The site domain is hard-coded in the template body (Tencent Cloud requires deterministic URL domains); when empty, sends plain text via `Simple` |
+| `LOG_RESET_LINK` | `false` | no | legacy config compatibility: when enabled with no mail transport, logs only the **target site** (scheme + host). Tokens and full links are never written to logs. To diagnose mail delivery use the admin console's "Send test email" instead of retrieving a token from logs |
 | `WEB_UPDATE` | `true` | no | site admin console "online update" switch. When `false`, all `/api/admin/update/*` endpoints are unavailable and automatic updates are disabled too; Docker / bare metal deployments are unavailable automatically (see §4.2) |
 | `AUTO_UPDATE` | `true` | no | automatic update switch: on release + systemd deployments, periodically check GitHub Releases and upgrade automatically on a new tag (same path as the admin console update). Only active for release deployments; source / Docker / bare metal skip it. Every trigger writes an `auto_update` audit. Set to `false` to disable |
 | `AUTO_UPDATE_INTERVAL` | `30` | no | automatic-update check interval in minutes (min 5, max 1440; values below 5 or invalid fall back to 30). GitHub's anonymous API limit is 60/hour/IP — for multiple instances behind one IP configure `GITHUB_TOKEN` or increase the interval |
@@ -80,7 +84,7 @@ Values the site admin changes under **Admin console → System settings** are wr
 
 | Priority | Source | When it takes effect |
 |---|---|---|
-| High | Admin console "System settings" | SMTP: **hot-applied on save**; Redis: restart required; **site / chat rules / upload limits / login security: immediate (no restart)** |
+| High | Admin console "System settings" | Mail (SMTP / API / SES): **hot-applied on save**; Redis: restart required; **site / chat rules / upload limits / login security: immediate (no restart)** |
 | Low | Environment variables | read at startup |
 
 So environment variables still act as a fallback (containerized deployments can run without touching the database), but **once configured in the admin console, the database wins**. The startup log prints `smtp config loaded from database` when the database config is used.
@@ -94,7 +98,7 @@ So environment variables still act as a fallback (containerized deployments can 
 | Site | Maintenance mode + notice text | default off | non-admins get 503 + maintenance page (see below) |
 | Site | Voice & video calls | on / off (default on) | when off: frontend hides both entries, `GET /api/call/config` returns 403, and `call.*` WS signaling is rejected (effective immediately, no restart) |
 | Site | Registration requires invite code | default off | registration must carry a valid invite code |
-| Site | Registration requires email verification | default on (needs SMTP) | register page shows email (required) + verification code; same email has a 60-second cooldown, is valid for 10 minutes, and is invalidated after 5 consecutive wrong attempts. **Without SMTP configured, verification is automatically not required** (otherwise nobody could register); saving this switch as on in the admin console fails with a message to configure SMTP first. The first account is exempt from the code but **must still provide an email** (it is saved so the password can be recovered later). A user's "change email" also goes through a verification code (sent to the new address); without SMTP, that action is rejected |
+| Site | Registration requires email verification | default on (needs a mail transport) | register page shows email (required) + verification code; same email has a 60-second cooldown, is valid for 10 minutes, and is invalidated after 5 consecutive wrong attempts. **Without a mail transport configured, verification is automatically not required** (otherwise nobody could register); saving this switch as on in the admin console fails with a message to configure SMTP / API / SES first. The first account is exempt from the code but **must still provide an email** (it is saved so the password can be recovered later). A user's "change email" also goes through a verification code (sent to the new address); without a mail transport, that action is rejected |
 | Chat | Single message length | 100–5000, default 1000 | WS validation + input counter |
 | Chat | Recall window | 0–60 minutes, default 2; **0 = recall disabled** | WS validation + context menu |
 | Chat | Group member limit | 2–2000, default 200 | join transaction validation |
@@ -104,13 +108,13 @@ So environment variables still act as a fallback (containerized deployments can 
 
 **Security design**:
 
-- **Secret fields are encrypted at rest** (`smtp.pass` / `redis.pass` / `storage.secretKey`) with AES-256-GCM; the key is derived from `JWT_SECRET`.
-- The API **never echoes secrets in plaintext**; it only returns `hasPass: true/false`; leaving the field empty on submit means "do not modify".
+- **Secret fields are encrypted at rest** (`smtp.pass` / `mail.apiKey` / `mail.sesSecretKey` / `redis.pass` / `storage.secretKey`) with AES-256-GCM; the key is derived from `JWT_SECRET`.
+- The API **never echoes secrets in plaintext**; it only returns `hasPass` / `hasApiKey` / `hasSesSecretKey: true/false`; leaving the field empty on submit means "do not modify". `mail.sesSecretId` is a public identifier and is echoed normally.
 - Every save and test send is written to the audit log (`admin_audits`).
 - Out-of-range numbers **return 400 directly** (no silent clamping); missing / dirty values fall back to defaults on read, so one bad value never wedges a feature.
 
-> ⚠️ **Side effects of changing `JWT_SECRET`**: the encryption key is derived from it, so after a change **already-saved secrets can no longer be decrypted** — those settings become unreadable, SMTP stops working, and the Redis password is lost.
-> Fix: after changing `JWT_SECRET`, re-enter the SMTP / Redis / object storage passwords in the admin console.
+> ⚠️ **Side effects of changing `JWT_SECRET`**: the encryption key is derived from it, so after a change **already-saved secrets can no longer be decrypted** — those settings become unreadable, SMTP / SES stops working, and the Redis password is lost.
+> Fix: after changing `JWT_SECRET`, re-enter the SMTP password / API Key / SES SecretKey / Redis password / object storage SecretKey in the admin console.
 > If you only want everyone to log in again, use "reset password" or bump `token_version` — there is **no need** to change `JWT_SECRET`.
 
 ### 2.2 Object Storage (Where Images / Voice Live)
@@ -399,7 +403,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | composite index `friends (friend_id, status)` | index only, no data changes; safe off-peak (Online DDL in MySQL 8 does not lock the table) | drop the index; friend reverse lookups fall back to a full scan (performance regression only, no data risk) |
 | `0032_user_avatar_thumb` | nullable `users.avatar_thumb` TEXT column | adds a column only, no data changes; legacy users have an empty thumb and the frontend falls back to the full image | drop the column; thumbs are not restored, regenerated on the user's next avatar change |
 
-> Numbering note: 0026–0030 are already used in production history (0026 legacy_migration, 0027 twofa, 0029 legacy-migration tables, 0030 group-management columns). This index is numbered 0031 to avoid colliding with versions already recorded in `schema_migrations`.
+> Numbering note: the repo contains 0026 `legacy_migration` and 0027 `twofa`, then jumps to 0031; **there are no 0028–0030 files**. The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/` in the order listed below.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).
@@ -440,9 +444,21 @@ grep -E 'rate|ban|kick' server/logs/*.log | tail -30
 ## 7. FAQ
 
 **Q1: A user says the reset email never arrived**
-To send real email, configure `SMTP_HOST/PORT/USER/PASS/FROM`; `SMTP_FROM` must equal `SMTP_USER`. QQ / 163 use **auth codes**.
+Check the transport first. `MAIL_PROVIDER=smtp` needs `SMTP_HOST/PORT/USER/PASS/FROM` with `SMTP_FROM` equal to `SMTP_USER` (QQ / 163 use **auth codes**); `api` needs `MAIL_API_URL/MAIL_API_KEY`; `ses` needs SecretId / SecretKey / sender address plus a verified sender identity in the Tencent Cloud console. Admin → System Settings → Email has a "Send test email" button that surfaces the error.
 
-Without SMTP, the link is **no longer written to the log by default** (`LOG_RESET_LINK` is false in release mode, so a usable token in the log does not become an account-takeover entry point). For diagnosis, temporarily set `LOG_RESET_LINK=true` and restart, fetch the link, then turn it off immediately: `grep "password reset link" server/logs/*.log`.
+Without a mail transport, the reset email is not sent; **tokens and full links are never written to logs** (even with `LOG_RESET_LINK=true`, only the target site scheme + host is recorded). To diagnose, check the SMTP/SES settings and use Admin → System Settings → Email → "Send test email" — do not try to retrieve a token from logs.
+
+**Q1b: Tencent Cloud SES reports `MissingTemplate` / `Simple` errors**
+SES `SendEmail` accepts template-based content by default. Leaving a template ID empty uses the `Simple` plain-text channel, which **requires Tencent Cloud permission for non-template sending**. Normal setup uses **two templates**: the verification code template (variables `code` / `minutes` / `email` / `username` / `year`) in "Verification code template ID", and the password reset template (variables `token` / `minutes` / `email` / `username` / `year`) in "Password reset template ID" — no code change needed.
+
+**Q1c: The SES template was rejected at review**
+The most common reasons are **a vague business scenario** (one generic template carrying verification, reset and test mail) and **an over-broad variable** (a single `content` variable holding the whole body). Tencent Cloud requires templates to reflect a concrete business case, keeps a variable:text ratio of 1:5 or less, rejects all-variable templates, and requires a deterministic domain in URLs (e.g. `https://your-domain/reset?token={{token}}`) — an entire link placed in a variable is rejected. So **verification and password reset must be separate templates**, with variables limited to short values like `code` / `token`. Triggered mail has no minimum length but the ratio rule still applies. Review usually completes within one business day; the reason shows under Mail Configuration → Templates.
+
+**Q1d: The template exists but sending still says it cannot be found**
+Templates and sender domains are **isolated per region**. A server deployed in Hong Kong must use `ap-hongkong`; setting `ap-guangzhou` cannot see a template created in Hong Kong. The sender address must also be verified in the matching region. `SecretKey` is encrypted at rest and must be re-entered after changing `JWT_SECRET`.
+
+**Q1e: Where does the link in the reset email come from**
+The site admin hard-codes the site domain and path in the template body (e.g. `https://your-domain/reset?token={{token}}`); the program only fills the `token` variable. This satisfies Tencent Cloud's "deterministic URL domain" rule while keeping the link clickable. SMTP / API transports send the full link assembled by the program.
 
 **Q2: WebSocket won't connect, the console shows 403**
 `FRONTEND_URL` doesn't include the actual domain. The browser Origin must match the whitelist **exactly** (no trailing slash). Also, nginx's `/ws` must have `Upgrade` / `Connection` headers.
@@ -463,8 +479,8 @@ Two places; prefer **Admin console → System settings** (hot-applied on save, n
 
 After configuring you can click "Send test email" to verify; on failure the raw error from the mail server is shown (e.g. `auth: 535 Login fail`), which is faster than digging through logs.
 
-**Q5.2: SMTP stopped working / admin settings all empty after changing `JWT_SECRET`**
-Secret fields (SMTP password, Redis password, object storage SecretKey) are stored encrypted with a key derived from `JWT_SECRET`, so **changing `JWT_SECRET` makes them undecryptable**. Re-enter the passwords in the admin console (other fields are unaffected). See §2.1.
+**Q5.2: SMTP / SES stopped working / admin settings all empty after changing `JWT_SECRET`**
+Secret fields (SMTP password, API Key, SES SecretKey, Redis password, object storage SecretKey) are stored encrypted with a key derived from `JWT_SECRET`, so **changing `JWT_SECRET` makes them undecryptable**. Re-enter the passwords in the admin console (other fields are unaffected). See §2.1.
 
 **Q6: Plugin upload fails**
 Check `PLUGIN_MAX_SIZE` (default 1 MB) and nginx `client_max_body_size` (often 1 MB by default, raise it too). Uploading the same name again counts as an **upgrade**.
@@ -507,3 +523,33 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 - [ ] nginx `client_max_body_size` ≥ **32 MB** (video default cap is 30 MB; nginx's default 1 MB returns 413 outright. Raising the video cap requires raising this too; leave ~2 MB headroom)
 - [ ] Firewall exposes only 80/443; backend 8080 reachable from localhost only
 - [ ] `server/.env` not committed (`git check-ignore server/.env` prints a path)
+
+---
+
+## 9. CI & AI PR Review
+
+The repo uses `.github/workflows/ai-review.yml` to run [PR-Agent](https://github.com/The-PR-Agent/pr-agent) (community Docker Action) on pull requests. It analyzes the diff and posts a Chinese review comment. No self-hosted server is required; only a workflow file and repository secrets.
+
+### 9.1 Setup
+
+1. **Settings → Secrets and variables → Actions → New repository secret**: create `AI_REVIEW_API_KEY` with your model API key.
+2. Optional **Repository variables**:
+   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://token.sensenova.cn/v1`.
+   - `AI_REVIEW_MODEL`: model name, default `openai/sensenova-6.8-flash-lite` (the `openai/` prefix selects the OpenAI-compatible adapter).
+3. The model must support OpenAI Chat Completions. Keep the key in Secrets; never write it into the workflow, `.pr_agent.toml`, or the repo.
+
+### 9.2 Triggers & behavior
+
+- Triggers on PR `opened` / `reopened` / `ready_for_review` / `synchronize`; draft, Bot and fork PRs are skipped — forks cannot read secrets, and `pull_request_target` would widen the attack surface.
+- Runs `review`; `describe` and `improve` are disabled to avoid editing PR descriptions or generating commits.
+- A new push cancels the previous run (`concurrency`) to control duplicate cost.
+- Review language is `zh-CN`; security, contracts, docs, frontend, errors and migrations are prioritized in `extra_instructions` in `.pr_agent.toml`, so changing rules does not require touching the workflow.
+- The `PR-Agent` job includes an AI gate: unresolved AI `Possible Issue` / `Security` / `Bug` findings on the current head fail the job and block merging; a clean review passes.
+- After the gate passes, the `Auto Merge` job runs `gh pr merge --auto --squash`. Auto-merge is enabled and the ruleset requires `PR-Agent` plus the four CI jobs, so the PR merges automatically once everything is green.
+- The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the `PR-Agent` job.
+
+### 9.3 Cost & boundaries
+
+- Each review consumes model tokens; large PRs are split into chunks and PR-Agent reports files it could not cover. Prefer small PRs.
+- AI review is an automatic gate: a bug fails the job and blocks merging; a clean review auto-merges. The user retains override control (resolve the finding or temporarily adjust the ruleset).
+- If `AI_REVIEW_API_KEY` is missing, the workflow emits a warning and skips instead of failing CI; once configured, it runs on the next PR event.

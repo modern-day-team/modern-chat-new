@@ -23,7 +23,7 @@
 | 站长 | 用户分页列表、封禁 / 解封 / 重置密码 |
 | 运维 | 健康检查 `/api/health`、版本 `/api/version`、结构化日志、三档限流、一键升级脚本 |
 
-**接口类型**：REST（JSON，前缀 `/api`）+ WebSocket（`/ws`）。文件存储可选本地磁盘或 S3 兼容对象存储（图片 / 语音 / 视频 / 群文件 / 头像）；头像由前端裁成 256px + 64px 两张 data URL 提交，服务端转存到当前 Storage 并在 DB 只留 URL，未上传时按 id 取色生成。无第三方依赖（SMTP / Redis 可选）。
+**接口类型**：REST（JSON，前缀 `/api`）+ WebSocket（`/ws`）。文件存储可选本地磁盘或 S3 兼容对象存储（图片 / 语音 / 视频 / 群文件 / 头像）；头像由前端裁成 256px + 64px 两张 data URL 提交，服务端转存到当前 Storage 并在 DB 只留 URL，未上传时按 id 取色生成。无强制第三方服务依赖（邮件通道 SMTP / API / 腾讯云 SES 三选一，Redis 可选）。
 
 ## 2. 技术栈与版本
 
@@ -181,12 +181,12 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/announce` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写入系统会话（`conversations.type=3`）并 WS 推送给全部用户 |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
 | GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值** |
-| GET `/api/admin/settings` | — | `{smtp, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
-| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥字段留空 = 不修改；SMTP 保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings` |
+| GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
+| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
 | GET `/api/admin/invites` | — | `InviteCode[]`（`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`，新→旧） |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]`；码为 crypto/rand 12 字节 hex（24 位） |
 | POST `/api/admin/invites/:id/disable` | `{disabled}` | `{ok:true}`；停用 / 启用，不删除（保留审计线索） |
-| POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；失败返回 400 且 `error` 含邮件服务器的原始错误；写审计 `test_smtp` |
+| POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；用当前通道（SMTP / API / SES）发测试邮件；失败返回 400「发送失败，请检查邮件服务器配置」，具体原因只落服务端日志（不回显凭证）；写审计 `test_smtp` |
 | GET `/api/admin/storage/stats` | — | `{files,bytes,referenced,orphans,orphanBytes}`；仅本地存储 |
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | `{ok:true,dryRun,deleted,freedBytes}`；删除未被消息 / 表情 / 群文件 / 头像引用的文件 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`；`BackupFile = {name,size,createdAt}` |
@@ -368,8 +368,14 @@ GITHUB_TOKEN=               # GitHub API 令牌（可选，防匿名 60 次/小�
 VAPID_PUBLIC_KEY= VAPID_PRIVATE_KEY= VAPID_SUBJECT=mailto:admin@localhost
 # Redis 可选：配置后限流使用共享配额（多实例）；连接失败自动降级为内存
 REDIS_ADDR= REDIS_PASSWORD= REDIS_DB=0
-# SMTP 可选；缺省时 forgot 走日志输出（release 默认不打印完整令牌）
+# 邮件可选；缺省时 forgot 不发信，令牌永不写日志
 SMTP_HOST= SMTP_PORT= SMTP_USER= SMTP_PASS= SMTP_FROM= LOG_RESET_LINK=false
+MAIL_PROVIDER=smtp             # smtp | api | ses
+MAIL_API_URL= MAIL_API_KEY=    # api 通道：通用 JSON 投递地址 + Bearer
+MAIL_SES_SECRET_ID= MAIL_SES_SECRET_KEY=   # ses 通道：腾讯云凭证
+MAIL_SES_REGION=ap-hongkong   # ses 地域（香港填 ap-hongkong，国内站 ap-guangzhou）
+MAIL_SES_TEMPLATE_ID=         # 验证码模板 ID（变量 code/minutes/email/username/year）；留空走 Simple
+MAIL_SES_RESET_TEMPLATE_ID=   # 重置密码模板 ID（变量 token/minutes/email/username/year）；留空走 Simple
 ```
 
 - 启动：读 env（JWT/前端来源校验）→ 连 DB（重试 10 次×2s）→ `MIGRATE=true` 跑迁移否则 AutoMigrate → 起 WS Hub → 监听

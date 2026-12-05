@@ -352,8 +352,8 @@ modernchat-new/
 ### system_settings（运行时配置）
 `key(主键,size:64), value(text), encrypted(bool), updated_by, updated_at`
 > 后台「系统设置」写入的键值配置，**优先级高于环境变量**（启动时用库里的值覆盖 `Mailer` 等）。
-> 仅允许 `store.IsKnownKey` 白名单中的键：`smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`。
-> 密钥类字段（`smtp.pass`、`redis.pass`、`storage.secretKey`）以 **AES-256-GCM 加密**存储，
+> 仅允许 `store.IsKnownKey` 白名单中的键：`mail.*` / `smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`。
+> 密钥类字段（`smtp.pass`、`mail.apiKey`、`mail.sesSecretKey`、`redis.pass`、`storage.secretKey`）以 **AES-256-GCM 加密**存储，
 > 密钥由 `JWT_SECRET` 派生（`store/secretbox.go`）——**更换 `JWT_SECRET` 会导致这些值无法解密**。
 > 对外接口永不回显密钥明文，只返回 `hasPass` / `hasSecretKey`；提交时空值表示不修改。
 
@@ -442,8 +442,8 @@ modernchat-new/
 | GET | `/api/admin/invites` | 站长：邀请码列表（新→旧，附创建者昵称） |
 | POST | `/api/admin/invites` `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | 批量生成邀请码（`expiresDays=0` 永久） |
 | POST | `/api/admin/invites/:id/disable` `{disabled}` | 停用 / 启用（不删除，保留审计线索） |
-| GET/PUT | `/api/admin/settings` | 系统设置（SMTP / Redis / 对象存储 / 站点 / 聊天规则 / 上传上限 / 登录安全 / 敏感词 / 存储配额）。密钥类只回 `hasXxx`、留空表示不修改；数值越界返回 400 而非静默收敛 |
-| POST | `/api/admin/settings/smtp/test` `{to}` | 发送测试邮件，失败返回邮件服务器原始错误 |
+| GET/PUT | `/api/admin/settings` | 系统设置（邮件通道 smtp/api/ses / Redis / 对象存储 / 站点 / 聊天规则 / 上传上限 / 登录安全 / 敏感词 / 存储配额）。密钥类只回 `hasXxx`、留空表示不修改；数值越界返回 400 而非静默收敛 |
+| POST | `/api/admin/settings/smtp/test` `{to}` | 用当前通道发测试邮件；失败只回笼统中文错误，具体原因落服务端日志（避免回显凭证） |
 | GET | `/api/admin/storage/stats` | 本地附件用量（文件数 / 字节 / 孤儿数） |
 | POST | `/api/admin/storage/gc` `{dryRun}` | 清理未被消息 / 表情 / 群文件 / 头像引用的孤儿文件 |
 | GET/POST | `/api/admin/backups` | 备份文件列表 / 立即备份（依赖 `mysqldump`） |
@@ -645,7 +645,7 @@ type ServerFrame =
 
 ### 9.6 运营开关（`store.Ops`，全部即时生效）
 
-后台「系统设置」里的可运营参数与 SMTP / Redis / 存储这类「改了要重启」的基础设施配置是两类：
+后台「系统设置」里的可运营参数与 Redis / 存储这类「改了要重启」的基础设施配置是两类（邮件通道 smtp/api/ses 保存即热生效，归入前者）：
 前者读 `store.SettingStore.Ops()`——带默认值与范围收敛的类型化读取，`Save` 失效缓存后下一次请求即拿到新值。
 
 | 分组 | 配置项 | 接线点 |
@@ -697,7 +697,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 ## 12. 交付与 Git 约定
 - 远端：GitHub `https://github.com/modern-day-team/modern-chat-new.git`，分支 `main`。
-- 每完成一个模块自动 `git add -A` → commit → push，无需提醒。
+- `main` 为受保护分支：从最新 `main` 建短生命周期分支，完成后自动 commit → push 分支 → 创建 PR 到 `main`，CI 全绿且用户审查后合并；不直接 push `main`，AI 不自行合并。
 - **文档与代码同步更新**：用户不会去看提交记录，文档是了解功能变更的唯一窗口。每次提交涉及内容更新（新功能、行为变更、入口位置调整、配置项增删、部署方式变化等）时，必须在**同一次提交内**把变更写进对应文档，不得拖延或事后补写：
   - 功能/架构/协议变化 → `docs/设计文档.md`（必要时同步 §13 实施记录）
   - 接口字段/校验/错误码变化 → `docs/后端需求规格.md`（先改文档再改代码）
@@ -705,6 +705,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
   - 环境变量/部署/运维变化 → `docs/运维手册.md`
   - 用户可见的功能增量 → `CHANGELOG.md`（[未发布] 段）
 - `.gitignore` 已忽略 `node_modules/`、`dist/`、`.env`、编译产物、日志。
+- 完整规则见 [Git开发与提交规范.md](Git开发与提交规范.md)：分支与提交信息、自检清单、禁止事项、组件协同与 AI 协作约定。
 
 ## 13. 评审结论与实施记录
 
@@ -766,7 +767,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **分页口径单一出口**：新增 `parsePaging(c)`（page/pageSize 解析 + 钳制 [1,100] + 默认 1/20），替换 `handler/admin.go` 用户 / 插件 / 审计三处完全同构的复写。
 - **文本工具下沉为叶子包**：新增 `internal/textutil`（`TruncateRunes`），取代 `service/migrate.go` 与 `store/audit.go` 各自一份的同名实现——store 与 service 共用同一实现，避免任一方向的反向依赖。
 - **清理冗余**：删除 `service/image_webp.go` 里遮蔽 Go 内置 `max` 的自定义函数（项目为 Go 1.26，内置 `max` 可直接用于 int）。
-- **未纳入本批（需单独立项）**：`cmd/server/main.go` 的建表双轨（`RunMigrations` 与 `AutoMigrate` 并存）、`server/migrations/` 缺失 0028–0030 的版本断号——两者会静默导致 schema 漂移，须先在生产库核对 `schema_migrations` 实际版本，不宜在结构整理中顺手改。
+- **迁移断号口径已对齐（2026-12-04）**：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`、0031 起；0028–0030 没有文件，历史文档里的「0029 旧站迁移表 / 0030 群聊管理列」是旧站升级脚本写入 `schema_migrations` 的记录，不补占位迁移。`golang-migrate` 按版本号执行、不要求连续，新库以 `server/migrations/` 现有文件为准。`cmd/server/main.go` 的建表双轨（`RunMigrations` 与 `AutoMigrate` 并存）仍按二期边界单独立项，改动前须在生产库核对 `schema_migrations` 实际版本。
 
 ### 13.9 好友域业务规则归位（2026-12-04）
 延续 §13.6 / §13.7 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把好友关系从 handler 直连 store 收敛为 service 内核，REST 形状、状态码与文案均未改动：

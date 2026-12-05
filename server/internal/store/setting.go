@@ -16,9 +16,18 @@ import (
 // 已知配置键。只有这里列出的键才能通过后台写入，
 // 避免变成一个任意 key 的"伪 KV 数据库"。
 const (
-	KeyMailProvider = "mail.provider" // smtp | api
+	KeyMailProvider = "mail.provider" // smtp | api | ses
 	KeyMailAPIURL   = "mail.apiUrl"
 	KeyMailAPIKey   = "mail.apiKey" // 加密
+
+	// 腾讯云 SES（Provider=ses）。SecretKey 加密；SecretId 仅作标识，随表单回显。
+	KeyMailSESSecretID   = "mail.sesSecretId"
+	KeyMailSESSecretKey  = "mail.sesSecretKey" // 加密
+	KeyMailSESRegion     = "mail.sesRegion"
+	KeyMailSESTemplateID = "mail.sesTemplateId"
+	// 重置密码单独一个模板：腾讯云要求模板体现具体业务、变量占比不超过 1:5，
+	// 验证码与重置共用一个「全内容」变量会被审核拒绝。
+	KeyMailSESResetTemplateID = "mail.sesResetTemplateId"
 
 	KeySMTPHost = "smtp.host"
 	KeySMTPPort = "smtp.port"
@@ -84,6 +93,8 @@ const (
 
 var knownKeys = map[string]bool{
 	KeyMailProvider: true, KeyMailAPIURL: true, KeyMailAPIKey: true,
+	KeyMailSESSecretID: true, KeyMailSESSecretKey: true, KeyMailSESRegion: true,
+	KeyMailSESTemplateID: true, KeyMailSESResetTemplateID: true,
 	KeySMTPHost: true, KeySMTPPort: true, KeySMTPUser: true, KeySMTPPass: true, KeySMTPFrom: true,
 	KeyMailNoticeDedupMin: true, KeyMailDailyLimit: true, KeyMailIntervalSec: true,
 	KeyRedisAddr: true, KeyRedisPass: true, KeyRedisDB: true,
@@ -104,6 +115,7 @@ var knownKeys = map[string]bool{
 // secretKeys 落库前加密、返回前端时脱敏。
 var secretKeys = map[string]bool{
 	KeyMailAPIKey:       true,
+	KeyMailSESSecretKey: true,
 	KeySMTPPass:         true,
 	KeyRedisPass:        true,
 	KeyStorageSecretKey: true,
@@ -513,7 +525,8 @@ func (s *SettingStore) StorageSettings() StorageSettings {
 // MailConfig 用库里的配置构造邮件发送配置。
 // 第二个返回值表示库里是否真的配过（未配置时调用方保留环境变量配置）。
 //
-// Provider=api 只看 apiUrl/apiKey；Provider=smtp 沿用原 host/from 判断。
+// Provider=api 只看 apiUrl/apiKey；Provider=ses 看 SecretId/SecretKey/发件人；
+// Provider=smtp 沿用原 host/from 判断。
 // logResetLink 由调用方传入：它只跟运行模式有关，不属于站长可改项。
 func (s *SettingStore) MailConfig(logResetLink bool) (config.SMTPConfig, bool) {
 	all, err := s.All()
@@ -531,6 +544,21 @@ func (s *SettingStore) MailConfig(logResetLink bool) (config.SMTPConfig, bool) {
 			Provider: "api", APIURL: apiURL, APIKey: apiKey,
 			From:         strings.TrimSpace(all[KeySMTPFrom]),
 			LogResetLink: logResetLink,
+		}, true
+	}
+	if provider == "ses" {
+		secretID := strings.TrimSpace(all[KeyMailSESSecretID])
+		secretKey := strings.TrimSpace(all[KeyMailSESSecretKey])
+		from := strings.TrimSpace(all[KeySMTPFrom])
+		if secretID == "" || secretKey == "" || from == "" {
+			return config.SMTPConfig{}, false
+		}
+		return config.SMTPConfig{
+			Provider: "ses", SESSecretID: secretID, SESSecretKey: secretKey, From: from,
+			SESRegion:          strings.TrimSpace(all[KeyMailSESRegion]),
+			SESTemplateID:      strings.TrimSpace(all[KeyMailSESTemplateID]),
+			SESResetTemplateID: strings.TrimSpace(all[KeyMailSESResetTemplateID]),
+			LogResetLink:       logResetLink,
 		}, true
 	}
 	host := all[KeySMTPHost]

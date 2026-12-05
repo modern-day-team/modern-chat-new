@@ -80,15 +80,15 @@ func TestValidHost_RejectsInvalidChars(t *testing.T) {
 	// 非法字符 / 非法结构
 	for _, host := range []string{
 		"",
-		"-bad-",          // 标签以连字符开头/结尾
-		"bad_domain",     // 下划线不在白名单字符集
-		"bad domain",     // 空格（未 Trim 的内部空格）
-		"bad..com",       // 连续点
-		".leading.com",   // 标签以点开头
-		"trailing.",      // 以点结尾
-		"http://x.com",   // 带协议
-		"user@host.com",  // 带用户信息
-		"host.com:8080",  // 带端口
+		"-bad-",         // 标签以连字符开头/结尾
+		"bad_domain",    // 下划线不在白名单字符集
+		"bad domain",    // 空格（未 Trim 的内部空格）
+		"bad..com",      // 连续点
+		".leading.com",  // 标签以点开头
+		"trailing.",     // 以点结尾
+		"http://x.com",  // 带协议
+		"user@host.com", // 带用户信息
+		"host.com:8080", // 带端口
 		"中文.com",        // 非 ASCII
 	} {
 		if ValidHost(host) {

@@ -14,6 +14,11 @@
 - **市场元数据单一真源**：新增 `scripts/sync-plugins.mjs`——从 `plugins/examples/` 源码的 manifest（首个块注释 JSON）校验并生成官网 `content/plugins/index.json`，同时同步源码副本；官网市场卡片的名称 / 版本 / 权限改为运行时以 index.json 为准（缺失文案用 manifest 描述兜底），版本号不再手写。CI 新增 `sync-plugins --check` 步骤，副本或索引与源码漂移直接红。
 - **升级版本过渡可见**：`POST /api/plugins/upload|from-url` 升级响应新增 `X-Plugin-Old-Version` 头，前端确认框展示「v旧 → v新」；降级安装（市场旧包覆盖更高版本）额外警告提示。
 - **表情回应开放**：消息气泡下的 emoji 表态（👍 ❤️ 😂 😮 😢 🎉）正式可用。链路此前已完整实现——WS `reaction` 帧（每人每条消息最多一个表情，set/remove，服务端幂等广播）、REST 历史分页聚合 `{emoji,count,mine}`、气泡下方回应条与预设表情选择器——原按设计文档划在二期、以 `FEATURES.reactions=false` 隐藏；现打开开关默认展示。WS/REST 契约无任何变化，跨端契约金样本已含 reaction 帧。
+- **邮件通道接入腾讯云 SES**：后台「系统设置 → 邮件服务」发送通道新增 `ses`（官方 SDK `v20201002`），填 SecretId / SecretKey / 地域 / 发件人即可发信。**验证码与重置密码各用一个模板**——腾讯云要求模板体现具体业务、变量:文字 ≤ 1:5 且不接受全变量模板（用一个 `content` 变量装整篇正文会被判「业务场景模糊」而驳回），因此验证码模板用 `code` / `minutes` / `email` / `username` / `year`，重置密码模板用 `token` / `minutes` / `email` / `username` / `year`；站点域名由模板正文写死，程序只填令牌。模板 ID 留空时该场景退回 Simple 纯文本（需向腾讯云申请非模板发送权限）。地域按部署地填（**香港服务器 `ap-hongkong`**，国内站 `ap-guangzhou`），模板与发件域名按地域隔离，填错会查不到模板。SecretKey 加密落库、永不回显；保存即热生效并可直接发测试邮件。环境变量 `MAIL_SES_SECRET_ID` / `SECRET_KEY` / `REGION` / `TEMPLATE_ID` / `RESET_TEMPLATE_ID` 等价可用。REST 形状不变，`smtp` 新增 `sesResetTemplateId` 字段，`smtp.provider` 新增 `ses` 取值。
+
+- **AI PR 审查接入 GitHub Actions**：新增 `.github/workflows/ai-review.yml`，PR 打开/更新时用 PR-Agent（社区版 v0.51.0，固定到 commit）分析 diff 并留下中文审查评论，无需自建服务器。默认走 SenseNova 的 OpenAI 兼容端点 `https://token.sensenova.cn/v1` + `openai/sensenova-6.8-flash-lite`，密钥只读仓库 Secret `AI_REVIEW_API_KEY`，端点/模型可用仓库变量 `AI_REVIEW_API_BASE` / `AI_REVIEW_MODEL` 覆盖；draft / Bot / fork PR 跳过，同 PR 新推送取消旧运行。审查重点（安全/契约/文档/前端/错误/迁移）写在 `.pr_agent.toml`，AI 只评论、不 approve、不 merge。未配置密钥时只告警跳过，不阻塞 CI。
+
+- **AI 审查通过后自动合并**：新增 `AI 审查门禁` job，`PR-Agent` 与四组 CI 全绿后由 `Auto Merge` job 调用 `gh pr merge --auto --squash` 自动合并；`PR-Agent` 发现 `Possible Issue` / `Security` / `Bug` 时 job 失败并阻断合并。规则集关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁。
 
 ### 修复
 
@@ -33,6 +38,13 @@
 - **登录页离开时清理 2FA 倒计时**：中途离开登录页时邮箱验证码倒计时定时器立即停止，避免组件卸载后继续跑。
 - **手机端视频宽度规则归位**：竖屏视频 `min(70vw,260px)` 规则原先写在父组件 scoped 样式里根本命中不到行组件，现移入 `MessageRow.vue` 自身样式块。
 - **内网 http 部署下「复制」按钮必然失败**：`navigator.clipboard` 只在安全上下文（https / localhost）可用，内网 `http://` 下为 `undefined`，而全站 6 处复制逻辑里有 5 处直接调用（仅消息气泡做了 `execCommand` 回退），导致复制邀请链接、邀请码、昵称、版本号、插件 `clipboard.writeText` 一律抛错。现统一走 `composables/clipboard.ts` 的 `copyText()`：先异步 API、失败退回 `execCommand`。
+- **后台密钥「已设置」提示显示 i18n 键字面量**：系统设置页用 `t('admin.secretSaved')`，但该键实际定义在 `me` 命名空间下，SMTP 密码 / API Key / SES SecretKey / Redis 密码 / 对象存储 SecretKey 的提示全部显示 `admin.secretSaved`。已在 admin 命名空间补齐中英文案。
+- **密码重置令牌永不进入日志**：未配置邮件服务时原会在日志打印含可用令牌的完整重置链接（release 下也仅靠 `ALLOW_RESET_LINK_IN_LOGS` 兜底）。现在彻底移除该路径：`LOG_RESET_LINK` 仅保留旧配置兼容，开启时也只记录脱敏后的目标站点（scheme + host），令牌无论放在 query 还是 path 都不落日志；移除 `ALLOW_RESET_LINK_IN_LOGS` 例外开关，并补脱敏回归测试。
+- **列表接口空结果统一为 `[]`**：后台用户 / 插件 / 审计三个分页列表在 GORM 返回 nil slice 时会序列化成 `null`，现统一经 `nonNil` 归一，恒返回空数组。
+- **插件相关 400 错误文案统一中文**：插件拉取 / 编译 / SDK 校验、服务端 manifest 解析、WASM 校验原先会把底层英文错误（如 `invalid plugin`、`WASM 编译失败: ...`）直接回显给客户端；现由 `clientErr` 剥掉英文哨兵前缀并用中文兜底，细节只保留在服务端日志。
+- **WS 上行帧移除契约外字段**：`clientFrame` 删除已不使用的 `toSid`，与 `contracts/ws-frames.json` 和前端口径一致；目标设备仍由服务端按 `callId` 与发送方身份推导。
+- **设计令牌审计补齐**：`web/src/assets/main.css` 三处硬编码 `#fff` 改为 `var(--td-text-color-anti)`。
+- **数据库迁移编号口径对齐**：明确仓库现存 0026 / 0027 后直接到 0031，0028–0030 无迁移文件；历史文档中的 0029 / 0030 是旧站升级脚本写入 `schema_migrations` 的记录，不新增占位迁移，避免误建表。
 
 ### 重构与清理
 
@@ -60,6 +72,8 @@
 
 - **新增《项目组架构与集成》总览文档**（`docs/项目组架构与集成.md`）：明确"一个核心，四个组件"的定位关系与双重属性（可独立可联合）；登录拓扑三条路径与 **uid 空间约束警示**（同一主仓库实例只接一个身份源，防止共享 `JWT_SECRET` 时跨库串号）；契约真源索引、部署组合（最小 / 标准 / 全套）、版本与发版协同及跨仓库流程约定。官网文档站同步收录（ecosystem.md，中英双语）。
 - **新增跨端契约金样本**（`contracts/`）：`ws-frames.json`（WS `ClientFrame` / `ServerFrame` 全帧金样本，与 `proto.ts` 逐字段对应）与 `rest-samples.json`（版本协商 / 当前用户 / 会话列表 / 消息分页关键 REST 响应金样本）。desktop / mobile 各持同步副本并用 `.sha256` 指纹接入 CI 校验——客户端测试直接消费金样本断言"解析口径与主仓库一致"，防止契约漂移。同步流程见 `contracts/README.md`。
+- **新增《Git 开发与提交规范》**（`docs/Git开发与提交规范.md`）：把此前散落在设计文档 §12、AGENTS.md 与口头约定里的规则收敛成单一真源——唯一远端与 `main` 交付、Conventional Commits + 中文描述、文档与代码同提交、提交前自检清单、禁止事项、组件协同与发版顺序，以及 AI 自动提交的边界。官网文档站同步收录（git-workflow.md，中英双语），设计文档 §12 改为引用。
+- **Git 流程补齐分支与 PR**：规范明确 `main` 为受保护分支，所有改动从最新 `main` 建短生命周期分支（`feat/*`、`fix/*`、`docs/*`、`hotfix/*` 等），经 PR 评审 + CI 全绿后以 Squash Merge 合入；禁止直接 push `main`。AI 自动做到「推分支 + 开 PR + 贴自检结果」即停下，不 approve / 不 merge，由用户审查后合并；回滚同样走 `revert` 分支 + PR。设计文档 §12 与官网中英文镜像同步更新。
 
 ### 性能优化
 
