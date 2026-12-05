@@ -5,9 +5,11 @@ package version
 import "os"
 
 // 以下变量由构建脚本注入；未注入时 Current 会读取 VERSION / COMMIT / BUILD_TIME 环境变量。
+// Version 保留产品要求的 V 前缀（后台与 /api/version 展示口径），Commit 必须是合法十六进制
+// 短 SHA（暂用 main 上的真实提交占位），实际部署值一律由 ldflags 注入覆盖。
 var (
 	Version   = "V0.13.1"
-	Commit    = "d5s69e"
+	Commit    = "e5fb7e0"
 	BuildTime = "unknown"
 )
 

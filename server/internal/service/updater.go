@@ -30,8 +30,9 @@ import (
 //     从 GitHub Release 下载预编译包 → sha256 校验 → 原子替换产物 → 重启。
 //     服务器无需 Go / Node / git。两者都未配置时按 RELEASE_REPO_GITHUB（或默认
 //     官方仓库）派生地址兜底——非 git clone 部署开箱即用，无需先跑 install.sh。
-//   - 源码模式（未显式配置 URL 且 rootDir 是 git clone 部署）：git pull →
-//     本地编译 → 原子替换 → 重启。
+//   - 源码模式（未显式配置 URL 且 rootDir 是 git clone 部署）：把 main 分支克隆到
+//     一次性临时工作区 → 在克隆里编译前后端 → 产物原子替换 → 删除工作区（不留
+//     仓库副本与 node_modules / dist）→ 重启。安装目录不再 git pull。
 //
 // 共同安全边界（设计文档原稿反对应用内升级，用户明确要求提供；此实现收敛风险面）：
 //   - 仅站长可触发（router 的 Admin 中间件），操作写审计；
@@ -468,9 +469,14 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 	if out, err := u.run(ctx, u.rootDir, "git", "fetch", "origin", "main"); err != nil {
 		return res, fmt.Errorf("git fetch 失败：%s", tail(out, err))
 	}
-	local, err := u.gitOutput(u.rootDir, "rev-parse", "HEAD")
-	if err != nil {
-		return res, err
+	local := u.BuiltSHA()
+	if strings.TrimSpace(local) == "" {
+		// 没有构建记录的老环境：回退安装目录的 git HEAD。
+		head, err := u.gitOutput(u.rootDir, "rev-parse", "HEAD")
+		if err != nil {
+			return res, err
+		}
+		local = head
 	}
 	remote, err := u.gitOutput(u.rootDir, "rev-parse", "origin/main")
 	if err != nil {
@@ -1125,6 +1131,107 @@ func (u *Updater) restartInstance() {
 
 // ==================== 源码模式 ====================
 
+// builtSHAFile 记录「当前线上版本由哪个源码 commit 构建」。源码更新改为在临时
+// 工作区克隆编译后即删除，安装目录不再 git pull、HEAD 不再反映线上版本，故以
+// 该文件作为本地版本依据（SourceWatcher 与检查更新都优先读它）。
+const builtSHAFile = "update-built-sha"
+
+// sourceWorkspaceBase 源码编译一次性工作区的根目录。放在安装目录下的 .cache：
+// 与安装目录同分区，产物目录才能用 rename 原子切换。
+func (u *Updater) sourceWorkspaceBase() string {
+	return filepath.Join(u.rootDir, ".cache")
+}
+
+// cloneURL 克隆地址：优先沿用安装目录 origin 的 remote URL（部署可能是镜像或私
+// 有仓库），取不到时回退到托管仓库的 GitHub 地址。
+func (u *Updater) cloneURL() string {
+	if out, err := u.gitOutput(u.rootDir, "remote", "get-url", "origin"); err == nil {
+		if s := strings.TrimSpace(out); s != "" {
+			return s
+		}
+	}
+	return "https://github.com/" + u.repo + ".git"
+}
+
+// newSourceWorkspace 创建一次性工作区并把 main 分支克隆到其中的 src 目录。
+// 克隆得到的仓库副本、node_modules、dist 等生成物都落在该目录，编译结束整目录
+// 删除，服务器上不保留「获取的仓库」。
+func (u *Updater) newSourceWorkspace() (string, error) {
+	base := u.sourceWorkspaceBase()
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", fmt.Errorf("创建源码工作区根目录失败：%v", err)
+	}
+	work, err := os.MkdirTemp(base, "update-src-")
+	if err != nil {
+		return "", fmt.Errorf("创建源码工作区失败：%v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	out, err := u.run(ctx, work, "env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--branch", "main", u.cloneURL(), filepath.Join(work, "src"))
+	if err != nil {
+		_ = os.RemoveAll(work)
+		return "", fmt.Errorf("git clone 失败：%s", tail(out, err))
+	}
+	return work, nil
+}
+
+// cleanupSourceWorkspace 删除一次性工作区：克隆的仓库副本、node_modules、dist
+// 等生成文件随之全部删除。删除失败只记日志，不影响已安装的产物。
+func (u *Updater) cleanupSourceWorkspace(work string) {
+	if strings.TrimSpace(work) == "" {
+		return
+	}
+	if err := os.RemoveAll(work); err != nil {
+		u.log("!! 清理源码工作区失败（%s）：%v", work, err)
+		return
+	}
+	u.log("%s", "==> 已清理源码工作区（仓库副本与生成文件已删除）")
+}
+
+// builtSHAPath 已构建 commit 记录文件路径；无日志目录时返回空串。
+func (u *Updater) builtSHAPath() string {
+	dir := u.effectiveLogDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, builtSHAFile)
+}
+
+// BuiltSHA 返回当前线上版本对应的源码 commit；无记录返回空串（调用方可回退到
+// 安装目录的 git HEAD）。
+func (u *Updater) BuiltSHA() string {
+	p := u.builtSHAPath()
+	if p == "" {
+		return ""
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// markBuiltSHA 原子记录本次构建安装的 commit。
+func (u *Updater) markBuiltSHA(sha string) {
+	sha = strings.TrimSpace(sha)
+	p := u.builtSHAPath()
+	if sha == "" || p == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		u.log("!! 写入构建 commit 记录失败：%v", err)
+		return
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(sha+"\n"), 0o644); err != nil {
+		u.log("!! 写入构建 commit 记录失败：%v", err)
+		return
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		u.log("!! 写入构建 commit 记录失败：%v", err)
+	}
+}
+
 func (u *Updater) runSourceUpdate() {
 	defer u.finishJob()
 	defer func() {
@@ -1137,25 +1244,44 @@ func (u *Updater) runSourceUpdate() {
 	}()
 
 	root := u.rootDir
-	serverDir := filepath.Join(root, "server")
 	webDir := filepath.Join(root, "web")
 
-	// 1) 拉代码
-	u.log("==> 拉取最新代码")
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	out, err := u.run(ctx, root, "git", "pull", "--ff-only", "origin", "main")
-	cancel()
+	// 1) 一次性工作区：把 main 分支克隆到临时目录，编译结束后整目录删除，
+	//    服务器上不保留「获取的仓库」与 node_modules / dist 等生成文件。
+	u.log("==> 准备源码工作区（克隆 main 分支到临时目录，编译完成后自动删除）")
+	work, err := u.newSourceWorkspace()
 	if err != nil {
-		u.fail("git pull 失败：%s", tail(out, err))
+		u.fail("%v", err)
 		return
 	}
+	cleaned := false
+	defer func() {
+		if !cleaned {
+			u.cleanupSourceWorkspace(work)
+		}
+	}()
+	srcRoot := filepath.Join(work, "src")
+	serverDir := filepath.Join(srcRoot, "server")
+	webSrcDir := filepath.Join(srcRoot, "web")
+
+	// 构建临时目录固定在工作区内：不依赖服务的私有 /tmp（可能被清理工具删掉，
+	// 导致 go build 报 mkdir /tmp/go-build...: no such file or directory），
+	// 且编译结束随工作区一并删除，不在服务器留残留。
+	workTmp := filepath.Join(work, "tmp")
+	if err := os.MkdirAll(workTmp, 0o755); err != nil {
+		u.fail("创建构建临时目录失败：%v", err)
+		return
+	}
+	buildEnv := []string{"TMPDIR=" + workTmp, "GOTMPDIR=" + workTmp}
+
 	u.mu.Lock()
 	u.phase = "building"
 	u.mu.Unlock()
 
 	// 2) 后端：构建到临时名再 mv 原子替换（老进程继续用老 inode）
-	ver, _ := u.gitOutput(root, "describe", "--tags", "--always")
-	commit, _ := u.gitOutput(root, "rev-parse", "--short", "HEAD")
+	ver, _ := u.gitOutput(srcRoot, "describe", "--tags", "--always")
+	commit, _ := u.gitOutput(srcRoot, "rev-parse", "--short", "HEAD")
+	fullCommit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
 	ver = strings.TrimSpace(ver)
 	commit = strings.TrimSpace(commit)
 	if ver == "" {
@@ -1171,7 +1297,7 @@ func (u *Updater) runSourceUpdate() {
 		"-s -w -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.BuildTime=%s",
 		ver, commit, time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 	)
-	out, err = u.run(ctx2, serverDir, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
+	out, err := u.runIn(ctx2, serverDir, buildEnv, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
 	cancel2()
 	if err != nil {
 		u.fail("go build 失败：%s", tail(out, err))
@@ -1180,19 +1306,28 @@ func (u *Updater) runSourceUpdate() {
 	// 注意：这里只产出 bin/.modernchat-server.new，不立即替换运行中的二进制；
 	// 前端产物也构建成功后才统一原子替换，避免「新后端 + 旧前端」的半成品。
 
-	// 3) 前端：构建到 dist.new 再原子交换
+	// 3) 前端：在克隆出的源码树里构建，再把产物搬到安装目录的 dist.new
 	u.log("==> 构建前端（npm ci + vite build，约 1-3 分钟）")
-	ctx3, cancel3 := context.WithTimeout(context.Background(), 15*time.Minute)
-	out, err = u.run(ctx3, webDir, "npm", "ci", "--no-audit", "--no-fund")
+	ctx3, cancel3 := context.WithTimeout(context.Background(), 20*time.Minute)
+	out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npm", "ci", "--no-audit", "--no-fund")
 	if err == nil {
-		out, err = u.run(ctx3, webDir, "npx", "vite", "build", "--outDir", "dist.new", "--emptyOutDir")
+		out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
 	}
 	if err == nil {
-		out, err = u.run(ctx3, webDir, "node", "scripts/precompress.mjs", "dist.new")
+		out, err = u.runIn(ctx3, webSrcDir, buildEnv, "node", "scripts/precompress.mjs", "dist")
 	}
 	cancel3()
 	if err != nil {
 		u.fail("前端构建失败：%s", tail(out, err))
+		return
+	}
+	// 产物搬到安装目录（同一分区，rename 原子），随后统一原子替换
+	if err := os.RemoveAll(filepath.Join(webDir, "dist.new")); err != nil {
+		u.fail("清理旧 dist.new 失败：%v", err)
+		return
+	}
+	if err := os.Rename(filepath.Join(webSrcDir, "dist"), filepath.Join(webDir, "dist.new")); err != nil {
+		u.fail("前端产物搬运失败：%v", err)
 		return
 	}
 	u.mu.Lock()
@@ -1203,6 +1338,18 @@ func (u *Updater) runSourceUpdate() {
 		u.fail("产物替换失败：%v", err)
 		return
 	}
+
+	// 记录本次已部署的 commit：安装目录不再 git pull，其 HEAD 不再代表线上版本，
+	// 检查更新与实时监控都以此文件为准（缺失时才回退 git HEAD）。
+	if strings.TrimSpace(fullCommit) != "" {
+		u.markBuiltSHA(strings.TrimSpace(fullCommit))
+	}
+
+	// 清理一次性工作区（克隆的仓库副本 + node_modules + 构建产物）。
+	// 必须同步执行且早于重启：restartInstance 的兜底路径会 os.Exit(0)，
+	// 放到 defer 里会被中途截断，导致残留。
+	u.cleanupSourceWorkspace(work)
+	cleaned = true
 
 	// 4) 自重启：优先 systemd restart；不可用时由进程自退，让 systemd 拉起新二进制。
 	u.mu.Lock()
@@ -1241,8 +1388,19 @@ func (u *Updater) fail(format string, args ...any) {
 
 // run 执行命令并把输出行记入日志。
 func (u *Updater) run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	return u.runIn(ctx, dir, nil, name, args...)
+}
+
+// runIn 与 run 相同，但可追加环境变量（在父进程环境之上覆盖）。构建类命令用它把
+// TMPDIR / GOTMPDIR 固定到工作区内：服务单元开了 PrivateTmp，若私有 /tmp 目录被
+// 清理（systemd 不会重建正在运行实例的目录），进程在 /tmp 下 mkdir 会报
+// 「no such file or directory」，源码更新就会卡在 go build 创建 work dir 这一步。
+func (u *Updater) runIn(ctx context.Context, dir string, extraEnv []string, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	outBytes, err := cmd.CombinedOutput()
 	out := string(outBytes)
 	if strings.TrimSpace(out) != "" {

@@ -379,10 +379,17 @@ func (s *SourceWatcher) fetchRemoteSHA(ctx context.Context) (string, error) {
 	return strings.TrimSpace(commits[0].SHA), nil
 }
 
-// localHeadSHA 读取本地 HEAD。
+// localHeadSHA 读取本地版本 commit。
+//
+// 源码更新改为在一次性工作区克隆编译后即删除，安装目录不再 git pull、HEAD 不再
+// 反映线上版本，因此优先读「已构建 commit」记录；没有记录时才回退安装目录的
+// git HEAD（例如首次部署、尚未走过源码更新的老环境）。
 func (s *SourceWatcher) localHeadSHA() (string, error) {
 	if s.updater == nil {
 		return "", fmt.Errorf("更新器未装配")
+	}
+	if sha := s.updater.BuiltSHA(); sha != "" {
+		return sha, nil
 	}
 	out, err := s.updater.gitOutput(s.updater.RootDir(), "rev-parse", "HEAD")
 	if err != nil {

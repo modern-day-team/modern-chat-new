@@ -24,7 +24,9 @@
 
 ### 新功能
 
+- **实时源码编译更新（调试功能，默认关闭，站长密码授权；轮询 main 分支提交，编译完成后才替换并重启）**：新增 `GET /api/admin/update/log`、`GET /api/admin/update/jobs`、`GET /api/admin/update/jobs/:id/log`、`POST /api/admin/update/watch/enable`（body `{"password"}`）、`POST /api/admin/update/watch/disable`；仅站长（IsOwner）校验当前登录密码后可启用，状态随 `/api/admin/update/status` 新增的 `log` 与 `watch` 返回，日志按 30 行窗口分页。
 - **在线更新支持 release / source 双模式与下载进度**：后台「在线更新」可选择下载 GitHub Release 发行包或拉源码本地编译；下载阶段实时展示百分比、已下载 / 总字节，更新检查返回 Release 资产清单（名称 / 大小），供站长确认。`/api/admin/update/status` 新增 `progress`，`/api/admin/update/check` 新增 `assets`，`POST /api/admin/update/start` 接受可选 `mode`。
+- **源码更新改用一次性工作区，不再污染安装目录**：`source` 模式改为在安装目录下 `.cache/update-src-*`（即 `<ROOT_DIR>/.cache`，与安装目录同分区，产物才能 rename 原子切换）建临时工作区——克隆 main → 在克隆里编译后端（产物直接落 `bin/.modernchat-server.new`）→ 前端构建后把 `dist` 原子搬到 `web/dist.new` → 前后端齐备才统一安装并重启；**无论成功失败都删除整个工作区**（仓库副本、`node_modules`、`dist` 一并清除），安装目录不再执行 `git pull`、不再留下构建产物。已部署 commit 记入 `DATA_DIR/logs/update-built-sha`，实时源码更新与「检查更新」的本地 SHA 改读该记录（缺失才回退 `git rev-parse HEAD`），避免安装树 HEAD 不再前进导致每 2 分钟重复整轮编译。同时修复以 `www` 身份 `git pull` 因 `.git/objects` 存在 root 属主对象而报 `insufficient permission for adding an object to repository database` 的故障——该路径已不存在。
 - **官网插件市场「一键装进应用」闭环**：市场卡片新增一键安装按钮，经深链 `/app/chat?plugin-install=<插件URL>&plugin-name=<名称>` 打开聊天应用的插件抽屉并自动预填 URL——未登录先跳登录（redirect 回流），回来继续装；**不自动安装**，权限确认框始终是人工闸门。深链只预填不执行，杜绝第三方页面诱导静默装插件。
 - **市场元数据单一真源**：新增 `scripts/sync-plugins.mjs`——从 `plugins/examples/` 源码的 manifest（首个块注释 JSON）校验并生成官网 `content/plugins/index.json`，同时同步源码副本；官网市场卡片的名称 / 版本 / 权限改为运行时以 index.json 为准（缺失文案用 manifest 描述兜底），版本号不再手写。CI 新增 `sync-plugins --check` 步骤，副本或索引与源码漂移直接红。
 - **升级版本过渡可见**：`POST /api/plugins/upload|from-url` 升级响应新增 `X-Plugin-Old-Version` 头，前端确认框展示「v旧 → v新」；降级安装（市场旧包覆盖更高版本）额外警告提示。

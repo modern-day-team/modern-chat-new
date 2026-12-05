@@ -262,13 +262,16 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}` |
 | POST `/api/admin/backups` | — | `{ok:true, file}`; requires mysqldump |
 | GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, auto}`; `auto` = automatic-update state `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`; adds `log` = current job log window `{start,end,total,more,lines}` (last 30 lines by default; unload already-loaded rows before paging to earlier content to save memory) and `watch` = live source-update state `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?}` (notes truncated to 8KB) |
+| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?, assets?}` (notes truncated to 8KB; `mode` omitted or invalid falls back to the persisted update mode; 409 while live source rebuild updates are on) |
 | POST `/api/admin/update/start` | — | `{started:true}`; systemd deployments only; writes the `web_update` audit |
 | GET `/api/admin/update/log?before=&limit=` | — | current job log window `{start,end,total,more,lines}`; last 30 lines by default, `before` cursor pages back, `limit` defaults to 30, max 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`; recent jobs, newest first; `limit` defaults to 20, max 50 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | historical job log window `{start,end,total,more,lines}`; 404 when the job does not exist |
 | POST `/api/admin/update/watch/enable` | `{"password"}` | `{enabled:true}`; live source-rebuild updates are a debug feature, off by default, only the site owner (IsOwner) can enable them after verifying the current admin login password; polls the `main` branch and swaps/restarts only after a successful build |
 | POST `/api/admin/update/watch/disable` | — | `{enabled:false}`; only the site owner can disable live source updates |
+| POST `/api/admin/update/mode` | `{"mode"}` | `{mode}`; site owner only, persists the preferred mode and re-applies the auto-update schedule; 409 while live source rebuild updates are on |
+| POST `/api/admin/update/auto/enable` | `{"password"}` | `{enabled:true}`; site owner only, requires the current admin login password; 409 while live source rebuild updates are on |
+| POST `/api/admin/update/auto/disable` | — | `{enabled:false}`; site owner only, no password needed |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | aggregated by name: `{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
 | POST `/api/admin/plugins/global-disable` | `{name, disabled}` | `{ok:true, affected}`; effective for every user immediately |
 | POST `/api/admin/plugins/purge` | `{name, userId?:0}` | `{ok:true, affected}`; physically deletes install records |
