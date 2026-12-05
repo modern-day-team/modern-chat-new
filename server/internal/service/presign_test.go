@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-var presignKeyRe = regexp.MustCompile(`^\d{4}/\d{2}/[a-z0-9]+\.(png|jpg|gif|webp|pdf|bin|txt|zip)$`)
+var presignKeyRe = regexp.MustCompile(`^\d{4}/\d{2}/[a-z0-9]+\.(png|jpg|gif|webp|mp3|m4a|aac|ogg|opus|wav|webm|mp4|mov|m4v|pdf|bin|txt|zip)$`)
 
 func TestPresignKeyFromName(t *testing.T) {
 	key, contentType, err := PresignKey("my photo.PNG", "")
@@ -40,6 +40,29 @@ func TestPresignKeyStripsPathAndName(t *testing.T) {
 func TestPresignKeyRejectsUnknownExtension(t *testing.T) {
 	if _, _, err := PresignKey("payload.exe", "application/octet-stream"); err == nil {
 		t.Fatal("expected an error for a non-whitelisted extension")
+	}
+}
+
+func TestPresignKeySupportsMedia(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		wantExt     string
+		wantType    string
+	}{
+		{"clip.MP4", "video/mp4", ".mp4", "video/mp4"},
+		{"voice.webm", "audio/webm", ".webm", "audio/webm"},
+		{"voice.m4a", "audio/mp4", ".m4a", "audio/mp4"},
+		{"sticker.png", "image/png", ".png", "image/png"},
+	}
+	for _, c := range cases {
+		key, contentType, err := PresignKey(c.name, c.contentType)
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", c.name, err)
+		}
+		if !strings.HasSuffix(key, c.wantExt) || contentType != c.wantType {
+			t.Fatalf("%s: key=%q type=%q, want ext=%s type=%s", c.name, key, contentType, c.wantExt, c.wantType)
+		}
 	}
 }
 

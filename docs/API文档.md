@@ -232,11 +232,12 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/admin/stats` | — | `{users, conversations, messages, plugins, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=` | `{users: AdminUserRow[], total, page, pageSize}` |
 | GET `/api/admin/users/:id` | — | `{user, stats:{conversations,messages,plugins}, online}` |
+| PUT `/api/admin/users/:id` | `{nickname?, email?}` | `{user}`；管理员可编辑普通用户，非站长不能编辑管理员 / 站长；邮箱唯一，改后需重新验证 |
 | POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`；仅断线不封禁 |
 | POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`；0=永久；tv+1 并推 `kicked` |
 | POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
 | POST `/api/admin/users/:id/reset-password` | — | `{newPassword}`（随机 12 位；tv+1 强制下线） |
-| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；降级最后一个站长→403；即时生效 |
+| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；仅站长可调用；降级最后一个管理员→403；即时生效 |
 
 ### 9.2 公告 / 审计 / 设置 / 邀请码
 

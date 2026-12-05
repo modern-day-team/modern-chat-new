@@ -281,6 +281,27 @@ func TestSaveStreamS3RoundTrip(t *testing.T) {
 	}
 }
 
+func TestS3PublicBaseUsesConfiguredCDN(t *testing.T) {
+	s, err := newS3Storage(StorageConfig{
+		Kind:       "s3",
+		Endpoint:   "http://127.0.0.1:9000",
+		Region:     "us-east-1",
+		Bucket:     "bucket",
+		AccessKey:  "ak",
+		SecretKey:  "sk",
+		PublicBase: "cdn.example.com/",
+	})
+	if err != nil {
+		t.Fatalf("new s3: %v", err)
+	}
+	if s.publicBase != "https://cdn.example.com" {
+		t.Fatalf("publicBase = %q, want https://cdn.example.com", s.publicBase)
+	}
+	if got := s.PublicURL("2026/12/a.png"); got != "https://cdn.example.com/2026/12/a.png" {
+		t.Fatalf("PublicURL = %q", got)
+	}
+}
+
 // decodeAWSChunked 从 aws-chunked 请求体里取出第一块（<hex-size>;chunk-signature=...\r\n + data）。
 // 小文件只有一个数据块，取首块即可覆盖完整内容。
 func decodeAWSChunked(t *testing.T, body []byte) []byte {

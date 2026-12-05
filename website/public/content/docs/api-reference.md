@@ -232,11 +232,12 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/admin/stats` | — | `{users, conversations, messages, plugins, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=` | `{users: AdminUserRow[], total, page, pageSize}` |
 | GET `/api/admin/users/:id` | — | `{user, stats:{conversations,messages,plugins}, online}` |
+| PUT `/api/admin/users/:id` | `{nickname?, email?}` | `{user}`；管理员可编辑普通用户，非站长不能编辑管理员 / 站长；邮箱唯一，改后需重新验证 |
 | POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`；仅断线不封禁 |
 | POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`；0=永久；tv+1 并推 `kicked` |
 | POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
 | POST `/api/admin/users/:id/reset-password` | — | `{newPassword}`（随机 12 位；tv+1 强制下线） |
-| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；降级最后一个站长→403；即时生效 |
+| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；仅站长可调用；降级最后一个管理员→403；即时生效 |
 
 ### 9.2 公告 / 审计 / 设置 / 邀请码
 
@@ -261,9 +262,9 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/admin/settings/storage/test` | 当前存储配置 | `{ok:true}`；`HEAD Bucket` 只读自检，不写对象；失败 400 不外泄密钥 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}` |
 | POST `/api/admin/backups` | — | `{ok:true, file}`；依赖 mysqldump |
-| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, auto}`；`auto` = 自动更新运行态 `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}` |
-| GET `/api/admin/update/check` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?}`（说明截断 8KB） |
-| POST `/api/admin/update/start` | — | `{started:true}`；仅 systemd 部署；写审计 `web_update` |
+| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, progress?, auto}`；`progress` = 下载进度 `{percent, phase, bytes, total}`；`auto` = 自动更新运行态 `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}` |
+| GET `/api/admin/update/check` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?, assets?}`（说明截断 8KB；`assets` = `[{name, size, url, sha256?}]`） |
+| POST `/api/admin/update/start` | — | `{started:true}`；`mode?` = `release`（下载发行包）/ `source`（源码编译）；仅 systemd 部署；写审计 `web_update` |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | 按 name 聚合 `{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
 | POST `/api/admin/plugins/global-disable` | `{name, disabled}` | `{ok:true, affected}`；立即对所有用户生效 |
 | POST `/api/admin/plugins/purge` | `{name, userId?:0}` | `{ok:true, affected}`；物理删除安装记录 |

@@ -433,6 +433,7 @@ func New(d Deps) *gin.Engine {
 		admin.GET("/stats", adminH.Stats)
 		admin.GET("/users", adminH.Users)
 		admin.GET("/users/:id", adminH.UserDetail)
+		admin.PUT("/users/:id", adminH.UpdateUser)
 		admin.POST("/users/:id/ban", adminH.Ban)
 		admin.POST("/users/:id/unban", adminH.Unban)
 		admin.POST("/users/:id/kick", adminH.Kick)

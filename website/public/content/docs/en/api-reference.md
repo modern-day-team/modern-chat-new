@@ -231,11 +231,12 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 | GET `/api/admin/stats` | — | `{users, conversations, messages, plugins, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=` | `{users: AdminUserRow[], total, page, pageSize}` |
 | GET `/api/admin/users/:id` | — | `{user, stats:{conversations,messages,plugins}, online}` |
+| PUT `/api/admin/users/:id` | `{nickname?, email?}` | `{user}`; admins may edit ordinary users, non-owner cannot edit admin/owner; email must be unique and is marked unverified after change |
 | POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`; disconnects without banning |
 | POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`; 0 = permanent; tv+1 and pushes `kicked` |
 | POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
 | POST `/api/admin/users/:id/reset-password` | — | `{newPassword}` (random 12 chars; tv+1 forces re-login) |
-| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`; demoting the last owner→403; effective immediately |
+| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`; owner only; demoting the last admin→403; effective immediately |
 
 ### 9.2 Announcements / audits / settings / invites
 

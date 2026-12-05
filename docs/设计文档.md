@@ -805,3 +805,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **通知副作用留在传输层**：`InvalidateMembers` / `ToUsers(convMetaFrame)` 仍由 handler 在 service 成功后按原顺序执行；service 只返回变更后的成员 ID 列表与禁言截止时间。
 - **单测**：新增 `service/groupmoderation_test.go`，用假仓储覆盖角色矩阵（owner/admin/member × owner/admin/member）、自操作、目标不存在、群主不可变、管理员同级禁止、禁言 0/43200/43201 边界、群名 1-30、公告 500 字与头像 URL 回调；`go test ./...` 全绿。
 - **尚未纳入**：入群准入（`Join` / `Invite` / 邀请链接）涉及 `maxGroupMembers` 运营配置，列为 A2 小批；`auth.go`、`admin.go` 其余直连 store 继续按域收敛。
+
+### 13.13 上传直传、CDN 与后台权限修正（2026-12-05）
+- **全类型直传**：预签名白名单从 `image/file` 扩展到 `audio/sticker/video`；`presignKindMax` 与 `validatePresign` 使用各类型的后台上限（表情固定 2 MB），支持 mp4 / webm / mov / mp3 / m4a / aac / ogg / opus / wav 等扩展名。
+- **跨域直传**：预签名 PUT 不再携带站点 Cookie（`withCredentials=false`），避免对象存储 CORS 因 credentials 预检失败而回退到业务服务器；multipart 仍保留 Cookie 与鉴权。
+- **CDN 域名**：`storage.publicBase` 作为消息中的公开文件地址；后台未填协议时自动补 `https://`，留空才回退 Endpoint/Bucket。后台文案改为「CDN 加速域名」。
+- **上传小窗主题**：`UploadProgressStack` 的容器色 / 文字色 / 边框全部走 TDesign 令牌并补深色主题兜底，不再在亮色界面出现固定深色卡片。
+- **后台角色边界**：前端只在当前账号为站长时展示「设为 / 取消管理员」；后端 `SetRole` 继续强制站长专属。
+- **管理员编辑用户资料**：新增 `PUT /api/admin/users/:id`，仅允许改昵称与邮箱；邮箱唯一、改后清除已验证标记；非站长不能编辑管理员 / 站长资料。详情弹窗新增编辑表单。

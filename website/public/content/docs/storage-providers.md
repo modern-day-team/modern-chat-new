@@ -38,7 +38,7 @@
 - **Region**：留空时用服务商默认值。**S3 签名校验区域**，填错会 `403 SignatureDoesNotMatch`。
 - **Bucket**：必填；留空视为未启用对象存储，上传走本地磁盘。
 - **AccessKey / SecretKey**：静态 AK/SK。SecretKey 加密落库、永不回显；留空表示不修改。
-- **PublicBase**：对外访问前缀（CDN 域名）。留空则按 `scheme://endpoint/bucket` 拼。
+- **PublicBase / CDN 域名**：消息中文件地址的对外前缀，推荐填 CDN 加速域名。未填协议时自动补 `https://`；留空才按 `scheme://endpoint/bucket` 拼。预签名 PUT 仍指向存储 Endpoint（CDN 通常不接受上传），读取地址走该 CDN 域名。
 
 ### 寻址风格为什么重要
 

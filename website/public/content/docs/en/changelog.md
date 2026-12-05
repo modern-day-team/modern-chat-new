@@ -30,6 +30,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixes
 
+- **All upload kinds can go directly to object storage**: presign now covers audio / sticker / video in addition to image / file, with per-kind limits and mp4/webm/mov/mp3/m4a/aac/ogg/opus/wav extensions. Presigned PUT no longer sends site cookies, avoiding CORS credential preflight failures; multipart remains the fallback.
+- **File URLs use the configured CDN domain**: `storage.publicBase` is used for public URLs, with `https://` added when the scheme is missing; Endpoint/Bucket is only the fallback. The admin label is now "CDN domain".
+- **Upload progress card adapts to light/dark themes**: container, text and border colors use theme tokens with a dark-mode fallback.
+- **Admin permission boundaries**: only the owner sees the grant/revoke-admin action; admins can edit ordinary users' nickname/email, but cannot edit admins/owner or change roles.
 - **Migrations can no longer be silently skipped**: versioned SQL is embedded with `go:embed`, so startup no longer depends on the working directory or an external `migrations/` folder. A missing source, a dirty schema, or a database version below the code's expected version now fails startup. `AutoMigrate` also includes the ownership-transfer table, aligning dev and prod schemas.
 - **Recall and unread adjustment are atomic**: they now run in one transaction; failures are no longer broadcast. Concurrent resends hitting the unique key replay the stored message instead of reporting a false send failure.
 - **Admin writes no longer clobber concurrent fields**: ban/unban/reset use field-level updates with an expression-incrementing `token_version`; role changes take a real row lock to prevent the last-admin race.
