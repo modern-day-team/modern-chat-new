@@ -450,7 +450,7 @@ export interface AdminUpdateStatus {
   commit: string
   mode?: string
   repo?: string
-  progress: { percent: number; phase: string; bytes: number; total: number }
+  progress?: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
 }
 
