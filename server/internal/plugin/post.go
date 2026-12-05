@@ -86,7 +86,8 @@ func safeRequest(method, rawURL string, body []byte, headers map[string]string, 
 
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   outboundTimeout,
+		// 调用方显式传入的超时必须生效：AI 代理允许配置长于 10s 的模型响应。
+		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return errors.New("重定向次数过多")

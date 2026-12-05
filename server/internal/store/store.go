@@ -89,6 +89,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.LegacyUserMap{},
 		&model.MigrationJob{},
 		&model.MigrationSSOToken{},
+		// 站长转让记录（生产由迁移 0039 建表，开发期 AutoMigrate 必须保持一致）
+		&OwnershipTransfer{},
 	)
 }
 

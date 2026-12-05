@@ -2,6 +2,7 @@
 package service
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -105,7 +106,10 @@ func (m *Mailer) SendResetLink(to, username, link, token string) {
 		//（日志平台、运维脚本、备份）。生产默认只记「未配置」，需要排查时
 		// 显式设置 LOG_RESET_LINK=true。
 		if cfg.LogResetLink {
-			slog.Warn("mail(邮件未配置) password reset link", "to", to, "link", link)
+			// 只记录链接指纹，避免任何有日志读取权限的人直接拿到可用重置令牌。
+			sum := sha256.Sum256([]byte(link))
+			slog.Warn("mail(邮件未配置) password reset link fingerprint", "to", to,
+				"link_sha256", fmt.Sprintf("%x", sum)[:16])
 		} else {
 			slog.Warn("mail(邮件未配置) 重置邮件未发送；如需在日志中查看链接请设置 LOG_RESET_LINK=true",
 				"to", to)

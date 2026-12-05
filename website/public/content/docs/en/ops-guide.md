@@ -34,7 +34,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `GIN_MODE` | `release` | no | keep `release` in production; `debug` allows an auto-generated random `JWT_SECRET` |
 | `DB_DSN` | `root:root@tcp(127.0.0.1:3306)/modernchat?...` | **yes** | MySQL DSN, keep `utf8mb4&parseTime=True&loc=Local` |
 | `JWT_SECRET` | none | **yes** (prod) | signing key, **≥32 bytes**; production refuses to start unset. Generate: `openssl rand -hex 32`. **Changing it makes stored SMTP / Tencent Cloud SES / Redis / object storage secrets undecryptable** (see §2.1) |
-| `MIGRATE` | `false` | no | `true` runs `migrations/` at startup (prod recommended to run versioned SQL manually) |
+| `MIGRATE` | `false` | no | `true` runs the embedded versioned SQL at startup. Migrations are compiled into the binary; a missing source, dirty schema or version below the code's expected version fails startup |
 | `FRONTEND_URL` | `http://localhost:5173` | **yes** | allowed frontend origins, comma-separated. Used for the **WS Origin whitelist + CORS whitelist** and the site base of recovery links. List every client origin (e.g. desktop dev `http://localhost:1420`, mobile debug address); omissions cause that client's WS handshake and cross-origin REST to be rejected |
 | `MIN_CLIENT_VERSION` | empty | no | minimum client version (e.g. `0.2.0`). Clients probe `GET /api/client/version` and prompt upgrades; **empty = no limit**, never blocks older clients |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | no | trusted reverse-proxy ranges; **setting it explicitly to an empty string = trust no proxy** (XFF is then not used to derive client IPs) |
@@ -404,6 +404,8 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0032_user_avatar_thumb` | nullable `users.avatar_thumb` TEXT column | adds a column only, no data changes; legacy users have an empty thumb and the frontend falls back to the full image | drop the column; thumbs are not restored, regenerated on the user's next avatar change |
 
 > Numbering note: the repo contains 0026 `legacy_migration` and 0027 `twofa`, then jumps to 0031; **there are no 0028–0030 files**. The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/` in the order listed below.
+>
+> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently 39) instead of appearing to succeed on an old schema.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).

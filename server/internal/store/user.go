@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
@@ -113,6 +114,32 @@ func (s *UserStore) ByID(id uint) (*model.User, error) {
 		return nil, err
 	}
 	return &u, nil
+}
+
+// SetBan 字段级封禁更新。整行 Save 会覆盖并发修改的头像/邮箱/角色等列；
+// token_version 用表达式自增，避免并发封禁互相覆盖撤销计数。
+func (s *UserStore) SetBan(id uint, until *time.Time, reason *string) error {
+	return s.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
+		"banned_until":  until,
+		"ban_reason":    reason,
+		"token_version": gorm.Expr("token_version + 1"),
+	}).Error
+}
+
+// ClearBan 字段级解封。
+func (s *UserStore) ClearBan(id uint) error {
+	return s.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
+		"banned_until": nil,
+		"ban_reason":   nil,
+	}).Error
+}
+
+// SetPasswordAndBumpTV 重置密码并原子推进 token_version。
+func (s *UserStore) SetPasswordAndBumpTV(id uint, hash string) error {
+	return s.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]any{
+		"password_hash": hash,
+		"token_version": gorm.Expr("token_version + 1"),
+	}).Error
 }
 
 // ByIDBasic 只取身份与状态列（不含 PasswordHash 与 Avatar）。
@@ -253,6 +280,14 @@ var ErrLastAdmin = errors.New("cannot demote the last admin")
 func (s *UserStore) SetRole(id uint, role string) (bool, error) {
 	var changed bool
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// 按 id 顺序锁住全部可管理账号，并发降级请求在这里串行化；
+		// 不加锁时两个管理员互相降级会各自看到“还有另一个”，最终无人可管。
+		var staff []model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("role IN ?", []string{"owner", "admin"}).
+			Order("id").Find(&staff).Error; err != nil {
+			return err
+		}
 		var u model.User
 		if err := tx.Where("id = ?", id).Take(&u).Error; err != nil {
 			return err

@@ -491,7 +491,7 @@ func New(d Deps) *gin.Engine {
 	// WebSocket（握手自行校验 JWT 与 Origin，不走中间件组）
 	if d.WS != nil {
 		r.GET("/ws", func(c *gin.Context) {
-			ws.Serve(d.Cfg.JWTSecret, d.Cfg.FrontendURLs, users, d.WS, settings, c.Writer, c.Request, sessions)
+			ws.Serve(d.Cfg.JWTSecret, d.Cfg.FrontendURLs, users, d.WS, settings, c.ClientIP(), c.Writer, c.Request, sessions)
 		})
 	}
 

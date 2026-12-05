@@ -33,6 +33,17 @@ const (
 	hostMaxPushRunes    = 200
 )
 
+// 编译缓存跨请求复用：每个请求仍创建独立 Runtime 以保证隔离与 8s 超时关闭，
+// 但相同 WASM 字节码只编译一次，避免公开路由被反复编译打满 CPU。
+var (
+	wasmCompileCache  = wazero.NewCompilationCache()
+	wasmRuntimeConfig = wazero.NewRuntimeConfig().
+				WithCompilationCache(wasmCompileCache).
+				WithCloseOnContextDone(true)
+	// wasmSem 限制同时进入 WASM 的请求数，防止慢模块把 goroutine/内存打满。
+	wasmSem = make(chan struct{}, 16)
+)
+
 // hostOps 是 WASM 宿主支持的全部 mc_call op，须与 dispatchHostCall 的 switch 同步。
 // 导出给测试自检：新增 op 必须进这个清单，避免实现了却漏登记。
 var hostOps = []string{
@@ -103,6 +114,12 @@ func (r *Runtime) HandleWASM(ctx context.Context, pluginName string, req WASMReq
 	if req.Kind == "" {
 		req.Kind = "http"
 	}
+	select {
+	case wasmSem <- struct{}{}:
+		defer func() { <-wasmSem }()
+	case <-ctx.Done():
+		return WASMResponse{}, ctx.Err()
+	}
 	// 宿主调用可读取当前用户；公开路由 req.User 为 nil，auth.qr.confirm 会拒绝。
 	ctx = context.WithValue(ctx, wasmUserKey{}, req.User)
 	raw, err := json.Marshal(req)
@@ -132,7 +149,7 @@ func (r *Runtime) invokeWASM(ctx context.Context, wp *wasmPlugin, input []byte) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, wasmTimeout)
 	defer cancel()
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(true))
+	rt := wazero.NewRuntimeWithConfig(ctx, wasmRuntimeConfig)
 	defer rt.Close(ctx)
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		return nil, err

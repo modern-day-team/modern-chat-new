@@ -46,10 +46,9 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// quotaIP 返回用于连接配额的握手来源地址；回环地址视为同机反向代理返回空串。
-// Serve 只拿得到 http.Request，拿不到 gin 的 ClientIP（TRUSTED_PROXIES 解析在
-// router 层），若把反代的回环地址当来源，所有经 nginx 的用户会被合并成一个
-// IP 而互相挤占配额；跨机反代场景应在反代侧做按 IP 限流。
+// quotaIP 返回用于连接配额的握手来源地址；回环地址视为同机直连返回空串。
+// 调用方传入的是 gin 按 TRUSTED_PROXIES 解析后的 ClientIP，同机 nginx 反代
+// 场景下拿到的是真实用户 IP，不再把所有用户合并成一个回环地址。
 func quotaIP(remoteAddr string) string {
 	host := remoteAddr
 	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
@@ -98,6 +97,7 @@ func Serve(
 	users *store.UserStore,
 	hub *Hub,
 	settings *store.SettingStore,
+	clientIP string,
 	w http.ResponseWriter,
 	r *http.Request,
 	sessions ...*store.SessionStore,
@@ -112,7 +112,7 @@ func Serve(
 	// 握手频率限制放在鉴权之前：每次握手都会查库，宁可让伪造 token 的洪水
 	// 在解析/查库之前就被挡掉。
 	// 连接并发配额需要 uid，放在鉴权之后（见下）。
-	ip := quotaIP(r.RemoteAddr)
+	ip := quotaIP(clientIP)
 	if !hub.allowHandshake(ip) {
 		slog.Warn("ws handshake rate limited", "remote", r.RemoteAddr)
 		http.Error(w, `{"error":"操作过于频繁，请稍后再试"}`, http.StatusTooManyRequests)

@@ -32,6 +32,27 @@ const runtimes = new Map<string, UploadRuntime>()
 
 let authTokenProvider: () => string | null = () => null
 
+// 全局上传并发上限：一次选多文件或快速切换上传类型时，不能让浏览器同时打开几十条 XHR。
+const MAX_CONCURRENT_UPLOADS = 3
+let activeUploads = 0
+const uploadQueue: Array<() => void> = []
+function acquireUploadSlot(): Promise<() => void> {
+  const release = () => {
+    activeUploads -= 1
+    uploadQueue.shift()?.()
+  }
+  if (activeUploads < MAX_CONCURRENT_UPLOADS) {
+    activeUploads += 1
+    return Promise.resolve(release)
+  }
+  return new Promise((resolve) => {
+    uploadQueue.push(() => {
+      activeUploads += 1
+      resolve(release)
+    })
+  })
+}
+
 /** 由 core/network/http.ts 注入，避免 api 层反向依赖网络层。 */
 export function setAuthTokenProvider(fn: () => string | null) {
   authTokenProvider = fn
@@ -178,6 +199,8 @@ export async function requestPresign(
     method: 'POST',
     headers,
     body: JSON.stringify({ kind, name, size, contentType }),
+    // 不能绕过 http.ts 的 15s 超时：代理挂起时上传卡片会永远停在“上传中”。
+    signal: AbortSignal.timeout(15000),
   })
   if (!response.ok) return null
 
@@ -316,26 +339,29 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
 
   return new Promise<T>((resolve, reject) => {
     const start = () => {
-      task.status = 'uploading'
-      attempt()
-        .then(result => {
-          task.status = 'done'
-          task.percent = 100
-          resolve(result)
-          const timer = setTimeout(() => removeTask(id), 2500)
-          const runtime = runtimes.get(id)
-          if (runtime) runtime.timer = timer
-        })
-        .catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === 'AbortError') {
-            task.status = 'cancelled'
+      void acquireUploadSlot().then((release) => {
+        task.status = 'uploading'
+        attempt()
+          .then(result => {
+            task.status = 'done'
+            task.percent = 100
+            resolve(result)
+            const timer = setTimeout(() => removeTask(id), 2500)
+            const runtime = runtimes.get(id)
+            if (runtime) runtime.timer = timer
+          })
+          .catch((error: unknown) => {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+              task.status = 'cancelled'
+              reject(error)
+              return
+            }
+            task.status = 'error'
+            task.error = error instanceof Error ? error.message : String(error)
             reject(error)
-            return
-          }
-          task.status = 'error'
-          task.error = error instanceof Error ? error.message : String(error)
-          reject(error)
-        })
+          })
+          .finally(release)
+      })
     }
 
     runtimes.set(id, {

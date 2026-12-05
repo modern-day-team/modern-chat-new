@@ -81,10 +81,10 @@ function formatSize(bytes: number): string {
   pointer-events: auto;
   padding: 10px 12px;
   border-radius: 12px;
-  background: var(--panel-strong, #1f2126);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
-  color: var(--text-primary, #e8e9ed);
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-border-level-1-color);
+  box-shadow: var(--mc-shadow-2);
+  color: var(--td-text-color-primary);
   font-size: 12px;
 }
 
@@ -106,21 +106,21 @@ function formatSize(bytes: number): string {
 .upload-card__percent {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary, #9aa0aa);
+  color: var(--td-text-color-secondary);
 }
 
 .upload-card__track {
   margin: 8px 0 6px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--td-bg-color-component);
   overflow: hidden;
 }
 
 .upload-card__bar {
   height: 100%;
   border-radius: 999px;
-  background: var(--accent, #4f8cff);
+  background: var(--td-brand-color);
   transition: width 0.18s ease-out;
 }
 
@@ -132,7 +132,7 @@ function formatSize(bytes: number): string {
 }
 
 .upload-card__meta {
-  color: var(--text-secondary, #9aa0aa);
+  color: var(--td-text-color-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -143,7 +143,7 @@ function formatSize(bytes: number): string {
 
 .upload-card__action {
   padding: 2px 8px;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  border: 1px solid var(--td-border-level-1-color);
   border-radius: 999px;
   background: transparent;
   color: inherit;
@@ -152,24 +152,24 @@ function formatSize(bytes: number): string {
 }
 
 .upload-card__action.is-muted {
-  color: var(--text-secondary, #9aa0aa);
+  color: var(--td-text-color-secondary);
 }
 
 .upload-card.is-done .upload-card__bar {
-  background: #47c07a;
+  background: var(--td-success-color);
 }
 
 .upload-card.is-error .upload-card__bar {
-  background: #e5484d;
+  background: var(--td-error-color);
 }
 
 .upload-card.is-cancelled .upload-card__bar {
-  background: #7d828c;
+  background: var(--td-text-color-disabled);
 }
 
 .upload-card__error {
   margin: 6px 0 0;
-  color: #e5484d;
+  color: var(--td-error-color);
   line-height: 1.35;
 }
 
