@@ -1141,7 +1141,17 @@ provide(messageRowKey, {
       </template>
 
       <template #default="{ item, active }">
-        <DynamicScrollerItem :item="item" :active="active">
+        <DynamicScrollerItem
+          :item="item"
+          :active="active"
+          :size-dependencies="[
+            item.msg?.content,
+            item.msg?.reactions?.length,
+            item.msg?.replyTo,
+            item.msg?.isRecalled,
+            item.msg?.forwarded,
+          ]"
+        >
           <template v-if="item.kind === 'date'">
             <div class="mc-msgpane__date text-placeholder">{{ item.label }}</div>
           </template>

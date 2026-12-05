@@ -232,7 +232,7 @@ RELEASE_TAG=latest bash install.sh
 2. 打 tag（如 `v0.10.3`）并推送——**推送后 GitHub Actions 会自动完成后面两步**（`.github/workflows/release.yml`：校验版本一致性 → 运行 `scripts/package-release.sh` 打包双架构附件 → 发布 GitHub Release 并上传附件）；
 3. 手动发版（无 Actions 或需重打）时：在构建机（需 Go + Node）运行 `scripts/package-release.sh`——产出 `dist-release/modernchat-<版本>-linux-{amd64,arm64}.tar.gz` 与对应 `.sha256`，再上传为 GitHub 的 Release 附件（安装脚本与后台在线更新自动从这里下载）。
 
-日常提交由 CI 把关（`.github/workflows/ci.yml`，推送 main / PR 触发）：版本一致性、后端 gofmt / vet / test（集成测试无 MySQL 自动跳过）、前端 vue-tsc / oxlint / eslint（只检查不改写）/ 令牌审计 / 构建、官网 type-check 与构建；同分支连推自动取消过期运行。
+日常提交由 CI 把关（`.github/workflows/ci.yml`，推送 main / PR 触发）：版本一致性、契约金样本、后端 gofmt / vet / test（CI 显式提供 `DB_DSN` 时连接失败直接 FAIL，本地无库需显式 `MC_ALLOW_DB_SKIP=true` 才 SKIP）、前端 vue-tsc / oxlint / eslint（只检查不改写）/ 令牌审计 / 构建、官网 type-check 与构建；同分支连推自动取消过期运行。
 
 注意事项：
 
@@ -426,6 +426,8 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
 > 编号说明：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`，之后直接到 0031；**0028–0030 无迁移文件**。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
+>
+> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 39）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。

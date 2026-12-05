@@ -22,7 +22,8 @@ const loaded = new Set<Lang>()
 const i18n = createI18n({
   legacy: false,
   locale: initialLang,
-  fallbackLocale: initialLang,
+  // 固定基准语言：设为初始语言会让同一缺 key 在不同用户那里回退到不同语言。
+  fallbackLocale: 'zh-CN',
   messages: {},
 })
 

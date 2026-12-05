@@ -3393,7 +3393,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   height: 22px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--td-bg-color-component);
 }
 .mc-admin__update-progress-bar {
   height: 100%;

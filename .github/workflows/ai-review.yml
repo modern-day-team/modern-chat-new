@@ -32,11 +32,11 @@ jobs:
           AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
         run: |
           if [ -z "$AI_REVIEW_API_KEY" ]; then
-            echo "::warning::未配置 AI_REVIEW_API_KEY，跳过 AI 审查。请在 Settings → Secrets and variables → Actions 添加。"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            # 缺密钥时不能再让 review job 成功，否则 auto-merge 会把“未审查”当作“已审查”。
+            echo "::error::未配置 AI_REVIEW_API_KEY，AI 审查门禁不可用，拒绝自动合并。请在 Settings → Secrets and variables → Actions 添加。"
+            exit 1
           fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: PR-Agent review
         if: steps.secret.outputs.enabled == 'true'

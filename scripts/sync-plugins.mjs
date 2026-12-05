@@ -17,7 +17,7 @@
  * 新增示例插件：源码写好后跑一次本脚本，再在 website PluginsView.vue 的
  * MKT_TEXT 表补中英文案（名称 / 版本 / 权限自动取自 manifest）。
  */
-import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -104,6 +104,15 @@ for (const file of files) {
     /* 缺文件视为漂移 */
   }
   if (!dst || !src.equals(dst)) drifted.push(`website/public/content/plugins/${file} 与 plugins/examples/${file} 不一致`)
+}
+
+// 源码已删除但副本残留：市场会继续展示已下架插件，--check 也必须能发现。
+const staleCopies = readdirSync(OUT_DIR)
+  .filter((f) => /\.plugin\.(js|ts)$/.test(f) && !files.includes(f))
+  .sort()
+for (const file of staleCopies) {
+  drifted.push(`website/public/content/plugins/${file} 在 plugins/examples 中已不存在（残留副本）`)
+  if (!CHECK) rmSync(join(OUT_DIR, file), { force: true })
 }
 
 // index.json：字符串比对

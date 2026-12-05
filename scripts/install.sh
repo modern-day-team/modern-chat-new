@@ -400,14 +400,14 @@ stage_done release && ! [ "$FORCE" = "1" ] && { skip_stage "下载发行版" rel
     ACTUAL="$(sha256sum "$INSTALL_DIR.tmp/$ASSET" | awk '{print $1}')"
     # 附件可能被平台重定向到 HTML 页（反盗链/登录页）；64 位十六进制才算有效清单
     if ! printf '%s' "$EXPECTED" | grep -Eqi '^[0-9a-f]{64}$'; then
-      warn "sha256 附件内容异常（返回了 HTML？），跳过校验；本包哈希：$ACTUAL"
+      die "sha256 附件内容异常（返回了 HTML？），拒绝安装；本包哈希：$ACTUAL"
     elif [ "$EXPECTED" = "$ACTUAL" ]; then
       info "校验通过"
     else
       die "sha256 不匹配：期望 $EXPECTED，实际 $ACTUAL（下载损坏或被篡改）"
     fi
   else
-    warn "无 .sha256 附件，跳过校验"
+    die "下载 sha256 附件失败，拒绝安装：$RELEASE_DL_URL/${TAG_NAME}/$ASSET.sha256"
   fi
 
   # 首次安装清空残留；重装/续跑只覆盖包内文件（保留 server/.env、data/、logs/）
@@ -417,7 +417,8 @@ stage_done release && ! [ "$FORCE" = "1" ] && { skip_stage "下载发行版" rel
   fi
   tar -xzf "$INSTALL_DIR.tmp/$ASSET" -C "$INSTALL_DIR"
   # 发行包可能在 Windows 上打包（NTFS 无执行位），解压后强制补齐可执行权限
-  chmod 755 "$INSTALL_DIR/bin/modernchat-server" "$INSTALL_DIR/scripts/update.sh" 2>/dev/null || true
+  chmod 755 "$INSTALL_DIR/bin/modernchat-server" "$INSTALL_DIR/scripts/update.sh" \
+    || die "无法补齐可执行权限，服务将无法启动；请检查挂载点是否 noexec"
   rm -rf "$INSTALL_DIR.tmp"
   info "发行包已就位：bin/ + web/dist/ + server/migrations/ + scripts/update.sh"
 }
@@ -624,7 +625,11 @@ stage_done nginx && ! [ "$FORCE" = "1" ] && { skip_stage "nginx" nginx; } || {
       ln -s web/dist "$INSTALL_DIR/app"
     fi
     NGINX_TARGET="$NGINX_CONF_DIR/$NGINX_CONF_NAME"
+    NGINX_CONF_PATH="$NGINX_TARGET"
     save_state "PARAM_NGINX_CONF" "$NGINX_TARGET"
+    if [ -f "$NGINX_TARGET" ]; then
+      cp -p "$NGINX_TARGET" "$NGINX_TARGET.bak.$(date +%Y%m%d%H%M%S)" || die "备份原 nginx 配置失败：$NGINX_TARGET"
+    fi
 
     if [ "$NGINX_CONF_DIR" = "/etc/nginx/sites-available" ]; then
       ln -sf "$NGINX_TARGET" /etc/nginx/sites-enabled/modernchat.conf
@@ -647,7 +652,7 @@ server {
     gzip_comp_level 6;
     gzip_min_length 1024;
     gzip_proxied any;
-    gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml;
+    gzip_types text/plain text/css text/javascript application/javascript application/json application/xml image/svg+xml text/markdown;
     gzip_static on;
 
     add_header X-Frame-Options "DENY" always;

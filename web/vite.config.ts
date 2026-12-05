@@ -64,11 +64,11 @@ export default defineConfig(({ mode }) => ({
   build: {
     rollupOptions: {
       output: {
-        // 只固定框架核心：图标不再强制合成单一 chunk，让 Vite 按实际引用关系分包。
-        // 旧规则把全部图标塞进一个首屏 modulepreload，登录页也要下载后台才用的图标（gzip ~34KB）。
+        // 框架核心独立；TDesign 与虚拟列表拆到低频 chunk，避免聊天首屏被后台表格依赖拖大。
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return
           if (/node_modules\/(vue|vue-router|pinia|vue-i18n|@vue)\//.test(id)) return 'vendor'
+          if (/node_modules\/vue-virtual-scroller\//.test(id)) return 'virtual-scroller'
         },
       },
     },
