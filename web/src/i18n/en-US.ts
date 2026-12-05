@@ -984,8 +984,12 @@ export default {
     globalNormal: 'Active',
     // Online update
     tabUpdates: 'Updates',
-    updateModeRelease: 'Update via prebuilt release (no local build)',
-    updateModeSource: 'Update via source build (requires Go / Node on the server)',
+    updateModeRelease: 'Binary update (prebuilt release, no build)',
+    updateModeSource: 'Source update (build on this server)',
+    updateModeHint:
+      'Binary update is the default: downloads the official release asset — fast, and needs no Go / Node on the server. Source update pulls main and builds on the server, which takes much longer; the live source-compile watcher can still be enabled separately.',
+    updateWatchExclusiveHint:
+      'Live source-compile update is on, so the original update logic is unavailable. Turn off the live source-compile update to use it again.',
     updateHint:
       'Pulls the latest release from the repository, builds it locally and restarts the service. Only available for scripts/install.sh (systemd) deployments; use scripts/update.sh on the server for Docker / bare-metal.',
     updateUnavailable:
@@ -1003,6 +1007,10 @@ export default {
     autoUpdateTitle: 'Automatic updates',
     autoUpdateOn: 'Enabled',
     autoUpdateOff: 'Disabled',
+    autoUpdateEnable: 'Enable auto update',
+    autoUpdateDisable: 'Disable auto update',
+    autoUpdateEnabled: 'Auto update enabled',
+    autoUpdateDisabled: 'Auto update disabled',
     autoUpdateInterval: 'Check interval',
     autoUpdateMinutes: 'min',
     autoUpdateLastCheck: 'Last check',
@@ -1034,6 +1042,15 @@ export default {
       'Periodically checks the GitHub main branch; a new commit is built while the old process keeps serving, then swapped and restarted. Enter your current login password to confirm:',
     updateWatchPasswordPlaceholder: 'Current login password',
     updateWatchPasswordRequired: 'Enter your current login password',
+    updateWatchWarnTitle: 'Risk notice before enabling live source update',
+    updateWatchWarnBody:
+      'This option is meant for debugging. If you do not fully understand this project code, enabling it is not recommended. If enabling it causes instability or data loss, the project maintainer will not handle it; if you enable this setting without help from the project developer or others and it leads to data loss or instability, the project maintainer accepts no responsibility.',
+    updateWatchWarnAsk: 'Do you want to enable it?',
+    updateWatchWarnCountdown: 'Please read the notice above carefully; you can continue in {seconds}s',
+    updateWatchWarnConfirmWait: 'Please wait ({seconds}s)',
+    updateWatchWarnConfirm: 'I understand the risk, continue',
+    updateWatchPasswordConfirmWait: 'Confirm ({seconds}s)',
+    updateWatchEnableSubmit: 'Enable',
     updateWatchEnabled: 'Live source update enabled; new commits will be picked up automatically',
     updateWatchDisabled: 'Live source update disabled',
     updateWatchResult_idle: 'Awaiting first check',

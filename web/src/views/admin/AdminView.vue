@@ -438,7 +438,97 @@ const watchVisible = ref(false)
 const watchPassword = ref('')
 const watchSubmitting = ref(false)
 
+// 启用实时源码更新的双重确认：风险提示（60 秒冷静倒计时）→ 密码确认（10 秒冷静倒计时）
+const WATCH_WARN_COOLDOWN_SECONDS = 60
+const WATCH_PASSWORD_COOLDOWN_SECONDS = 10
+const watchWarnVisible = ref(false)
+const watchWarnSeconds = ref(0)
+const watchConfirmSeconds = ref(0)
+let watchWarnTimer: ReturnType<typeof setInterval> | null = null
+let watchConfirmTimer: ReturnType<typeof setInterval> | null = null
+
+function stopWatchWarnTimer() {
+  if (watchWarnTimer) {
+    clearInterval(watchWarnTimer)
+    watchWarnTimer = null
+  }
+}
+
+function stopWatchConfirmTimer() {
+  if (watchConfirmTimer) {
+    clearInterval(watchConfirmTimer)
+    watchConfirmTimer = null
+  }
+}
+
+function startWatchWarnCountdown() {
+  stopWatchWarnTimer()
+  watchWarnSeconds.value = WATCH_WARN_COOLDOWN_SECONDS
+  watchWarnTimer = setInterval(() => {
+    if (watchWarnSeconds.value <= 1) {
+      watchWarnSeconds.value = 0
+      stopWatchWarnTimer()
+    } else {
+      watchWarnSeconds.value -= 1
+    }
+  }, 1000)
+}
+
+function startWatchConfirmCountdown() {
+  stopWatchConfirmTimer()
+  watchConfirmSeconds.value = WATCH_PASSWORD_COOLDOWN_SECONDS
+  watchConfirmTimer = setInterval(() => {
+    if (watchConfirmSeconds.value <= 1) {
+      watchConfirmSeconds.value = 0
+      stopWatchConfirmTimer()
+    } else {
+      watchConfirmSeconds.value -= 1
+    }
+  }, 1000)
+}
+
+function closeWatchWarn() {
+  watchWarnVisible.value = false
+  watchWarnSeconds.value = 0
+  stopWatchWarnTimer()
+}
+
+/** 风险提示通过后，才进入密码确认，并从 10 秒冷静倒计时开始 */
+function confirmWatchWarn() {
+  if (watchWarnSeconds.value > 0) return
+  closeWatchWarn()
+  watchVisible.value = true
+  startWatchConfirmCountdown()
+}
+
+function closeWatchPassword() {
+  watchPassword.value = ''
+  watchConfirmSeconds.value = 0
+  stopWatchConfirmTimer()
+}
+
+const watchWarnConfirmLabel = computed(() =>
+  watchWarnSeconds.value > 0
+    ? t('admin.updateWatchWarnConfirmWait', { seconds: watchWarnSeconds.value })
+    : t('admin.updateWatchWarnConfirm'),
+)
+
+const watchPasswordConfirmLabel = computed(() => {
+  if (watchPurpose.value !== 'watch') return t('common.confirm')
+  if (watchConfirmSeconds.value > 0) {
+    return t('admin.updateWatchPasswordConfirmWait', { seconds: watchConfirmSeconds.value })
+  }
+  return t('admin.updateWatchEnableSubmit')
+})
+
+onBeforeUnmount(() => {
+  stopWatchWarnTimer()
+  stopWatchConfirmTimer()
+})
+
 const watchState = computed(() => updateStatus.value?.watch ?? null)
+/** 实时源码更新已开启：原更新逻辑（更新方式/检查/开始更新）与自动更新一律不可用 */
+const watchActive = computed(() => watchState.value?.enabled === true)
 
 /** 窗口规范化：只保留最后 30 行；分页游标仍以服务端窗口为准 */
 function useLogWindow(win: AdminUpdateLogWindow): AdminUpdateLogWindow {
@@ -556,24 +646,57 @@ function closeJobLog() {
   jobLogNotice.value = ''
 }
 
+/** 密码对话框两用：启用实时源码更新 / 启用自动更新（都要求站长 + 登录密码） */
+const watchPurpose = ref<'watch' | 'auto'>('watch')
+
 function openWatchDialog() {
+  watchPurpose.value = 'watch'
   watchPassword.value = ''
+  watchConfirmSeconds.value = 0
+  stopWatchConfirmTimer()
+  // 先弹风险提示，必须等 60 秒冷静倒计时结束才能继续
+  watchWarnVisible.value = true
+  startWatchWarnCountdown()
+}
+
+function openAutoDialog() {
+  watchPurpose.value = 'auto'
+  watchPassword.value = ''
+  watchConfirmSeconds.value = 0
+  stopWatchConfirmTimer()
   watchVisible.value = true
+}
+
+async function disableAutoUpdate() {
+  try {
+    await adminApi.updateAutoDisable()
+    void MessagePlugin.success(t('admin.autoUpdateDisabled'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
 }
 
 /** 启用实时源码更新：后端要求站长 + 当前登录密码，这里只负责提交与错误展示 */
 async function submitWatchEnable() {
   if (watchSubmitting.value) return
+  if (watchPurpose.value === 'watch' && watchConfirmSeconds.value > 0) return
   if (!watchPassword.value) {
     void MessagePlugin.warning(t('admin.updateWatchPasswordRequired'))
     return
   }
   watchSubmitting.value = true
   try {
-    await adminApi.updateWatchEnable(watchPassword.value)
-    watchPassword.value = ''
+    if (watchPurpose.value === 'auto') {
+      await adminApi.updateAutoEnable(watchPassword.value)
+    } else {
+      await adminApi.updateWatchEnable(watchPassword.value)
+    }
+    closeWatchPassword()
     watchVisible.value = false
-    void MessagePlugin.success(t('admin.updateWatchEnabled'))
+    void MessagePlugin.success(
+      t(watchPurpose.value === 'auto' ? 'admin.autoUpdateEnabled' : 'admin.updateWatchEnabled'),
+    )
     await fetchUpdateStatus()
   } catch (e) {
     void MessagePlugin.error(te(e))
@@ -646,7 +769,7 @@ async function fetchUpdateStatus() {
 async function checkUpdate() {
   updateChecking.value = true
   try {
-    updateCheck.value = await adminApi.updateCheck()
+    updateCheck.value = await adminApi.updateCheck(updateMode.value)
     if (updateCheck.value.upToDate) {
       void MessagePlugin.success(t('admin.updateUpToDate'))
     }
@@ -666,6 +789,8 @@ function startUpdate() {
     onConfirm: async () => {
       updateStarting.value = true
       try {
+        // 记住站长的选择（持久化到服务端 DATA_DIR/logs/update-mode），失败不阻断本次更新
+        await adminApi.updateSetMode(updateMode.value).catch(() => {})
         await adminApi.updateStart(updateMode.value)
         updateCheck.value = null
         await fetchUpdateStatus()
@@ -2652,12 +2777,19 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               <div class="mc-admin__update-progress-bar" :style="{ width: `${Math.min(100, updateStatus.progress?.percent ?? 0)}%` }"></div>
               <span class="num">{{ (updateStatus.progress?.percent ?? 0).toFixed(1) }}% · {{ fmtBytes(updateStatus.progress?.bytes ?? 0) }} / {{ fmtBytes(updateStatus.progress?.total ?? 0) }}</span>
             </div>
-            <div v-if="updateStatus.mode" class="mc-admin__update-row">
+            <div class="mc-admin__update-row">
               <span>{{ t('admin.updateMode') }}</span>
-              <span class="text-placeholder">
-                {{ updateStatus.mode === 'release' ? t('admin.updateModeRelease') : t('admin.updateModeSource') }}
-              </span>
+              <UiSelect
+                v-model="updateMode"
+                :options="updateModeOptions()"
+                :disabled="watchActive"
+                class="mc-admin__filter-select"
+              />
             </div>
+            <div v-if="watchActive" class="mc-admin__watch-warn">
+              {{ t('admin.updateWatchExclusiveHint') }}
+            </div>
+            <div v-else class="mc-admin__hint">{{ t('admin.updateModeHint') }}</div>
             <div v-if="updateStatus.mode === 'release' && updateStatus.repo" class="mc-admin__update-row">
               <span>{{ t('admin.updateSource') }}</span>
               <span class="num">GitHub | {{ updateStatus.repo }}</span>
@@ -2722,6 +2854,27 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
             <p v-else-if="updateStatus.auto?.skipReason" class="mc-admin__hint text-placeholder">
               {{ updateStatus.auto.skipReason }}
             </p>
+            <div class="mc-admin__ops">
+              <UiButton
+                v-if="!updateStatus.auto?.enabled"
+                size="small"
+                theme="primary"
+                :disabled="watchActive"
+                @click="openAutoDialog"
+              >
+                {{ t('admin.autoUpdateEnable') }}
+              </UiButton>
+              <UiButton
+                v-else
+                size="small"
+                variant="outline"
+                theme="danger"
+                :disabled="updateBusy || watchActive"
+                @click="disableAutoUpdate"
+              >
+                {{ t('admin.autoUpdateDisable') }}
+              </UiButton>
+            </div>
           </div>
 
           <!-- 实时源码编译更新（调试）：默认关闭，启用需站长密码 -->
@@ -2822,12 +2975,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </div>
               <div class="mc-admin__update-row">
                 <span>{{ t('admin.updateMode') }}</span>
-                <UiSelect v-model="updateMode" :options="updateModeOptions()" class="mc-admin__filter-select" />
+                <UiSelect v-model="updateMode" :options="updateModeOptions()" :disabled="watchActive" class="mc-admin__filter-select" />
               </div>
               <UiButton
                 theme="primary"
                 :loading="updateStarting"
-                :disabled="updateBusy"
+                :disabled="updateBusy || watchActive"
                 @click="startUpdate"
               >
                 {{ t('admin.updateStart') }}
@@ -2838,7 +2991,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
           <!-- 操作按钮 -->
           <div class="mc-admin__ops">
-            <UiButton size="small" variant="outline" :loading="updateChecking" :disabled="updateBusy" @click="checkUpdate">
+            <UiButton size="small" variant="outline" :loading="updateChecking" :disabled="updateBusy || watchActive" @click="checkUpdate">
               {{ t('admin.updateCheckNow') }}
             </UiButton>
             <UiButton
@@ -2943,11 +3096,33 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
       </div>
     </div>
 
-    <!-- 实时源码更新：启用需当前登录密码（仅站长） -->
+    <!-- 实时源码更新第一重确认：风险提示 + 60 秒冷静倒计时 -->
+    <UiDialog
+      v-model:visible="watchWarnVisible"
+      :header="t('admin.updateWatchWarnTitle')"
+      width="560px"
+      :confirm-disabled="watchWarnSeconds > 0"
+      :confirm-btn="{ content: watchWarnConfirmLabel, theme: 'danger' }"
+      @confirm="confirmWatchWarn"
+      @close="closeWatchWarn"
+    >
+      <div class="mc-admin__watch-warn">
+        <p>{{ t('admin.updateWatchWarnBody') }}</p>
+        <p class="mc-admin__watch-warn-ask">{{ t('admin.updateWatchWarnAsk') }}</p>
+        <p v-if="watchWarnSeconds > 0" class="mc-admin__watch-warn-count">
+          {{ t('admin.updateWatchWarnCountdown', { seconds: watchWarnSeconds }) }}
+        </p>
+      </div>
+    </UiDialog>
+
+    <!-- 实时源码更新第二重确认：当前登录密码 + 10 秒冷静倒计时（仅站长） -->
     <UiDialog
       v-model:visible="watchVisible"
       :header="t('admin.updateWatchEnableTitle')"
+      :confirm-disabled="watchPurpose === 'watch' && watchConfirmSeconds > 0"
+      :confirm-btn="{ content: watchPasswordConfirmLabel }"
       @confirm="submitWatchEnable"
+      @close="closeWatchPassword"
     >
       <p class="mc-admin__hint">{{ t('admin.updateWatchEnableHint') }}</p>
       <UiInput
@@ -3873,6 +4048,20 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   padding: 14px 16px;
   border: 1px solid var(--mc-hairline);
   border-radius: var(--mc-radius-md);
+}
+.mc-admin__watch-warn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  line-height: 1.7;
+}
+.mc-admin__watch-warn-ask {
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+.mc-admin__watch-warn-count {
+  color: var(--td-error-color, #d54941);
+  font-variant-numeric: tabular-nums;
 }
 .mc-admin__update-row {
   display: flex;

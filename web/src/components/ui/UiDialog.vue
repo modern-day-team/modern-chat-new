@@ -21,9 +21,11 @@ const props = withDefaults(
     footer?: boolean
     confirmBtn?: { content?: string; theme?: 'primary' | 'danger' | 'default' }
     confirmBtnLoading?: boolean
+    /** 确认按钮不可点（如强制冷静倒计时未结束） */
+    confirmDisabled?: boolean
     cancelBtn?: string
   }>(),
-  { footer: true, width: 480, confirmBtnLoading: false },
+  { footer: true, width: 480, confirmBtnLoading: false, confirmDisabled: false },
 )
 
 const emit = defineEmits<{
@@ -48,7 +50,7 @@ function close() {
 }
 
 function onConfirm() {
-  if (props.confirmBtnLoading) return
+  if (props.confirmBtnLoading || props.confirmDisabled) return
   emit('confirm')
 }
 
@@ -128,7 +130,12 @@ onBeforeUnmount(() => {
             <UiButton variant="outline" @click="close">
               {{ cancelBtn ?? t('common.cancel') }}
             </UiButton>
-            <UiButton :theme="confirmTheme" :loading="confirmBtnLoading" @click="onConfirm">
+            <UiButton
+              :theme="confirmTheme"
+              :loading="confirmBtnLoading"
+              :disabled="confirmDisabled"
+              @click="onConfirm"
+            >
               {{ confirmBtn?.content ?? t('common.confirm') }}
             </UiButton>
           </footer>

@@ -27,6 +27,7 @@ import (
 type AutoUpdateState struct {
 	Enabled      bool   `json:"enabled"`
 	Available    bool   `json:"available"`
+	Mode         string `json:"mode,omitempty"` // 自动更新跟随的更新方式（release=二进制）
 	IntervalMin  int    `json:"intervalMin"`
 	LastCheck    string `json:"lastCheck,omitempty"` // RFC3339，最近一次检查时间
 	LastTag      string `json:"lastTag,omitempty"`   // 最近一次看到的远端 tag
@@ -53,6 +54,11 @@ type AutoScheduler struct {
 	mu    sync.Mutex
 	state AutoUpdateState
 	stop  context.CancelFunc
+
+	// mode 本次调度固定的更新方式（Start 时写入，见 autoupdate_switch.go）；
+	// defaultOn 配置默认开关（AUTO_UPDATE），站长未在后台选择时生效。
+	mode      string
+	defaultOn bool
 }
 
 // NewAutoScheduler 构造调度器。interval 已在 config 层做过下限裁剪。
@@ -70,8 +76,10 @@ func NewAutoScheduler(u *Updater, interval time.Duration, onTrigger AutoUpdateTr
 		},
 	}
 	if u != nil {
-		s.check = u.Check
-		s.start = u.Start
+		// 固定按调度启动时的更新方式执行：tick 里的 s.start("") 不会因站长
+		// 中途切换偏好而改跑另一种方式（源码方式的自动更新由 SourceWatcher 负责）。
+		s.check = func() (CheckResult, error) { return u.CheckMode(s.pinnedMode()) }
+		s.start = func(string) bool { return u.StartAuto(s.pinnedMode()) }
 	}
 	return s
 }
@@ -92,8 +100,9 @@ func (s *AutoScheduler) setState(mut func(*AutoUpdateState)) {
 
 func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// Start 启动定时调度。返回是否真正启动（发行版 + systemd 部署、且 updater 可用）。
-// 源码模式 / 不支持的部署方式返回 false 并写入 skipReason，供后台展示。
+// Start 启动定时调度。返回是否真正启动。
+// 二进制（release）方式下按 DATA_DIR/logs/update-auto 或配置默认开关运行；
+// 源码方式由 SourceWatcher（实时源码编译更新）负责，这里只写 skipReason。
 func (s *AutoScheduler) Start() bool {
 	if s.updater == nil {
 		s.setState(func(st *AutoUpdateState) { st.SkipReason = "更新功能未装配（WEB_UPDATE=false）" })
@@ -101,13 +110,24 @@ func (s *AutoScheduler) Start() bool {
 	}
 	if !s.updater.Available() {
 		s.setState(func(st *AutoUpdateState) {
-			st.SkipReason = "当前部署方式不支持自动更新（需要 install.sh 的 systemd 发行版部署）"
+			st.SkipReason = "当前部署方式不支持自动更新（需要 install.sh 的 systemd 部署）"
 		})
 		return false
 	}
-	if s.updater.Mode() != "release" {
+	mode := s.updater.Mode()
+	if mode != "release" {
 		s.setState(func(st *AutoUpdateState) {
-			st.SkipReason = "源码部署不自动更新；请维护者手动执行 scripts/update.sh"
+			st.Enabled = false
+			st.Mode = mode
+			st.SkipReason = "当前为源码更新方式：自动更新由「实时源码编译更新」负责；如需发行版自动更新请在更新方式里切换为二进制更新"
+		})
+		return false
+	}
+	if !s.wantEnabled() {
+		s.setState(func(st *AutoUpdateState) {
+			st.Enabled = false
+			st.Mode = mode
+			st.SkipReason = "自动更新已关闭（站长可在后台开启）"
 		})
 		return false
 	}
@@ -115,14 +135,17 @@ func (s *AutoScheduler) Start() bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	s.stop = cancel
+	s.mode = mode
 	s.state.Enabled = true
 	s.state.Available = true
+	s.state.Mode = mode
+	s.state.SkipReason = ""
 	s.state.NextCheck = rfc3339(time.Now().Add(s.interval))
 	s.mu.Unlock()
 
 	slog.Info("auto update enabled",
 		"intervalMin", int(s.interval/time.Minute),
-		"mode", s.updater.Mode(), "repo", s.updater.Repo(), "port", s.updater.Port())
+		"mode", mode, "repo", s.updater.Repo(), "port", s.updater.Port())
 	go s.loop(ctx)
 	return true
 }
