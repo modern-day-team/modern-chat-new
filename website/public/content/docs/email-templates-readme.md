@@ -23,7 +23,7 @@
 云端 URL 规则：
 
 ```
-https://raw.githubusercontent.com/modern-day-team/modern-chat-new/refs/heads/main/docs/email-templates/<云端文件名>.html
+https://raw.githubusercontent.com/modern-day-team/modern-chat-new/refs/heads/main/docs/backend/email-templates/<云端文件名>.html
 ```
 
 文件名经 `url.PathEscape` 处理，中文名可直接作为 URL 路径。
@@ -58,7 +58,7 @@ https://raw.githubusercontent.com/modern-day-team/modern-chat-new/refs/heads/mai
 ## 修改模板
 
 1. 直接编辑本目录对应的 `.html` 文件（本地优先，不会被云端下载覆盖）。
-2. 若要让所有部署共享，提交到本仓库 `docs/email-templates/` 并推送 main。
+2. 若要让所有部署共享，提交到本仓库 `docs/backend/email-templates/` 并推送 main。
 3. 修改后无需重启；下一次发信即读取新文件。
 
 ## 注意事项

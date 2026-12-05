@@ -1279,7 +1279,7 @@ function goBack() {
   flex: 1;
 }
 
-/* 页面骨架走栅格：标准档容器（1160）、槽宽留白与列距（P5 栅格，见 docs/UI设计方案.md §3.6）。
+/* 页面骨架走栅格：标准档容器（1160）、槽宽留白与列距（P5 栅格，见 docs/frontend/UI设计方案.md §3.6）。
    ≥1024：左侧锚点 + 右侧内容；窄屏自动回到单列 */
 .settings-layout {
   max-width: var(--mc-container);

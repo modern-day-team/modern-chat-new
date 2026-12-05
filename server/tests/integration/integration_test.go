@@ -1,7 +1,7 @@
 //go:build integration
 
 // 集成测试：需要本机 MySQL（DB_DSN 环境变量，默认 root:root@tcp(127.0.0.1:3306)/modernchat_test）。
-// 运行：go test -tags integration ./test/
+// 运行：go test -tags integration ./tests/integration/
 package tests
 
 import (

@@ -13,14 +13,14 @@
 | 文档 | 内容 | 什么时候看 |
 |---|---|---|
 | [README.md](README.md) | 定位、快速开始、插件开发、升级部署 | 第一次接触项目 |
-| [docs/客户端接入指南.md](docs/客户端接入指南.md) | 桌面 / 移动 / SSO / Hub 接入主站的来源登记、登录与令牌、WS、会话管理、版本协商 | 开发任何非 Web 端组件 |
-| [docs/设计文档.md](docs/设计文档.md) | 产品定位、架构、数据库、协议、插件系统、性能边界 | 想理解设计取舍 |
-| [docs/后端需求规格.md](docs/后端需求规格.md) | 接口契约（请求/响应字段）、校验规则、错误码、验收标准 | 改接口 / 做联调 / 验收 |
-| [docs/前端技术方案.md](docs/前端技术方案.md) | 前端结构、状态管理、WS 实时链路、性能约定、易踩的坑 | 改前端 |
-| [docs/运维手册.md](docs/运维手册.md) | 环境变量全表、后台可配置项、对象存储、部署、备份升级、日志、排障 FAQ | 部署与运维 |
-| [docs/安全与迁移指南.md](docs/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
-| [docs/storage-providers.md](docs/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
-| [docs/UI设计方案.md](docs/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
+| [docs/ops/客户端接入指南.md](docs/ops/客户端接入指南.md) | 桌面 / 移动 / SSO / Hub 接入主站的来源登记、登录与令牌、WS、会话管理、版本协商 | 开发任何非 Web 端组件 |
+| [docs/architecture/设计文档.md](docs/architecture/设计文档.md) | 产品定位、架构、数据库、协议、插件系统、性能边界 | 想理解设计取舍 |
+| [docs/backend/后端需求规格.md](docs/backend/后端需求规格.md) | 接口契约（请求/响应字段）、校验规则、错误码、验收标准 | 改接口 / 做联调 / 验收 |
+| [docs/frontend/前端技术方案.md](docs/frontend/前端技术方案.md) | 前端结构、状态管理、WS 实时链路、性能约定、易踩的坑 | 改前端 |
+| [docs/ops/运维手册.md](docs/ops/运维手册.md) | 环境变量全表、后台可配置项、对象存储、部署、备份升级、日志、排障 FAQ | 部署与运维 |
+| [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
+| [docs/backend/storage-providers.md](docs/backend/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
+| [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
 | [server/README.md](server/README.md) | 后端运行手册（配置、迁移、测试、结构） | 部署与运维后端 |
 | [web/README.md](web/README.md) | 前端结构速览与命令 | 改前端 |
 | [website/README.md](website/README.md) | 官网结构、命令、文档同步与插件市场 | 改官网 / 文档站 |
@@ -134,7 +134,7 @@ modernchat-new/
 curl -fsSL https://github.com/modern-day-team/modern-chat-new/raw/main/scripts/install.sh | bash
 ```
 
-脚本自动检测服务器架构（amd64/arm64）与发行版（apt/dnf/yum），下载对应的预编译发行包——服务器**无需 Go / Node / git**，全程不编译。交互问答都有默认值，直接回车即可全自动；也可环境变量预设（`RELEASE_TAG` 指定版本、`DOMAIN`/`DB_MODE` 等）。详见 [运维手册 §3.1](docs/运维手册.md)。
+脚本自动检测服务器架构（amd64/arm64）与发行版（apt/dnf/yum），下载对应的预编译发行包——服务器**无需 Go / Node / git**，全程不编译。交互问答都有默认值，直接回车即可全自动；也可环境变量预设（`RELEASE_TAG` 指定版本、`DOMAIN`/`DB_MODE` 等）。详见 [运维手册 §3.1](docs/ops/运维手册.md)。
 
 发版流程：更新 `CHANGELOG.md` 定版并同步 `web/`、`website/` 的版本号与官网版本常量后，先运行 `sh scripts/check-version.sh` 确认一致（以 CHANGELOG 最新正式版本为基准），再打 tag 推送——GitHub Actions 会自动打包双架构发行包并发布 Release（后台图形化更新与安装脚本从 Release 下载）；只有在无 Actions 或需要手动重打时，才在构建机运行 `scripts/package-release.sh` 并把 `dist-release/` 下的 tar.gz 与 .sha256 上传为 Release 附件。
 
@@ -203,7 +203,7 @@ cd web && npm run type-check && npm run lint && npm run build
 
 # 后端
 cd server && go build ./... && go vet ./... && go test ./...
-cd server && go test -tags integration ./test/   # 需要本机 MySQL
+cd server && go test -tags integration ./tests/integration/   # 需要本机 MySQL
 ```
 
 ---
@@ -222,7 +222,7 @@ cd server && go test -tags integration ./test/   # 需要本机 MySQL
 
 每个插件是一个 JS 文件（≤1MB），存于服务端，前端以 `srcdoc` 注入 sandbox iframe（`allow-scripts`，无 same-origin）加载。插件不接触 DOM、拿不到 JWT，只通过 `postMessage` 与主站桥接层通信，UI 一律以**描述式 JSON** 交由白名单组件渲染。
 
-> **依赖裸 `fetch` 的插件已失效，必须改用 `mc.request`**（宿主注入的 SDK 对象名是 `api`，代码写作 `api.request`）。沙箱是 opaque origin，且 CSP `connect-src` 只放行 `allowedHosts`。详见 [插件开发.md](docs/插件开发.md)。
+> **依赖裸 `fetch` 的插件已失效，必须改用 `mc.request`**（宿主注入的 SDK 对象名是 `api`，代码写作 `api.request`）。沙箱是 opaque origin，且 CSP `connect-src` 只放行 `allowedHosts`。详见 [插件开发.md](docs/plugins/插件开发.md)。
 
 SDK 当前为 **v5**：在 v4 AI 代理之上新增会话管理、消息历史/修改、用户关系、文件上传等宿主 API，并新增 `tabs` / `steps` / `empty` / `loading` / `upload` 描述式控件；v1–v4 API 全部保留。管理员服务端插件支持 `declarative` 与 `wasm` 两种运行时：WASM 在受限沙箱中运行，可通过宿主 KV、受控 HTTP、AI、扫码、消息、会话与用户 API 扩展全站能力。
 
@@ -310,7 +310,7 @@ UI 描述仅接受 8 个组件：`text / image / button / input / card / list / 
 - [`plugins/examples/ai-chat.plugin.js`](plugins/examples/ai-chat.plugin.js)：SDK v4 AI 对话页面（服务端统一代理）
 - [`plugins/examples/power-kit.plugin.js`](plugins/examples/power-kit.plugin.js)：SDK v5 综合能力示例（会话/消息/文件与 tabs/steps/empty/loading/upload）
 - [`plugins/examples/server-hello.plugin.json`](plugins/examples/server-hello.plugin.json)：管理员服务端插件清单（全站页面 + 静态 API）
-- [`server-examples/qr-kit`](server-examples/qr-kit)：WASM 服务端插件，演示 `auth.qr.*` 扫码能力
+- [`plugins/server-examples/qr-kit`](plugins/server-examples/qr-kit)：WASM 服务端插件，演示 `auth.qr.*` 扫码能力
 
 1. 登录后点击侧栏「插件」图标 → 上传该文件 → 确认权限清单并启用
 2. 右侧详情面板出现「天气（示例插件）」卡片：点「刷新数据」看面板更新，「发送到当前聊天」把天气发到当前会话
@@ -323,9 +323,9 @@ UI 描述仅接受 8 个组件：`text / image / button / input / card / list / 
 
 ## 协议概览
 
-- **REST**：前缀 `/api`，除注册/登录/登出/找回/重置/健康检查/版本外均需 `Authorization: Bearer <token>`；错误统一 `{ "error": "msg" }`。登录会下发同源 `mc_auth` cookie，仅用于 `/uploads` 子资源与 WS 握手回退，REST 仍只认头。全量接口与字段见 [后端需求规格 §3](docs/后端需求规格.md)。
+- **REST**：前缀 `/api`，除注册/登录/登出/找回/重置/健康检查/版本外均需 `Authorization: Bearer <token>`；错误统一 `{ "error": "msg" }`。登录会下发同源 `mc_auth` cookie，仅用于 `/uploads` 子资源与 WS 握手回退，REST 仍只认头。全量接口与字段见 [后端需求规格 §3](docs/backend/后端需求规格.md)。
 - **附件**：`GET /uploads/**` 必须登录（`Authorization` 或 `mc_auth` cookie），禁止目录列举，缓存 `private, max-age=3600`。S3 模式的新文件由桶/CDN 提供，访问控制下沉。
-- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧 `chat / typing / read / delivered / recall / edit / reaction / ping`，下行帧 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/设计文档.md)。
+- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧 `chat / typing / read / delivered / recall / edit / reaction / ping`，下行帧 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/architecture/设计文档.md)。
 - **版本**：`GET /api/version` → `{version, commit, buildTime}`，用于核对升级是否生效。发行包由 `-ldflags` 注入；本地直接构建也可在 `server/.env` 配 `VERSION` / `COMMIT` / `BUILD_TIME` 覆盖默认值。
 
 ## 更新与升级

@@ -1,6 +1,6 @@
 package service
 
-// 旧站迁移服务（契约：modern-chat-new/docs/旧站迁移方案.md §3/§4/§5）。
+// 旧站迁移服务（契约：modern-chat-new/docs/architecture/旧站迁移方案.md §3/§4/§5）。
 //
 // 职责划分：
 //   - 本文件：任务生命周期（start/tick/complete）、一次性登录票据、预览、

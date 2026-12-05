@@ -2,7 +2,7 @@
 
 ModernChat 前端（Vue 3 + Vite + TypeScript + Pinia + Vue Router + UnoCSS + 自研 `Ui*` 控件）。
 
-项目定位、插件开发、升级部署见根目录 [README](../README.md)；完整设计见 [docs/设计文档.md](../docs/设计文档.md)；接口字段见 [docs/后端需求规格.md](../docs/后端需求规格.md)；前端结构/交互约定见 [docs/前端技术方案.md](../docs/前端技术方案.md)。
+项目定位、插件开发、升级部署见根目录 [README](../README.md)；完整设计见 [docs/architecture/设计文档.md](../docs/architecture/设计文档.md)；接口字段见 [docs/backend/后端需求规格.md](../docs/backend/后端需求规格.md)；前端结构/交互约定见 [docs/frontend/前端技术方案.md](../docs/frontend/前端技术方案.md)。
 
 > 前端需要后端在 `:8080` 才能登录与收发消息（Vite 已代理 `/api` / `/uploads` / `/ws`）。
 

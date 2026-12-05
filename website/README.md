@@ -87,11 +87,11 @@ bash website/scripts/sync-docs.sh                # Linux / macOS / Git Bash
 |---|---|
 | `README.md` | `content/docs/getting-started.md` |
 | `CHANGELOG.md` | `content/docs/changelog.md` |
-| `docs/设计文档.md` | `content/docs/design.md` |
-| `docs/后端需求规格.md` | `content/docs/api-spec.md` |
-| `docs/前端技术方案.md` | `content/docs/frontend-guide.md` |
-| `docs/运维手册.md` | `content/docs/ops-guide.md` |
-| `docs/安全与迁移指南.md` | `content/docs/security-migration-guide.md` |
+| `docs/architecture/设计文档.md` | `content/docs/design.md` |
+| `docs/backend/后端需求规格.md` | `content/docs/api-spec.md` |
+| `docs/frontend/前端技术方案.md` | `content/docs/frontend-guide.md` |
+| `docs/ops/运维手册.md` | `content/docs/ops-guide.md` |
+| `docs/backend/安全与迁移指南.md` | `content/docs/security-migration-guide.md` |
 | `server/README.md` | `content/docs/server-readme.md` |
 | `web/README.md` | `content/docs/web-readme.md` |
 

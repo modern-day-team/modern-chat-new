@@ -699,10 +699,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 远端：GitHub `https://github.com/modern-day-team/modern-chat-new.git`，分支 `main`。
 - `main` 为受保护分支：从最新 `main` 建短生命周期分支，完成后自动 commit → push 分支 → 创建 PR 到 `main`，CI 全绿且用户审查后合并；不直接 push `main`，AI 不自行合并。
 - **文档与代码同步更新**：用户不会去看提交记录，文档是了解功能变更的唯一窗口。每次提交涉及内容更新（新功能、行为变更、入口位置调整、配置项增删、部署方式变化等）时，必须在**同一次提交内**把变更写进对应文档，不得拖延或事后补写：
-  - 功能/架构/协议变化 → `docs/设计文档.md`（必要时同步 §13 实施记录）
-  - 接口字段/校验/错误码变化 → `docs/后端需求规格.md`（先改文档再改代码）
-  - 前端结构/交互/信息架构变化 → `docs/前端技术方案.md`
-  - 环境变量/部署/运维变化 → `docs/运维手册.md`
+  - 功能/架构/协议变化 → `docs/architecture/设计文档.md`（必要时同步 §13 实施记录）
+  - 接口字段/校验/错误码变化 → `docs/backend/后端需求规格.md`（先改文档再改代码）
+  - 前端结构/交互/信息架构变化 → `docs/frontend/前端技术方案.md`
+  - 环境变量/部署/运维变化 → `docs/ops/运维手册.md`
   - 用户可见的功能增量 → `CHANGELOG.md`（[未发布] 段）
 - `.gitignore` 已忽略 `node_modules/`、`dist/`、`.env`、编译产物、日志。
 - 完整规则见 [Git开发与提交规范.md](Git开发与提交规范.md)：分支与提交信息、自检清单、禁止事项、组件协同与 AI 协作约定。
@@ -727,7 +727,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - REST gzip 的最小压缩阈值设为 1KB（`gzip.WithMinLength`）：小于该长度的响应加上 gzip 头与熵不足，压缩后反而更大。
 
 ### 13.4 文档补齐与缺陷修复（2026-11-06）
-- **文档补齐**：按当前代码回写 §1.3 功能范围、§4 目录结构、§5 数据表（新增删除 / 收藏 / 表情回应 / 拉黑 / 举报 / 邀请链接 / Push 订阅）、§6 全部 REST 路由、§7 完整 WS 帧；`docs/后端需求规格.md`、`docs/前端技术方案.md`、`docs/运维手册.md`、`web/README.md`、`server/README.md` 同步更新。
+- **文档补齐**：按当前代码回写 §1.3 功能范围、§4 目录结构、§5 数据表（新增删除 / 收藏 / 表情回应 / 拉黑 / 举报 / 邀请链接 / Push 订阅）、§6 全部 REST 路由、§7 完整 WS 帧；`docs/backend/后端需求规格.md`、`docs/frontend/前端技术方案.md`、`docs/ops/运维手册.md`、`web/README.md`、`server/README.md` 同步更新。
 - **修复：WS 上行 4 KB 限制**：`chat.maxMessageLength` 可配到 5000 字符（UTF-8 下可超 4 KB），原 `maxMsgSize=4096` 会把合法长消息直接断连且用户收不到 `error`；改为 64 KB。
 - **修复：`user_change` 帧前端未处理**：服务端一直广播昵称/头像变更，前端 `ServerFrame` 缺少该类型且没有分支，导致文档承诺的实时同步实际要刷新页面；现补充类型与处理（会话 peer、成员缓存、好友/申请、本人多端）。
 - **修复：自己发出的消息不更新会话列表**：发送者本端收不到「纯新消息」的 `conv_change`，消息回显分支没有写 `lastMessage*`，列表预览 / 时间 / 排序会一直停在旧消息；同时去掉「发送即记已读水位」的错误优化，避免转发到有未读的会话后服务端未读数永远清不掉。
@@ -735,12 +735,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **修复：`FRONTEND_URL` 解析为空导致找回密码 panic**：`FRONTEND_URL=","` 或全空白项时 `FrontendURLs` 为空，`Forgot` 取 `[0]` 越界；现在 `config.Load` 直接返回错误并提示至少配置一个来源。
 
 ### 13.5 多端接入（2026-11-23）
-- **定位**：`Modernchat-new` 是项目组核心项目；`Modernchat-desktop`（Tauri 2）、`Modernchat-mobile`（Flutter）、SSO、Hub 均可独立运行，但都是本项目的组件。新增 `docs/客户端接入指南.md` 作为跨端接入总入口。
+- **定位**：`Modernchat-new` 是项目组核心项目；`Modernchat-desktop`（Tauri 2）、`Modernchat-mobile`（Flutter）、SSO、Hub 均可独立运行，但都是本项目的组件。新增 `docs/ops/客户端接入指南.md` 作为跨端接入总入口。
 - **CORS**：新增 `middleware/cors.go`，按 `FRONTEND_URL` 白名单精确回显 `Access-Control-Allow-Origin`（不回 `*`，因带凭据），预检 `OPTIONS` 直接 204；装在限流之前，避免预检被认证接口的 10/min 误伤。与 WS Origin 白名单共用同一配置。
 - **登录会话**：JWT claims 增加 `sid`（128 位随机）；`user_sessions` 表（迁移 0033）只存 sid 不存 token。会话行由 `Auth` / WS 握手**首次见到时 lazy 落库**，因此密码 / 2FA / 扫码 / SSO / 迁移 7 处签发点无需改动；扫码登录的客户端归属也由桌面端首次请求自动带对。老 token 无 sid 时跳过会话校验（兼容存量登录态）。
 - **单设备下线**：`GET /api/me/sessions` 列出各端会话，`DELETE /api/me/sessions/:id` 撤销该 sid 并踢对应 WS（`Hub.KickSession`），不影响其他设备；设置页账号卡片新增会话列表（L3，低频、仅本人）。
 - **客户端标识与版本协商**：`X-Client-Platform` / `X-Client-Type` / `X-Client-Version`（WS 为 query 参数）入库到会话；`GET /api/client/version` 按 `MIN_CLIENT_VERSION` 提示升级，不阻断旧端。
-- **契约同步**：`docs/后端需求规格.md` §3.2/§3.3/§6/§9、`web/src/types/proto.ts`、设置页中英文案同提交更新。
+- **契约同步**：`docs/backend/后端需求规格.md` §3.2/§3.3/§6/§9、`web/src/types/proto.ts`、设置页中英文案同提交更新。
 - **安全加固（同批）**：启用会话表后 REST / WS / `/uploads` 三处统一校验 `sid`——无 sid 的存量老 JWT 一律 401（否则单设备撤销只改 `revoked_at`、不改 `tv`，老 token 7 天内可绕过）；`UploadAuth` 补 `ActiveBySID` 校验，被踢设备凭 cookie 也无法读附件。升级后需重新登录一次。
 - **高内聚低耦合治理（2026-11-23）**：CORS 与 WS Origin 原各写一套归一化/白名单，现统一为 `middleware.NormalizeOrigin` / `OriginAllowed`（同一安全边界单一实现）；前端 store 裸 `fetch('/api/auth/logout')` 收敛到 `core/network/http.ts` 的 `keepalivePost` 专用出口（插件代理的 `credentials:'omit'` 与图片 blob 下载为有意设计，保留裸 fetch 并注明）。存量 handler 直连 store 的重构列为后续分项，不在本批改动。
 
@@ -828,3 +828,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **通知副作用留在传输层**：`KickUser` / `audit` / `slog` 仍由 handler 在 service 成功后执行；service 只返回封禁截止时间与变更标记。
 - **单测**：新增 `service/useradmin_test.go`，用假仓储覆盖资料编辑（空字段 / 管理员权限 / 昵称 trim / 邮箱查重 / 解绑）、封禁（天数边界 / 站长不可封 / 永久 100 年 / 原因透传）、解封、重置密码（哈希注入 / tv 自增）、角色调整（非站长 / 非法角色 / 自改 / 站长不可变 / 无变化 / 变更 + tv）；`go test ./...` 全绿。
 - **尚未纳入**：公告域（`Announce` / `AnnounceRecipients`）列为下一小批；`admin_settings.go` 的系统设置读写仍直连 store。
+
+### 13.16 项目树与文档/测试/CI 结构治理（2026-12-06）
+- **文档分域**：`docs/` 从平铺 17 文件收敛为 `architecture/` `backend/` `frontend/` `ops/` `collaboration/` `plugins/` 六域；`docs/README.md` 提供按角色的阅读路径与权威范围表。接口契约仍以 `backend/后端需求规格.md` 为唯一权威。
+- **文档检查**：新增 `website/scripts/check-docs-sync.mjs`，校验 `sync-docs.ps1` / `.sh` 映射一致、中文镜像与源一致、未映射文档、陈旧镜像与 Markdown 死链；CI `repo` 任务执行。
+- **测试归位**：集成测试从 `server/test/` 迁入 `server/tests/integration/`，CI 命令与 README 同步；单测继续与源文件同包。
+- **前端视图分域**：`views/` 收敛为 `auth/` `chat/` `legal/` `settings/` `admin/`，路由与 `App.vue` 同步；`AdminView` 的 settings 面板已独立为 `AdminSettingsPanel.vue`。
+- **示例归位**：`server-examples/` → `plugins/server-examples/`，与用户插件示例同域。
+- **后端边界文档**：`server/internal/README.md` 明确 handler → service → store 单向依赖与七域归属；Phase 2 将按 `internal/api/<domain>` 拆包（`handler` 当前仅被 `router` 引用，具备条件）。
+- **不变式**：本批只改目录、文档与引用，不改 REST/WS 契约与运行时行为；自检以 `go test ./...`、`vue-tsc`、`vitest`、官网 `type-check/build`、契约与文档检查为准。

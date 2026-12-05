@@ -27,7 +27,7 @@ import (
 // 本机没有 MySQL、go.mod 里也没有 sqlite 驱动，所以这里用 database/sql/driver
 // 实现一个假驱动：GORM 照常拼 SQL 并把结果扫描进 struct，我们断言
 //   1. 生成的 SQL 与绑定参数（type=2 过滤、LIKE 转义、游标、无 admin_deleted 过滤）；
-//   2. 最终的 JSON 形状严格等于 docs/旧站迁移方案.md §8。
+//   2. 最终的 JSON 形状严格等于 docs/architecture/旧站迁移方案.md §8。
 //
 // 真实的 MySQL 语法/索引行为仍然需要集成环境验证（见汇报中的遗留风险）。
 

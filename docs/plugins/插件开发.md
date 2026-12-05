@@ -301,7 +301,7 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
 
 ## S2b. WASM manifest 与宿主 ABI
 
-WASM 示例见 `server-examples/qr-kit/`（源码 + manifest + 构建脚本）。目录内执行：
+WASM 示例见 `plugins/server-examples/qr-kit/`（源码 + manifest + 构建脚本）。目录内执行：
 
 ```bash
 GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .

@@ -6,11 +6,22 @@
 
 ---
 
+## [未发布]
+
+### 项目结构治理
+
+- **文档按域拆分**：`docs/` 由 17 个平铺巨型文件重组为 `architecture/` `backend/` `frontend/` `ops/` `collaboration/` `plugins/` 六个域；新增 `docs/README.md` 作为按角色阅读的索引与权威范围表，减少同一规则在多篇文档重复展开。
+- **文档检查入 CI**：新增 `website/scripts/check-docs-sync.mjs`，校验中英同步脚本映射一致、中文镜像与源文件一致、文档全部有映射、镜像无陈旧文件、Markdown 内 `docs/*.md` 链接无死链；接入 `.github/workflows/ci.yml` 的 `repo` 任务。
+- **测试目录归位**：`server/test/integration_test.go` 迁入 `server/tests/integration/`，CI 与 README 路径同步；根 `tests/` 继续作为跨仓库测试说明入口。
+- **前端视图分域**：`web/src/views/` 由 14 个平铺文件收敛为 `auth/` `chat/` `legal/` `settings/` `admin/`，路由与 `App.vue` 引用同步。
+- **WASM 示例归位**：`server-examples/` 迁入 `plugins/server-examples/`，与用户插件示例同域，根 README、插件文档与 CHANGELOG 引用同步。
+- **后端领域边界说明**：新增 `server/internal/README.md`，明确 handler → service → store 单向依赖、七个业务域的归属文件、哨兵错误与副作用约束，并给出 Phase 2 `internal/api/<domain>` 拆包路线。
+
 ## [0.13.0] — 2026-12-05
 
 ### 新功能
 
-- **邮件模板本地化与云端同步**：新增 `docs/email-templates/README.md` 说明「API 发信需在厂商控制台上传模板；SMTP 发信优先使用本地 HTML 模板，缺失时从 GitHub raw 下载并落盘」；后台新增「同步邮件模板」按钮，可查看 5 类模板（验证码 / 重置密码 / 账号登录通知 / 通知 / 公告）的本地存在状态并逐类下载，进度实时回显。
+- **邮件模板本地化与云端同步**：新增 `docs/backend/email-templates/README.md` 说明「API 发信需在厂商控制台上传模板；SMTP 发信优先使用本地 HTML 模板，缺失时从 GitHub raw 下载并落盘」；后台新增「同步邮件模板」按钮，可查看 5 类模板（验证码 / 重置密码 / 账号登录通知 / 通知 / 公告）的本地存在状态并逐类下载，进度实时回显。
 - **SES 模板 ID 后台可视化编辑**：邮件服务设置新增验证码 / 重置密码 / 登录通知 / 公告模板 ID 输入项，保存后热生效，不再只能改环境变量；后台同步展示「模板 ↔ 用途」对应关系。
 
 ### 修复
@@ -109,12 +120,12 @@
 
 ### 文档与协同
 
-- **新增《项目组架构与集成》总览文档**（`docs/项目组架构与集成.md`）：明确"一个核心，四个组件"的定位关系与双重属性（可独立可联合）；登录拓扑三条路径与 **uid 空间约束警示**（同一主仓库实例只接一个身份源，防止共享 `JWT_SECRET` 时跨库串号）；契约真源索引、部署组合（最小 / 标准 / 全套）、版本与发版协同及跨仓库流程约定。官网文档站同步收录（ecosystem.md，中英双语）。
+- **新增《项目组架构与集成》总览文档**（`docs/architecture/项目组架构与集成.md`）：明确"一个核心，四个组件"的定位关系与双重属性（可独立可联合）；登录拓扑三条路径与 **uid 空间约束警示**（同一主仓库实例只接一个身份源，防止共享 `JWT_SECRET` 时跨库串号）；契约真源索引、部署组合（最小 / 标准 / 全套）、版本与发版协同及跨仓库流程约定。官网文档站同步收录（ecosystem.md，中英双语）。
 - **新增跨端契约金样本**（`contracts/`）：`ws-frames.json`（WS `ClientFrame` / `ServerFrame` 全帧金样本，与 `proto.ts` 逐字段对应）与 `rest-samples.json`（版本协商 / 当前用户 / 会话列表 / 消息分页关键 REST 响应金样本）。desktop / mobile 各持同步副本并用 `.sha256` 指纹接入 CI 校验——客户端测试直接消费金样本断言"解析口径与主仓库一致"，防止契约漂移。同步流程见 `contracts/README.md`。
-- **新增《Git 开发与提交规范》**（`docs/Git开发与提交规范.md`）：把此前散落在设计文档 §12、AGENTS.md 与口头约定里的规则收敛成单一真源——唯一远端与 `main` 交付、Conventional Commits + 中文描述、文档与代码同提交、提交前自检清单、禁止事项、组件协同与发版顺序，以及 AI 自动提交的边界。官网文档站同步收录（git-workflow.md，中英双语），设计文档 §12 改为引用。
+- **新增《Git 开发与提交规范》**（`docs/collaboration/Git开发与提交规范.md`）：把此前散落在设计文档 §12、AGENTS.md 与口头约定里的规则收敛成单一真源——唯一远端与 `main` 交付、Conventional Commits + 中文描述、文档与代码同提交、提交前自检清单、禁止事项、组件协同与发版顺序，以及 AI 自动提交的边界。官网文档站同步收录（git-workflow.md，中英双语），设计文档 §12 改为引用。
 - **Git 流程补齐分支与 PR**：规范明确 `main` 为受保护分支，所有改动从最新 `main` 建短生命周期分支（`feat/*`、`fix/*`、`docs/*`、`hotfix/*` 等），经 PR 评审 + CI 全绿后以 Squash Merge 合入；禁止直接 push `main`。AI 自动做到「推分支 + 开 PR + 贴自检结果」即停下，不 approve / 不 merge，由用户审查后合并；回滚同样走 `revert` 分支 + PR。设计文档 §12 与官网中英文镜像同步更新。
-- **新增《代码审查技能》**（`docs/代码审查技能.md`）：把安全审计、正确性与边界、契约与文档、测试与输出要求固化为 PR-Agent 的 `extra_instructions`，每次 PR 审查按同一清单执行。
-- **新增《邮件模板》**（`docs/邮件模板.md` + `docs/email-templates/`）：导入 7 个 HTML 邮件模板（验证码 / 重置密码 / 账号中心验证码 / 账号中心重置密码 / 公告 / 通知 / 账号登录通知），记录变量、写死域名与 SES 控制台使用方式；不改动任何发送逻辑。官网文档站同步收录（code-review-skills.md / email-templates.md，中英双语）。
+- **新增《代码审查技能》**（`docs/collaboration/代码审查技能.md`）：把安全审计、正确性与边界、契约与文档、测试与输出要求固化为 PR-Agent 的 `extra_instructions`，每次 PR 审查按同一清单执行。
+- **新增《邮件模板》**（`docs/backend/邮件模板.md` + `docs/backend/email-templates/`）：导入 7 个 HTML 邮件模板（验证码 / 重置密码 / 账号中心验证码 / 账号中心重置密码 / 公告 / 通知 / 账号登录通知），记录变量、写死域名与 SES 控制台使用方式；不改动任何发送逻辑。官网文档站同步收录（code-review-skills.md / email-templates.md，中英双语）。
 
 ### 性能优化
 
@@ -194,7 +205,7 @@
 - **WASM 服务端运行时（迁移 0036）**：新增 `runtime: "wasm"` 服务端插件，使用 `wazero` 在受限 WASI 沙箱中执行；支持管理员上传 8MB 内的 `.wasm`，路由通过 `handler: true` 交给插件，`public: true` 可匿名访问。
 - **宿主能力**：新增插件专属 KV、受控 HTTP、`ai.chat` 与 `auth.qr.*`；扫码票据复用本站手机确认与一次性登录态，不复制认证逻辑。
 - **服务端统一 AI 代理**：新增 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（可选 `AI_ALLOW_PRIVATE`），用户插件通过 `api.ai.chat()` 使用，密钥只存在服务端；新增 AI 对话示例 `ai-chat.plugin.js`。
-- **示例与文档**：新增 `server-examples/qr-kit` WASM 扫码插件源码、manifest 与构建脚本；SDK 升到 v4，插件开发文档补 WASM ABI、宿主 API 与 AI 配置。
+- **示例与文档**：新增 `plugins/server-examples/qr-kit` WASM 扫码插件源码、manifest 与构建脚本；SDK 升到 v4，插件开发文档补 WASM ABI、宿主 API 与 AI 配置。
 
 ### 插件体系（双层架构）
 
@@ -208,7 +219,7 @@
 
 - **宿主 API 扩展**：新增会话列表 `conv.list`、全局消息搜索 `messages.search`、当前会话草稿 `draft.get/set`、只写剪贴板 `clipboard.writeText`、插件存储 `storage.remove/keys`；SDK 版本升到 `v2`，旧插件无需改动。新能力全部复用既有权限名：读正文仍要求 `message:read`，草稿 / 剪贴板要求 `ui:host`，存储要求 `storage`。
 - **描述式 UI 扩展**：新增 `textarea` / `checkbox` / `switch` / `segmented` 四种交互控件，插件面板从静态展示升级为可收集输入、切换模式的轻量工具面板；继续沿用白名单与原始值 props 安全边界。
-- **示例与文档**：新增 `plugins/examples/search-kit.plugin.js`，演示消息搜索、草稿、剪贴板、存储管理与新控件；官网插件市场同步可下载副本，`docs/插件开发.md`、`README.md`、SDK 类型声明同步更新。无新增 manifest 权限名，无需后端改动。
+- **示例与文档**：新增 `plugins/examples/search-kit.plugin.js`，演示消息搜索、草稿、剪贴板、存储管理与新控件；官网插件市场同步可下载副本，`docs/plugins/插件开发.md`、`README.md`、SDK 类型声明同步更新。无新增 manifest 权限名，无需后端改动。
 
 ### 安全与部署加固
 
@@ -255,7 +266,7 @@
 > **升级注意（从 0.11.1 升级）**
 >
 > - **需执行新迁移 `0033_user_sessions`（登录会话表）**：只建新表、不动存量数据，低峰执行即可，可安全回滚；`MIGRATE=true` 会自动按序执行。老 JWT 无 `sid`，升级后首次请求仍可用（退化为 tv 单因子），下次登录自动带会话标识。
-> - 多端接入需在 `FRONTEND_URL` 里登记桌面端 / 移动端的来源（如 `http://localhost:1420`），否则该端 WS 握手与跨源 REST 会被拒；详见 `docs/客户端接入指南.md`。
+> - 多端接入需在 `FRONTEND_URL` 里登记桌面端 / 移动端的来源（如 `http://localhost:1420`），否则该端 WS 握手与跨源 REST 会被拒；详见 `docs/ops/客户端接入指南.md`。
 > - **升级后所有用户需重新登录一次**：安全加固后无 `sid` 的老 JWT 一律拒绝（防止单设备撤销被绕过）。新登录签发的 token 自带 sid，之后无感。
 > - **仓库地址**：Gitee 仓库已关闭，项目组所有仓库均已转移至 GitHub。下方历史版本条目里出现的 Gitee 仅作历史背景（记录当时的安装/修复过程），**不再提供下载或更新**；当前唯一仓库与安装 / 更新源为 `https://github.com/modern-day-team/modern-chat-new`。
 
@@ -265,7 +276,7 @@
 - **音视频流传优化（流式 / 延迟 / 分层 / 按需 / 预加载）**：遵循"减少请求、减小体积、加快响应、稳定渲染"四原则。服务端 `/uploads` 保持 Range/206 流式（标准库 FileServer），文件名随机不可变故缓存升级为 `private, max-age=31536000, immutable` 并补 ETag（mtime+size）支持条件请求，减少 304 往返。前端语音改 `preload="none"` + 首次点击才绑定 src（历史语音零元数据请求），时长按 URL 缓存到 localStorage（最多 200 条）消除气泡宽度跳变，全局暂停选择范围覆盖合并转发里的原生 audio、卸载清理播放权键；视频改 `LazyVideo` 覆盖层，点击才加载并自动播放，仍以 16:9 占位稳住虚拟列表高度；合并转发媒体改 `preload="none"`；图片/表情加载完成淡入（只改 opacity），消除白块闪烁；@ 成员预热改 `requestIdleCallback`，不与首屏媒体争带宽。媒体始终走 URL + HTTP Range，不经 WS（64KB 帧上限下只传 URL）。
 - **前端性能优化（图片 / 分包 / 渲染路径 / 长任务）**：官网三个页面改路由级懒加载，`marked` 改动态 import（首屏 JS 244KB 单包 → `index 34KB + vue-vendor 151KB`，解析器 37KB 仅文档页加载），页面 CSS 各自按需引入（首屏 CSS 37.6KB → 22.2KB），取消被抬高的 `chunkSizeWarningLimit`；大 Markdown 解析改 `requestIdleCallback` 让出主线程，避免切换文档时长任务。主 web 的 `MessagePane` 滚动事件改 rAF 节流（合并一帧内多次布局读写）、卸载时取消未执行帧；图标库单独分包避免跨路由重复下载；认证页移除不存在的 `login-bg.jpg` 探测改为复用已配置的自定义背景；背景图 data URL 上限 1.5MB → 600KB（压缩起点 1920px → 1600px），减少 localStorage 同步写入长任务；空态图补 width/height 防 CLS。
 - **业务规则归位 service 内核（第一批）**：新增 `service/session.go` 与 `service/invite.go`，会话的「当前设备」标记/单设备撤销原子流程/全量撤销、邀请码的范围校验/有效期/CSPRNG 生成/批量创建全部收进内核；`handler/session.go`、`handler/invite.go`、`handler/user.go` 改为依赖消费方定义的窄接口，删除 `store` 直连；会话 handler 的 notifier 从 gin context 旁路取改为显式注入（消除 `_ Notifier` 丢弃参数与类型断言 panic 风险）。新增 `service/session_test.go`；REST 响应形状与状态码不变。
-- **跨端视觉风格统一（第一批）**：`docs/UI设计方案.md` §3.0 补齐跨端统一色板（品牌主色亮 `#0052D9`/暗 `#7CB8FF`、页面底色、容器、浮层、hairline、语义色），作为五端唯一色值真源；官网暗色品牌色由 `#6FA8FF` 对齐为 `#7CB8FF`（含插件市场）；桌面端建立 `src/assets/main.css` 令牌层，App/QrLogin 的硬编码色值/圆角/字号全部改用令牌。官网小部件（28px 图标、聊天气泡尖角）的尺度微调圆角保留，属有意设计。
+- **跨端视觉风格统一（第一批）**：`docs/frontend/UI设计方案.md` §3.0 补齐跨端统一色板（品牌主色亮 `#0052D9`/暗 `#7CB8FF`、页面底色、容器、浮层、hairline、语义色），作为五端唯一色值真源；官网暗色品牌色由 `#6FA8FF` 对齐为 `#7CB8FF`（含插件市场）；桌面端建立 `src/assets/main.css` 令牌层，App/QrLogin 的硬编码色值/圆角/字号全部改用令牌。官网小部件（28px 图标、聊天气泡尖角）的尺度微调圆角保留，属有意设计。
 - **高内聚低耦合治理（第一批）**：CORS 与 WS Origin 的归一化/白名单统一到 `middleware.NormalizeOrigin` / `OriginAllowed`（同一安全边界单一实现，消除两套口径漂移）；前端 store 裸 `fetch('/api/auth/logout')` 收敛到 `core/network/http.ts` 的 `keepalivePost()` 专用出口。存量 handler 直连 store、WS 承担业务规则等历史耦合列为后续分项重构，本批不动以降低风险。
 - **安全加固：单设备撤销现在真正生效**：启用登录会话表后，无 `sid` 的存量老 JWT 一律 401（REST / WS / `/uploads` 三处同口径），规避"撤销只改 revoked_at 不改 tv、老 token 在 7 天 TTL 内仍能访问"的越权。同时 `UploadAuth` 补会话撤销校验，被踢设备的浏览器凭 `mc_auth` 也无法继续读附件。**升级影响**：升级后所有旧登录态需重新登录一次（旧 JWT 无 sid）；新签发的 token 均含 sid，无感。
 - **头像改存存储层（本地默认，接入对象存储后自动上云）**：此前用户头像是 data URL 直接写进 `users.avatar`（256KB MEDIUMTEXT），列表还要再存一份 64×64 缩略图 data URL。现在 `PATCH /me` 收到 data URL 后由服务端解码并转存到当前 `Storage` 实现——未配对象存储时落 `DATA_DIR/uploads`，配了对象存储就写对应桶 / CDN，数据库只留可访问 URL。已上传的本站 URL 可直接提交（`Owns` 校验，防外链换头像）；旧客户端继续传 data URL 也能用，存量 data URL 照常显示、用户下次换图后自动转为 URL。孤儿清理同时覆盖 `users.avatar_thumb`，换图不再泄漏旧缩略图。顺带修复上一轮 `ByIDNoAvatar` 引入的回归：Auth 恢复加载完整行，避免 2FA 的 `Save(me)` 把头像写成空值（头像改存 URL 后也消除了大字段读放大，无需再省略该列）。**存量影响**：老头像在用户下次换图前仍是 data URL；切换存储后历史头像 URL 不会自动搬迁，与消息附件口径一致。
@@ -273,11 +284,11 @@
 ### 新增
 
 - **桌面端聊天能力接入**（`Modernchat-desktop`）：扫码登录后进入会话列表 → 打开会话看最近 30 条历史 → 发文本消息 → WS `message` 帧实时入列；发送走 `chat` 帧 + `clientMsgId` 幂等替换 optimistic 消息，WS 补 8s pong 超时与指数退避重连（重连自动重拉会话）。第二批接入已读回执（`read` 帧 + REST 兜底、未读红点）、撤回/编辑（`recall`/`edit` 帧 + `message_update` 就地更新）、引用回复（`replyToId` + 引用摘要气泡）、输入状态（2s 节流/3s 过期）、服务端 `error` 帧中文原因提示。图片/语音/转发/@/搜索等按后续分项接入，协议口径以 `web/src/types/proto.ts` 为准。
-- **统一登录中心（OAuth Provider）对接就绪**：Hub（`Modernchat-Hub`）已作为项目组 OAuth Provider 落地，本站 SSO 客户端零代码改动即可用——把 `SSO_HUB_URL` 指向 Hub、`SSO_CLIENT_ID/SECRET` 设为 Hub 注册的客户端凭据（secret 仅显示一次），`SSO_SITE_URL`/`SSO_APP_BASE` 按部署填写；五项（`SSO_*` 四项 + `JWT_SECRET`）配齐后登录页出现 SSO 入口，`GET /api/auth/sso/status` 返回 `enabled:true`。详见 `docs/客户端接入指南.md`。
+- **统一登录中心（OAuth Provider）对接就绪**：Hub（`Modernchat-Hub`）已作为项目组 OAuth Provider 落地，本站 SSO 客户端零代码改动即可用——把 `SSO_HUB_URL` 指向 Hub、`SSO_CLIENT_ID/SECRET` 设为 Hub 注册的客户端凭据（secret 仅显示一次），`SSO_SITE_URL`/`SSO_APP_BASE` 按部署填写；五项（`SSO_*` 四项 + `JWT_SECRET`）配齐后登录页出现 SSO 入口，`GET /api/auth/sso/status` 返回 `enabled:true`。详见 `docs/ops/客户端接入指南.md`。
 - **扫码登录跨端闭环落地**：桌面端新增二维码登录页（`http://localhost:1420` 开发、`https://tauri.localhost` 生产），2.5s 轮询票据状态并将 confirmed 的 JWT 落本地；移动端新增扫码确认页（`mobile_scanner` 扫描 → 从 `https://<站点>/app/qr/<票据>` 提取票据 → 弹窗确认 → `POST /api/auth/qr/confirm`），入口在设置页。服务端票据本轮未改动（一次性消费与 5 分钟 TTL 沿用既有实现），两端按 `客户端接入指南.md` 的载荷与状态机约定接入。
-- **多端接入能力（面向 desktop / mobile / SSO / Hub）**：新增 CORS 中间件（按 `FRONTEND_URL` 白名单精确放行、预检 204）、登录会话管理（`GET /api/me/sessions` 列出各端设备、`DELETE /api/me/sessions/:id` 单设备下线并踢 WS）、客户端标识（`X-Client-Platform` / `X-Client-Type` / `X-Client-Version` 与 WS query 同名参数）与版本协商（`GET /api/client/version` + `MIN_CLIENT_VERSION`，只提示不阻断）。设置页账号卡片新增「登录设备」列表，支持退出指定设备。新增 `docs/客户端接入指南.md` 作为跨端接入总入口。
+- **多端接入能力（面向 desktop / mobile / SSO / Hub）**：新增 CORS 中间件（按 `FRONTEND_URL` 白名单精确放行、预检 204）、登录会话管理（`GET /api/me/sessions` 列出各端设备、`DELETE /api/me/sessions/:id` 单设备下线并踢 WS）、客户端标识（`X-Client-Platform` / `X-Client-Type` / `X-Client-Version` 与 WS query 同名参数）与版本协商（`GET /api/client/version` + `MIN_CLIENT_VERSION`，只提示不阻断）。设置页账号卡片新增「登录设备」列表，支持退出指定设备。新增 `docs/ops/客户端接入指南.md` 作为跨端接入总入口。
 - **JWT 增加 `sid` 会话标识**：128 位随机值，会话行由 Auth / WS 握手 lazy 落库（7 处签发点无需改动）；只存 sid 不存 token，数据库泄露无法伪造 JWT。单设备撤销即刻生效，老 token 无 sid 时兼容存量登录态。
-- **对象存储服务商预设 + 连接自检**：后台「系统设置 → 对象存储」新增「服务商」下拉（AWS S3 / MinIO / 阿里云 OSS / 腾讯云 COS / 华为云 OBS / 百度 BOS / 火山 TOS / 金山 KS3 / UCloud US3 / 自定义），选择后自动带出端点 / 区域模板；`StorageConfig` 新增 `Provider` / `PathStyle`，`minio.Options` 真正设置 `BucketLookup` 与 `Region`——此前一律走默认 DNS 寻址，自建 MinIO / 内网端点会得到 `403 SignatureDoesNotMatch` / DNS 失败。新增 `/api/admin/settings/storage/providers`（预设列表）与 `/api/admin/settings/storage/test`（`HEAD Bucket` 只读自检，不写对象）。老配置无 `provider` 时按 `custom` 处理（path 风格），用 AWS/OSS 且只手填端点的实例升级后请到后台选对应服务商，避免寻址风格变化。七牛 Kodo / 又拍云 USS 自有协议**仍未实现**，超前描述它们的孤儿文档 `docs/storage-providers.md` 已按实际能力重写。
+- **对象存储服务商预设 + 连接自检**：后台「系统设置 → 对象存储」新增「服务商」下拉（AWS S3 / MinIO / 阿里云 OSS / 腾讯云 COS / 华为云 OBS / 百度 BOS / 火山 TOS / 金山 KS3 / UCloud US3 / 自定义），选择后自动带出端点 / 区域模板；`StorageConfig` 新增 `Provider` / `PathStyle`，`minio.Options` 真正设置 `BucketLookup` 与 `Region`——此前一律走默认 DNS 寻址，自建 MinIO / 内网端点会得到 `403 SignatureDoesNotMatch` / DNS 失败。新增 `/api/admin/settings/storage/providers`（预设列表）与 `/api/admin/settings/storage/test`（`HEAD Bucket` 只读自检，不写对象）。老配置无 `provider` 时按 `custom` 处理（path 风格），用 AWS/OSS 且只手填端点的实例升级后请到后台选对应服务商，避免寻址风格变化。七牛 Kodo / 又拍云 USS 自有协议**仍未实现**，超前描述它们的孤儿文档 `docs/backend/storage-providers.md` 已按实际能力重写。
 - **邮件多通道（SMTP + HTTP API）**：`config.SMTPConfig` 增加 `Provider`（`smtp` | `api`）与 `APIURL` / `APIKey`，`Mailer` 内部按通道分派（`deliver`），对外方法签名与四个发送场景的失败语义（找回密码静默、验证码显式报错）完全不变。HTTP API 通道用通用 JSON 投递（`POST {apiUrl}`，`{from,to,subject,text}`，`Authorization: Bearer`），不引入厂商 SDK，可填 SendGrid / Resend / Mailgun 等对应端点接入；有 10s 超时与错误状态回显（不含 API Key）。新增环境变量 `MAIL_PROVIDER` / `MAIL_API_URL` / `MAIL_API_KEY`，后台邮件设置页加通道选择与 API 字段，API Key 加密落库、不回显。
 
 ---
@@ -326,7 +337,7 @@
 
 - **插件顶层变量会顶掉宿主注入的 SDK**：插件引导器与插件代码原本在同一作用域执行，插件顶层写 `var api = null` 之类的声明会把宿主注入的 `api` 覆盖成 null，`__mcActivate` 收到 null 直接抛错、插件永不启动。现把插件代码放进独立函数作用域（不能用 `new Function`：沙箱 CSP 未开 `unsafe-eval`），注入对象改名 `sdk`，同时兼容顶层 `function __mcActivate` 与挂到 `window` 两种入口写法。
 - **描述式 UI 强制要求 props 导致纯结构面板被判非法**：`list` / `divider` 这类节点业务上不需要 props，旧校验直接丢弃整个面板；现允许 props 缺省。
-- **安全：清除文档中的明文凭据（含历史重写）**：会话归档 `CHANGES-summary-2026-11-08.md` 与运维笔记 `deploy-notes.md`、`docs/content-audit.md` 里带着数据库明文密码、服务器 IP、SSH 端口与七牛审核回调 token。现已全部换成占位符，并重写受影响的历史提交。**这些凭据曾经进过仓库，必须按已泄露处理**：更换 `modernchat_nc` 的数据库密码、确认 SSH 已禁用 root 密码登录、更换 `JWT_SECRET`（会连带使审核回调 token 失效，需到站长后台重新取一次并更新七牛回调地址）。
+- **安全：清除文档中的明文凭据（含历史重写）**：会话归档 `CHANGES-summary-2026-11-08.md` 与运维笔记 `deploy-notes.md`、`docs/architecture/content-audit.md` 里带着数据库明文密码、服务器 IP、SSH 端口与七牛审核回调 token。现已全部换成占位符，并重写受影响的历史提交。**这些凭据曾经进过仓库，必须按已泄露处理**：更换 `modernchat_nc` 的数据库密码、确认 SSH 已禁用 root 密码登录、更换 `JWT_SECRET`（会连带使审核回调 token 失效，需到站长后台重新取一次并更新七牛回调地址）。
 - **旧站迁移跳转地址写死了生产域名**：`service/migrate.go` 里 `migrateLoginURL` 硬编码 `https://newchat.modern-chat.top/app/login`，换域名或本地联调会把用户导向线上站点。改为由 `FRONTEND_URL` 派生：配置已带 `/app` 时只拼 `/login`，未配置时退化为相对路径 `/app/login`。
 - **`/api/migrate/*` 四个端点没有限流**：它们不带 JWT、只校验 `X-Migrate-Secret`，此前对公网可无限次尝试。新增按 IP 限流（120/min、burst 20），同时兜住旧站 PHP 的重试风暴。
 - **从根路径迁到 `/app/` 后旧 Service Worker 继续接管官网**：旧 SW 的 scope 是 `/`，而根路径 `/sw.js` 已不存在，浏览器拿不到脚本更新，于是它一直拦截 `/` 与 `/app/`（断网时会把缓存的旧聊天首页当成官网返回）。现在前端启动时主动注销所有 scope 不在当前 base 下的注册。
@@ -344,11 +355,11 @@
 - **合并转发升级为聊天记录卡片**：此前多选转发只是把正文拼成一条「【合并转发】」文本（媒体变占位文案），现在发出的是独立的 `chatcard` 消息：`content` 存精简快照 JSON（`{v:1,title,items:[{n,t,m,c}]}`，昵称/时间/类型/正文摘要，最多 20 条），气泡显示固定高度摘要卡，点击在抽屉里看完整快照——文本保留截断后的正文，图片/语音/视频/表情保留站内 URL 可直接查看播放。快照是独立消息，原消息后续撤回/删除不影响（与单条转发一致）。**后端**：敏感词对新类型按 JSON 字段逐个校验（普通 text 分支只查整串会漏）、快照内媒体 URL 同样校验 `Storage.Owns()`（防外链打点）、消息搜索排除 `chatcard`（避免 JSON 键名污染 ngram 全文索引）、Web Push 与会话预览给 `[聊天记录]` 占位；卡片用独立 12000 字符 / 60000 字节上限（不受普通文本 1000 上限约束，仍受 WS 64KB 帧限制）。**前端**：快照总预算 11000 字符 / 48KB，超限逐档把每条摘要收到 40 字，仍不行则提示减少选中；卡片不走插件渲染管线，引用块显示 `[聊天记录]`。**存量影响**：升级后新发的合并转发是卡片，历史「【合并转发】」文本消息仍按原样显示；`msgType` 新增内置值 `chatcard`，帧字段与数据库结构均不变。
 - **两步验证 2FA（默认关闭，可开可关）**：账号级第二因子，从零实现（生产树同名功能只有孤儿 i18n 文案，代码未进仓库）。**两种方式**：验证器应用（TOTP，RFC 6238 SHA-1/6 位/30s，自实现约 60 行零依赖，RFC 测试向量回归）与邮箱验证码（复用 email_codes，purpose=twofa）。**流程**：设置页开启——TOTP 生成密钥 + otpauth 二维码（前端 qrcode 库本地渲染）+ 手动录入密钥，或向绑定邮箱发码；校验通过后**生成 8 个一次性恢复码**（sha256 落库，明文仅展示一次，可下载）。**登录**：密码正确后若已开启则不发 JWT，改发 5 分钟票据（每票据最多试 5 次），`POST /auth/2fa/verify` 校验第二因子（6 位码按方式校验 / 8 位十六进制走恢复码，单次核销）通过才登录。**关闭**需密码再认证（恢复码丢失也不会锁死）。数据：users 三列（secret/method/enabled，均不进对外 JSON）+ twofa_recovery_codes 表（迁移 0027）。前端：登录页第二因子表单（方式提示/邮箱发码倒计时/恢复码切换）、设置页两步验证卡片（状态/开启向导/恢复码下载/密码关闭），i18n 双语全量。API 文档与需求规格同步。
 - **扫码登录（桌面 ↔ 手机端）**：桌面登录页新增「扫码登录」——生成指向 `/app/qr/<token>` 的二维码，手机端已登录的浏览器 / PWA 扫码后打开确认页一键授权，桌面 2.5s 轮询拿到登录态自动进入聊天。后端新增 `POST /api/auth/qr/start`（免鉴权生成 5 分钟会话）、`POST /api/auth/qr/status`（免鉴权轮询，专用限流 60/min，POST 传 body 防票据进访问日志）、`POST /api/auth/qr/confirm`（**需手机端 JWT**，走 authed 组）；安全设计：token 256 位随机、TTL 5 分钟、登录态一次性消费（首个成功轮询取走，重试拿 expired）、确认人被封禁则作废、会话态存进程内（重启自然作废）。前端：登录页扫码模式（qrcode 库本地渲染二维码、轮询、过期刷新），新增确认页 `QrConfirmView`（未登录时引导先登录再回来）；另加移动端触觉反馈——后台消息通知带 120ms 振动（桌面端无 Vibration API 静默跳过）。接口契约与 API 文档已同步。
-- **插件内核补充与加固（SDK v1 / select / 安全面收口）+ 内核单元测试**：按「内核做厚底座」方向补全。**补充**：①`api.users.search(kw)`（站内用户目录搜索，`conv:read` 权限，结果绝不含 email）；②`api.removeSidePanel()`（插件可收起自己的面板，配合 addSidePanel 更新语义）；③`api.version` 宿主 API 级别（插件特性检测，新增能力时递增）；④声明式 UI 新增 `select` 组件（options JSON 数组 ≤50 项，与 input 同款 action 回传）。**加固**：沙箱 → 宿主的 postMessage 目标 origin 从 `*` 收紧为宿主真实 origin（自导航后旧文档不再送达）；iframe 带 `referrerpolicy="no-referrer"`；`api.request` 响应体上限 2MB（流式读取超限中止，防宿主 OOM）；消息右键菜单每插件上限 10 个；`storage` 每插件总量 256KB（原只有单值 64KB）。**测试**：引入 vitest，为内核纯函数建立回归测试（18 例）——声明式 UI 校验的安全拒绝路径（白名单外组件 / javascript: 链接 / props 注入过滤 / 深度截断）、CSP 收敛（allowedHosts 过滤 / 未声明全禁）、`</script>` 转义逃逸、postMessage origin 注入，以及「SDK 每个 call 都已登记权限」的不变量测试；CI 前端 job 增加 `npm test` 步骤。`plugins/modernchat-sdk.d.ts` 与 `docs/插件开发.md` 同步更新。**存量影响**：已发布插件的 `registerMessageAction` 超 10 个时新增注册会被拒（此前无上限）；`storage` 超 256KB 的写入被拒；其余能力纯增量。
-- **API 文档（对接者手册）**：新增 `docs/API文档.md`（官网文档站同步收录，中英双语）——面向对接者的全量接口手册：通用约定（camelCase、错误形状、鉴权、限流表、免鉴权清单）、认证/用户好友/会话消息/文件上传/插件/管理后台/公开端点按域分组速查表、WebSocket 上下行帧全量清单（上行 8 种 / 下行 13 种）与生命周期语义、错误码汇总、实体形状速查。与「后端需求规格」分工：规格管契约与验收口径，API 文档管对接速查；两者均以 `web/src/types/proto.ts` 为唯一字段口径。
+- **插件内核补充与加固（SDK v1 / select / 安全面收口）+ 内核单元测试**：按「内核做厚底座」方向补全。**补充**：①`api.users.search(kw)`（站内用户目录搜索，`conv:read` 权限，结果绝不含 email）；②`api.removeSidePanel()`（插件可收起自己的面板，配合 addSidePanel 更新语义）；③`api.version` 宿主 API 级别（插件特性检测，新增能力时递增）；④声明式 UI 新增 `select` 组件（options JSON 数组 ≤50 项，与 input 同款 action 回传）。**加固**：沙箱 → 宿主的 postMessage 目标 origin 从 `*` 收紧为宿主真实 origin（自导航后旧文档不再送达）；iframe 带 `referrerpolicy="no-referrer"`；`api.request` 响应体上限 2MB（流式读取超限中止，防宿主 OOM）；消息右键菜单每插件上限 10 个；`storage` 每插件总量 256KB（原只有单值 64KB）。**测试**：引入 vitest，为内核纯函数建立回归测试（18 例）——声明式 UI 校验的安全拒绝路径（白名单外组件 / javascript: 链接 / props 注入过滤 / 深度截断）、CSP 收敛（allowedHosts 过滤 / 未声明全禁）、`</script>` 转义逃逸、postMessage origin 注入，以及「SDK 每个 call 都已登记权限」的不变量测试；CI 前端 job 增加 `npm test` 步骤。`plugins/modernchat-sdk.d.ts` 与 `docs/plugins/插件开发.md` 同步更新。**存量影响**：已发布插件的 `registerMessageAction` 超 10 个时新增注册会被拒（此前无上限）；`storage` 超 256KB 的写入被拒；其余能力纯增量。
+- **API 文档（对接者手册）**：新增 `docs/backend/API文档.md`（官网文档站同步收录，中英双语）——面向对接者的全量接口手册：通用约定（camelCase、错误形状、鉴权、限流表、免鉴权清单）、认证/用户好友/会话消息/文件上传/插件/管理后台/公开端点按域分组速查表、WebSocket 上下行帧全量清单（上行 8 种 / 下行 13 种）与生命周期语义、错误码汇总、实体形状速查。与「后端需求规格」分工：规格管契约与验收口径，API 文档管对接速查；两者均以 `web/src/types/proto.ts` 为唯一字段口径。
 - **CI 工作流**：新增 `.github/workflows/ci.yml`——推送 main / PR 自动跑：版本一致性（check-version）、后端 gofmt / vet / test（集成测试无 MySQL 自动跳过）、前端 vue-tsc / oxlint / eslint（只检查不改写）/ 设计令牌审计 / 构建（含预压缩）、官网 type-check 与构建；同分支连推自动取消过期运行。与 `release.yml` 分工：CI 管「每次提交都绿」，release 管发版产物。
-- **前端分层结构落地（core/network 统一网络层 + features 模块骨架 + 令牌审计闸门）**：按「网络层统一出口、业务模块互不侵入、设计令牌集中」三层结构调整前端。①网络层收敛到 `web/src/core/network/`：`http.ts`（REST 传输）、`endpoints.ts`（typed 用例清单，原 `api/` 全量迁入）、`ws.ts`（**新增 WsChannel 传输内核**——连接/心跳/指数退避重连/握手失败统计从 `stores/ws.ts` 中抽离为纯传输类，不含业务依赖）；`stores/ws.ts` 瘦身为 WS 业务状态机（在线集合、断线横幅、帧分发、kicked 下线、会话探测），通过回调驱动通道，依赖方向恒为业务 → core。全部 20+ 处导入同步迁移，行为不变（pong 心跳应答不进业务层等语义原样保留）。②新增 `features/{chat,contacts,settings}/` 模块骨架，各含 README（归属清单 + 边界规则 + 已知耦合）；模块间只允许经共享层调用对方能力，新文件直接落 features/，存量按清单逐步迁入。③新增 `web/scripts/audit-tokens.mjs` 设计令牌审计（扫描 style 块硬编码颜色，豁免 `var(--token, fallback)` 与 JS 域数据色）：真实基线 32 处——AuthScene 装饰场景画与暗色遮罩属设计意图，其余（如 AvatarBadge `#e4efff`）随视觉重构逐个映射令牌；`docs/前端技术方案.md` 新增 §2.1 分层与模块边界。
-- **插件沙箱媒体能力（内核通用能力，无业务语义）**：产品内核保持模块化——音乐播放这类功能交给插件生态，内核只提供通用底座。此前插件沙箱 CSP `default-src 'none'` 且没有 `media-src`，插件里 `<audio>`/`<video>` 完全发不出声，「音乐插件」无从做起。现在：① CSP 按 `allowedHosts` 派生 `media-src`（与 `connect-src` 同一信任边界，`blob:` 一并放行以支持先缓冲再播），② 沙箱 iframe 挂载时带 `allow="autoplay"` 委托（播放按钮在宿主声明的面板里，用户手势在宿主文档，跨文档不委托会被浏览器当自动播放拦掉）。能力边界：沙箱无 same-origin，读不到跨域媒体字节，不可缓存/精确 seek，只能顺序播放——需要高级能力时插件用 `api.request` 自行实现。内核不包含任何音乐业务 API；播放器类插件（曲库/搜索/播放列表/歌词）全部由插件自己实现，见 `docs/插件开发.md` §3.1。**存量影响**：仅放宽 CSP 的媒体维度，`allowedHosts` 未声明的插件依旧发不出任何请求与媒体，无新增权限项。
+- **前端分层结构落地（core/network 统一网络层 + features 模块骨架 + 令牌审计闸门）**：按「网络层统一出口、业务模块互不侵入、设计令牌集中」三层结构调整前端。①网络层收敛到 `web/src/core/network/`：`http.ts`（REST 传输）、`endpoints.ts`（typed 用例清单，原 `api/` 全量迁入）、`ws.ts`（**新增 WsChannel 传输内核**——连接/心跳/指数退避重连/握手失败统计从 `stores/ws.ts` 中抽离为纯传输类，不含业务依赖）；`stores/ws.ts` 瘦身为 WS 业务状态机（在线集合、断线横幅、帧分发、kicked 下线、会话探测），通过回调驱动通道，依赖方向恒为业务 → core。全部 20+ 处导入同步迁移，行为不变（pong 心跳应答不进业务层等语义原样保留）。②新增 `features/{chat,contacts,settings}/` 模块骨架，各含 README（归属清单 + 边界规则 + 已知耦合）；模块间只允许经共享层调用对方能力，新文件直接落 features/，存量按清单逐步迁入。③新增 `web/scripts/audit-tokens.mjs` 设计令牌审计（扫描 style 块硬编码颜色，豁免 `var(--token, fallback)` 与 JS 域数据色）：真实基线 32 处——AuthScene 装饰场景画与暗色遮罩属设计意图，其余（如 AvatarBadge `#e4efff`）随视觉重构逐个映射令牌；`docs/frontend/前端技术方案.md` 新增 §2.1 分层与模块边界。
+- **插件沙箱媒体能力（内核通用能力，无业务语义）**：产品内核保持模块化——音乐播放这类功能交给插件生态，内核只提供通用底座。此前插件沙箱 CSP `default-src 'none'` 且没有 `media-src`，插件里 `<audio>`/`<video>` 完全发不出声，「音乐插件」无从做起。现在：① CSP 按 `allowedHosts` 派生 `media-src`（与 `connect-src` 同一信任边界，`blob:` 一并放行以支持先缓冲再播），② 沙箱 iframe 挂载时带 `allow="autoplay"` 委托（播放按钮在宿主声明的面板里，用户手势在宿主文档，跨文档不委托会被浏览器当自动播放拦掉）。能力边界：沙箱无 same-origin，读不到跨域媒体字节，不可缓存/精确 seek，只能顺序播放——需要高级能力时插件用 `api.request` 自行实现。内核不包含任何音乐业务 API；播放器类插件（曲库/搜索/播放列表/歌词）全部由插件自己实现，见 `docs/plugins/插件开发.md` §3.1。**存量影响**：仅放宽 CSP 的媒体维度，`allowedHosts` 未声明的插件依旧发不出任何请求与媒体，无新增权限项。
 - **统一登录（聚合登录中心 SSO）**：新增 `handler/sso.go`——登录态由聚合登录中心签发，本站只做一次性票据中转：`GET /api/auth/sso/start` 302 到中心授权页（state = HMAC 签名 + 一次性 nonce + Cookie 双绑定，防登录 CSRF；redirect 只允许站内相对路径，防开放重定向）→ `GET /api/auth/sso/callback` code 换令牌、取资料、按用户名（要求邮箱一致，防顶替）/邮箱关联本地账号（没有则建号，密码为随机值）→ 一次性票据（5 分钟）302 回 `/sso/callback` → `POST /api/auth/sso/exchange` 换本站 JWT。票据一次性且不出现在长期令牌链路。配置 `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET`，全部配置才启用，未启用时 `/api/auth/sso/*` 一律 404。前端：登录页「统一登录」入口（按 `/api/auth/sso/status` 显隐）与回跳页 `SsoCallbackView`。
 - **在线更新开箱即用（默认官方 GitHub 源）+ 自动发版流水线**：后台图形化更新不再依赖 `RELEASE_API_URL` / `RELEASE_DL_URL`——两者都未配置时按 `RELEASE_REPO_GITHUB`（可指向 fork / 镜像仓库）或默认官方仓库 `modern-day-team/modern-chat-new` 派生 GitHub Release 地址兜底，裸二进制 systemd 部署无需先跑 install.sh 也能在线更新（git clone 部署仍保留源码编译模式）；新增 `GITHUB_TOKEN`（可选）把 GitHub API 限额从匿名 60 次/小时提升到 5000 次/小时并支持私有仓库检查，令牌只随 GitHub 官方域请求发送、不落日志（后端与 install.sh / update.sh 脚本同规则）；「检查更新」响应新增 `remoteNotes`（Release 说明，纯文本展示、服务端截断 8 KB）与 `repo`（托管仓库）字段，更新面板同步展示更新源与说明。新增 `.github/workflows/release.yml`：推送 `v*` tag 自动校验版本一致性 → 运行 `scripts/package-release.sh` 打包双架构附件 → 发布 GitHub Release（`check-version.sh` 不过会拦截发版；手动打包上传流程保留）。**存量影响**：无——`.env` 已显式配置的实例行为不变；`scripts/update.sh --check` 等脚本在 `.env` 缺显式地址时改为自动派生更新源，不再报错退出。
 - **官网与聊天室同域部署（`/` + `/app/`）**：官网（`website/`）占站点根，聊天前端（`web/`）挂到 `/app/` 子路径。为此 `vite.config.ts` 改为 `base: '/app/'`，Service Worker 注册、`manifest.webmanifest` 的 `scope`/`start_url`/`icons`、登录跳转（`redirectToLogin`）、默认头像与登录背景图、favicon 全部改为按 `import.meta.env.BASE_URL` 推导，避免「开发时正常、上线后资源 404」；`public/sw.js` 的缓存根改为从 `self.location` 推导，并跳过 `/api`、`/ws`、`/uploads`、`/_dl`。后端与静态资源路径不变（`/api`、`/ws`、`/uploads`、`/_dl` 仍在根），官网导航新增「进入聊天室」按钮（`links.ts` 的 `CHAT_APP = '/app/'`）。nginx 需为 `/app/` 加 SPA 回退（`try_files $uri $uri/ /app/index.html`）并对 `index.html`、`sw.js` 禁缓存。**升级影响**：单独部署到根路径的旧部署方式需同步调整 nginx，否则刷新 `/app/xxx` 会 404。
@@ -413,8 +424,8 @@
 
 ### 文档
 
-- 按当前代码回写 `docs/设计文档.md`（功能范围 / 目录 / 数据表 / 完整 REST 与 WS 帧）、`docs/后端需求规格.md`、`docs/前端技术方案.md`、`docs/运维手册.md`、`web/README.md`、`server/README.md`；修复对已删除的 `update.ps1` / `coverage.ps1` 的引用与 CHANGELOG 中串行的条目。
-- 新增 [`docs/安全与迁移指南.md`](docs/安全与迁移指南.md)：把本轮修复整理成接手文档——`/uploads` 鉴权与 cookie 生命周期、登出与 `token_version`、WS 全帧复核与 token 日志风险、插件沙箱/CSP/权限与**裸 `fetch` 已失效**、上传嗅探与 GC 规则、`0023`–`0025` 迁移的上线/回滚、Docker 版本与镜像源参数。README、设计文档、后端需求规格、运维手册、插件开发、前端技术方案同步加入索引并纠正旧描述（`/uploads` 公开长缓存、SMTP 静默降级、`logout-others` 只复核不踢线、单聊“先查后插可接受”等）。
+- 按当前代码回写 `docs/architecture/设计文档.md`（功能范围 / 目录 / 数据表 / 完整 REST 与 WS 帧）、`docs/backend/后端需求规格.md`、`docs/frontend/前端技术方案.md`、`docs/ops/运维手册.md`、`web/README.md`、`server/README.md`；修复对已删除的 `update.ps1` / `coverage.ps1` 的引用与 CHANGELOG 中串行的条目。
+- 新增 [`docs/backend/安全与迁移指南.md`](docs/backend/安全与迁移指南.md)：把本轮修复整理成接手文档——`/uploads` 鉴权与 cookie 生命周期、登出与 `token_version`、WS 全帧复核与 token 日志风险、插件沙箱/CSP/权限与**裸 `fetch` 已失效**、上传嗅探与 GC 规则、`0023`–`0025` 迁移的上线/回滚、Docker 版本与镜像源参数。README、设计文档、后端需求规格、运维手册、插件开发、前端技术方案同步加入索引并纠正旧描述（`/uploads` 公开长缓存、SMTP 静默降级、`logout-others` 只复核不踢线、单聊“先查后插可接受”等）。
 
 ---
 
@@ -492,7 +503,7 @@
 - **注册邮箱验证**：注册页邮箱 + 6 位验证码（60 秒倒计时）。验证码 10 分钟有效、一次性、连错 5 次作废，库里只存 HMAC-SHA256 哈希；新增 `POST /api/auth/email-code` 与 `email_codes` 表（迁移 `0020`）。后台开关默认开、未配 SMTP 自动降级、首账号豁免。
 - **换绑邮箱需验证**：`POST /api/me/email-code` 向新邮箱发码，`PATCH /api/me` 核销通过才落库并标记已验证——避免有人把邮箱改成他人地址（抢占唯一索引、让重置链接寄错人）。
 - **消息内容搜索**：`GET /api/search/messages`（LIKE 匹配正文，只搜本人已加入的会话，排除已撤回 / 已删除）。两个入口：列表栏搜索框可搜全部会话的消息，详情面板新增「搜索聊天记录」分区（`Ctrl/Cmd+F` 聚焦）；点击结果跳转并高亮。
-- **插件支持 TypeScript + 扩展点增强**：上传 `.ts`（或安装 `.ts` 结尾的 URL）由服务端 esbuild 逐文件转译入库，语法错误返回 400 带行号；新增 `registerMessageAction`（消息右键菜单）、`conv:read`（`me` / `conv.current` / `conv.members` / `messages.recent`）、`ui:host`（`nav.*` / `toast`）、描述式 UI 的 `table` / `progress` / `badge` 三个组件。类型声明 `plugins/modernchat-sdk.d.ts`，开发指引 `docs/插件开发.md`，示例 `plugins/examples/conv-stats.plugin.ts`。
+- **插件支持 TypeScript + 扩展点增强**：上传 `.ts`（或安装 `.ts` 结尾的 URL）由服务端 esbuild 逐文件转译入库，语法错误返回 400 带行号；新增 `registerMessageAction`（消息右键菜单）、`conv:read`（`me` / `conv.current` / `conv.members` / `messages.recent`）、`ui:host`（`nav.*` / `toast`）、描述式 UI 的 `table` / `progress` / `badge` 三个组件。类型声明 `plugins/modernchat-sdk.d.ts`，开发指引 `docs/plugins/插件开发.md`，示例 `plugins/examples/conv-stats.plugin.ts`。
 - **媒体消息**：图片（发送前 canvas 压缩至最大边 1600、webp q0.82）与语音（`MediaRecorder`，点击开始/再点结束、60 秒上限）入口；消息只存 URL，落库前校验 URL 必须属于本站存储。
 - **表情包**：个人表情库（`stickers`，只存 URL），面板点一下直接发送，支持上传（≤2 MB）与删除；消息渲染为透明贴图。
 - **IM 体验增强**：引用回复（气泡上方引用块，点击跳回原消息）、`@` 提醒（成员选择器 + 高亮 + `mention_unread`）、置顶（服务端个人设置，跨设备）、免打扰（红点变圆点）、草稿（切换会话保留 + 列表显示 `[草稿]`）、图片右键菜单（查看大图 / 保存 / 收藏）。
@@ -513,7 +524,7 @@
 - **运营配置即时生效**：站点（名称 / 注册开关）、聊天规则（消息长度 / 撤回时限 / 群成员上限）、上传上限（图片 / 语音 / 群文件 / **视频**）在后台保存即生效，越界显式 400；新增公开接口 `GET /api/site` 供前端统一消费。
 - **界面与体验基建**：四栏布局可拖拽调宽、双击分隔条切换「常驻 / 抽屉」（宽度与形态持久化）；全站页面背景自定义（预设色 / 取色 / 本地图片 + 四种纹理，入口只在设置页）；Apple 风格动效与材质令牌；TDesign → UnoCSS + 13 个自研 `Ui*` 控件；静态资源构建期生成 `.gz` / `.br`（首屏 161 KB → 约 65 KB）。
 - **文件存储抽象**：`service.Storage` 接口 + 本地 / S3 兼容实现（minio-go，兼容 AWS S3 / MinIO / OSS / COS）；后台可视化配置并 AES-256-GCM 加密落库，密钥永不回显；配了对象存储时失败明确报错、不静默回退本地。
-- 文档：`docs/设计文档.md`、`后端需求规格.md`、`前端技术方案.md`、`运维手册.md`、`UI设计方案.md`、`插件开发.md`。
+- 文档：`docs/architecture/设计文档.md`、`后端需求规格.md`、`前端技术方案.md`、`运维手册.md`、`UI设计方案.md`、`插件开发.md`。
 
 ### 变更
 

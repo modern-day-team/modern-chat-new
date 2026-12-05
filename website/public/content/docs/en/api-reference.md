@@ -1,7 +1,7 @@
 # ModernChat API Reference
 
 > The integrator's manual: every REST + WebSocket endpoint, parameters, responses and errors.
-> This is the integration view of the contract in `docs/后端需求规格.md` §3 — semantics and validation rules defer to the requirements spec;
+> This is the integration view of the contract in `docs/backend/后端需求规格.md` §3 — semantics and validation rules defer to the requirements spec;
 > field types match `web/src/types/proto.ts` exactly (shared front/back contract).
 > Last updated: 2026-11-21
 
@@ -384,7 +384,7 @@ Rate limiting always returns 429; login failures never reveal whether the accoun
 
 ## 13. Entity shapes at a glance
 
-Identical to `web/src/types/proto.ts`; full definitions live there and in `docs/后端需求规格.md` §3.1:
+Identical to `web/src/types/proto.ts`; full definitions live there and in `docs/backend/后端需求规格.md` §3.1:
 
 ```
 User                { id, username, nickname, avatarColor, avatar?, avatarThumb?, email?, role:"user"|"admin", bannedUntil?, banReason? }

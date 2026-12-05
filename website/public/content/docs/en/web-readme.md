@@ -2,7 +2,7 @@
 
 ModernChat frontend (Vue 3 + Vite + TypeScript + Pinia + Vue Router + UnoCSS + in-house `Ui*` controls).
 
-Positioning, plugin development and upgrade deployment are in the root [README](../README.md); the full design is in [docs/设计文档.md](../docs/设计文档.md); API fields are in [docs/后端需求规格.md](../docs/后端需求规格.md); frontend structure/interaction conventions are in [docs/前端技术方案.md](../docs/前端技术方案.md).
+Positioning, plugin development and upgrade deployment are in the root [README](../README.md); the full design is in [docs/architecture/设计文档.md](../docs/architecture/设计文档.md); API fields are in [docs/backend/后端需求规格.md](../docs/backend/后端需求规格.md); frontend structure/interaction conventions are in [docs/frontend/前端技术方案.md](../docs/frontend/前端技术方案.md).
 
 > The frontend needs the backend on `:8080` to log in and exchange messages (Vite proxies `/api` / `/uploads` / `/ws`).
 

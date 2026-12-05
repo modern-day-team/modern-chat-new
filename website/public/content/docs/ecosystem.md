@@ -38,9 +38,9 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 
 | 契约 | 真源 | 消费方 |
 |---|---|---|
-| REST 形状 | `docs/后端需求规格.md` §3 ↔ `web/src/api/index.ts` | 全部客户端 |
+| REST 形状 | `docs/backend/后端需求规格.md` §3 ↔ `web/src/api/index.ts` | 全部客户端 |
 | WS 帧 | `web/src/types/proto.ts`（`ClientFrame` / `ServerFrame`） | desktop / mobile / 插件 |
-| 第三方客户端接入 | `docs/客户端接入指南.md` | desktop / mobile / 未来端 |
+| 第三方客户端接入 | `docs/ops/客户端接入指南.md` | desktop / mobile / 未来端 |
 | JWT / OAuth | Hub `/oauth/authorize` + `/api/oauth/{token,userinfo}`（与主仓库 SSO 客户端契约对齐） | 主仓库 / sso |
 
 ### 3.2 契约金样本（`contracts/`）
@@ -93,7 +93,7 @@ desktop / mobile 不属于服务端部署：版本经应用内协商接口获知
 
 ## §7 跨仓库协同流程约定
 
-1. **改接口**：先改 `docs/后端需求规格.md` → 再改后端与 `proto.ts`（金样本同步）→ 最后改前端与各端；
+1. **改接口**：先改 `docs/backend/后端需求规格.md` → 再改后端与 `proto.ts`（金样本同步）→ 最后改前端与各端；
 2. **文档与代码同一提交**：功能 / 架构 → 设计文档；接口 → 后端需求规格；环境变量 / 部署 → 运维手册；用户可见功能 → CHANGELOG `[未发布]`；
 3. **提交信息**：Conventional Commits + 中文（`feat(adapter): xxx`）；`docs/` 中文文档改完跑 `website/scripts/sync-docs.ps1` 同步官网镜像，英文镜像手动对应更新；
 4. **安全红线**：凭据永不入库；服务端日志永不记录密码 / 令牌 / 消息正文；`FRONTEND_URL`（逗号分隔）同时是 WS Origin 白名单——任何客户端 / 管理面板的域名必须登记，否则 WS 握手被拒。

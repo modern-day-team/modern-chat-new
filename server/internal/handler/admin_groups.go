@@ -11,7 +11,7 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
-// 后台群聊管理（只读，契约见 docs/旧站迁移方案.md §8）。
+// 后台群聊管理（只读，契约见 docs/architecture/旧站迁移方案.md §8）。
 //
 // 鉴权由 router 的 admin 路由组完成（middleware.Auth + Ban + Admin），
 // 本文件只负责查询与响应组装。

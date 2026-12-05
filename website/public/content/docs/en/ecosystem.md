@@ -38,9 +38,9 @@ The main repo supports three identity sources. **One main-repo instance should u
 
 | Contract | Source of truth | Consumers |
 |---|---|---|
-| REST shape | `docs/后端需求规格.md` §3 ↔ `web/src/api/index.ts` | All clients |
+| REST shape | `docs/backend/后端需求规格.md` §3 ↔ `web/src/api/index.ts` | All clients |
 | WS frames | `web/src/types/proto.ts` (`ClientFrame` / `ServerFrame`) | desktop / mobile / plugins |
-| Third-party client onboarding | `docs/客户端接入指南.md` | desktop / mobile / future clients |
+| Third-party client onboarding | `docs/ops/客户端接入指南.md` | desktop / mobile / future clients |
 | JWT / OAuth | Hub `/oauth/authorize` + `/api/oauth/{token,userinfo}` (contract-aligned with the main repo's SSO client) | main repo / sso |
 
 ### 3.2 Contract golden samples (`contracts/`)
@@ -93,7 +93,7 @@ desktop / mobile are not server deployments: they learn about versions via the i
 
 ## §7 Collaboration conventions
 
-1. **API changes**: update `docs/后端需求规格.md` first → then the backend and `proto.ts` (plus golden samples) → finally the web frontend and clients;
+1. **API changes**: update `docs/backend/后端需求规格.md` first → then the backend and `proto.ts` (plus golden samples) → finally the web frontend and clients;
 2. **Docs and code in the same commit**: features / architecture → Design Doc; APIs → Backend API Spec; env vars / deployment → Ops manual; user-visible changes → CHANGELOG `[Unreleased]`;
 3. **Commit messages**: Conventional Commits with Chinese descriptions (`feat(adapter): xxx`); after editing Chinese docs run `website/scripts/sync-docs.ps1` to refresh the website mirror, and update the English mirror by hand;
 4. **Security red lines**: never commit credentials; server logs never contain passwords / tokens / message bodies; `FRONTEND_URL` (comma-separated) doubles as the WS Origin whitelist — every client or panel domain must be registered there or the WS handshake is rejected.

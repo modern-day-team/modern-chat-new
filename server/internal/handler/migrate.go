@@ -1,6 +1,6 @@
 package handler
 
-// 旧站迁移 HTTP 接口（契约：modern-chat-new/docs/旧站迁移方案.md §4）。
+// 旧站迁移 HTTP 接口（契约：modern-chat-new/docs/architecture/旧站迁移方案.md §4）。
 //
 // 所有接口都是 JSON POST；除 /api/auth/migrate-login（在 auth.go）外，
 // 必须携带请求头 X-Migrate-Secret，与 LEGACY_API_SECRET 做常量时间比较。

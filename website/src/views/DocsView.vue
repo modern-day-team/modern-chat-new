@@ -239,22 +239,22 @@ const failed = ref(false)
 const LINK_MAP: Record<string, string> = {
   'README.md': 'getting-started.md',
   'CHANGELOG.md': 'changelog.md',
-  'docs/客户端接入指南.md': 'client-guide.md',
-  'docs/项目组架构与集成.md': 'ecosystem.md',
-  'docs/Git开发与提交规范.md': 'git-workflow.md',
-  'docs/代码审查技能.md': 'code-review-skills.md',
-  'docs/邮件模板.md': 'email-templates.md',
-  'docs/email-templates/README.md': 'email-templates-readme.md',
-  'docs/旧站迁移方案.md': 'legacy-migration.md',
-  'docs/设计文档.md': 'design.md',
-  'docs/后端需求规格.md': 'api-spec.md',
-  'docs/API文档.md': 'api-reference.md',
-  'docs/前端技术方案.md': 'frontend-guide.md',
-  'docs/运维手册.md': 'ops-guide.md',
-  'docs/安全与迁移指南.md': 'security-migration-guide.md',
-  'docs/storage-providers.md': 'storage-providers.md',
-  'docs/UI设计方案.md': 'ui-design.md',
-  'docs/插件开发.md': 'plugin-guide.md',
+  'docs/ops/客户端接入指南.md': 'client-guide.md',
+  'docs/architecture/项目组架构与集成.md': 'ecosystem.md',
+  'docs/collaboration/Git开发与提交规范.md': 'git-workflow.md',
+  'docs/collaboration/代码审查技能.md': 'code-review-skills.md',
+  'docs/backend/邮件模板.md': 'email-templates.md',
+  'docs/backend/email-templates/README.md': 'email-templates-readme.md',
+  'docs/architecture/旧站迁移方案.md': 'legacy-migration.md',
+  'docs/architecture/设计文档.md': 'design.md',
+  'docs/backend/后端需求规格.md': 'api-spec.md',
+  'docs/backend/API文档.md': 'api-reference.md',
+  'docs/frontend/前端技术方案.md': 'frontend-guide.md',
+  'docs/ops/运维手册.md': 'ops-guide.md',
+  'docs/backend/安全与迁移指南.md': 'security-migration-guide.md',
+  'docs/backend/storage-providers.md': 'storage-providers.md',
+  'docs/frontend/UI设计方案.md': 'ui-design.md',
+  'docs/plugins/插件开发.md': 'plugin-guide.md',
   'docs/legal/README.md': 'legal-readme.md',
   'server/README.md': 'server-readme.md',
   'web/README.md': 'web-readme.md',
@@ -263,7 +263,7 @@ const LINK_MAP: Record<string, string> = {
 
 /** 把仓库内 md 链接解析为站内文档文件名；未知链接返回 null（不静默跳错页）。 */
 function resolveDocLink(href: string): string | null {
-  // href 形如 docs/设计文档.md、server/README.md、../web/README.md 或裸 filename.md
+  // href 形如 docs/architecture/设计文档.md、server/README.md、../web/README.md 或裸 filename.md
   const clean = href.replace(/^\.?\//, '').split('#')[0]
   if (LINK_MAP[clean]) return LINK_MAP[clean]
   // 兼容只写文件名的旧链接：在映射表里按后缀再找一次（仅当唯一时安全）

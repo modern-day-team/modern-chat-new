@@ -145,7 +145,7 @@ interface McAIMessage {
 interface McApi {
   /** 宿主 API 级别：'5' = 会话/消息写操作 + 宿主文件上传（'4' 为 AI 代理，'3' 为全站页面 + 用户数据） */
   version: string
-  /** 监听事件。门槛按事件而定：message:new/recall、presence 需 message:read；ui:action / message:action 只投递给注册者本身（见 docs/插件开发.md §5） */
+  /** 监听事件。门槛按事件而定：message:new/recall、presence 需 message:read；ui:action / message:action 只投递给注册者本身（见 docs/plugins/插件开发.md §5） */
   on(event: McEvent, fn: (payload: unknown) => void): void
   /** 发消息，msgType 可自定义（需 message:send） */
   send(convId: number, payload: unknown, msgType?: string): Promise<void>
