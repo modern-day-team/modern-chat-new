@@ -22,7 +22,7 @@ All clients use the same backend: REST prefix `/api`, WebSocket `/ws`, uploads `
   - **QR payload format**: `https://<site>/app/qr/<ticket>` (the ticket is `start`'s `token`, 256-bit random). Desktop can set `VITE_QR_BASE` to the site front-end address (defaults to the API base); **mobile only needs the last URL path segment as the ticket** — it does not need to open that URL.
   - **State machine**: `pending` / `confirmed` (with `token` + `user`) / `expired` (5 minutes or already consumed); on `expired` the desktop should call `start` again. `confirm` requires a valid mobile JWT; an invalid ticket returns 400.
   - **Implemented**: `Modernchat-desktop` `src/components/QrLogin.vue` (generate + poll + store token) and `Modernchat-mobile` `qr_confirm_page.dart` (`mobile_scanner` + ticket extraction + confirmation dialog). New clients can follow the same contract.
-- SSO flow: `GET /api/auth/sso/start?redirect=` → hub → `callback` → `POST /api/auth/sso/exchange {ticket}`.
+- SSO flow: `GET /api/auth/sso/start?redirect=` → hub → `callback` → `POST /api/auth/sso/exchange {ticket}`; if the account has 2FA enabled, exchange returns `{twofa:true,ticket,method}` and the client must call `POST /api/auth/2fa/verify {ticket,code}` before receiving a token.
 - **Hub is the OAuth Provider (landed 2026-11-23)**: the group's unified sign-in centre is `Modernchat-Hub`, not the SSO service itself. This site is an OAuth client with **zero code changes** — configure:
   - `SSO_HUB_URL` = Hub public base URL (e.g. `https://hub.example.com`)
   - `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` = credentials registered by an admin on Hub's dashboard (secret shown once)

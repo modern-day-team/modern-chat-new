@@ -54,8 +54,9 @@ export const authApi = {
    * 票据 5 分钟有效且只能用一次，失败即失效（回登录页重新发起）。
    */
   ssoExchange: (body: { ticket: string }) =>
-    // 公开接口：票据本身就是凭据，不带 Authorization、401 也不跳登录页
-    http.post<AuthPayload>('/auth/sso/exchange', body, { skipAuth: true }),
+    // 公开接口：票据本身就是凭据，不带 Authorization、401 也不跳登录页。
+    // 开启 2FA 的账号会返回 {twofa:true,ticket,method}，需再走 twofaVerify。
+    http.post<LoginResult>('/auth/sso/exchange', body, { skipAuth: true }),
   /**
    * 扫码登录：桌面端生成一次性会话（免鉴权），把返回 token 渲染成二维码。
    * 会话 5 分钟有效，过期需重新生成。

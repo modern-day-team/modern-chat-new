@@ -813,3 +813,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **上传小窗主题**：`UploadProgressStack` 的容器色 / 文字色 / 边框全部走 TDesign 令牌并补深色主题兜底，不再在亮色界面出现固定深色卡片。
 - **后台角色边界**：前端只在当前账号为站长时展示「设为 / 取消管理员」；后端 `SetRole` 继续强制站长专属。
 - **管理员编辑用户资料**：新增 `PUT /api/admin/users/:id`，仅允许改昵称与邮箱；邮箱唯一、改后清除已验证标记；非站长不能编辑管理员 / 站长资料。详情弹窗新增编辑表单。
+
+### 13.14 SSO 强制 2FA 与恢复码展示修复（2026-12-05）
+- **聚合登录不再绕过 2FA**：`POST /api/auth/sso/exchange` 核销票据后检查 `u.TwofaEnabled`；已开启账号只签发 5 分钟 2FA 票据并返回 `{twofa:true,ticket,method}`，不签发 JWT。`SsoCallbackView` 继续展示验证器 / 邮箱 / 恢复码表单，`/auth/2fa/verify` 通过后才落登录态。
+- **恢复码换行**：`SettingsView` 的展示与下载由错误的 JS 字面量 `join('\\n')`（反斜杠 + n）改为真实换行 `join('\n')`，配合 `white-space: pre-wrap` 一行显示一个恢复码。
+- **缺失文案**：补齐 `settings.twofaDisableLabel` / `settings.twofaDisableHint` / `settings.twofaDisableBtn` 中英文案，设置页不再显示 i18n 键名。
+- **验证**：`go test ./...`、`vue-tsc`、oxlint / eslint、Vitest 119 用例与 `npm run build` 全绿。
