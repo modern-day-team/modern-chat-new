@@ -38,6 +38,19 @@ type ConversationManager interface {
 	LeaveCleanup(convID, userID uint) error
 }
 
+// GroupModerationManager 群成员治理业务窄接口（由 service.GroupModerationService 实现）。
+// 角色层级 / 踢人 / 禁言 / 转让 / 群配置规则归内核，handler 只做参数解析、状态码映射与通知。
+type GroupModerationManager interface {
+	SetMuteAll(convID, callerID uint, muted bool) ([]uint, error)
+	SetAvatar(convID, callerID uint, avatar string, owns func(string) bool) ([]uint, error)
+	Rename(convID, callerID uint, rawName string) ([]uint, error)
+	SetAnnouncement(convID, callerID uint, rawContent string) ([]uint, error)
+	Kick(convID, callerID, targetID uint) ([]uint, error)
+	SetAdmin(convID, callerID, targetID uint, admin bool) ([]uint, error)
+	Mute(convID, callerID, targetID uint, minutes int, now time.Time) (*time.Time, []uint, error)
+	Transfer(convID, callerID, targetID uint) ([]uint, error)
+}
+
 // ConversationHandler 会话与消息 REST。
 type ConversationHandler struct {
 	users   *store.UserStore
@@ -48,6 +61,8 @@ type ConversationHandler struct {
 	favorites FavoriteManager
 	// lifecycle 会话生命周期业务窄接口（构造时由 service.ConversationService 实现）。
 	lifecycle ConversationManager
+	// groupMod 群成员治理业务窄接口（构造时由 service.GroupModerationService 实现）。
+	groupMod GroupModerationManager
 	// mod 拉黑关系：单聊发起前双向拦截
 	mod *store.ModerationStore
 	// settings 用于读取群人数上限等可运营规则（可为 nil，回落到内置默认值）
@@ -78,6 +93,7 @@ func NewConversationHandler(
 		settings: settings, storage: storage,
 		favorites: service.NewFavoriteService(msgs),
 		lifecycle: service.NewConversationService(convs, users, friends, mod, msgs),
+		groupMod:  service.NewGroupModerationService(convs, msgs),
 	}
 }
 
@@ -122,6 +138,32 @@ func convFail(c *gin.Context, err error) {
 	default:
 		internal(c, err)
 	}
+}
+
+// groupFail 把群治理域哨兵错误映射为状态码，返回 false 表示非业务错误（调用方按 500 处理）。
+func groupFail(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, service.ErrGroupNotFound):
+		fail(c, http.StatusNotFound, err.Error())
+	case errors.Is(err, service.ErrGroupNotMember), errors.Is(err, service.ErrGroupOwnerOnly),
+		errors.Is(err, service.ErrGroupManagerOnly), errors.Is(err, service.ErrGroupAdminPeer),
+		errors.Is(err, service.ErrGroupMuteAdminPeer):
+		fail(c, http.StatusForbidden, err.Error())
+	case errors.Is(err, service.ErrGroupName), errors.Is(err, service.ErrGroupAnnouncementLong),
+		errors.Is(err, service.ErrGroupMuteMinutes), errors.Is(err, service.ErrGroupAvatarURL),
+		errors.Is(err, service.ErrGroupAnnouncementOnly):
+		fail(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrGroupAvatarOnly):
+		fail(c, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, service.ErrGroupTargetNotMember), errors.Is(err, service.ErrGroupSelfKick),
+		errors.Is(err, service.ErrGroupKickOwner), errors.Is(err, service.ErrGroupSelfRole),
+		errors.Is(err, service.ErrGroupRoleOwner), errors.Is(err, service.ErrGroupSelfMute),
+		errors.Is(err, service.ErrGroupMuteOwner), errors.Is(err, service.ErrGroupTransferSelf):
+		fail(c, http.StatusUnprocessableEntity, err.Error())
+	default:
+		return false
+	}
+	return true
 }
 
 // CreateSingle 发起（或复用）单聊：双方须为好友。
@@ -764,16 +806,11 @@ func (h *ConversationHandler) SetMuteAll(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if _, ok := h.requireManager(c, convID, me.ID); !ok {
-		return
-	}
-	if err := h.convs.SetMuteAll(convID, req.Muted); err != nil {
-		internal(c, err)
-		return
-	}
-	ids, err := h.convs.MemberUserIDs(convID)
+	ids, err := h.groupMod.SetMuteAll(convID, me.ID, req.Muted)
 	if err != nil {
-		internal(c, err)
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
 	slog.Info("group mute all changed", "conv", convID, "muted", req.Muted, "by", me.ID)
@@ -837,45 +874,21 @@ func (h *ConversationHandler) SetAvatar(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	conv, err := h.convs.ByID(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if conv == nil {
-		fail(c, http.StatusNotFound, "会话不存在")
-		return
-	}
-	if conv.Type != 2 {
-		fail(c, http.StatusUnprocessableEntity, "只有群聊可以设置头像")
-		return
-	}
 	me := middleware.UserFrom(c)
-	if _, ok := h.requireManager(c, convID, me.ID); !ok {
+	owns := func(url string) bool {
+		if h.storage != nil {
+			return h.storage.Owns(url)
+		}
+		return strings.HasPrefix(url, "/uploads/") && !strings.Contains(url, "..")
+	}
+	ids, err := h.groupMod.SetAvatar(convID, me.ID, req.Avatar, owns)
+	if err != nil {
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
 	avatar := strings.TrimSpace(req.Avatar)
-	if avatar != "" {
-		owned := false
-		if h.storage != nil {
-			owned = h.storage.Owns(avatar)
-		} else {
-			owned = strings.HasPrefix(avatar, "/uploads/") && !strings.Contains(avatar, "..")
-		}
-		if !owned {
-			fail(c, http.StatusBadRequest, "头像地址不合法")
-			return
-		}
-	}
-	if err := h.convs.SetAvatar(convID, avatar); err != nil {
-		internal(c, err)
-		return
-	}
-	ids, err := h.convs.MemberUserIDs(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
 	slog.Info("group avatar updated", "conv", convID, "by", me.ID, "empty", avatar == "")
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -893,25 +906,15 @@ func (h *ConversationHandler) Rename(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if n := len([]rune(name)); n < 1 || n > 30 {
-		fail(c, http.StatusBadRequest, "群名称需为 1-30 个字符")
-		return
-	}
 	me := middleware.UserFrom(c)
-	if !h.requireOwner(c, convID, me.ID) {
-		return
-	}
-	if err := h.convs.Rename(convID, name); err != nil {
-		internal(c, err)
-		return
-	}
-	slog.Info("conversation renamed", "conv", convID, "by", me.ID, "name", name)
-	ids, err := h.convs.MemberUserIDs(convID)
+	ids, err := h.groupMod.Rename(convID, me.ID, req.Name)
 	if err != nil {
-		internal(c, err)
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
+	slog.Info("conversation renamed", "conv", convID, "by", me.ID, "name", strings.TrimSpace(req.Name))
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -925,42 +928,23 @@ func (h *ConversationHandler) SetAnnouncement(c *gin.Context) {
 	if !ok {
 		return
 	}
-	conv, err := h.convs.ByID(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if conv == nil || conv.Type != 2 {
-		fail(c, http.StatusBadRequest, "只有群聊可以设置公告")
-		return
-	}
 	var req struct {
 		Content string `json:"content"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	content := strings.TrimSpace(req.Content)
-	if n := len([]rune(content)); n > 500 {
-		fail(c, http.StatusBadRequest, "公告最多 500 字")
-		return
-	}
 	me := middleware.UserFrom(c)
-	if !h.requireOwner(c, convID, me.ID) {
+	ids, err := h.groupMod.SetAnnouncement(convID, me.ID, req.Content)
+	if err != nil {
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
-	if err := h.convs.SetAnnouncement(convID, me.ID, content); err != nil {
-		internal(c, err)
-		return
-	}
-	slog.Info("group announcement updated", "conv", convID, "by", me.ID, "len", len([]rune(content)))
+	slog.Info("group announcement updated", "conv", convID, "by", me.ID, "len", len([]rune(strings.TrimSpace(req.Content))))
 
 	// 通知所有成员刷新（公告显示在聊天页顶部，实时生效比等下拉刷新自然）
-	ids, err := h.convs.MemberUserIDs(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -978,41 +962,18 @@ func (h *ConversationHandler) Kick(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	caller, ok := h.requireManager(c, convID, me.ID)
-	if !ok {
-		return
-	}
-	if req.UserID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能移除自己，请使用转让或退群")
-		return
-	}
-	if m, err := h.convs.MemberOf(convID, req.UserID); err != nil {
-		internal(c, err)
-		return
-	} else if m == nil {
-		fail(c, http.StatusUnprocessableEntity, "该用户不在群中")
-	} else if m.Role == "owner" {
-		// 修复缺陷：规格 §3.2 要求群主不可被移除；原实现只挡了「移除自己」，
-		// 若数据里出现第二个 owner 角色行（转让竞态等），群主仍可能被踢掉。
-		fail(c, http.StatusUnprocessableEntity, "不能移除群主")
-	} else if caller.Role == "admin" && m.Role == "admin" {
-		fail(c, http.StatusForbidden, "管理员不能移除其他管理员")
-	} else {
-		if err := h.leaveCleanup(convID, req.UserID); err != nil {
+	ids, err := h.groupMod.Kick(convID, me.ID, req.UserID)
+	if err != nil {
+		if !groupFail(c, err) {
 			internal(c, err)
-			return
 		}
-		// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
-		notifyFor(c).InvalidateMembers(convID)
-		ids, err := h.convs.MemberUserIDs(convID)
-		if err != nil {
-			internal(c, err)
-			return
-		}
-		slog.Info("member kicked", "conv", convID, "target", req.UserID, "by", me.ID)
-		notifyFor(c).ToUsers(append(ids, req.UserID), convMetaFrame(convID))
-		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
 	}
+	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
+	notifyFor(c).InvalidateMembers(convID)
+	slog.Info("member kicked", "conv", convID, "target", req.UserID, "by", me.ID)
+	notifyFor(c).ToUsers(append(ids, req.UserID), convMetaFrame(convID))
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // SetAdmin 群主设置 / 取消管理员。
@@ -1029,40 +990,18 @@ func (h *ConversationHandler) SetAdmin(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if !h.requireOwner(c, convID, me.ID) {
-		return
-	}
-	if req.UserID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能调整自己的角色")
-		return
-	}
-	m, err := h.convs.MemberOf(convID, req.UserID)
+	ids, err := h.groupMod.SetAdmin(convID, me.ID, req.UserID, req.Admin)
 	if err != nil {
-		internal(c, err)
-		return
-	}
-	if m == nil {
-		fail(c, http.StatusUnprocessableEntity, "该用户不在群中")
-		return
-	}
-	if m.Role == "owner" {
-		fail(c, http.StatusUnprocessableEntity, "不能调整群主")
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
 	role := "member"
 	if req.Admin {
 		role = "admin"
 	}
-	if err := h.convs.SetMemberRole(convID, req.UserID, role); err != nil {
-		internal(c, err)
-		return
-	}
 	slog.Info("group admin changed", "conv", convID, "target", req.UserID, "role", role, "by", me.ID)
-	ids, err := h.convs.MemberUserIDs(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -1081,50 +1020,14 @@ func (h *ConversationHandler) Mute(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	caller, ok := h.requireManager(c, convID, me.ID)
-	if !ok {
-		return
-	}
-	if req.UserID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能禁言自己")
-		return
-	}
-	if req.Minutes < 0 || req.Minutes > 43200 {
-		fail(c, http.StatusBadRequest, "禁言时长需为 0-43200 分钟")
-		return
-	}
-	m, err := h.convs.MemberOf(convID, req.UserID)
+	until, ids, err := h.groupMod.Mute(convID, me.ID, req.UserID, req.Minutes, time.Now())
 	if err != nil {
-		internal(c, err)
-		return
-	}
-	if m == nil {
-		fail(c, http.StatusUnprocessableEntity, "该用户不在群中")
-		return
-	}
-	if m.Role == "owner" {
-		fail(c, http.StatusUnprocessableEntity, "不能禁言群主")
-		return
-	}
-	if caller.Role == "admin" && m.Role == "admin" {
-		fail(c, http.StatusForbidden, "管理员不能禁言其他管理员")
-		return
-	}
-	var until *time.Time
-	if req.Minutes > 0 {
-		t := time.Now().Add(time.Duration(req.Minutes) * time.Minute)
-		until = &t
-	}
-	if err := h.convs.SetMute(convID, req.UserID, until); err != nil {
-		internal(c, err)
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
 	slog.Info("group member mute changed", "conv", convID, "target", req.UserID, "minutes", req.Minutes, "by", me.ID)
-	ids, err := h.convs.MemberUserIDs(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	resp := gin.H{"ok": true}
 	if until != nil {
@@ -1146,30 +1049,14 @@ func (h *ConversationHandler) Transfer(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if !h.requireOwner(c, convID, me.ID) {
-		return
-	}
-	if req.UserID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "已是群主")
-		return
-	}
-	if m, err := h.convs.MemberOf(convID, req.UserID); err != nil {
-		internal(c, err)
-		return
-	} else if m == nil {
-		fail(c, http.StatusUnprocessableEntity, "该用户不在群中")
-		return
-	}
-	if err := h.convs.SetOwner(convID, req.UserID, me.ID); err != nil {
-		internal(c, err)
+	ids, err := h.groupMod.Transfer(convID, me.ID, req.UserID)
+	if err != nil {
+		if !groupFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
 	slog.Info("conversation owner transferred", "conv", convID, "from", me.ID, "to", req.UserID)
-	ids, err := h.convs.MemberUserIDs(convID)
-	if err != nil {
-		internal(c, err)
-		return
-	}
 	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -1198,40 +1085,6 @@ func (h *ConversationHandler) requireMember(c *gin.Context, convID uint) bool {
 		return false
 	}
 	return true
-}
-
-// requireOwner 会话存在且调用者是群主。
-func (h *ConversationHandler) requireOwner(c *gin.Context, convID, userID uint) bool {
-	if !h.requireMember(c, convID) {
-		return false
-	}
-	m, err := h.convs.MemberOf(convID, userID)
-	if err != nil {
-		internal(c, err)
-		return false
-	}
-	if m == nil || m.Role != "owner" {
-		fail(c, http.StatusForbidden, "无权执行此操作")
-		return false
-	}
-	return true
-}
-
-// requireManager 群主或管理员；返回调用者的成员行（用于进一步判断权限边界）。
-func (h *ConversationHandler) requireManager(c *gin.Context, convID, userID uint) (*model.ConversationMember, bool) {
-	if !h.requireMember(c, convID) {
-		return nil, false
-	}
-	m, err := h.convs.MemberOf(convID, userID)
-	if err != nil {
-		internal(c, err)
-		return nil, false
-	}
-	if m == nil || (m.Role != "owner" && m.Role != "admin") {
-		fail(c, http.StatusForbidden, "无权执行此操作")
-		return nil, false
-	}
-	return m, true
 }
 
 // initInboxes 初始化收件箱行（薄包装，业务规则归 service.ConversationService）。
