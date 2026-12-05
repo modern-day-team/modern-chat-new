@@ -32,6 +32,17 @@
 | 清除插件安装记录 | `DELETE /api/admin/plugins/{name}/installations` `{userId?}` | `POST /api/admin/plugins/purge` |
 | 启停邀请码 | `PATCH /api/admin/invites/{id}` `{disabled}` | `POST /api/admin/invites/{id}/disable` |
 | 发布全站公告 | `POST /api/admin/announcements` `{content}` | `POST /api/admin/announce` |
+| 批量拉人入群 | `POST /api/conversations/{id}/members` `{userIds}` | `POST /api/conversations/{id}/invite` |
+| 加入群 / 拉单个好友 | `PUT /api/conversations/{id}/members/{userId}` | `POST /api/conversations/{id}/join`、`invite` |
+| 退群 / 踢人 | `DELETE /api/conversations/{id}/members/{userId}` | `POST /api/conversations/{id}/leave`、`kick` |
+| 改成员角色 / 禁言 | `PATCH /api/conversations/{id}/members/{userId}` `{admin?}` \| `{minutes?}` | `POST /api/conversations/{id}/admin`、`mute` |
+| 转让群主 | `PUT /api/conversations/{id}/owner` `{userId}` | `POST /api/conversations/{id}/transfer` |
+| 创建邀请链接 | `POST /api/conversations/{id}/invite-links` | `POST /api/conversations/{id}/invite-link` |
+| 清理孤儿附件 | `DELETE /api/admin/storage/orphans?dryRun=` | `POST /api/admin/storage/gc` |
+| 创建更新任务 | `POST /api/admin/update-jobs` `{mode}` | `POST /api/admin/update/start` |
+| 实时源码更新设置 | `PUT\|DELETE /api/admin/update/watch` `{password?}` | `POST /api/admin/update/watch/enable|disable` |
+| 自动更新设置 | `PUT\|DELETE /api/admin/update/auto` `{password?}` | `POST /api/admin/update/auto/enable|disable` |
+| 更新方式偏好 | `PATCH /api/admin/update-settings` `{mode}` | `POST /api/admin/update/mode` |
 
 行为、权限、错误文案与响应字段与旧端点一致；新端点只改变“方法 + 路径”语义。
 
@@ -43,6 +54,9 @@
 - **密码重置是资源创建**：`POST .../password-resets` 每次生成一个新密码并返回 `{newPassword}`；不设计为 `PUT password`，避免把明文密码放进可缓存的替换语义。
 - **插件名是路径参数**：`{name}` 只允许 1-30 字符；安装记录是插件的子资源。
 - **公告是资源创建**：`POST /admin/announcements` 写入系统会话；旧 `/announce` 只是别名。
+- **群成员是会话的子资源**：`PUT/DELETE/PATCH /conversations/{id}/members/{userId}` 分别表达加入/移除/改属性；目标为自己时 `PUT` 是入群、`DELETE` 是退群，目标为他人时走邀请/踢人权限。批量拉人仍用集合 `POST .../members`。
+- **群主是子资源**：`PUT /conversations/{id}/owner` 全量替换群主，等价于旧 `transfer`。
+- **更新任务是资源**：`POST /admin/update-jobs` 创建一次任务；`/update/start` 保留为别名。实时源码 / 自动更新是布尔设置，用 `PUT` 开启、`DELETE` 关闭。
 
 ## 4. 不应改成 RESTful 的例外
 
@@ -66,8 +80,6 @@
 
 ## 6. 后续批次
 
-- 会话/群成员：`PUT|DELETE /conversations/{id}/members/{userId}`、`PATCH /conversations/{id}/members/{userId}`（角色/禁言）。
 - 站长转让：`POST /admin/ownership-transfers`、`PATCH /admin/ownership-transfers/{id}`。
-- 运维：`DELETE /admin/storage/orphans`、`POST /admin/backups`（已符合创建语义）。
-- 在线更新：`POST /admin/update-jobs`（替代 `/update/start`）。
+- 会话其余动作：`PUT /conversations/{id}/prefs`、`PUT /conversations/{id}/announcement`、`PUT /conversations/{id}/mute-all`、`PUT /conversations/{id}/read-cursor`。
 - 每批保持旧端点别名，直至客户端 `minVersion` 提升。

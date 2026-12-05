@@ -281,8 +281,12 @@ func (h *ConversationHandler) Kick(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	me := middleware.UserFrom(c)
-	ids, err := h.groupMod.Kick(convID, me.ID, req.UserID)
+	h.kickCore(c, convID, middleware.UserFrom(c).ID, req.UserID)
+}
+
+// kickCore 踢人核心：Kick / RemoveMember（target != self）共用。
+func (h *ConversationHandler) kickCore(c *gin.Context, convID, callerID, targetID uint) {
+	ids, err := h.groupMod.Kick(convID, callerID, targetID)
 	if err != nil {
 		if !groupFail(c, err) {
 			httpx.Internal(c, err)
@@ -291,8 +295,8 @@ func (h *ConversationHandler) Kick(c *gin.Context) {
 	}
 	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
 	httpx.NotifyFor(c).InvalidateMembers(convID)
-	slog.Info("member kicked", "conv", convID, "target", req.UserID, "by", me.ID)
-	httpx.NotifyFor(c).ToUsers(append(ids, req.UserID), httpx.ConvMetaFrame(convID))
+	slog.Info("member kicked", "conv", convID, "target", targetID, "by", callerID)
+	httpx.NotifyFor(c).ToUsers(append(ids, targetID), httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -309,8 +313,12 @@ func (h *ConversationHandler) SetAdmin(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	me := middleware.UserFrom(c)
-	ids, err := h.groupMod.SetAdmin(convID, me.ID, req.UserID, req.Admin)
+	h.setAdminCore(c, convID, middleware.UserFrom(c).ID, req.UserID, req.Admin)
+}
+
+// setAdminCore 角色设置核心：SetAdmin / PatchMember（admin）共用。
+func (h *ConversationHandler) setAdminCore(c *gin.Context, convID, callerID, targetID uint, admin bool) {
+	ids, err := h.groupMod.SetAdmin(convID, callerID, targetID, admin)
 	if err != nil {
 		if !groupFail(c, err) {
 			httpx.Internal(c, err)
@@ -318,10 +326,10 @@ func (h *ConversationHandler) SetAdmin(c *gin.Context) {
 		return
 	}
 	role := "member"
-	if req.Admin {
+	if admin {
 		role = "admin"
 	}
-	slog.Info("group admin changed", "conv", convID, "target", req.UserID, "role", role, "by", me.ID)
+	slog.Info("group admin changed", "conv", convID, "target", targetID, "role", role, "by", callerID)
 	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -339,15 +347,19 @@ func (h *ConversationHandler) Mute(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	me := middleware.UserFrom(c)
-	until, ids, err := h.groupMod.Mute(convID, me.ID, req.UserID, req.Minutes, time.Now())
+	h.muteCore(c, convID, middleware.UserFrom(c).ID, req.UserID, req.Minutes)
+}
+
+// muteCore 禁言核心：Mute / PatchMember（minutes）共用。
+func (h *ConversationHandler) muteCore(c *gin.Context, convID, callerID, targetID uint, minutes int) {
+	until, ids, err := h.groupMod.Mute(convID, callerID, targetID, minutes, time.Now())
 	if err != nil {
 		if !groupFail(c, err) {
 			httpx.Internal(c, err)
 		}
 		return
 	}
-	slog.Info("group member mute changed", "conv", convID, "target", req.UserID, "minutes", req.Minutes, "by", me.ID)
+	slog.Info("group member mute changed", "conv", convID, "target", targetID, "minutes", minutes, "by", callerID)
 	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	resp := gin.H{"ok": true}
 	if until != nil {

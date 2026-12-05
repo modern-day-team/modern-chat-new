@@ -130,15 +130,14 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | 方法 路径 | 请求 | 权限 / 说明 |
 |---|---|---|
 | GET `/api/conversations/:id/members` | — | `ConversationMember[]`；须为成员 |
-| POST `/api/conversations/:id/join` | — | `{ok:true}`；已在群→409；群满→422 |
-| POST `/api/conversations/:id/invite` | `{userIds}` | `{ok:true, added}`；只能邀请自己的好友，单批 ≤50 |
-| POST `/api/conversations/:id/invite-link` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久 |
-| POST `/api/conversations/:id/leave` | — | `{ok:true}`；群主不可退→422 |
-| POST `/api/conversations/:id/kick` | `{userId}` | 群主/管理员；不能踢自己/群主/其他管理员 |
-| POST `/api/conversations/:id/admin` | `{userId, admin}` | 仅群主 |
-| POST `/api/conversations/:id/mute` | `{userId, minutes:0-43200}` | 群主/管理员；0=解除；不能禁言群主/其他管理员 |
+| **POST** `/api/conversations/:id/members` | `{userIds}` | `{ok:true, added}`；批量拉人；只能邀请自己的好友，单批 ≤50（规范端点） |
+| **PUT** `/api/conversations/:id/members/:userId` | — | `{ok:true}`；目标是自己=入群（已在群→409、群满→422）；他人=拉好友（规范端点） |
+| **DELETE** `/api/conversations/:id/members/:userId` | — | `{ok:true}`；目标是自己=退群（群主不可退→422）；他人=踢人（规范端点） |
+| **PATCH** `/api/conversations/:id/members/:userId` | `{admin?}` 或 `{minutes?}` | 改角色（仅群主）/ 禁言（群主/管理员）；一次只能改一种（规范端点） |
+| **PUT** `/api/conversations/:id/owner` | `{userId}` | `{ok:true}`；双方 role 互换（规范端点） |
+| **POST** `/api/conversations/:id/invite-links` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久（规范端点） |
+| POST `/api/conversations/:id/join` / `invite` / `leave` / `kick` / `admin` / `mute` / `transfer` / `invite-link` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | POST `/api/conversations/:id/mute-all` | `{muted}` | 群主/管理员；全员禁言后群主与管理员仍可发言 |
-| POST `/api/conversations/:id/transfer` | `{userId}` | `{ok:true}`；双方 role 互换 |
 | PUT `/api/conversations/:id/announcement` | `{content}`（≤500 字） | 仅群主；空串=撤销；变更推全员 `conv_change` |
 
 ### 5.3 邀请链接（落地页）
@@ -263,22 +262,25 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | 方法 路径 | 请求 | 说明 |
 |---|---|---|
 | GET `/api/admin/storage/stats` | — | `{files, bytes, referenced, orphans, orphanBytes}`；仅本地存储 |
-| POST `/api/admin/storage/gc` | `{dryRun?}` | `{ok:true, dryRun, deleted, freedBytes}`；清理孤儿附件 |
+| **DELETE** `/api/admin/storage/orphans` | `?dryRun=true\|false` | `{ok:true, dryRun, deleted, freedBytes}`；清理孤儿附件（规范端点） |
+| POST `/api/admin/storage/gc` | `{dryRun?}` | 旧动作端点（deprecated） |
 | GET `/api/admin/settings/storage/providers` | — | 服务商预设列表（AWS S3 / MinIO / 阿里云 OSS 等），供后台下拉 |
 | POST `/api/admin/settings/storage/test` | 当前存储配置 | `{ok:true}`；`HEAD Bucket` 只读自检，不写对象；失败 400 不外泄密钥 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}` |
 | POST `/api/admin/backups` | — | `{ok:true, file}`；依赖 mysqldump |
 | GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, progress?, auto}`；`progress` = 下载进度 `{percent, phase, bytes, total}`；`auto` = 自动更新运行态 `{enabled, available, mode?, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
 | GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?, assets?}`；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；说明截断 8KB；`assets` = `[{name, size, url, sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
-| POST `/api/admin/update/start` | — | `{started:true}`；`mode?` = `release`（下载发行包）/ `source`（源码编译）；仅 systemd 部署；写审计 `web_update` |
+| **POST** `/api/admin/update-jobs` | `{mode?}` | `{started:true}`；创建一次更新任务；`mode` = `release`（下载发行包）/ `source`（源码编译）；仅 systemd 部署；写审计 `web_update`（规范端点） |
+| POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |
-| POST `/api/admin/update/watch/enable` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码；校验通过后轮询 main 分支，编译完成后才替换并重启 |
-| POST `/api/admin/update/watch/disable` | — | `{enabled:false}`；仅站长可关闭实时源码更新 |
-| POST `/api/admin/update/mode` | `{"mode":"release"\|"source"}` | `{mode}`；仅站长；切换更新方式偏好并落盘（`update-mode`），随后让自动更新按新方式重新评估；非法 `mode` 400；已开启实时源码更新时 409；审计 `web_update_mode` |
-| POST `/api/admin/update/auto/enable` | `{"password"}` | `{enabled:true}`；仅站长 + 校验当前登录密码（失败 403）；`WEB_UPDATE=false` 400；实时源码更新开启时 409；当前方式不可用时 400 附原因；审计 `web_update_auto` |
-| POST `/api/admin/update/auto/disable` | — | `{enabled:false}`；仅站长；降低权限方向无需密码；审计 `web_update_auto` |
+| **PUT** `/api/admin/update/watch` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码（规范端点） |
+| **DELETE** `/api/admin/update/watch` | — | `{enabled:false}`；仅站长可关闭实时源码更新（规范端点） |
+| **PATCH** `/api/admin/update-settings` | `{"mode":"release"\|"source"}` | `{mode}`；切换更新方式偏好（规范端点） |
+| **PUT** `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长 + 校验当前登录密码（规范端点） |
+| **DELETE** `/api/admin/update/auto` | — | `{enabled:false}`；仅站长；降低权限方向无需密码（规范端点） |
+| POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | 按 name 聚合 `{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
 | **PATCH** `/api/admin/plugins/:name` | `{disabled}` | `{ok:true, affected}`；立即对所有用户生效（规范端点） |
 | **DELETE** `/api/admin/plugins/:name/installations` | `{userId?:0}`（可空） | `{ok:true, affected}`；物理删除安装记录（规范端点） |

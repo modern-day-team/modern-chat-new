@@ -826,3 +826,10 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Compatibility: all old action endpoints remain deprecated aliases; shared handler cores (`setPluginGlobalDisabled` / `purgePlugin`) keep behavior, permissions, error copy and fields identical.
 - Tests: `restful_routes_test.go` asserts 10 canonical routes + 8 aliases exist and that canonical routes stay inside the admin auth group.
 - Next batches: conversations/members, ownership transfer, ops and online update follow the same pattern until client `minVersion` is raised.
+
+### 13.20 RESTful batch 2: members / ops / online update (2026-12-06)
+- **Member resources**: `POST /conversations/:id/members` (bulk), `PUT|DELETE|PATCH /conversations/:id/members/:userId` (join/leave/kick/role/mute, dispatching on whether the target is the caller), `PUT /conversations/:id/owner`, `POST /conversations/:id/invite-links`. Join/Invite/Leave/Kick/SetAdmin/Mute now share `joinCore` / `inviteCore` / `leaveCore` / `kickCore` / `setAdminCore` / `muteCore`, so old and new endpoints use one rule set, notification order and error map.
+- **Ops**: `DELETE /admin/storage/orphans?dryRun=`; `GC` extracted `gcOrphansCore`, old `POST /admin/storage/gc` kept.
+- **Online update**: `POST /admin/update-jobs`, `PUT|DELETE /admin/update/watch`, `PUT|DELETE /admin/update/auto`, `PATCH /admin/update-settings`.
+- **Compatibility & tests**: all old action endpoints remain deprecated aliases; new member/admin route tests assert canonical routes exist, aliases exist, and canonical routes stay inside the authed / admin groups.
+- Invariant: permissions, error copy, status codes and WS notification order are unchanged.

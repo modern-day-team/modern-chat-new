@@ -31,6 +31,17 @@
 | Purge installations | `DELETE /api/admin/plugins/{name}/installations` `{userId?}` | `POST /api/admin/plugins/purge` |
 | Enable/disable invite | `PATCH /api/admin/invites/{id}` `{disabled}` | `POST /api/admin/invites/{id}/disable` |
 | Publish announcement | `POST /api/admin/announcements` `{content}` | `POST /api/admin/announce` |
+| Bulk add members | `POST /api/conversations/{id}/members` `{userIds}` | `POST /api/conversations/{id}/invite` |
+| Join / add one friend | `PUT /api/conversations/{id}/members/{userId}` | `POST /api/conversations/{id}/join`, `invite` |
+| Leave / kick | `DELETE /api/conversations/{id}/members/{userId}` | `POST /api/conversations/{id}/leave`, `kick` |
+| Change role / mute | `PATCH /api/conversations/{id}/members/{userId}` `{admin?}` \| `{minutes?}` | `POST /api/conversations/{id}/admin`, `mute` |
+| Transfer owner | `PUT /api/conversations/{id}/owner` `{userId}` | `POST /api/conversations/{id}/transfer` |
+| Create invite link | `POST /api/conversations/{id}/invite-links` | `POST /api/conversations/{id}/invite-link` |
+| Purge orphan uploads | `DELETE /api/admin/storage/orphans?dryRun=` | `POST /api/admin/storage/gc` |
+| Create update job | `POST /api/admin/update-jobs` `{mode}` | `POST /api/admin/update/start` |
+| Live-source update | `PUT\|DELETE /api/admin/update/watch` `{password?}` | `POST /api/admin/update/watch/enable|disable` |
+| Auto update | `PUT\|DELETE /api/admin/update/auto` `{password?}` | `POST /api/admin/update/auto/enable|disable` |
+| Update mode | `PATCH /api/admin/update-settings` `{mode}` | `POST /api/admin/update/mode` |
 
 Behavior, permissions, error copy and response fields are identical to the old endpoints; only method + path semantics change.
 
@@ -42,6 +53,9 @@ Behavior, permissions, error copy and response fields are identical to the old e
 - **Password reset is resource creation**: `POST .../password-resets` returns a fresh `{newPassword}`; not `PUT password`, which would make plaintext replaceable/cacheable.
 - **Plugin name is a path parameter**: `{name}` is 1-30 chars; installations are a plugin subresource.
 - **Announcement is resource creation**: `POST /admin/announcements` writes the system conversation; `/announce` is only an alias.
+- **Group members are a conversation subresource**: `PUT/DELETE/PATCH /conversations/{id}/members/{userId}` mean add/remove/change; when the target is yourself, `PUT` joins and `DELETE` leaves; other targets go through invite/kick permissions. Bulk add stays `POST .../members`.
+- **Owner is a subresource**: `PUT /conversations/{id}/owner` replaces the owner, equivalent to the old `transfer`.
+- **Update job is a resource**: `POST /admin/update-jobs` creates one job; `/update/start` remains an alias. Live-source / auto update are boolean settings: `PUT` enables, `DELETE` disables.
 
 ## 4. Deliberate exceptions
 
@@ -64,8 +78,6 @@ Behavior, permissions, error copy and response fields are identical to the old e
 
 ## 6. Next batches
 
-- Conversations/members: `PUT|DELETE /conversations/{id}/members/{userId}`, `PATCH /conversations/{id}/members/{userId}` (role/mute).
 - Ownership transfer: `POST /admin/ownership-transfers`, `PATCH /admin/ownership-transfers/{id}`.
-- Ops: `DELETE /admin/storage/orphans`, `POST /admin/backups` (already create semantics).
-- Online update: `POST /admin/update-jobs` (replacing `/update/start`).
+- Remaining conversation actions: `PUT /conversations/{id}/prefs`, `PUT /conversations/{id}/announcement`, `PUT /conversations/{id}/mute-all`, `PUT /conversations/{id}/read-cursor`.
 - Keep old aliases until client `minVersion` is raised.
