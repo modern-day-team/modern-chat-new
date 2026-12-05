@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/version"
@@ -60,6 +61,12 @@ type Updater struct {
 	// 发行版下载进度（供 Status 快照使用）
 	downloadBytes int64
 	downloadTotal int64
+
+	// 更新任务持久化（见 updatelog.go）。logDir 为空时回退 DATA_DIR/logs。
+	logDir string
+	jobsMu sync.Mutex
+	jobs   []UpdateJob
+	jobID  string // 当前（或最近一次）任务 id
 }
 
 const maxLogLines = 600
@@ -120,16 +127,16 @@ func NewUpdater(rootDir string, port string, src ReleaseSource) *Updater {
 
 // statusView 传给 handler 的快照。
 type StatusView struct {
-	Available bool     `json:"available"`
-	Busy      bool     `json:"busy"`
-	Phase     string   `json:"phase"`
-	Lines     []string `json:"lines"`
-	Error     string   `json:"error,omitempty"`
-	Version   string   `json:"version"`
-	Commit    string   `json:"commit"`
-	Mode      string   `json:"mode"`           // release | source
-	Repo      string   `json:"repo,omitempty"` // Release 托管仓库（发行版模式展示用）
-	Progress  Progress `json:"progress"`
+	Available bool      `json:"available"`
+	Busy      bool      `json:"busy"`
+	Phase     string    `json:"phase"`
+	Log       LogWindow `json:"log"`
+	Error     string    `json:"error,omitempty"`
+	Version   string    `json:"version"`
+	Commit    string    `json:"commit"`
+	Mode      string    `json:"mode"`           // release | source
+	Repo      string    `json:"repo,omitempty"` // Release 托管仓库（发行版模式展示用）
+	Progress  Progress  `json:"progress"`
 }
 
 // Progress 下载/解压进度快照。
@@ -201,8 +208,6 @@ func (u *Updater) Mode() string {
 func (u *Updater) Status() StatusView {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	lines := make([]string, len(u.lines))
-	copy(lines, u.lines)
 	progress := Progress{Phase: u.phase}
 	if u.phase == "downloading" && u.downloadTotal > 0 {
 		progress.Percent = float64(u.downloadBytes) / float64(u.downloadTotal) * 100
@@ -213,7 +218,7 @@ func (u *Updater) Status() StatusView {
 		Available: u.rootDirOK(),
 		Busy:      u.busy,
 		Phase:     u.phase,
-		Lines:     lines,
+		Log:       u.LogWindow(0, defaultLogLimit),
 		Error:     u.errMsg,
 		Version:   version.Current().Version,
 		Commit:    version.Current().Commit,
@@ -343,9 +348,14 @@ func (u *Updater) Check() (CheckResult, error) {
 	return res, nil
 }
 
-// Start 启动后台更新任务。返回 false 表示已在进行中。
+// Start 启动后台更新任务（手动触发）。返回 false 表示已在进行中。
 // mode 取 "release" 或 "source"，为空时按当前部署方式选择。
-func (u *Updater) Start(mode string) bool {
+func (u *Updater) Start(mode string) bool { return u.startUpdate(mode, "manual") }
+
+// StartAuto 自动调度触发（SourceWatcher / 自动更新），历史记录标记为 auto。
+func (u *Updater) StartAuto(mode string) bool { return u.startUpdate(mode, "auto") }
+
+func (u *Updater) startUpdate(mode, trigger string) bool {
 	if !u.rootDirOK() {
 		return false
 	}
@@ -363,6 +373,7 @@ func (u *Updater) Start(mode string) bool {
 	u.errMsg = ""
 	u.lines = nil
 	u.mu.Unlock()
+	u.beginJob(trigger, mode)
 
 	if mode == "release" {
 		go u.runReleaseUpdate()
@@ -504,6 +515,7 @@ func assetNames(assets []releaseAsset) string {
 }
 
 func (u *Updater) runReleaseUpdate() {
+	defer u.finishJob()
 	defer func() {
 		u.mu.Lock()
 		if u.phase != "restarting" && u.phase != "failed" {
@@ -620,10 +632,7 @@ func (u *Updater) runReleaseUpdate() {
 	u.log("%s", "==> 更新完成，新版本："+tag)
 	go func() {
 		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		_, _ = u.run(ctx, u.rootDir, "systemctl", "restart", "modernchat@"+u.port+".service")
-		// restart 会停掉本进程；走到这里说明 restart 失败（罕见），进程继续跑旧版本
+		u.restartInstance()
 	}()
 }
 
@@ -905,9 +914,76 @@ func swapDist(webDir string) error {
 	return os.RemoveAll(distOld)
 }
 
+// installSourceArtifacts 源码模式产物替换。只有后端二进制与前端产物都已
+// 构建成功才切换到线上，避免「新二进制 + 旧前端」的半成品状态。
+//
+// 顺序：先备份当前二进制、把 .modernchat-server.new 换成正式名（rename
+// 同分区原子），再 swapDist 切换前端目录；swapDist 失败时回滚二进制，
+// 线上继续用旧版本。
+func installSourceArtifacts(root, webDir string) error {
+	binDir := filepath.Join(root, "bin")
+	binNew := filepath.Join(binDir, ".modernchat-server.new")
+	binCur := filepath.Join(binDir, "modernchat-server")
+	binBak := filepath.Join(binDir, ".modernchat-server.old")
+	if _, err := os.Stat(binNew); err != nil {
+		return fmt.Errorf("后端产物缺失：%s", binNew)
+	}
+	if _, err := os.Stat(filepath.Join(webDir, "dist.new")); err != nil {
+		return fmt.Errorf("前端产物缺失：dist.new")
+	}
+	hadCur := false
+	if _, err := os.Stat(binCur); err == nil {
+		if err := os.Rename(binCur, binBak); err != nil {
+			return fmt.Errorf("备份当前二进制失败：%v", err)
+		}
+		hadCur = true
+	}
+	if err := os.Rename(binNew, binCur); err != nil {
+		if hadCur {
+			_ = os.Rename(binBak, binCur)
+		}
+		return fmt.Errorf("后端二进制替换失败：%v", err)
+	}
+	if err := swapDist(webDir); err != nil {
+		_ = os.Rename(binCur, binNew)
+		if hadCur {
+			_ = os.Rename(binBak, binCur)
+		}
+		return err
+	}
+	_ = os.Remove(binBak)
+	return nil
+}
+
+// restartInstance 触发当前实例重启。
+//
+// 首选 systemctl restart（有 polkit 授权时最干净）。生产部署以 www 身份运行，
+// 而 polkit 0.105 的 localauthority 不加载 rules.d 下的 JS 规则、无法按 unit
+// 收窄放行，这一步通常失败；退化方案是向自身发送 SIGTERM 触发优雅停机，由
+// unit 的 Restart=always 拉起新二进制（不需要任何特权）。
+func (u *Updater) restartInstance() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	out, err := u.run(ctx, u.rootDir, "systemctl", "restart", "modernchat@"+u.port+".service")
+	cancel()
+	if err == nil {
+		return
+	}
+	u.log("!! systemctl restart 不可用：%s", tail(out, err))
+	u.log("%s", "==> 改为进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
+	if p, perr := os.FindProcess(os.Getpid()); perr == nil {
+		if serr := p.Signal(syscall.SIGTERM); serr != nil {
+			u.log("!! 发送 SIGTERM 失败：%v", serr)
+		}
+	}
+	// 优雅停机通常 1–2 秒完成；保留兜底强退，避免信号被忽略时新版本永不上线。
+	time.Sleep(20 * time.Second)
+	os.Exit(0)
+}
+
 // ==================== 源码模式 ====================
 
 func (u *Updater) runSourceUpdate() {
+	defer u.finishJob()
 	defer func() {
 		u.mu.Lock()
 		if u.phase != "restarting" && u.phase != "failed" {
@@ -958,10 +1034,8 @@ func (u *Updater) runSourceUpdate() {
 		u.fail("go build 失败：%s", tail(out, err))
 		return
 	}
-	if err := os.Rename(filepath.Join(root, "bin", ".modernchat-server.new"), filepath.Join(root, "bin", "modernchat-server")); err != nil {
-		u.fail("后端二进制替换失败：%v", err)
-		return
-	}
+	// 注意：这里只产出 bin/.modernchat-server.new，不立即替换运行中的二进制；
+	// 前端产物也构建成功后才统一原子替换，避免「新后端 + 旧前端」的半成品。
 
 	// 3) 前端：构建到 dist.new 再原子交换
 	u.log("==> 构建前端（npm ci + vite build，约 1-3 分钟）")
@@ -981,13 +1055,13 @@ func (u *Updater) runSourceUpdate() {
 	u.mu.Lock()
 	u.phase = "swapping"
 	u.mu.Unlock()
-	if err := swapDist(webDir); err != nil {
-		u.fail("前端产物切换失败：%v", err)
+	u.log("%s", "==> 编译完成（后端二进制与前端产物均已生成）；即将原子替换并重启实例（页面会短暂断开并自动重连）")
+	if err := installSourceArtifacts(root, webDir); err != nil {
+		u.fail("产物替换失败：%v", err)
 		return
 	}
 
-	// 4) 自重启：systemd restart 当前端口实例。SIGTERM 触发优雅停机，
-	//    在线客户端断线自动重连；本进程随后退出，由 systemd 拉起新二进制。
+	// 4) 自重启：优先 systemd restart；不可用时由进程自退，让 systemd 拉起新二进制。
 	u.mu.Lock()
 	u.phase = "restarting"
 	u.mu.Unlock()
@@ -995,9 +1069,7 @@ func (u *Updater) runSourceUpdate() {
 	u.log("%s", "==> 更新完成，新版本："+ver+" ("+commit+")")
 	go func() {
 		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		_, _ = u.run(ctx, root, "systemctl", "restart", "modernchat@"+u.port+".service")
+		u.restartInstance()
 	}()
 }
 
@@ -1011,6 +1083,7 @@ func (u *Updater) log(format string, args ...any) {
 		u.lines = u.lines[len(u.lines)-maxLogLines:]
 	}
 	u.mu.Unlock()
+	u.appendJobLine(line)
 }
 
 func (u *Updater) fail(format string, args ...any) {

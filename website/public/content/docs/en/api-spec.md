@@ -192,9 +192,14 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | `{ok:true,dryRun,deleted,freedBytes}`; deletes files not referenced by messages / stickers / group files / avatars |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`; `BackupFile = {name,size,createdAt}` |
 | POST `/api/admin/backups` | — | `{ok:true,file}`; requires `mysqldump` (`MYSQLDUMP_PATH`) |
-| GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,auto}`; polled by the frontend; `repo` = repo hosting the releases (shown in release mode); `auto` = automatic-update runtime state (see entity shapes below) |
+| GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,auto}`; polled by the frontend; `repo` = repo hosting the releases (shown in release mode); `auto` = automatic-update runtime state (see entity shapes below); adds `log` = current job log window `{start,end,total,more,lines}` (last 30 lines by default; unload already-loaded rows before paging to earlier content to save memory) and `watch` = live source-update state `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
 | GET `/api/admin/update/check` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?}`; `remoteNotes` = plain-text release notes (truncated to 8 KB server-side) |
 | POST `/api/admin/update/start` | — | `{started:true}`; systemd deployments only; unavailable when `WEB_UPDATE=false`; writes the audit `web_update` |
+| GET `/api/admin/update/log?before=&limit=` | — | current job log window `{start,end,total,more,lines}`; last 30 lines by default, `before` cursor pages back, `limit` defaults to 30, max 100 |
+| GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`; recent jobs, newest first; `limit` defaults to 20, max 50 |
+| GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | historical job log window `{start,end,total,more,lines}`; 404 when the job does not exist |
+| POST `/api/admin/update/watch/enable` | `{"password"}` | `{enabled:true}`; live source-rebuild updates are a debug feature, off by default, only the site owner (IsOwner) can enable them after verifying the current admin login password; polls the `main` branch and swaps/restarts only after a successful build |
+| POST `/api/admin/update/watch/disable` | — | `{enabled:false}`; only the site owner can disable live source updates |
 | GET `/api/health` | no auth | `{"status":"ok"}` (Nginx/container probes) |
 | GET `/api/version` | no auth | `{version, commit, buildTime}` (injected at build via ldflags; `go run` yields `dev/unknown`) |
 | GET `/api/metrics` | `Authorization: Bearer` required when `METRICS_TOKEN` is non-empty | Prometheus text format |

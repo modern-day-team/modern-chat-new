@@ -534,6 +534,17 @@ export const adminApi = {
   updateCheck: () => http.get<AdminUpdateCheck>('/admin/update/check'),
   updateStart: (mode?: string) =>
     http.post<{ started: true }>('/admin/update/start', mode ? { mode } : {}),
+  /** 日志窗口：before<=0 取最新；只回一页（默认 30 行） */
+  updateLog: (before = 0, limit = 30) =>
+    http.get<AdminUpdateLogWindow>(`/admin/update/log?before=${before}&limit=${limit}`),
+  updateJobs: (limit = 20) =>
+    http.get<{ jobs: AdminUpdateJob[] }>(`/admin/update/jobs?limit=${limit}`),
+  updateJobLog: (id: string, before = 0, limit = 30) =>
+    http.get<AdminUpdateLogWindow>(`/admin/update/jobs/${encodeURIComponent(id)}/log?before=${before}&limit=${limit}`),
+  /** 实时源码编译更新：启用需当前登录密码（仅站长） */
+  updateWatchEnable: (password: string) =>
+    http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
+  updateWatchDisable: () => http.post<{ enabled: boolean }>('/admin/update/watch/disable', {}),
 
   /** 服务端插件：list 返回计数视图，install 直接把 manifest JSON 字符串作为 raw body */
   serverPlugins: {
@@ -586,7 +597,7 @@ export interface AdminUpdateStatus {
   available: boolean
   busy: boolean
   phase: string // idle / pulling / building / swapping / restarting / done / failed
-  lines: string[]
+  log: AdminUpdateLogWindow
   error?: string
   version: string
   commit: string
@@ -594,6 +605,48 @@ export interface AdminUpdateStatus {
   repo?: string // Release 托管仓库（发行版模式展示用）
   progress?: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
+  watch?: AdminSourceWatchState
+}
+
+/** 更新日志窗口：只带一页（默认 30 行），before 游标向前分页 */
+export interface AdminUpdateLogWindow {
+  start: number
+  end: number
+  total: number
+  more: boolean
+  lines: string[]
+}
+
+/** 实时源码编译更新运行态 */
+export interface AdminSourceWatchState {
+  enabled: boolean
+  available: boolean
+  /** 本机专属（SOURCE_WATCH_DEFAULT_ON）：false 的机器不显示该区块 */
+  hostScoped: boolean
+  intervalSec: number
+  lastCheck?: string
+  nextCheck?: string
+  localSha?: string
+  remoteSha?: string
+  upToDate: boolean
+  result?: string
+  lastError?: string
+  skipReason?: string
+  triggeredSha?: string
+}
+
+/** 更新任务历史（持久化到 DATA_DIR/logs） */
+export interface AdminUpdateJob {
+  id: string
+  trigger: 'manual' | 'auto'
+  mode: string
+  startedAt: string
+  endedAt?: string
+  result: string
+  fromSha?: string
+  toSha?: string
+  linesTotal: number
+  logFile: string
 }
 
 /** 在线更新：检查结果 */

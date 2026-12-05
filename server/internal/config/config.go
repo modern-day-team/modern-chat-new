@@ -53,6 +53,10 @@ type Config struct {
 	// AutoUpdateIntervalMin 自动更新检查间隔分钟（AUTO_UPDATE_INTERVAL，默认 30，
 	// 下限 5 分钟防止打爆 GitHub 匿名 60 次/小时的 API 限额）。
 	AutoUpdateIntervalMin int
+	// SourceWatchDefaultOn 本机专属的「实时源码编译更新」开关
+	// （SOURCE_WATCH_DEFAULT_ON，默认关）：为真时这台机器的后台才显示该
+	// 区块，且首次启动即写入已启用；其余机器不显示、不启用。
+	SourceWatchDefaultOn bool
 	// ReleaseAPIURL / ReleaseDLURL 发行版模式：releases/latest API 与下载前缀
 	// （RELEASE_API_URL / RELEASE_DL_URL，install.sh 写入 .env）。都为空时按
 	// ReleaseRepoGithub 派生（未配置则用官方仓库），仅 git clone 部署仍走源码模式。
@@ -274,6 +278,8 @@ func Load() (Config, error) {
 		// 自动更新默认开启；间隔下限 5 分钟，非法值回退 30 分钟
 		AutoUpdate:            getBool("AUTO_UPDATE", true),
 		AutoUpdateIntervalMin: autoUpdateInterval(),
+		// 本机专属（默认关）：只有显式配置的机器才显示并默认启用实时源码更新
+		SourceWatchDefaultOn: getBool("SOURCE_WATCH_DEFAULT_ON", false),
 		// 发行版模式（install.sh 写入 .env）：非空即从 Release 下载预编译包更新
 		ReleaseAPIURL:     os.Getenv("RELEASE_API_URL"),
 		ReleaseDLURL:      os.Getenv("RELEASE_DL_URL"),

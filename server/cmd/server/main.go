@@ -204,6 +204,22 @@ func main() {
 		autoScheduler = service.NewAutoScheduler(updater, time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute, nil)
 	}
 
+	// 实时源码编译更新：轮询 GitHub main 分支 commit，发现新提交触发源码更新。
+	// 默认关闭；启用需站长在后台输入登录密码。仅源码（git clone）部署可用，
+	// 其余部署在 Start() 内写 skipReason，后台展示「不可用 + 原因」。
+	// 更新任务日志持久化到 DATA_DIR/logs（进程重启后仍可回看历史）。
+	logDir := filepath.Join(cfg.DataDir, "logs")
+	if cfg.WebUpdate {
+		updater.SetLogDir(logDir)
+	}
+	var sourceWatcher *service.SourceWatcher
+	if cfg.WebUpdate {
+		sourceWatcher = service.NewSourceWatcher(updater, 2*time.Minute, logDir)
+		// 本机专属：SOURCE_WATCH_DEFAULT_ON=1 的机器才显示该区块并默认启用
+		sourceWatcher.SetHostScoped(cfg.SourceWatchDefaultOn)
+		sourceWatcher.Start()
+	}
+
 	// 服务端声明式插件：runtime 由 main 拥有，router 与 WS 共用同一实例。
 	// 启动期加载一次，之后管理员安装/启停/删除时会 Reload。
 	serverPluginStore := store.NewServerPluginStore(db)
@@ -277,6 +293,7 @@ func main() {
 		LimiterFactory: limiterFactory,
 		Updater:        updater,
 		AutoUpdater:    autoScheduler,
+		SourceWatch:    sourceWatcher,
 		ServerPlugins:  serverPluginRuntime,
 	})
 
