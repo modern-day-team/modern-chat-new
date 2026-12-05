@@ -1,4 +1,4 @@
-﻿package service
+package service
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"path"
 	"strings"
 	"time"
-
 )
 
 // ErrPresignNotSupported 表示当前存储后端不支持浏览器直传（例如本地磁盘）。
@@ -45,13 +44,13 @@ var extMime = map[string]string{
 
 // mimeExt 是 contentType 到扩展名的反向映射，用于客户端只给 contentType 的情况。
 var mimeExt = map[string]string{
-	"image/jpeg":       ".jpg",
-	"image/png":        ".png",
-	"image/webp":       ".webp",
-	"image/gif":        ".gif",
-	"application/pdf":  ".pdf",
-	"application/zip":  ".zip",
-	"text/plain":       ".txt",
+	"image/jpeg":      ".jpg",
+	"image/png":       ".png",
+	"image/webp":      ".webp",
+	"image/gif":       ".gif",
+	"application/pdf": ".pdf",
+	"application/zip": ".zip",
+	"text/plain":      ".txt",
 }
 
 // PresignKey 生成直传使用的存储 key，并返回应当签入预签名 URL 的 Content-Type。

@@ -52,8 +52,6 @@ func (s *UserStore) RawRole(id uint) (string, error) {
 	return role, err
 }
 
-
-
 // ListStaff 列出站长与管理员（按 id 升序），供站长选择转让对象。
 func (s *UserStore) ListStaff(out *[]model.User) error {
 	return s.db.Where("role IN ?", []string{"owner", "admin"}).Order("id").Find(out).Error

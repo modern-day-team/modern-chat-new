@@ -13,14 +13,14 @@ import (
 
 // ownershipView 是站长转让请求的对外形态（附带双方用户名，方便面板直接展示）。
 type ownershipView struct {
-	ID        uint      `json:"id"`
-	FromID    uint      `json:"fromUserId"`
-	FromName  string    `json:"fromName"`
-	ToID      uint      `json:"toUserId"`
-	ToName    string    `json:"toName"`
-	Status    string    `json:"status"`
-	Note      string    `json:"note"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID        uint       `json:"id"`
+	FromID    uint       `json:"fromUserId"`
+	FromName  string     `json:"fromName"`
+	ToID      uint       `json:"toUserId"`
+	ToName    string     `json:"toName"`
+	Status    string     `json:"status"`
+	Note      string     `json:"note"`
+	CreatedAt time.Time  `json:"createdAt"`
 	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
@@ -200,7 +200,7 @@ func (h *AdminHandler) CancelOwnership(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "缺少转让请求编号")
 		return
 	}
-		if err := h.users.CancelTransfer(req.ID, me.ID); err != nil {
+	if err := h.users.CancelTransfer(req.ID, me.ID); err != nil {
 		switch err {
 		case store.ErrTransferNotFound:
 			fail(c, http.StatusNotFound, "转让请求不存在")

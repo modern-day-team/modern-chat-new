@@ -8,7 +8,7 @@ func TestIsFreshIP(t *testing.T) {
 		prev, cur string
 		want      bool
 	}{
-		{"", "203.0.113.7", false},        // 首次登录不算异地
+		{"", "203.0.113.7", false},            // 首次登录不算异地
 		{"203.0.113.7", "203.0.113.7", false}, // 同一地址
 		{"203.0.113.7", "203.0.9.9", false},   // 同 /16 换网段
 		{"203.0.113.7", "198.51.100.7", true}, // 换 /16
@@ -36,9 +36,9 @@ func TestPrefix16(t *testing.T) {
 func TestDeviceSummary(t *testing.T) {
 	cases := map[string]string{
 		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36": "Chrome / Windows",
-		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Version/17.0 Safari/604.1":  "Safari / iOS",
-		"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/119.0 Mobile Safari/537.36":     "Chrome / Android",
-		"Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Edg/120.0 Chrome/120.0":                  "Edge / Windows",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Version/17.0 Safari/604.1": "Safari / iOS",
+		"Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/119.0 Mobile Safari/537.36":    "Chrome / Android",
+		"Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Edg/120.0 Chrome/120.0":                 "Edge / Windows",
 		"MicroMessenger/8.0.40": "微信",
 		"":                      "未知设备",
 	}

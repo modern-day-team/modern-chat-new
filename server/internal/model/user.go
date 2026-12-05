@@ -30,7 +30,7 @@ type User struct {
 	TwofaMethod  string     `gorm:"size:8;default:''" json:"-"` // '' | app | email
 	TwofaEnabled bool       `gorm:"default:false" json:"-"`
 	Role         string     `gorm:"size:10;default:user" json:"role"` // user | admin
-	IsOwner      bool       `gorm:"-" json:"owner"` // 站长标记：DB 里 role='owner'，读库时归一为 admin + owner=true
+	IsOwner      bool       `gorm:"-" json:"owner"`                   // 站长标记：DB 里 role='owner'，读库时归一为 admin + owner=true
 	TokenVersion int64      `gorm:"not null;default:1" json:"-"`
 	BannedUntil  *time.Time `json:"bannedUntil,omitempty"`
 	BanReason    *string    `gorm:"size:255" json:"banReason,omitempty"`
@@ -38,8 +38,8 @@ type User struct {
 	// 只留 IP 与时间，不进任何接口的 JSON（所以 json:"-"）。
 	LastLoginIP string     `gorm:"size:64" json:"-"`
 	LastLoginAt *time.Time `json:"-"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"-"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"-"`
 }
 
 // AfterFind 读库后归一历史角色：旧 fork 的首任账号 role='owner'（站长），

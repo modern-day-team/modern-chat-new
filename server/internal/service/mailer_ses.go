@@ -166,6 +166,7 @@ func sesAnnounceData(to, title, content, path string) map[string]string {
 		"year":          sesYear(now),
 	}
 }
+
 // sesLoginData 组装「账号登录通知」模板（240879）的变量：变量名必须与后台审核通过的模板逐字一致。
 func sesLoginData(to, username, ip, device, location string) map[string]string {
 	now := time.Now()

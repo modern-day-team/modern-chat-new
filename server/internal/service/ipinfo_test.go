@@ -7,9 +7,9 @@ import (
 // TestIPLocationString 归属地与运营商的拼接口径（登录通知正文里直接用）。
 func TestIPLocationString(t *testing.T) {
 	cases := map[IPLocation]string{
-		{}:                            "",
-		{Region: "中国 北京"}:             "中国 北京",
-		{ISP: "中国电信"}:                 "中国电信",
+		{}:                "",
+		{Region: "中国 北京"}: "中国 北京",
+		{ISP: "中国电信"}:     "中国电信",
 		{Region: "中国 北京", ISP: "中国联通"}: "中国 北京 · 中国联通",
 	}
 	for loc, want := range cases {
@@ -22,15 +22,15 @@ func TestIPLocationString(t *testing.T) {
 // TestNormalizeISP 接口常返回英文公司名，要收成用户看得懂的中文；认不出的原样保留。
 func TestNormalizeISP(t *testing.T) {
 	cases := map[string]string{
-		"ZEN-ECN":                                   "ZEN-ECN",
+		"ZEN-ECN": "ZEN-ECN",
 		"IDC, China Telecommunications Corporation": "中国电信",
-		"CHINANET":                                  "中国电信",
-		"CHINA UNICOM":                              "中国联通",
-		"CMNET":                                     "中国移动",
-		"GOOGLE":                                    "Google",
-		"Amazon.com, Inc.":                          "Amazon",
-		"":                                          "",
-		"未知":                                        "",
+		"CHINANET":         "中国电信",
+		"CHINA UNICOM":     "中国联通",
+		"CMNET":            "中国移动",
+		"GOOGLE":           "Google",
+		"Amazon.com, Inc.": "Amazon",
+		"":                 "",
+		"未知":               "",
 	}
 	for raw, want := range cases {
 		if got := normalizeISP(raw); got != want {
@@ -42,9 +42,9 @@ func TestNormalizeISP(t *testing.T) {
 // TestCleanRegion 接口用空格分隔省市，还可能返回「保留」占位值。
 func TestCleanRegion(t *testing.T) {
 	cases := map[string]string{
-		"中国 江苏 南京":     "中国 江苏 南京",
-		"保留 保留 保留":     "",
-		"中国 北京":        "中国 北京",
+		"中国 江苏 南京":      "中国 江苏 南京",
+		"保留 保留 保留":      "",
+		"中国 北京":         "中国 北京",
 		"  中国   广东 深圳 ": "中国 广东 深圳",
 		"":              "",
 	}
