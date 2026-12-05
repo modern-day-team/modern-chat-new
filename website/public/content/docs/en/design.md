@@ -833,3 +833,10 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Online update**: `POST /admin/update-jobs`, `PUT|DELETE /admin/update/watch`, `PUT|DELETE /admin/update/auto`, `PATCH /admin/update-settings`.
 - **Compatibility & tests**: all old action endpoints remain deprecated aliases; new member/admin route tests assert canonical routes exist, aliases exist, and canonical routes stay inside the authed / admin groups.
 - Invariant: permissions, error copy, status codes and WS notification order are unchanged.
+
+### 13.21 RESTful batch 3: ownership transfer, conversation actions, announcement kernel (2026-12-06)
+- **Ownership transfer workflow**: `GET|POST /admin/ownership-transfers`, `PATCH /admin/ownership-transfers/:id {status: accepted|rejected|cancelled}`, `GET /admin/ownership-transfers/staff`; respond/cancel now share `respondOwnershipCore` / `cancelOwnershipCore`, and the old `pending/transfer/respond/cancel/staff` paths stay deprecated.
+- **Remaining conversation actions**: `DELETE /conversations/:id/messages?upToId=`, `PUT /conversations/:id/mute-all`, `PUT /conversations/:id/read-cursor`; `Clear` accepts the query parameter, old `clear/read/mute-all` stay as aliases.
+- **Announcement kernel**: new `service/announce.go` (`AnnounceService` + `announceRepo`) owns trimming, the 1-1000 character rule and `store.ErrNoUsers` → `ErrAnnounceNoUsers`; `AdminHandler` injects `AnnounceManager`, while mail copy and WS broadcast stay in the transport layer. Added `service/announce_test.go`.
+- **Tests**: admin/chat route tests now cover ownership and conversation canonical endpoints plus their deprecated aliases.
+- Invariant: REST/WS contracts, status codes, error copy and notification order are unchanged.

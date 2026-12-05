@@ -21,6 +21,9 @@ func TestConversationMemberRESTfulRoutes(t *testing.T) {
 		`authed.PATCH("/conversations/:id/members/:userId"`,
 		`authed.PUT("/conversations/:id/owner"`,
 		`authed.POST("/conversations/:id/invite-links"`,
+		`authed.DELETE("/conversations/:id/messages"`,
+		`authed.PUT("/conversations/:id/mute-all"`,
+		`authed.PUT("/conversations/:id/read-cursor"`,
 	}
 	for _, route := range canonical {
 		if !strings.Contains(src, route) {
@@ -36,6 +39,9 @@ func TestConversationMemberRESTfulRoutes(t *testing.T) {
 		`authed.POST("/conversations/:id/admin"`,
 		`authed.POST("/conversations/:id/mute"`,
 		`authed.POST("/conversations/:id/transfer"`,
+		`authed.POST("/conversations/:id/clear"`,
+		`authed.POST("/conversations/:id/mute-all"`,
+		`authed.POST("/conversations/:id/read"`,
 	}
 	for _, route := range deprecated {
 		if !strings.Contains(src, route) {

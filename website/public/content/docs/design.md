@@ -865,3 +865,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **在线更新资源化**：`POST /admin/update-jobs`（创建任务）、`PUT|DELETE /admin/update/watch`（实时源码更新开关）、`PUT|DELETE /admin/update/auto`（自动更新开关）、`PATCH /admin/update-settings`（更新方式偏好）。
 - **兼容与测试**：旧动作端点全部保留并标注 deprecated；新增 `api/chat/restful_routes_test.go` 与扩展后的 admin 路由测试，校验规范端点存在、旧别名存在、且规范端点位于已登录 / Admin 鉴权组内。
 - **不变式**：权限、错误文案、状态码与 WS 通知顺序不变；`go test ./...` 覆盖 chat/admin/router 与全部域包。
+
+### 13.21 RESTful 第三批：站长转让、会话剩余动作与公告内核（2026-12-06）
+- **站长转让工作流**：`GET|POST /admin/ownership-transfers`、`PATCH /admin/ownership-transfers/:id {status: accepted|rejected|cancelled}`、`GET /admin/ownership-transfers/staff`；`RespondOwnership` / `CancelOwnership` 抽出 `respondOwnershipCore` / `cancelOwnershipCore`，PATCH 按 status 分流，旧 `pending/transfer/respond/cancel/staff` 保留为 deprecated。
+- **会话剩余动作**：`DELETE /conversations/:id/messages?upToId=`（清空我的记录）、`PUT /conversations/:id/mute-all`、`PUT /conversations/:id/read-cursor`；`Clear` 支持查询参数，旧 `clear/read/mute-all` 保留。
+- **公告域归位内核**：新增 `service/announce.go`（`AnnounceService` + `announceRepo` 窄接口），把内容 trim、1-1000 字校验、`store.ErrNoUsers` → `ErrAnnounceNoUsers` 映射从 `api/admin` 收敛到 service；`AdminHandler` 通过 `AnnounceManager` 窄接口注入，邮件副本与 WS 广播仍留在传输层。新增 `service/announce_test.go`。
+- **测试**：扩展 admin/chat 路由测试，覆盖站长转让 4 个规范端点 + 4 个旧别名、会话 3 个规范端点 + 3 个旧别名。
+- **不变式**：REST/WS 契约、状态码、错误文案与通知顺序不变。

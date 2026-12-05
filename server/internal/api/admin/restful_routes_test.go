@@ -32,6 +32,10 @@ func TestAdminRESTfulRoutesRegistered(t *testing.T) {
 		`admin.PATCH("/update-settings"`,
 		`admin.PUT("/update/auto"`,
 		`admin.DELETE("/update/auto"`,
+		`admin.GET("/ownership-transfers"`,
+		`admin.POST("/ownership-transfers"`,
+		`admin.PATCH("/ownership-transfers/:id"`,
+		`admin.GET("/ownership-transfers/staff"`,
 	}
 	for _, route := range canonical {
 		if !strings.Contains(src, route) {
@@ -55,6 +59,10 @@ func TestAdminRESTfulRoutesRegistered(t *testing.T) {
 		`admin.POST("/update/mode"`,
 		`admin.POST("/update/auto/enable"`,
 		`admin.POST("/update/auto/disable"`,
+		`admin.GET("/ownership/pending"`,
+		`admin.POST("/ownership/transfer"`,
+		`admin.POST("/ownership/respond"`,
+		`admin.POST("/ownership/cancel"`,
 	}
 	for _, route := range deprecated {
 		if !strings.Contains(src, route) {

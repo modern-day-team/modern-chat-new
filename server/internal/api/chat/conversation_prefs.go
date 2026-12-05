@@ -86,6 +86,10 @@ func (h *ConversationHandler) Clear(c *gin.Context) {
 		return
 	}
 	upTo := req.UpToID
+	// RESTful DELETE 不建议带 body：支持 ?upToId= 查询参数。
+	if q := c.Query("upToId"); q != "" {
+		upTo = httpx.ParseUint64(q)
+	}
 	if upTo == 0 {
 		latest, err := h.convs.LatestMessageID(convID)
 		if err != nil {

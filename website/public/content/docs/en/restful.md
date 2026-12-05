@@ -42,6 +42,13 @@
 | Live-source update | `PUT\|DELETE /api/admin/update/watch` `{password?}` | `POST /api/admin/update/watch/enable|disable` |
 | Auto update | `PUT\|DELETE /api/admin/update/auto` `{password?}` | `POST /api/admin/update/auto/enable|disable` |
 | Update mode | `PATCH /api/admin/update-settings` `{mode}` | `POST /api/admin/update/mode` |
+| List ownership transfers | `GET /api/admin/ownership-transfers` | `GET /api/admin/ownership/pending` |
+| Create ownership transfer | `POST /api/admin/ownership-transfers` `{toUserId}` | `POST /api/admin/ownership/transfer` |
+| Accept/reject/cancel | `PATCH /api/admin/ownership-transfers/{id}` `{status:"accepted"\|"rejected"\|"cancelled"}` | `POST /api/admin/ownership/respond`, `cancel` |
+| Transfer staff list | `GET /api/admin/ownership-transfers/staff` | `GET /api/admin/ownership/staff` |
+| Mute all | `PUT /api/conversations/{id}/mute-all` `{muted}` | `POST /api/conversations/{id}/mute-all` |
+| Read cursor | `PUT /api/conversations/{id}/read-cursor` `{upToId}` | `POST /api/conversations/{id}/read` |
+| Clear my history | `DELETE /api/conversations/{id}/messages?upToId=` | `POST /api/conversations/{id}/clear` |
 
 Behavior, permissions, error copy and response fields are identical to the old endpoints; only method + path semantics change.
 
@@ -56,6 +63,8 @@ Behavior, permissions, error copy and response fields are identical to the old e
 - **Group members are a conversation subresource**: `PUT/DELETE/PATCH /conversations/{id}/members/{userId}` mean add/remove/change; when the target is yourself, `PUT` joins and `DELETE` leaves; other targets go through invite/kick permissions. Bulk add stays `POST .../members`.
 - **Owner is a subresource**: `PUT /conversations/{id}/owner` replaces the owner, equivalent to the old `transfer`.
 - **Update job is a resource**: `POST /admin/update-jobs` creates one job; `/update/start` remains an alias. Live-source / auto update are boolean settings: `PUT` enables, `DELETE` disables.
+- **Ownership transfer is a workflow resource**: `POST` creates, `GET` lists pending, `PATCH {status}` accepts/rejects/cancels; `staff` is a read-only candidate subcollection.
+- **Clearing history is a message-collection delete**: `DELETE /conversations/{id}/messages?upToId=` sets the personal watermark only; `upToId` defaults to latest.
 
 ## 4. Deliberate exceptions
 
@@ -78,6 +87,6 @@ Behavior, permissions, error copy and response fields are identical to the old e
 
 ## 6. Next batches
 
-- Ownership transfer: `POST /admin/ownership-transfers`, `PATCH /admin/ownership-transfers/{id}`.
-- Remaining conversation actions: `PUT /conversations/{id}/prefs`, `PUT /conversations/{id}/announcement`, `PUT /conversations/{id}/mute-all`, `PUT /conversations/{id}/read-cursor`.
+- Invite-link deletion: `DELETE /conversations/{id}/invite-links/{token}` (currently create/validate only).
+- Message favorite: `PUT|DELETE /messages/{id}/favorite` (currently POST/DELETE).
 - Keep old aliases until client `minVersion` is raised.
