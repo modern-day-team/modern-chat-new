@@ -462,7 +462,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/invites/:id/disable", inviteH.SetDisabled)
 		admin.POST("/announce", adminH.Announce)
 		admin.GET("/audits", adminH.Audits)
-		// 群聊管理（只读；契约 docs/旧站迁移方案.md §8）
+		// 群聊管理（只读；契约 docs/architecture/旧站迁移方案.md §8）
 		admin.GET("/groups", adminGroupsH.Groups)
 		admin.GET("/groups/:id", adminGroupsH.GroupDetail)
 		admin.GET("/groups/:id/messages", adminGroupsH.GroupMessages)

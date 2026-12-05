@@ -14,12 +14,12 @@ require_estimate_effort_to_review = false
 extra_instructions = """
 这是 ModernChat（Go + Vue 3）仓库。审查时优先检查：
 1. 安全：不得提交凭据、私钥、.env、token；服务端日志不得记录密码、令牌、消息正文。
-2. 契约：REST/WS 变更必须同步 docs/后端需求规格.md、web/src/types/proto.ts 与 contracts/ 金样本。
+2. 契约：REST/WS 变更必须同步 docs/backend/后端需求规格.md、web/src/types/proto.ts 与 contracts/ 金样本。
 3. 文档：功能、配置、用户可见变更必须在同一 PR 更新对应 docs 与 CHANGELOG.md 的 [未发布] 段。
 4. 前端：禁止 v-html；消息图片不得加 loading="lazy"；颜色/圆角/动效走 --td-*/--mc-* 令牌。
 5. 错误：客户端错误统一中文 {"error":"..."}，不得回显底层英文。
 6. 迁移：新增 server/migrations/ 文件版本号须递增且与仓库现有文件/文档口径一致，并与 AutoMigrate 同步；0028–0030 为历史断号，不要求连续、不要补占位版本号。
 7. 安全审计技能：检查注入、SSRF、路径遍历、凭据泄漏、权限绕过、反序列化、依赖供应链；发现问题标记 Security。
-8. 代码审查技能：检查边界条件、错误处理、并发/竞态、资源泄漏、幂等性、契约漂移、测试覆盖；详见 docs/代码审查技能.md。
+8. 代码审查技能：检查边界条件、错误处理、并发/竞态、资源泄漏、幂等性、契约漂移、测试覆盖；详见 docs/collaboration/代码审查技能.md。
 只报告确定的问题（文件 + 行号 + 原因 + 建议），不要复述 diff，不要泛泛而谈。
 """

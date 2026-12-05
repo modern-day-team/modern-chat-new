@@ -32,6 +32,8 @@ jobs:
         run: node scripts/sync-plugins.mjs --check
       - name: check-contracts --check（金样本指纹、版本与 WS 帧一致）
         run: node scripts/check-contracts.mjs --check
+      - name: check-docs-sync（文档映射、中文镜像与死链）
+        run: node website/scripts/check-docs-sync.mjs
 
   server:
     name: 后端（Go）
@@ -73,7 +75,7 @@ jobs:
         run: go test -race ./...
       - name: go test（integration，真实 MySQL）
         working-directory: server
-        run: go test -tags integration ./test/ -count=1
+        run: go test -tags integration ./tests/integration/ -count=1
 
   web:
     name: 前端（web）

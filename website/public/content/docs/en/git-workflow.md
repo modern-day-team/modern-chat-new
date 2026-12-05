@@ -88,10 +88,10 @@ Users read docs, not commit logs. Update the following in the same commit:
 
 | Change | Docs to update |
 |---|---|
-| Architecture / trade-offs / implementation log | `docs/设计文档.md` (incl. §13) |
-| API fields / validation / errors | `docs/后端需求规格.md` (**docs first, then code**), plus `web/src/types/proto.ts` and `contracts/` golden samples |
-| Frontend structure / interaction | `docs/前端技术方案.md`, `docs/UI设计方案.md` |
-| Env vars / deploy / ops / FAQ | `docs/运维手册.md` |
+| Architecture / trade-offs / implementation log | `docs/architecture/设计文档.md` (incl. §13) |
+| API fields / validation / errors | `docs/backend/后端需求规格.md` (**docs first, then code**), plus `web/src/types/proto.ts` and `contracts/` golden samples |
+| Frontend structure / interaction | `docs/frontend/前端技术方案.md`, `docs/frontend/UI设计方案.md` |
+| Env vars / deploy / ops / FAQ | `docs/ops/运维手册.md` |
 | User-visible increments | `CHANGELOG.md` `[Unreleased]` |
 | Workflow / commit rules / collaboration | This document |
 

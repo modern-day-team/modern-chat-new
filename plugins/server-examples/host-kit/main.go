@@ -8,7 +8,7 @@
 //   - POST /push     → notification.push（body: {title,body}）
 //   - POST /ai       → ai.chat（body: {messages}）
 //
-// 构建（在 server-examples/host-kit 下）：
+// 构建（在 plugins/server-examples/host-kit 下）：
 //
 //	GOOS=wasip1 GOARCH=wasm go build -o host-kit.wasm .
 package main

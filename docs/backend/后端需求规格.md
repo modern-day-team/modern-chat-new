@@ -1,6 +1,6 @@
 # ModernChat 后端需求规格（server/）
 
-> 本文档是 `docs/设计文档.md` 的实施规格，二者冲突时**以本文档为准**（字段命名已与已实现的前端对齐）。
+> 本文档是 `docs/architecture/设计文档.md` 的实施规格，二者冲突时**以本文档为准**（字段命名已与已实现的前端对齐）。
 >
 > **状态：已实施完成（2026-10-24）**。前后端均按本契约实现，集成测试在真实 MySQL 上跑通全链路（注册→好友→单聊→WS 收发→幂等→已读→撤回→未读→群聊→封禁踢线→插件安装/升级/SSRF/全局下架）。
 > 验证命令：`cd server && go test ./... && go test -tags integration ./test/`；前端 `cd web && npm run type-check && npm run lint && npm run build`。

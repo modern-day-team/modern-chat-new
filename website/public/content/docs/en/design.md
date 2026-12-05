@@ -676,10 +676,10 @@ The first registered account becomes the site admin (`/admin`: ban users / reset
 - Remote: GitHub `https://github.com/modern-day-team/modern-chat-new.git`, branch `main`.
 - `main` is protected: branch from the latest `main`, then automatically commit → push the branch → open a PR to `main` after each module. Merge only after CI is green and the user has reviewed; never push directly to `main`, and AI never merges on its own.
 - **Docs and code update together**: users do not read commit logs, and docs are the only window into feature changes. Whenever a commit involves a content update (new feature, behavior change, entry-point move, config addition/removal, deployment change, etc.), the change must be written into the corresponding doc **in the same commit**, never deferred or backfilled:
-  - Feature/architecture/protocol changes → `docs/设计文档.md` (and §13 implementation log when necessary)
-  - API field/validation/error-code changes → `docs/后端需求规格.md` (change the doc before the code)
-  - Frontend structure/interaction/information-architecture changes → `docs/前端技术方案.md`
-  - Environment variable/deployment/ops changes → `docs/运维手册.md`
+  - Feature/architecture/protocol changes → `docs/architecture/设计文档.md` (and §13 implementation log when necessary)
+  - API field/validation/error-code changes → `docs/backend/后端需求规格.md` (change the doc before the code)
+  - Frontend structure/interaction/information-architecture changes → `docs/frontend/前端技术方案.md`
+  - Environment variable/deployment/ops changes → `docs/ops/运维手册.md`
   - User-visible feature increments → `CHANGELOG.md` (the `[Unreleased]` section)
 - `.gitignore` ignores `node_modules/`, `dist/`, `.env`, build artifacts, logs.
 - Full rules: [Git开发与提交规范.md](Git开发与提交规范.md) — branches, commit messages, pre-commit checks, don'ts, component collaboration and AI conventions.
@@ -704,7 +704,7 @@ Group search/leave/delete-friend APIs (§6), `client_msg_id` unique-key scope (�
 - The REST gzip minimum compression threshold is set to 1KB (`gzip.WithMinLength`): below that length, a response plus the gzip header and insufficient entropy would end up larger.
 
 ### 13.4 Doc completion & defect fixes (2026-11-06)
-- **Doc completion**: wrote back per the current code — §1.3 scope, §4 directory structure, §5 tables (new delete / favorites / emoji reactions / block / report / invite link / Push subscription), all §6 REST routes, the complete §7 WS frames; `docs/后端需求规格.md`, `docs/前端技术方案.md`, `docs/运维手册.md`, `web/README.md`, `server/README.md` updated in sync.
+- **Doc completion**: wrote back per the current code — §1.3 scope, §4 directory structure, §5 tables (new delete / favorites / emoji reactions / block / report / invite link / Push subscription), all §6 REST routes, the complete §7 WS frames; `docs/backend/后端需求规格.md`, `docs/frontend/前端技术方案.md`, `docs/ops/运维手册.md`, `web/README.md`, `server/README.md` updated in sync.
 - **Fix: WS uplink 4 KB limit**: `chat.maxMessageLength` can be configured up to 5000 chars (over 4 KB in UTF-8), and the former `maxMsgSize=4096` would disconnect legitimate long messages outright with no `error` reaching the user; changed to 64 KB.
 - **Fix: `user_change` frame unhandled in the frontend**: the server kept broadcasting nickname/avatar changes, but the frontend `ServerFrame` lacked that type and had no branch, so the real-time sync promised by the docs actually required a page refresh; the type and handling are now added (conversation peer, member cache, friends/requests, own multi-device).
 - **Fix: own sent messages did not update the conversation list**: the sending client never received the "purely new message" `conv_change`, and the echo branch did not write `lastMessage*`, so the list preview / time / ordering stayed on the old message; also removed the incorrect "record read watermark on send" optimization, which would otherwise leave the server-side unread count permanently uncleared after forwarding into a conversation with unread messages.
@@ -798,3 +798,10 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Service-owned sentinel errors (`ErrUserNotFound` / `ErrBanOwnerOnly` / `ErrBanDays` / `ErrEmailTaken` / `ErrAdminProfileOnly` / `ErrSelfRoleChange` / `ErrOwnerImmutable` / `ErrLastStaff`) are mapped by `userAdminFail` to 404 / 403 / 409 / 400 with unchanged messages and status codes.
 - Password hashing is injected as a `hashFn func(string) (string, error)` callback and ban time is supplied by the handler, keeping bcrypt and the clock out of the kernel.
 - WS notification side effects (`KickUser` / audit / slog) remain in the handler. Added `service/useradmin_test.go` covering profile edit, ban boundaries, unban, password reset with hash injection, and role-change validation.
+
+### 13.16 Project tree, docs, tests and CI governance (2026-12-06)
+- `docs/` is grouped into `architecture/` `backend/` `frontend/` `ops/` `collaboration/` `plugins/`; `docs/README.md` provides role-based reading paths and the authoritative scope of each document. The API contract remains `backend/后端需求规格.md`.
+- `website/scripts/check-docs-sync.mjs` checks map parity between `sync-docs.ps1` / `.sh`, mirror freshness, unmapped docs, stale mirrors and broken `docs/*.md` links; CI runs it in the `repo` job.
+- Integration tests moved to `server/tests/integration/`; frontend views grouped into `auth/` `chat/` `legal/` `settings/` `admin/`; WASM examples moved to `plugins/server-examples/`.
+- `server/internal/README.md` records handler → service → store one-way dependencies, domain ownership and the Phase 2 `internal/api/<domain>` package split.
+- Invariant: directory and reference changes only; REST/WS contracts and runtime behavior are unchanged.

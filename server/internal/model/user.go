@@ -1,4 +1,4 @@
-// Package model 全部 GORM 模型（表结构见 docs/设计文档.md §5）。
+// Package model 全部 GORM 模型（表结构见 docs/architecture/设计文档.md §5）。
 package model
 
 import (

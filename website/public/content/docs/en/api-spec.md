@@ -1,6 +1,6 @@
 # ModernChat Backend Spec (server/)
 
-> This document is the implementation spec of `docs/设计文档.md`; on conflict **this document wins** (field names are aligned with the implemented frontend).
+> This document is the implementation spec of `docs/architecture/设计文档.md`; on conflict **this document wins** (field names are aligned with the implemented frontend).
 >
 > **Status: fully implemented (2026-10-24)**. Both ends implement this contract; integration tests run the full chain on real MySQL (register→friends→direct→WS send/receive→idempotency→read→recall→unread→groups→ban kick→plugin install/upgrade/SSRF/global takedown).
 > Verify with: `cd server && go test ./... && go test -tags integration ./test/`; frontend `cd web && npm run type-check && npm run lint && npm run build`.

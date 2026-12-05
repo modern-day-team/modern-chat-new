@@ -1,6 +1,6 @@
 # ModernChat Server
 
-Go 后端（Gin + GORM + MySQL + gorilla/websocket）。接口契约见 [docs/后端需求规格.md](../docs/后端需求规格.md)。
+Go 后端（Gin + GORM + MySQL + gorilla/websocket）。接口契约见 [docs/backend/后端需求规格.md](../docs/backend/后端需求规格.md)。
 
 ## 依赖
 
@@ -104,7 +104,7 @@ go build -trimpath \
 
 ```bash
 go test ./...                          # 单元测试（manifest/SSRF 规则/限流/校验/帧工具）
-go test -tags integration ./test/      # 集成测试：需要本机 MySQL（读 DB_DSN，默认本地 3306）
+go test -tags integration ./tests/integration/   # 集成测试：需要本机 MySQL（读 DB_DSN，默认本地 3306）
 go vet ./... && gofmt -l .             # 静态检查
 ```
 
@@ -139,21 +139,22 @@ internal/store            数据访问（user/friend/conversation/message/modera
                           + migrations 执行器（RunMigrations）+ secretbox（AES-GCM）+ Redis
 internal/handler          HTTP（auth/user/friend/conversation/moderation/plugin/admin/
                           admin_settings/upload/file/sticker/push/ops/site/health/version）
+                          —— 领域边界见 internal/README.md
 internal/middleware       logger / jwt / ban / admin / limiter / maintenance / guard
 internal/plugin           manifest 解析校验 + esbuild TS 转译 + URL 拉取（SSRF：逐跳公网 IP 校验）
 internal/ws               hub(64 分片) / serve(握手+读写 pump，上行 64KB) / dispatch(上行帧) / presence
 internal/service          mailer / storage（本地+S3）/ push / backup / updater
 internal/logx metrics     日志轮转 / Prometheus 指标
 internal/router           全部路由与中间件装配
-migrations/               版本化 SQL（0001_init … 0022_message_fulltext）
-test/                     集成测试（//go:build integration）
+migrations/               版本化 SQL（0001_init … 0039_ownership_transfers）
+tests/integration/        集成测试（//go:build integration）
 Dockerfile                多阶段构建（含 migrations）
 ```
 
 ## 与前端的契约
 
 - JSON 字段一律 camelCase；时间 ISO8601 UTC
-- REST 请求/响应形状：`docs/后端需求规格.md` §3.2（与 `web/src/api/index.ts` 逐项对齐）
+- REST 请求/响应形状：`docs/backend/后端需求规格.md` §3.2（与 `web/src/api/index.ts` 逐项对齐）
 - WS 帧：`web/src/types/proto.ts` 的 `ClientFrame` / `ServerFrame`
 - 错误统一 `{"error": "<中文消息>"}`，401 会触发前端跳转登录
 - 插件上传/URL 安装命中同名时返回 `X-Plugin-Updated: true`（升级覆盖）

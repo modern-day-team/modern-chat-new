@@ -1,7 +1,7 @@
 # ModernChat API 文档
 
 > 面向对接者的接口手册：REST + WebSocket 全量端点、参数、响应与错误。
-> 本文是 `docs/后端需求规格.md` §3 契约的对接视图——语义与校验规则的完整口径以需求规格为准；
+> 本文是 `docs/backend/后端需求规格.md` §3 契约的对接视图——语义与校验规则的完整口径以需求规格为准；
 > 字段类型与 `web/src/types/proto.ts` 完全一致（前后端共用口径）。
 > 最后更新：2026-11-21
 
@@ -199,7 +199,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 
 ## 8. 插件
 
-沙箱模型与 SDK 见 `docs/插件开发.md`；以下为 REST 面。
+沙箱模型与 SDK 见 `docs/plugins/插件开发.md`；以下为 REST 面。
 
 | 方法 路径 | 请求 | 响应 / 说明 |
 |---|---|---|
@@ -287,7 +287,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | PATCH `/api/admin/server-plugins/:id` | `{enabled}` | 启停全站插件 |
 | DELETE `/api/admin/server-plugins/:id` | — | `{ok:true}` |
 
-### 9.5 群聊管理（只读；详见 `docs/旧站迁移方案.md` §8）
+### 9.5 群聊管理（只读；详见 `docs/architecture/旧站迁移方案.md` §8）
 
 | 方法 路径 | 说明 |
 |---|---|
@@ -315,7 +315,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/migrate/complete` | `{ticket}` | 完成并建号；与 `complete-existing` 二选一 |
 | POST `/api/migrate/complete-existing` | `{ticket, username, password}` | 完成并关联已有账号 |
 
-以上端点独立限流（120/min）。详见 `docs/旧站迁移方案.md`。
+以上端点独立限流（120/min）。详见 `docs/architecture/旧站迁移方案.md`。
 
 ---
 
@@ -394,7 +394,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 
 ## 13. 实体形状速查
 
-与 `web/src/types/proto.ts` 完全一致，完整定义见该文件与 `docs/后端需求规格.md` §3.1：
+与 `web/src/types/proto.ts` 完全一致，完整定义见该文件与 `docs/backend/后端需求规格.md` §3.1：
 
 ```
 User                { id, username, nickname, avatarColor, avatar?, avatarThumb?, email?, role:"user"|"admin", bannedUntil?, banReason? }

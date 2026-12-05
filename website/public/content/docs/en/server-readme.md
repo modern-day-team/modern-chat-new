@@ -1,6 +1,6 @@
 # ModernChat Server
 
-Go backend (Gin + GORM + MySQL + gorilla/websocket). API contracts: [docs/后端需求规格.md](../docs/后端需求规格.md).
+Go backend (Gin + GORM + MySQL + gorilla/websocket). API contracts: [docs/backend/后端需求规格.md](../docs/backend/后端需求规格.md).
 
 ## Dependencies
 
@@ -154,7 +154,7 @@ Dockerfile                multi-stage build (incl. migrations)
 ## Contract with the frontend
 
 - JSON fields always camelCase; times ISO8601 UTC
-- REST request/response shapes: `docs/后端需求规格.md` §3.2 (item-by-item aligned with `web/src/api/index.ts`)
+- REST request/response shapes: `docs/backend/后端需求规格.md` §3.2 (item-by-item aligned with `web/src/api/index.ts`)
 - WS frames: `web/src/types/proto.ts`'s `ClientFrame` / `ServerFrame`
 - Errors are always `{"error": "<Chinese message>"}`; 401 makes the frontend jump to login
 - Plugin upload / URL install returns `X-Plugin-Updated: true` on a same-name hit (upgrade overwrite)

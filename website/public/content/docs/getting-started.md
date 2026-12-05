@@ -4,6 +4,8 @@
 
 > 状态：前端（`web/`）与后端（`server/`）均已实现并通过测试，可直接运行。
 
+> 当前发行版：**v0.13.0** · [下载 linux-amd64 / linux-arm64 发行包](https://github.com/modern-day-team/modern-chat-new/releases/tag/v0.13.0) · [更新日志](CHANGELOG.md)
+
 ---
 
 ## 文档索引
@@ -11,14 +13,14 @@
 | 文档 | 内容 | 什么时候看 |
 |---|---|---|
 | [README.md](README.md) | 定位、快速开始、插件开发、升级部署 | 第一次接触项目 |
-| [docs/客户端接入指南.md](docs/客户端接入指南.md) | 桌面 / 移动 / SSO / Hub 接入主站的来源登记、登录与令牌、WS、会话管理、版本协商 | 开发任何非 Web 端组件 |
-| [docs/设计文档.md](docs/设计文档.md) | 产品定位、架构、数据库、协议、插件系统、性能边界 | 想理解设计取舍 |
-| [docs/后端需求规格.md](docs/后端需求规格.md) | 接口契约（请求/响应字段）、校验规则、错误码、验收标准 | 改接口 / 做联调 / 验收 |
-| [docs/前端技术方案.md](docs/前端技术方案.md) | 前端结构、状态管理、WS 实时链路、性能约定、易踩的坑 | 改前端 |
-| [docs/运维手册.md](docs/运维手册.md) | 环境变量全表、后台可配置项、对象存储、部署、备份升级、日志、排障 FAQ | 部署与运维 |
-| [docs/安全与迁移指南.md](docs/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
-| [docs/storage-providers.md](docs/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
-| [docs/UI设计方案.md](docs/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
+| [docs/ops/客户端接入指南.md](docs/ops/客户端接入指南.md) | 桌面 / 移动 / SSO / Hub 接入主站的来源登记、登录与令牌、WS、会话管理、版本协商 | 开发任何非 Web 端组件 |
+| [docs/architecture/设计文档.md](docs/architecture/设计文档.md) | 产品定位、架构、数据库、协议、插件系统、性能边界 | 想理解设计取舍 |
+| [docs/backend/后端需求规格.md](docs/backend/后端需求规格.md) | 接口契约（请求/响应字段）、校验规则、错误码、验收标准 | 改接口 / 做联调 / 验收 |
+| [docs/frontend/前端技术方案.md](docs/frontend/前端技术方案.md) | 前端结构、状态管理、WS 实时链路、性能约定、易踩的坑 | 改前端 |
+| [docs/ops/运维手册.md](docs/ops/运维手册.md) | 环境变量全表、后台可配置项、对象存储、部署、备份升级、日志、排障 FAQ | 部署与运维 |
+| [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
+| [docs/backend/storage-providers.md](docs/backend/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
+| [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
 | [server/README.md](server/README.md) | 后端运行手册（配置、迁移、测试、结构） | 部署与运维后端 |
 | [web/README.md](web/README.md) | 前端结构速览与命令 | 改前端 |
 | [website/README.md](website/README.md) | 官网结构、命令、文档同步与插件市场 | 改官网 / 文档站 |
@@ -42,10 +44,10 @@
 
 | 模块 | 能力 |
 |---|---|
-| 账号 | 注册（首注册者=站长）、登录、找回/重置密码（`token_version` 全端失效）、改昵称/邮箱、**自定义头像**（前端裁切压缩至 256px，服务端转存到当前存储——默认本地磁盘、接入对象存储后自动上云，数据库只留 URL；全站显示）、封禁强制下线 |
+| 账号 | 注册（首注册者=站长）、登录、找回/重置密码（`token_version` 全端失效）、改昵称/邮箱、**自定义头像**（前端裁切压缩至 256px，服务端转存到当前存储——默认本地磁盘、接入对象存储后自动上云，数据库只留 URL；全站显示）、封禁强制下线；**聚合登录（SSO OAuth）**：启用后注册统一走聚合中心，本机注册入口自动隐藏 |
 | 好友 | 按用户名/昵称搜索添加、申请/同意/拒绝/删除（拒绝后可重新申请） |
 | 会话 | 单聊幂等复用、群聊（建/搜/加/退，200 人上限）、**初始公共群「公共聊天室」**（首次启动加入全部用户，新注册自动加入，退群后可搜索重新加入）、会话列表（最后消息 + 未读红点 + 分组筛选：全部/未读/单聊/群聊/**归档**）、**归档会话**、**删除会话（仅从自己列表移除）**、**清空聊天记录** |
-| 消息 | 文本 / **图片** / **语音** / **视频** 收发、**引用回复**（点引用块跳回原消息并高亮）、**单条 / 合并转发**（合并转发生成聊天记录卡片，最多 20 条，点开看快照详情；媒体保留站内 URL）、**@提醒**（群内 @ 选人、被 @ 高亮、免打扰下仍提示「有人@我」）、**消息搜索**（会话内 + 全局，FULLTEXT ngram）、**编辑**（5 分钟内可改，标「已编辑」）、**表情回应**（默认关闭，`FEATURES.reactions` 可开）、单聊发送状态（发送中 / 已发送 / 已送达 / 已读）、游标分页、**离线按已读游标增量补齐**、撤回（时限后台可配，提示显示 3 分钟后自动从聊天记录移除）、"对方正在输入"、已读回执、在线状态、`client_msg_id` 幂等、断线重连自动补齐数据、发送失败标记与重发、**仅自己删除** |
+| 消息 | 文本 / **图片** / **语音** / **视频** 收发、**引用回复**（点引用块跳回原消息并高亮）、**单条 / 合并转发**（合并转发生成聊天记录卡片，最多 20 条，点开看快照详情；媒体保留站内 URL）、**@提醒**（群内 @ 选人、被 @ 高亮、免打扰下仍提示「有人@我」）、**消息搜索**（会话内 + 全局，FULLTEXT ngram）、**编辑**（5 分钟内可改，标「已编辑」）、**表情回应**（默认开启，👍/❤️/😂/😮/😢/🎉，`FEATURES.reactions` 可关）、单聊发送状态（发送中 / 已发送 / 已送达 / 已读）、游标分页、**离线按已读游标增量补齐**、撤回（时限后台可配，提示显示 3 分钟后自动从聊天记录移除）、"对方正在输入"、已读回执、在线状态、`client_msg_id` 幂等、断线重连自动补齐数据、发送失败标记与重发、**仅自己删除** |
 | 内容治理 | 拉黑用户（双向拦截消息与好友申请）、消息举报（每人每条一次）、管理员 / 群主删除违规消息（各端同步移除）、后台敏感词过滤 |
 | 会话体验 | 置顶（跨设备同步）、消息免打扰（红点显示为小圆点）、**多端已读同步**（同账号任意端读取后其他端同步清未读）、未发送草稿保留并在列表标 `[草稿]`；图片右键可查看大图 / 保存 / 收藏；**桌面通知**（页面在后台时提醒，免打扰会话不提示）、**PWA**（可安装到桌面，静态资源离线缓存） |
 | 媒体 | 图片发送前 canvas 压缩（最大边 1600 / webp，每张图只存一份）、点击放大灯箱；语音录制（点击开始/结束，60s 上限）自定义气泡（宽度随时长、进度条、同时只播一条）；视频选本地文件直接发送（mp4/webm/mov/m4v，原生播放器 16:9 内联播放）；文件按**文件头**判真实类型，默认图片 ≤8 MB、语音 ≤5 MB、视频 ≤30 MB、群文件 ≤20 MB（后台可调） |
@@ -53,15 +55,15 @@
 | 表情 / 转发 | 个人表情库（上传 ≤2 MB、点一下即发、右键删除）；右键消息转发到任意会话（单条，气泡标注「转发」） |
 | 群协作 | 群公告（群主发布，聊天区顶部折叠条 + 详情面板编辑/撤销）、群文件（≤20 MB，成员可传，上传者或群主可删）、拉好友入群、**群邀请链接**（任意成员可生成，0–30 天有效，落地页免登录可看群信息） |
 | 群管理 | 改群名、**群头像**（群主 / 管理员上传，可恢复默认）、**管理员**（群主可设置 / 取消）、**禁言**（群主与管理员可操作，到期自动解除）、**全员禁言**（群主/管理员仍可发言）、拉好友入群、踢人、转让群主（`owner_id` 与成员角色事务同步；群主须先转让才能退群） |
-| 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、权限确认、启停、卸载、同名升级、自定义消息渲染、完整插件页面、账号级数据、服务端 AI 对话代理、会话/消息/文件操作、站长全局下架；服务端插件：管理员 JSON manifest / WASM 安装，提供全站页面 / API / 事件 / 定时任务，以及 KV / 受控 HTTP / AI / 扫码 / 消息 / 会话 / 用户宿主能力 |
+| 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、权限确认、启停、卸载、同名升级、自定义消息渲染、完整插件页面、账号级数据、服务端 AI 对话代理、会话/消息/文件操作、站长全局下架；服务端插件：管理员 JSON manifest / WASM 安装，提供全站页面 / API / 事件 / 定时任务，以及 KV / 受控 HTTP / AI / 扫码 / 消息 / 会话 / 用户宿主能力；官网插件市场支持一键装进应用（深链预填，仍需人工确认权限） |
 | 界面 | 飞书式四栏（图标栏 / 分组栏 / 会话列表 / 聊天区）、统一设置页（外观 / 账号 / 布局 / 插件 / 站长 / 关于）、**全站公告弹窗提醒**（在线即时弹出，离线期间的公告下次进入聊天页补弹，关闭即标记已读；系统通知会话仅作存储，不在会话列表展示）、登录页背景色与特效（光晕/波纹/网格，访客可自选，本地持久化）、全站页面背景（预设色 / 自定义色 / 本地图片 + 网格 / 圆点 / 斜纹；图片自动压缩后存本机，全站生效；**入口只在设置页「外观」**）、连续消息分组、头像/昵称实时同步、中 / 英文切换、亮 / 暗 / 跟随系统主题 |
 | 布局 | 分组栏 / 会话列表 / 详情面板均可**拖拽调宽**、双击分隔条在「常驻 / 抽屉」间切换，宽度与形态跨刷新保持，设置页可一键恢复默认 |
 | 站长后台 | 概览统计、用户管理（搜索 / 筛选 / 封禁 / 强制下线 / 重置密码）、插件上下架、**全站公告**、操作审计、**注册邀请码**（批量生成 / 停用 / 原子核销）、系统设置（SMTP / Redis / 对象存储，密钥加密落库不回显；**站点名 / 注册开关 / 维护模式 / 消息长度 / 撤回时限 / 群上限 / 上传体积 / 登录锁定**即时生效） |
 | 安全与运营 | **维护模式**（非管理员只见维护页，管理员仍可进后台关闭）、**注册邀请码**（后台批量生成 / 停用，原子核销）、**登录失败锁定**（按账号计数 + 临时锁定，与 IP 限流互补） |
-| 邮件 | 找回密码邮件（SMTP，支持 465 隐式 TLS / 587 STARTTLS，QQ / 163 授权码），未配置时链接打印到服务端日志 |
+| 邮件 | 验证码 / 找回密码 / 登录通知等邮件；支持 SMTP 与**腾讯云 SES**，模板 ID 后台可编辑并保存后热生效，模板缺失时可从仓库同步本地 HTML；未配置发信时重置链接仅落脱敏日志 |
 | 运维 | 结构化日志（轮转 + 保留天数）、健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`（`METRICS_TOKEN` 可选保护）、三级限流、WS Origin 白名单、数据库备份（后台手动 / 定时）、附件孤儿清理、发行版一键安装与在线更新（**发现新 Release tag 可自动升级**，`AUTO_UPDATE` 控制，仅发行版 + systemd 生效）、覆盖率脚本（单测 + 集成合并统计） |
 
-**本期不做（二期）**：群管理员禁言之外的进阶权限、插件市场（本期只做手动安装）、水平扩展（Redis 限流与跨实例踢线已支持，presence/call 状态仍内存）、图片多选预览发送、语音波形与拖动进度、表情回应默认入口（代码已实现，默认开关关闭）。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
+**本期不做（二期）**：群管理员禁言之外的进阶权限、水平扩展（Redis 限流与跨实例踢线已支持，presence/call 状态仍内存）、图片多选预览发送、语音波形与拖动进度。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
 
 ## 技术栈
 
@@ -102,7 +104,7 @@ modernchat-new/
 │   │   ├── service/            # mailer / storage(本地+S3) / push / backup / updater
 │   │   ├── logx/ metrics/      # 日志轮转 / Prometheus 指标
 │   │   └── router/             # 全部路由与中间件装配
-│   ├── migrations/             # 0001_init … 0034_password_reset_token_hash（版本化 SQL）
+│   ├── migrations/             # 0001_init … 0039_ownership_transfers（版本化 SQL）
 │   ├── test/                   # 集成测试（-tags integration；需 MySQL，详见 server/README）
 │   └── Dockerfile
 ├── web/                        # Vue 前端
@@ -132,7 +134,7 @@ modernchat-new/
 curl -fsSL https://github.com/modern-day-team/modern-chat-new/raw/main/scripts/install.sh | bash
 ```
 
-脚本自动检测服务器架构（amd64/arm64）与发行版（apt/dnf/yum），下载对应的预编译发行包——服务器**无需 Go / Node / git**，全程不编译。交互问答都有默认值，直接回车即可全自动；也可环境变量预设（`RELEASE_TAG` 指定版本、`DOMAIN`/`DB_MODE` 等）。详见 [运维手册 §3.1](docs/运维手册.md)。
+脚本自动检测服务器架构（amd64/arm64）与发行版（apt/dnf/yum），下载对应的预编译发行包——服务器**无需 Go / Node / git**，全程不编译。交互问答都有默认值，直接回车即可全自动；也可环境变量预设（`RELEASE_TAG` 指定版本、`DOMAIN`/`DB_MODE` 等）。详见 [运维手册 §3.1](docs/ops/运维手册.md)。
 
 发版流程：更新 `CHANGELOG.md` 定版并同步 `web/`、`website/` 的版本号与官网版本常量后，先运行 `sh scripts/check-version.sh` 确认一致（以 CHANGELOG 最新正式版本为基准），再打 tag 推送——GitHub Actions 会自动打包双架构发行包并发布 Release（后台图形化更新与安装脚本从 Release 下载）；只有在无 Actions 或需要手动重打时，才在构建机运行 `scripts/package-release.sh` 并把 `dist-release/` 下的 tar.gz 与 .sha256 上传为 Release 附件。
 
@@ -201,7 +203,7 @@ cd web && npm run type-check && npm run lint && npm run build
 
 # 后端
 cd server && go build ./... && go vet ./... && go test ./...
-cd server && go test -tags integration ./test/   # 需要本机 MySQL
+cd server && go test -tags integration ./tests/integration/   # 需要本机 MySQL
 ```
 
 ---
@@ -220,7 +222,7 @@ cd server && go test -tags integration ./test/   # 需要本机 MySQL
 
 每个插件是一个 JS 文件（≤1MB），存于服务端，前端以 `srcdoc` 注入 sandbox iframe（`allow-scripts`，无 same-origin）加载。插件不接触 DOM、拿不到 JWT，只通过 `postMessage` 与主站桥接层通信，UI 一律以**描述式 JSON** 交由白名单组件渲染。
 
-> **依赖裸 `fetch` 的插件已失效，必须改用 `mc.request`**（宿主注入的 SDK 对象名是 `api`，代码写作 `api.request`）。沙箱是 opaque origin，且 CSP `connect-src` 只放行 `allowedHosts`。详见 [插件开发.md](docs/插件开发.md)。
+> **依赖裸 `fetch` 的插件已失效，必须改用 `mc.request`**（宿主注入的 SDK 对象名是 `api`，代码写作 `api.request`）。沙箱是 opaque origin，且 CSP `connect-src` 只放行 `allowedHosts`。详见 [插件开发.md](docs/plugins/插件开发.md)。
 
 SDK 当前为 **v5**：在 v4 AI 代理之上新增会话管理、消息历史/修改、用户关系、文件上传等宿主 API，并新增 `tabs` / `steps` / `empty` / `loading` / `upload` 描述式控件；v1–v4 API 全部保留。管理员服务端插件支持 `declarative` 与 `wasm` 两种运行时：WASM 在受限沙箱中运行，可通过宿主 KV、受控 HTTP、AI、扫码、消息、会话与用户 API 扩展全站能力。
 
@@ -308,7 +310,7 @@ UI 描述仅接受 8 个组件：`text / image / button / input / card / list / 
 - [`plugins/examples/ai-chat.plugin.js`](plugins/examples/ai-chat.plugin.js)：SDK v4 AI 对话页面（服务端统一代理）
 - [`plugins/examples/power-kit.plugin.js`](plugins/examples/power-kit.plugin.js)：SDK v5 综合能力示例（会话/消息/文件与 tabs/steps/empty/loading/upload）
 - [`plugins/examples/server-hello.plugin.json`](plugins/examples/server-hello.plugin.json)：管理员服务端插件清单（全站页面 + 静态 API）
-- [`server-examples/qr-kit`](server-examples/qr-kit)：WASM 服务端插件，演示 `auth.qr.*` 扫码能力
+- [`plugins/server-examples/qr-kit`](plugins/server-examples/qr-kit)：WASM 服务端插件，演示 `auth.qr.*` 扫码能力
 
 1. 登录后点击侧栏「插件」图标 → 上传该文件 → 确认权限清单并启用
 2. 右侧详情面板出现「天气（示例插件）」卡片：点「刷新数据」看面板更新，「发送到当前聊天」把天气发到当前会话
@@ -321,9 +323,9 @@ UI 描述仅接受 8 个组件：`text / image / button / input / card / list / 
 
 ## 协议概览
 
-- **REST**：前缀 `/api`，除注册/登录/登出/找回/重置/健康检查/版本外均需 `Authorization: Bearer <token>`；错误统一 `{ "error": "msg" }`。登录会下发同源 `mc_auth` cookie，仅用于 `/uploads` 子资源与 WS 握手回退，REST 仍只认头。全量接口与字段见 [后端需求规格 §3](docs/后端需求规格.md)。
+- **REST**：前缀 `/api`，除注册/登录/登出/找回/重置/健康检查/版本外均需 `Authorization: Bearer <token>`；错误统一 `{ "error": "msg" }`。登录会下发同源 `mc_auth` cookie，仅用于 `/uploads` 子资源与 WS 握手回退，REST 仍只认头。全量接口与字段见 [后端需求规格 §3](docs/backend/后端需求规格.md)。
 - **附件**：`GET /uploads/**` 必须登录（`Authorization` 或 `mc_auth` cookie），禁止目录列举，缓存 `private, max-age=3600`。S3 模式的新文件由桶/CDN 提供，访问控制下沉。
-- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧 `chat / typing / read / delivered / recall / edit / reaction / ping`，下行帧 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/设计文档.md)。
+- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧 `chat / typing / read / delivered / recall / edit / reaction / ping`，下行帧 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/architecture/设计文档.md)。
 - **版本**：`GET /api/version` → `{version, commit, buildTime}`，用于核对升级是否生效。发行包由 `-ldflags` 注入；本地直接构建也可在 `server/.env` 配 `VERSION` / `COMMIT` / `BUILD_TIME` 覆盖默认值。
 
 ## 更新与升级

@@ -1,11 +1,11 @@
 # contracts/ — 跨端契约金样本
 
-本目录是 ModernChat 跨端契约的**机器可读唯一真源**，配套 `docs/项目组架构与集成.md` §3。客户端（desktop / mobile）测试直接消费这里的金样本，断言「解析口径与主仓库一致」。
+本目录是 ModernChat 跨端契约的**机器可读唯一真源**，配套 `docs/architecture/项目组架构与集成.md` §3。客户端（desktop / mobile）测试直接消费这里的金样本，断言「解析口径与主仓库一致」。
 
 | 文件 | 内容 |
 |---|---|
 | `ws-frames.json` | WS 帧 `ClientFrame` / `ServerFrame` 金样本（真源 `web/src/types/proto.ts`） |
-| `rest-samples.json` | 关键 REST 响应金样本（真源 `docs/后端需求规格.md` §3） |
+| `rest-samples.json` | 关键 REST 响应金样本（真源 `docs/backend/后端需求规格.md` §3） |
 | `*.json.sha256` | 主仓库侧 LF 归一化指纹；根目录 `scripts/check-contracts.mjs` 生成并在 CI 只读校验 |
 
 ## 同步规则

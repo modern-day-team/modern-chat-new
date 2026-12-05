@@ -90,10 +90,10 @@ refactor(server): 好友域业务规则归位 service 内核
 
 | 变化 | 必须更新的文档 |
 |---|---|
-| 架构 / 取舍 / 实施记录 | `docs/设计文档.md`（含 §13） |
-| 接口字段 / 校验 / 错误码 | `docs/后端需求规格.md`（**先改文档，再改代码**），并同步 `web/src/types/proto.ts` 与 `contracts/` 金样本 |
-| 前端结构 / 交互 / 信息架构 | `docs/前端技术方案.md`、`docs/UI设计方案.md` |
-| 环境变量 / 部署 / 运维 / FAQ | `docs/运维手册.md` |
+| 架构 / 取舍 / 实施记录 | `docs/architecture/设计文档.md`（含 §13） |
+| 接口字段 / 校验 / 错误码 | `docs/backend/后端需求规格.md`（**先改文档，再改代码**），并同步 `web/src/types/proto.ts` 与 `contracts/` 金样本 |
+| 前端结构 / 交互 / 信息架构 | `docs/frontend/前端技术方案.md`、`docs/frontend/UI设计方案.md` |
+| 环境变量 / 部署 / 运维 / FAQ | `docs/ops/运维手册.md` |
 | 用户可见功能增量 | `CHANGELOG.md` 的 `[未发布]` 段 |
 | 开发流程 / 提交规范 / 协同约定 | 本文档 |
 

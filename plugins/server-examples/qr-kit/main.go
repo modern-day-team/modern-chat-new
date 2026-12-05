@@ -4,7 +4,7 @@
 //   - 公开路由 /qr/start：调用宿主 auth.qr.start 生成一次性二维码票据
 //   - 登录路由 /qr/confirm：把当前登录用户绑定到票据（用于第三方扫码回调后的确认）
 //
-// 构建（在 server-examples/qr-kit 下）：
+// 构建（在 plugins/server-examples/qr-kit 下）：
 //
 //	GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .
 //

@@ -11,12 +11,12 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | Doc | Contents | When to read |
 |---|---|---|
 | [README.md](README.md) | Positioning, quick start, plugin development, upgrades & deployment | First contact with the project |
-| [docs/设计文档.md](docs/设计文档.md) | Product positioning, architecture, database, protocol, plugin system, performance boundaries | Understanding design trade-offs |
-| [docs/后端需求规格.md](docs/后端需求规格.md) | API contracts (request/response fields), validation rules, error codes, acceptance criteria | Changing APIs / integration / acceptance |
-| [docs/前端技术方案.md](docs/前端技术方案.md) | Frontend structure, state management, WS realtime pipeline, performance conventions, common pitfalls | Changing the frontend |
-| [docs/运维手册.md](docs/运维手册.md) | Full env-var table, admin-console configurable items, object storage, deployment, backup & upgrade, logs, troubleshooting FAQ | Deployment & operations |
-| [docs/安全与迁移指南.md](docs/安全与迁移指南.md) | Attachment authorization, logout & token_version, WS re-validation, plugin sandbox, upload pipeline, migrations 0023–0025, Docker parameters | Taking over the project / debugging security & data consistency |
-| [docs/UI设计方案.md](docs/UI设计方案.md) | Design tokens, motion conventions, component feel, acceptance criteria & implementation log | Changing styles / adding motion / adding controls |
+| [docs/architecture/设计文档.md](docs/architecture/设计文档.md) | Product positioning, architecture, database, protocol, plugin system, performance boundaries | Understanding design trade-offs |
+| [docs/backend/后端需求规格.md](docs/backend/后端需求规格.md) | API contracts (request/response fields), validation rules, error codes, acceptance criteria | Changing APIs / integration / acceptance |
+| [docs/frontend/前端技术方案.md](docs/frontend/前端技术方案.md) | Frontend structure, state management, WS realtime pipeline, performance conventions, common pitfalls | Changing the frontend |
+| [docs/ops/运维手册.md](docs/ops/运维手册.md) | Full env-var table, admin-console configurable items, object storage, deployment, backup & upgrade, logs, troubleshooting FAQ | Deployment & operations |
+| [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | Attachment authorization, logout & token_version, WS re-validation, plugin sandbox, upload pipeline, migrations 0023–0025, Docker parameters | Taking over the project / debugging security & data consistency |
+| [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | Design tokens, motion conventions, component feel, acceptance criteria & implementation log | Changing styles / adding motion / adding controls |
 | [server/README.md](server/README.md) | Backend runbook (config, migrations, tests, structure) | Backend deployment & operations |
 | [web/README.md](web/README.md) | Frontend structure overview & commands | Changing the frontend |
 | [website/README.md](website/README.md) | Website structure, commands, doc syncing & plugin marketplace | Changing the website / docs site |
@@ -130,7 +130,7 @@ On a fresh Linux server (root), **one command** completes "install environment �
 curl -fsSL https://github.com/modern-day-team/modern-chat-new/raw/main/scripts/install.sh | bash
 ```
 
-The script automatically detects the server architecture (amd64/arm64) and distro (apt/dnf/yum), then downloads the matching prebuilt release package — the server **needs no Go / Node / git**, and nothing is compiled at any point. Every interactive question has a default, so pressing Enter all the way gives a fully automatic run; values can also be preset via environment variables (`RELEASE_TAG` pins the version, `DOMAIN`/`DB_MODE` etc.). See [Ops Manual §3.1](docs/运维手册.md).
+The script automatically detects the server architecture (amd64/arm64) and distro (apt/dnf/yum), then downloads the matching prebuilt release package — the server **needs no Go / Node / git**, and nothing is compiled at any point. Every interactive question has a default, so pressing Enter all the way gives a fully automatic run; values can also be preset via environment variables (`RELEASE_TAG` pins the version, `DOMAIN`/`DB_MODE` etc.). See [Ops Manual §3.1](docs/ops/运维手册.md).
 
 Release flow: update `CHANGELOG.md` and sync the version numbers in `web/` and `website/`, then run `sh scripts/check-version.sh` to confirm they match (the latest formal version in CHANGELOG is the baseline), then tag and push — GitHub Actions (`.github/workflows/release.yml`) automatically packages the tar.gz and .sha256 from `dist-release/` and publishes the GitHub Release (the console's graphical update and the install script download the new version automatically). For manual publishing, run `scripts/package-release.sh` on a build machine and upload the assets yourself.
 
@@ -218,7 +218,7 @@ The rules below are written for deployers and developers; UI copy stays user-fac
 
 Each plugin is a single JS file (≤1MB), stored on the server and loaded by the frontend via a `srcdoc`-injected sandbox iframe (`allow-scripts`, no same-origin). Plugins never touch the DOM and cannot get the JWT; they communicate with the host bridge only via `postMessage`, and all UI is delivered as **declarative JSON** rendered by whitelist components.
 
-> **Plugins that rely on bare `fetch` are broken and must switch to `mc.request`.** The SDK object injected by the host is named `api`, so plugin code calls `api.request(url, opts)` (typed as `McApi`); `mc.request` refers to this same method. The sandbox is an opaque origin with CSP `default-src 'none'`, and network egress is limited to `allowedHosts`. See [插件开发.md](docs/插件开发.md).
+> **Plugins that rely on bare `fetch` are broken and must switch to `mc.request`.** The SDK object injected by the host is named `api`, so plugin code calls `api.request(url, opts)` (typed as `McApi`); `mc.request` refers to this same method. The sandbox is an opaque origin with CSP `default-src 'none'`, and network egress is limited to `allowedHosts`. See [插件开发.md](docs/plugins/插件开发.md).
 
 There are two plugin layers. **User plugins** are single JS/TS files installed by each user and sandboxed in the browser. **Server plugins** are installed by admins and may be declarative manifests or WASM modules executed in a restricted WASI sandbox, adding site-wide pages, APIs, event hooks and jobs.
 
@@ -318,7 +318,7 @@ The repo ships with nine plugin examples / manifests, including a WASM server pl
 - [`plugins/examples/ai-chat.plugin.js`](plugins/examples/ai-chat.plugin.js): SDK v4 AI chat page using the server-side proxy
 - [`plugins/examples/power-kit.plugin.js`](plugins/examples/power-kit.plugin.js): SDK v5 demo with conversation/message/file APIs and the new declarative controls
 - [`plugins/examples/server-hello.plugin.json`](plugins/examples/server-hello.plugin.json): admin server-plugin manifest with a site-wide page and a static API
-- [`server-examples/qr-kit`](server-examples/qr-kit): WASM server plugin using the host QR-login capability
+- [`plugins/server-examples/qr-kit`](plugins/server-examples/qr-kit): WASM server plugin using the host QR-login capability
 
 1. After login, click the "Plugins" icon in the sidebar → upload the file → confirm the permission list and enable it
 2. The right detail panel shows a "Weather (example plugin)" card: click "Refresh data" to see the panel update, and "Send to current chat" to send it to the open conversation
@@ -331,9 +331,9 @@ The example deliberately makes no network requests; for wiring a real API (`net`
 
 ## Protocol Overview
 
-- **REST**: prefix `/api`; everything except register/login/logout/forgot/reset/health/version requires `Authorization: Bearer <token>`; errors are always `{ "error": "msg" }`. Login also sets a same-origin `mc_auth` cookie, used only for `/uploads` subresources and the WS handshake fallback; REST still only accepts the header. Full endpoints & fields: [Backend Spec §3](docs/后端需求规格.md).
+- **REST**: prefix `/api`; everything except register/login/logout/forgot/reset/health/version requires `Authorization: Bearer <token>`; errors are always `{ "error": "msg" }`. Login also sets a same-origin `mc_auth` cookie, used only for `/uploads` subresources and the WS handshake fallback; REST still only accepts the header. Full endpoints & fields: [Backend Spec §3](docs/backend/后端需求规格.md).
 - **Attachments**: `GET /uploads/**` requires login (`Authorization` or the `mc_auth` cookie), directory listing is forbidden, and caching is `private, max-age=3600`. In S3 mode new files are served by the bucket/CDN and access control is delegated there.
-- **WebSocket**: `GET /ws?token=<JWT>` (compatible with older clients; falls back to the `mc_auth` cookie when the token is missing), Origin whitelist check; **every frame** re-validates the ban and `token_version`, replying with an `error` frame and disconnecting on failure. Uplink frames `chat / typing / read / delivered / recall / edit / reaction / ping`; downlink frames `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`. Messages are deduplicated by `clientMsgId`, and a single uplink frame is capped at 64 KB. See [Design Doc §7](docs/设计文档.md).
+- **WebSocket**: `GET /ws?token=<JWT>` (compatible with older clients; falls back to the `mc_auth` cookie when the token is missing), Origin whitelist check; **every frame** re-validates the ban and `token_version`, replying with an `error` frame and disconnecting on failure. Uplink frames `chat / typing / read / delivered / recall / edit / reaction / ping`; downlink frames `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`. Messages are deduplicated by `clientMsgId`, and a single uplink frame is capped at 64 KB. See [Design Doc §7](docs/architecture/设计文档.md).
 - **Version**: `GET /api/version` → `{version, commit, buildTime}`, used to verify an upgrade took effect. Release packages inject values via `-ldflags`; local builds can override the defaults with `VERSION` / `COMMIT` / `BUILD_TIME` in `server/.env`.
 
 ## Update & Upgrade

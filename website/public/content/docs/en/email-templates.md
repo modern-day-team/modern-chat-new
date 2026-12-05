@@ -1,6 +1,6 @@
 # Email templates
 
-`docs/email-templates/` contains 7 HTML email templates intended to be copied into Tencent Cloud SES "email templates" in the console. The current code **does not read these files directly**: SES still sends by template ID, with template bodies maintained in the Tencent Cloud console. SMTP / API channels keep sending plain-text bodies and are unaffected.
+`docs/backend/email-templates/` contains 7 HTML email templates intended to be copied into Tencent Cloud SES "email templates" in the console. The current code **does not read these files directly**: SES still sends by template ID, with template bodies maintained in the Tencent Cloud console. SMTP / API channels keep sending plain-text bodies and are unaffected.
 
 ## Files and variables
 

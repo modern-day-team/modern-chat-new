@@ -27,7 +27,7 @@ func init() {
 	}
 }
 
-const mailTemplateURLPrefix = "https://raw.githubusercontent.com/modern-day-team/modern-chat-new/refs/heads/main/docs/email-templates/"
+const mailTemplateURLPrefix = "https://raw.githubusercontent.com/modern-day-team/modern-chat-new/refs/heads/main/docs/backend/email-templates/"
 
 // mailTemplateFiles kind -> 本地文件名。
 var mailTemplateFiles = map[string]string{

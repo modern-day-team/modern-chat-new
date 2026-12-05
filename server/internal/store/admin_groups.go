@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// 后台群聊管理只读查询（docs/旧站迁移方案.md §8）。
+// 后台群聊管理只读查询（docs/architecture/旧站迁移方案.md §8）。
 //
 // conversations.type：1=单聊、2=群聊。后台只暴露群聊，单聊消息对管理员也不可见。
 const adminGroupConversationType int8 = 2

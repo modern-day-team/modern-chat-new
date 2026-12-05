@@ -6,7 +6,7 @@ import enConfig from 'tdesign-vue-next/es/locale/en_US'
 import zhConfig from 'tdesign-vue-next/es/locale/zh_CN'
 import { useRoute } from 'vue-router'
 
-import MaintenanceView from '@/views/MaintenanceView.vue'
+import MaintenanceView from '@/views/auth/MaintenanceView.vue'
 import UiDialogHost from '@/components/ui/UiDialogHost.vue'
 import UiMessageHost from '@/components/ui/UiMessageHost.vue'
 import { useAuthStore } from '@/stores/auth'

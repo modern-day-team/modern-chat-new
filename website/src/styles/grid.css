@@ -1,6 +1,6 @@
 /* ===== Modernchat 栅格系统 v1 =====
  * 项目组四个 Web 前端（主站 web / 官网 website / Hub / sso）共用同一份文件，
- * 规范见主仓库 docs/UI设计方案.md §3.6。
+ * 规范见主仓库 docs/frontend/UI设计方案.md §3.6。
  * 唯一真源：Modernchat-new/web/src/assets/grid.css；其余三处是逐字节副本，改完同步。
  *
  * 三条规则：
