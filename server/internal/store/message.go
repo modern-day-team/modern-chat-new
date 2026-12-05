@@ -187,24 +187,6 @@ func markMention(db *gorm.DB, convID uint, userIDs []uint) error {
 		UpdateColumn("mention_unread", true).Error
 }
 
-// MarkRecalled 撤回软标记。返回本次是否真的由「未撤回」变为「已撤回」。
-//
-// 幂等性很关键：调用方据此决定是否回退未读数与广播 recall 帧。
-// 原实现无条件 UPDATE，重复撤回（连点、重发帧）会让 RecallUnreadAdjust
-// 对同一消息再扣一次未读，把接收方其它消息的未读计数吃掉。
-// MarkRecalled 标记撤回并记录撤回时间。
-//
-// 时间必须由服务端产生并落库：前端需要跨刷新、跨设备一致地判断
-// 「撤回提示显示满 3 分钟了吗」，用客户端时钟会在多端之间打架。
-// 返回值第二个是撤回时间，供 WS 广播帧带上。
-func (s *MessageStore) MarkRecalled(id uint) (bool, time.Time, error) {
-	now := time.Now()
-	res := s.db.Model(&model.Message{}).
-		Where("id = ? AND is_recalled = ?", id, false).
-		Updates(map[string]any{"is_recalled": true, "recalled_at": now})
-	return res.RowsAffected > 0, now, res.Error
-}
-
 // RecallWithUnreadAdjust 在同一事务内完成撤回标记与未读回退。
 // 原实现两步分开执行，第二步失败只记日志，撤回仍广播，重复撤回又因条件不成立
 // 不再补账，最终留下永久不一致的未读数。
@@ -325,16 +307,6 @@ func (s *MessageStore) MarkRead(userID, convID uint, upToID uint64) (int64, erro
 func (s *MessageStore) RemoveInbox(userID, convID uint) error {
 	return s.db.Where("user_id = ? AND conversation_id = ?", userID, convID).
 		Delete(&model.UserConversation{}).Error
-}
-
-// RecallUnreadAdjust 撤回未读消息时回退未读（仅未读到该消息的人）。
-func (s *MessageStore) RecallUnreadAdjust(convID, senderID uint, msgID uint64) error {
-	return s.db.Model(&model.UserConversation{}).
-		Where(
-			"conversation_id = ? AND user_id <> ? AND unread_count > 0 AND last_read_message_id < ?",
-			convID, senderID, msgID,
-		).
-		UpdateColumn("unread_count", gorm.Expr("GREATEST(unread_count - 1, 0)")).Error
 }
 
 // InboxOf 单个成员的收件箱行。

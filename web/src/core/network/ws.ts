@@ -64,10 +64,6 @@ export class WsChannel {
     }
   }
 
-  get handshakeFails(): number {
-    return this.fails
-  }
-
   resetHandshakeFails(): void {
     this.fails = 0
   }

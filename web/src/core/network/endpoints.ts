@@ -18,7 +18,6 @@ import type {
   UIDescNode,
   User,
   UserSession,
-  ClientVersionInfo,
 } from '@/types/proto'
 
 // 供业务模块复用的登录/两步验证类型（与 proto.ts 同源）
@@ -929,9 +928,6 @@ export interface VersionInfo {
 export const systemApi = {
   /** 当前构建版本（免鉴权，用于核对升级是否生效） */
   version: () => http.get<VersionInfo>('/version'),
-  /** 各端版本探测（免鉴权；appVersion 低于服务端下限时为 true） */
-  clientVersion: (appVersion: string, platform = 'web') =>
-    http.get<ClientVersionInfo>('/client/version', { platform, appVersion }),
 }
 
 /** 站长视角：按插件名聚合的行 */

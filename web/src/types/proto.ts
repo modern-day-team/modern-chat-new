@@ -60,14 +60,6 @@ export interface UserSession {
   current: boolean
 }
 
-/** /api/client/version 版本探测结果（免鉴权） */
-export interface ClientVersionInfo {
-  version: string
-  minVersion: string
-  upgradeRequired: boolean
-  message?: string
-}
-
 // ===== 会话 =====
 
 /** 1=单聊 2=群聊 3=系统公告会话 */
@@ -439,81 +431,4 @@ export interface AdminGroupMessagesResp {
   hasMore: boolean
 }
 
-/** 在线更新：状态快照（前端轮询） */
-export interface AdminUpdateStatus {
-  available: boolean
-  busy: boolean
-  phase: string
-  log: AdminUpdateLogWindow
-  error?: string
-  version: string
-  commit: string
-  mode?: string
-  repo?: string
-  progress?: { percent: number; phase: string; bytes: number; total: number }
-  auto: AdminAutoUpdateState
-  watch?: AdminSourceWatchState
-}
 
-export interface AdminUpdateLogWindow {
-  start: number
-  end: number
-  total: number
-  more: boolean
-  lines: string[]
-}
-
-export interface AdminSourceWatchState {
-  enabled: boolean
-  available: boolean
-  /** 本机专属（SOURCE_WATCH_DEFAULT_ON）：false 的机器不显示该区块 */
-  hostScoped: boolean
-  intervalSec: number
-  lastCheck?: string
-  nextCheck?: string
-  localSha?: string
-  remoteSha?: string
-  upToDate: boolean
-  result?: string
-  lastError?: string
-  skipReason?: string
-  triggeredSha?: string
-}
-
-export interface AdminUpdateJob {
-  id: string
-  trigger: 'manual' | 'auto'
-  mode: string
-  startedAt: string
-  endedAt?: string
-  result: string
-  fromSha?: string
-  toSha?: string
-  linesTotal: number
-  logFile: string
-}
-
-export interface AdminAutoUpdateState {
-  enabled: boolean
-  available: boolean
-  intervalMin: number
-  lastCheck?: string
-  lastTag?: string
-  upToDate: boolean
-  result?: string
-  lastError?: string
-  nextCheck?: string
-  triggeredTag?: string
-  skipReason?: string
-}
-
-/** 在线更新：检查结果 */
-export interface AdminUpdateCheck {
-  upToDate: boolean
-  local: string
-  remote: string
-  remoteTag: string
-  remoteMsg: string
-  remoteNotes?: string
-  assets?: { name: string; size: number; url: string; sha256?: string }[]
-}

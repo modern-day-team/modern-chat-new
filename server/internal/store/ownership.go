@@ -15,8 +15,6 @@ import (
 // 站长只能通过「转让 + 对方确认」变更，避免误操作把站点弄成无主状态或出现两个站长。
 var (
 	ErrOwnerOnly        = errors.New("只有站长可以执行该操作")
-	ErrOwnerImmutable   = errors.New("站长角色不能在这里调整，请使用「转让站长」")
-	ErrSelfRoleChange   = errors.New("不能调整自己的角色")
 	ErrTransferNotFound = errors.New("转让请求不存在或已被处理")
 	ErrTransferExpired  = errors.New("转让请求已过期，请让站长重新发起")
 	ErrTransferTarget   = errors.New("不能把站长转让给自己或已经是站长的账号")
@@ -39,11 +37,6 @@ type OwnershipTransfer struct {
 
 // TableName 固定表名，避免 GORM 复数化规则变化。
 func (OwnershipTransfer) TableName() string { return "ownership_transfers" }
-
-// AutoMigrateOwnership 建转让表（幂等，作为 SQL 迁移之外的兜底）。
-func (s *UserStore) AutoMigrateOwnership() error {
-	return s.db.AutoMigrate(&OwnershipTransfer{})
-}
 
 // RawRole 读数据库里的原始角色值（不做 owner→admin 归一），用于判断站长身份。
 func (s *UserStore) RawRole(id uint) (string, error) {
@@ -93,18 +86,6 @@ func (s *UserStore) OutgoingTransfer(fromID uint) (*OwnershipTransfer, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// TransferByID 按 ID 取转让记录。
-func (s *UserStore) TransferByID(id uint) (*OwnershipTransfer, error) {
-	var out OwnershipTransfer
-	if err := s.db.Where("id = ?", id).Take(&out).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	return &out, nil
