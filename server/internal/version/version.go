@@ -6,8 +6,8 @@ import "os"
 
 // 以下变量由构建脚本注入；未注入时 Current 会读取 VERSION / COMMIT / BUILD_TIME 环境变量。
 var (
-	Version   = "dev"
-	Commit    = "unknown"
+	Version   = "0.13.0"
+	Commit    = "1abbe7c"
 	BuildTime = "unknown"
 )
 

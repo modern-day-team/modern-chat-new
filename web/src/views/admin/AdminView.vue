@@ -382,6 +382,8 @@ const updateStatus = ref<AdminUpdateStatus | null>(null)
 const updateCheck = ref<AdminUpdateCheck | null>(null)
 const updateChecking = ref(false)
 const updateStarting = ref(false)
+/** 安装模式：release = 直接下载发行包；source = 拉源码本地编译 */
+const updateMode = ref('release')
 /** 状态接口失败：必须显式给错误态 + 重试，否则页签永远停在「加载中」 */
 const updateLoadFailed = ref(false)
 const updateLoadError = ref('')
@@ -424,7 +426,12 @@ function scheduleUpdatePolling() {
 
 async function fetchUpdateStatus() {
   try {
+    const prev = updateStatus.value
     updateStatus.value = await adminApi.updateStatus()
+    // 首次加载时用服务端检测到的部署方式初始化模式选择
+    if (!prev && (updateStatus.value.mode === 'release' || updateStatus.value.mode === 'source')) {
+      updateMode.value = updateStatus.value.mode
+    }
     updateLoadFailed.value = false
     updateLoadError.value = ''
   } catch (e) {
@@ -466,7 +473,7 @@ function startUpdate() {
     onConfirm: async () => {
       updateStarting.value = true
       try {
-        await adminApi.updateStart()
+        await adminApi.updateStart(updateMode.value)
         updateCheck.value = null
         await fetchUpdateStatus()
         scheduleUpdatePolling()
@@ -863,6 +870,13 @@ async function fetchStats() {
 }
 
 // ---- 筛选 ----
+
+function updateModeOptions() {
+  return [
+    { label: t('admin.updateModeRelease'), value: 'release' },
+    { label: t('admin.updateModeSource'), value: 'source' },
+  ]
+}
 
 function mailProviderOptions() {
   return [
@@ -2332,6 +2346,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
                 </UiTag>
               </span>
             </div>
+            <div v-if="updateStatus.progress" class="mc-admin__update-progress">
+              <div class="mc-admin__update-progress-bar" :style="{ width: `${Math.min(100, updateStatus.progress.percent)}%` }"></div>
+              <span class="num">{{ updateStatus.progress.percent.toFixed(1) }}% · {{ fmtBytes(updateStatus.progress.bytes) }} / {{ fmtBytes(updateStatus.progress.total) }}</span>
+            </div>
             <div v-if="updateStatus.mode" class="mc-admin__update-row">
               <span>{{ t('admin.updateMode') }}</span>
               <span class="text-placeholder">
@@ -2415,6 +2433,18 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
                   <span>{{ t('admin.updateNotes') }}</span>
                 </div>
                 <p class="mc-admin__update-notes-body">{{ updateCheck.remoteNotes }}</p>
+              </div>
+              <div v-if="updateCheck.assets?.length" class="mc-admin__update-assets">
+                <div v-for="a in updateCheck.assets" :key="a.name" class="mc-admin__update-row">
+                  <span class="num">{{ a.name }}</span>
+                  <span class="num">
+                    {{ fmtBytes(a.size) }}<template v-if="a.sha256"> · {{ a.sha256.slice(0, 12) }}…</template>
+                  </span>
+                </div>
+              </div>
+              <div class="mc-admin__update-row">
+                <span>{{ t('admin.updateMode') }}</span>
+                <UiSelect v-model="updateMode" :options="updateModeOptions()" class="mc-admin__filter-select" />
               </div>
               <UiButton
                 theme="primary"
@@ -3357,6 +3387,34 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-placeholder);
   flex-shrink: 0;
   min-width: 90px;
+}
+.mc-admin__update-progress {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+}
+.mc-admin__update-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--td-brand-color);
+  transition: width 0.2s ease;
+}
+.mc-admin__update-progress > span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+.mc-admin__update-assets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 160px;
+  overflow: auto;
 }
 .mc-admin__update-log {
   margin: 0;

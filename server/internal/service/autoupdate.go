@@ -48,7 +48,7 @@ type AutoScheduler struct {
 	interval  time.Duration
 	onTrigger AutoUpdateTrigger
 	check     func() (CheckResult, error)
-	start     func() bool
+	start     func(mode string) bool
 
 	mu    sync.Mutex
 	state AutoUpdateState
@@ -202,7 +202,7 @@ func (s *AutoScheduler) tick() {
 		return
 	}
 
-	if s.start == nil || !s.start() {
+	if s.start == nil || !s.start("") {
 		// busy 或部署突然不可用：本轮跳过，下一轮再试（不排队，避免陈旧任务堆积）
 		s.setState(func(st *AutoUpdateState) {
 			st.Result = "skipped"
