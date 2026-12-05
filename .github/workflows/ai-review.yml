@@ -45,12 +45,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENAI_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
-          # 默认 SenseNova 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
-          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://token.sensenova.cn/v1' }}
+          # 默认 DeepSeek 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
+          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://api.deepseek.com' }}
           # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；可用 AI_REVIEW_MODEL 覆盖
-          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/sensenova-6.8-flash-lite' }}
+          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/deepseek-flash' }}
           config.fallback_models: '[]'
-          # SenseNova 6.8 Flash Lite 上下文按 128K 保守声明；PR-Agent 内置表没有该模型时必须显式给上限。
+          # DeepSeek Flash 上下文按 128K 保守声明；PR-Agent 内置表没有该模型时必须显式给上限。
           config.custom_model_max_tokens: '128000'
           # 默认 120s 对长 diff 偏紧，放宽到 10 分钟（job 上限 20 分钟）。
           config.ai_timeout: '600'
@@ -91,11 +91,29 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: 开启自动合并
+      - name: 开启自动合并并删除 head 分支
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr merge ${{ github.event.pull_request.number }} --auto --squash --repo ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -e
+          gh pr merge "$PR_NUMBER" --auto --squash --repo "$GITHUB_REPOSITORY"
+          # 等待 auto-merge 真正完成，避免提前删分支导致合并失败。
+          for i in $(seq 1 60); do
+            state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
+            [ "$state" = "MERGED" ] && break
+            sleep 10
+          done
+          state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
+          if [ "$state" != "MERGED" ]; then
+            echo "::warning::PR 未在 10 分钟内完成合并，跳过分支删除"
+            exit 0
+          fi
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
+            && echo "deleted ${HEAD_REF}" || echo "branch already deleted"

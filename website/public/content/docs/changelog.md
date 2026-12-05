@@ -16,9 +16,10 @@
 - **表情回应开放**：消息气泡下的 emoji 表态（👍 ❤️ 😂 😮 😢 🎉）正式可用。链路此前已完整实现——WS `reaction` 帧（每人每条消息最多一个表情，set/remove，服务端幂等广播）、REST 历史分页聚合 `{emoji,count,mine}`、气泡下方回应条与预设表情选择器——原按设计文档划在二期、以 `FEATURES.reactions=false` 隐藏；现打开开关默认展示。WS/REST 契约无任何变化，跨端契约金样本已含 reaction 帧。
 - **邮件通道接入腾讯云 SES**：后台「系统设置 → 邮件服务」发送通道新增 `ses`（官方 SDK `v20201002`），填 SecretId / SecretKey / 地域 / 发件人即可发信。**验证码与重置密码各用一个模板**——腾讯云要求模板体现具体业务、变量:文字 ≤ 1:5 且不接受全变量模板（用一个 `content` 变量装整篇正文会被判「业务场景模糊」而驳回），因此验证码模板用 `code` / `minutes` / `email` / `username` / `year`，重置密码模板用 `token` / `minutes` / `email` / `username` / `year`；站点域名由模板正文写死，程序只填令牌。模板 ID 留空时该场景退回 Simple 纯文本（需向腾讯云申请非模板发送权限）。地域按部署地填（**香港服务器 `ap-hongkong`**，国内站 `ap-guangzhou`），模板与发件域名按地域隔离，填错会查不到模板。SecretKey 加密落库、永不回显；保存即热生效并可直接发测试邮件。环境变量 `MAIL_SES_SECRET_ID` / `SECRET_KEY` / `REGION` / `TEMPLATE_ID` / `RESET_TEMPLATE_ID` 等价可用。REST 形状不变，`smtp` 新增 `sesResetTemplateId` 字段，`smtp.provider` 新增 `ses` 取值。
 
-- **AI PR 审查接入 GitHub Actions**：新增 `.github/workflows/ai-review.yml`，PR 打开/更新时用 PR-Agent（社区版 v0.51.0，固定到 commit）分析 diff 并留下中文审查评论，无需自建服务器。默认走 SenseNova 的 OpenAI 兼容端点 `https://token.sensenova.cn/v1` + `openai/sensenova-6.8-flash-lite`，密钥只读仓库 Secret `AI_REVIEW_API_KEY`，端点/模型可用仓库变量 `AI_REVIEW_API_BASE` / `AI_REVIEW_MODEL` 覆盖；draft / Bot / fork PR 跳过，同 PR 新推送取消旧运行。审查重点（安全/契约/文档/前端/错误/迁移）写在 `.pr_agent.toml`，AI 只评论、不 approve、不 merge。未配置密钥时只告警跳过，不阻塞 CI。
+- **AI PR 审查接入 GitHub Actions**：新增 `.github/workflows/ai-review.yml`，PR 打开/更新时用 PR-Agent（社区版 v0.51.0，固定到 commit）分析 diff 并留下中文审查评论，无需自建服务器。默认走 DeepSeek 的 OpenAI 兼容端点 `https://api.deepseek.com` + `openai/deepseek-flash`，密钥只读仓库 Secret `AI_REVIEW_API_KEY`，端点/模型可用仓库变量 `AI_REVIEW_API_BASE` / `AI_REVIEW_MODEL` 覆盖；draft / Bot / fork PR 跳过，同 PR 新推送取消旧运行。审查重点（安全/契约/文档/前端/错误/迁移）写在 `.pr_agent.toml`，AI 只评论、不 approve、不 merge。未配置密钥时只告警跳过，不阻塞 CI。
 
 - **AI 审查通过后自动合并**：新增 `AI 审查门禁` job，`PR-Agent` 与四组 CI 全绿后由 `Auto Merge` job 调用 `gh pr merge --auto --squash` 自动合并；`PR-Agent` 发现 `Possible Issue` / `Security` / `Bug` 时 job 失败并阻断合并。规则集关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁。
+- **合并后自动删除 head 分支**：`Auto Merge` job 在 PR 真正进入 `MERGED` 后显式调用 GitHub API 删除同仓库 head 分支，作为 `delete_branch_on_merge` 与 `pull_request: closed` 工作流的兜底，避免分支残留。
 
 ### 修复
 
@@ -74,6 +75,8 @@
 - **新增跨端契约金样本**（`contracts/`）：`ws-frames.json`（WS `ClientFrame` / `ServerFrame` 全帧金样本，与 `proto.ts` 逐字段对应）与 `rest-samples.json`（版本协商 / 当前用户 / 会话列表 / 消息分页关键 REST 响应金样本）。desktop / mobile 各持同步副本并用 `.sha256` 指纹接入 CI 校验——客户端测试直接消费金样本断言"解析口径与主仓库一致"，防止契约漂移。同步流程见 `contracts/README.md`。
 - **新增《Git 开发与提交规范》**（`docs/Git开发与提交规范.md`）：把此前散落在设计文档 §12、AGENTS.md 与口头约定里的规则收敛成单一真源——唯一远端与 `main` 交付、Conventional Commits + 中文描述、文档与代码同提交、提交前自检清单、禁止事项、组件协同与发版顺序，以及 AI 自动提交的边界。官网文档站同步收录（git-workflow.md，中英双语），设计文档 §12 改为引用。
 - **Git 流程补齐分支与 PR**：规范明确 `main` 为受保护分支，所有改动从最新 `main` 建短生命周期分支（`feat/*`、`fix/*`、`docs/*`、`hotfix/*` 等），经 PR 评审 + CI 全绿后以 Squash Merge 合入；禁止直接 push `main`。AI 自动做到「推分支 + 开 PR + 贴自检结果」即停下，不 approve / 不 merge，由用户审查后合并；回滚同样走 `revert` 分支 + PR。设计文档 §12 与官网中英文镜像同步更新。
+- **新增《代码审查技能》**（`docs/代码审查技能.md`）：把安全审计、正确性与边界、契约与文档、测试与输出要求固化为 PR-Agent 的 `extra_instructions`，每次 PR 审查按同一清单执行。
+- **新增《邮件模板》**（`docs/邮件模板.md` + `docs/email-templates/`）：导入 7 个 HTML 邮件模板（验证码 / 重置密码 / 账号中心验证码 / 账号中心重置密码 / 公告 / 通知 / 账号登录通知），记录变量、写死域名与 SES 控制台使用方式；不改动任何发送逻辑。官网文档站同步收录（code-review-skills.md / email-templates.md，中英双语）。
 
 ### 性能优化
 

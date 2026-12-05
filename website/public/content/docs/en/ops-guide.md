@@ -56,7 +56,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `MAIL_SES_SECRET_ID` / `MAIL_SES_SECRET_KEY` | empty | no | required when `MAIL_PROVIDER=ses`: Tencent Cloud SecretId / SecretKey. The admin-console key is encrypted at rest and never echoed |
 | `MAIL_SES_REGION` | `ap-hongkong` | no | SES region, default Hong Kong; mainland China sites use `ap-guangzhou` / `ap-shanghai`. Templates and sender domains are isolated per region, so a wrong region cannot find them; editable in the admin console |
 | `MAIL_SES_TEMPLATE_ID` | empty | no | **verification code template** ID (numeric), variables: `code` / `minutes` / `email` / `username` / `year`. Tencent Cloud requires templates to reflect a concrete business case and keeps a variable:text ratio of 1:5 or less; all-variable templates are rejected. When empty, sends plain text via `Simple` (requires non-template sending permission) |
-| `MAIL_SES_RESET_TEMPLATE_ID` | empty | no | **password reset template** ID (numeric), variables: `token` / `minutes` / `email` / `username` / `year`. The site domain is hard-coded in the template body (Tencent Cloud requires deterministic URL domains); when empty, sends plain text via `Simple` |
+| `MAIL_SES_RESET_TEMPLATE_ID` | empty | no | **password reset template** ID (numeric), variables: `token` / `minutes` / `email` / `username` / `year`. The site domain is hard-coded in the template body (Tencent Cloud requires deterministic URL domains); when empty, sends plain text via `Simple`. Ready-to-copy HTML: [email-templates.md](email-templates.md) |
 | `LOG_RESET_LINK` | `false` | no | legacy config compatibility: when enabled with no mail transport, logs only the **target site** (scheme + host). Tokens and full links are never written to logs. To diagnose mail delivery use the admin console's "Send test email" instead of retrieving a token from logs |
 | `WEB_UPDATE` | `true` | no | site admin console "online update" switch. When `false`, all `/api/admin/update/*` endpoints are unavailable and automatic updates are disabled too; Docker / bare metal deployments are unavailable automatically (see §4.2) |
 | `AUTO_UPDATE` | `true` | no | automatic update switch: on release + systemd deployments, periodically check GitHub Releases and upgrade automatically on a new tag (same path as the admin console update). Only active for release deployments; source / Docker / bare metal skip it. Every trigger writes an `auto_update` audit. Set to `false` to disable |
@@ -534,8 +534,8 @@ The repo uses `.github/workflows/ai-review.yml` to run [PR-Agent](https://github
 
 1. **Settings → Secrets and variables → Actions → New repository secret**: create `AI_REVIEW_API_KEY` with your model API key.
 2. Optional **Repository variables**:
-   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://token.sensenova.cn/v1`.
-   - `AI_REVIEW_MODEL`: model name, default `openai/sensenova-6.8-flash-lite` (the `openai/` prefix selects the OpenAI-compatible adapter).
+   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://api.deepseek.com`.
+   - `AI_REVIEW_MODEL`: model name, default `openai/deepseek-flash` (the `openai/` prefix selects the OpenAI-compatible adapter).
 3. The model must support OpenAI Chat Completions. Keep the key in Secrets; never write it into the workflow, `.pr_agent.toml`, or the repo.
 
 ### 9.2 Triggers & behavior
