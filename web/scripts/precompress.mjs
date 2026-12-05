@@ -17,7 +17,7 @@ import zlib from 'node:zlib'
 
 const DIST = path.resolve(process.argv[2] || 'dist')
 /** 只压文本资源：图片/字体本身已是压缩格式，再压反而变大 */
-const EXT = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.txt', '.xml', '.map'])
+const EXT = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.txt', '.xml'])
 /** 小于这个体积不值得压（省不到几百字节，反而多一次查找） */
 const MIN_BYTES = 1024
 

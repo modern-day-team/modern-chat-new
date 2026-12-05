@@ -22,6 +22,11 @@ on:
 permissions:
   contents: write
 
+# 同 tag 重推 / 手动 rerun 不能并发 create/upload --clobber，避免资产互相覆盖
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -42,6 +47,18 @@ jobs:
       - name: 版本一致性校验
         run: sh scripts/check-version.sh
 
+      # check-version.sh 对 tag 只告警；发版必须强制 tag 与基准版本一致
+      - name: tag 与 CHANGELOG 基准一致
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          version="${TAG_NAME#v}"
+          base=$(awk '/^## \[[0-9]/{gsub(/[\[\]]/, "", $2); print $2; exit}' CHANGELOG.md)
+          if [ "$version" != "$base" ]; then
+            echo "::error::tag $TAG_NAME 与 CHANGELOG 基准版本 $base 不一致"
+            exit 1
+          fi
+
       # 经 env 间接引用 tag 名，避免 ${{ }} 直接插入 shell 带来注入面
       - name: 打包发行附件
         env:
@@ -53,7 +70,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          # package-release.sh 会去掉 tag 的 v 前缀，这里保持同一口径。
+          version="${TAG_NAME#v}"
+          assets=(
+            "dist-release/modernchat-${version}-linux-amd64.tar.gz"
+            "dist-release/modernchat-${version}-linux-amd64.tar.gz.sha256"
+            "dist-release/modernchat-${version}-linux-arm64.tar.gz"
+            "dist-release/modernchat-${version}-linux-arm64.tar.gz.sha256"
+          )
+          for asset in "${assets[@]}"; do
+            [ -f "$asset" ] || { echo "::error::缺少发行资产 $asset"; exit 1; }
+          done
           ls -la dist-release/
           # Release 已存在（如重跑 / 手动建过）时退化为覆盖上传附件，保证可重复执行
-          gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes dist-release/* \
-            || gh release upload "$TAG_NAME" --clobber dist-release/*
+          gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes "${assets[@]}" \
+            || gh release upload "$TAG_NAME" --clobber "${assets[@]}"

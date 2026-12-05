@@ -768,3 +768,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Migrations are embedded with `go:embed` via `server/migrations/embed.go`; `store.RunMigrations` uses an `iofs` source and fails startup on a missing source, dirty schema, or a version below `ExpectedVersion` (currently 39). `AutoMigrate` now includes the ownership-transfer table.
 - Recall marking and unread rollback share one transaction; duplicate `client_msg_id` conflicts replay the stored message. Role changes take a real row lock, and admin ban/unban/reset use field-level updates with an expression-incrementing `token_version`.
 - The in-memory limiter no longer clears all buckets every 10 minutes; WS handshakes use gin's proxy-aware `ClientIP()`. WASM uses a cross-runtime compilation cache plus a concurrency cap; the admin-configured AI timeout is honored. Mail guard fails closed and reset-link logging stores only a hash prefix.
+
+### 13.11 Frontend & engineering gate hardening (2026-12-05)
+- Optimistic messages use a monotonic local id; history paging is capped at 20 pages; virtual-list items re-measure when content changes. Upload presign has a 15s timeout and a global concurrency queue; the PWA keeps the previous cache; plugin deep links wait for page registration.
+- Literal `|` in i18n copy is escaped, fallback locale is fixed, and login/2FA/SSO redirects use a same-origin allowlist. Token auditing is now a real gate; low-frequency chat panels are async components.
+- `scripts/check-contracts.mjs --check` validates golden-sample fingerprints, versions and WS frames in CI. AI review fails closed without a key, integration tests fail on DB errors in CI, and releases enforce tag/version equality with explicit asset lists.
+- Website i18n checks run in CI; Markdown is precompressed; plugin drift checks detect stale copies; installers enforce sha256 and executable bits and back up nginx config.

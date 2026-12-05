@@ -19,6 +19,8 @@ import AuthScene from '@/components/common/AuthScene.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
+import { safeRedirect } from '@/core/network/safeRedirect'
 import { MessagePlugin } from '@/components/ui/feedback'
 
 import { authApi } from '@/core/network/endpoints'
@@ -44,12 +46,8 @@ let redirectTo = '/chat'
 onMounted(async () => {
   const error = typeof route.query.error === 'string' ? route.query.error : ''
   const ticket = typeof route.query.ticket === 'string' ? route.query.ticket : ''
-  // 后端 ssoSafeNext 只放行站内相对路径；空值按默认落地页处理
-  const redirect =
-    typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
-      ? route.query.redirect
-      : '/chat'
-  redirectTo = redirect
+  // 后端 ssoSafeNext 只放行站内相对路径；前端再校验一次，防 `//evil.com` 这类绕过。
+  redirectTo = safeRedirect(route.query.redirect)
   if (!ticket || error) {
     failed.value = true
     exchanging.value = false
@@ -58,7 +56,7 @@ onMounted(async () => {
   try {
     const payload = await authApi.ssoExchange({ ticket })
     // 先摘掉地址栏里的票据：刷新/复制不应再次消费，也不该把凭据留在历史记录里
-    await router.replace({ query: { redirect } })
+    await router.replace({ query: { redirect: redirectTo } })
     auth.applyAuth(payload)
     // WS 已改为凭 HttpOnly Cookie 握手（不再把 token 放 URL），而 ssoExchange
     // 响应本身不写 cookie：先打一次带 Authorization 的 /me，让后端补发新账号的
@@ -72,7 +70,7 @@ onMounted(async () => {
     await router.replace(redirectTo)
   } catch {
     failed.value = true
-    await router.replace({ query: { redirect } })
+    await router.replace({ query: { redirect: redirectTo } })
   } finally {
     exchanging.value = false
   }

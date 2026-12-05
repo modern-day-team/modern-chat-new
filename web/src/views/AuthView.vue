@@ -4,6 +4,8 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
+import { safeRedirect } from '@/core/network/safeRedirect'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { Form as TForm, FormItem as TFormItem } from 'tdesign-vue-next'
 import type { FormInstanceFunctions, FormProps } from 'tdesign-vue-next'
@@ -164,7 +166,7 @@ async function doSubmit() {
       )
       void MessagePlugin.success(t('auth.registerOk'))
     }
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/chat'
+    const redirect = safeRedirect(route.query.redirect)
     await router.push(redirect)
   } catch (e) {
     void MessagePlugin.error(te(e) || t('auth.opFailed'))
@@ -306,7 +308,7 @@ async function verifyTwofa() {
     await auth.verifyTwofa(twofaTicket.value, twofaCode.value.trim())
     stopTwofaEmailTimer()
     void MessagePlugin.success(t('auth.loginOk'))
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/chat'
+    const redirect = safeRedirect(route.query.redirect)
     await router.push(redirect)
   } catch (e) {
     void MessagePlugin.error(te(e) || t('auth.verifyFailed'))

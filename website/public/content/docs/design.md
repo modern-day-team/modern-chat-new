@@ -787,3 +787,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **限流与握手**：内存限流改为按空闲时间清理活跃桶，消除 10 分钟边界的双倍配额；WS 握手改用 gin 按 `TRUSTED_PROXIES` 解析后的 `ClientIP()`，同机反代不再绕过 IP 配额。
 - **WASM 与 AI**：WASM 使用跨 Runtime 编译缓存 + 16 并发信号量，相同字节码只编译一次；AI 代理 `SafeRequestWithAuthTimeout` 的 `client.Timeout` 改为传入值，管理员配置的长超时真正生效。
 - **发信风控**：发信统计查询失败改为 fail-closed，避免计数表故障期间被当无配额发信通道；`LOG_RESET_LINK` 仅记录链接 SHA-256 前缀而非明文。
+
+### 13.11 前端与工程门禁加固（2026-12-05）
+- **前端状态机**：乐观消息本地 id 改为「时间戳×1000 + 自增序号」，消除同毫秒碰撞；历史上翻增加 20 页上限（`loadMore` 是前置插入，不能复用裁剪最新消息的 `trimMessages`）；`DynamicScrollerItem` 增加 `sizeDependencies`，编辑/表情/撤回后重新测量。
+- **上传与 PWA**：预签名请求加 15s 超时；上传执行进入并发为 3 的全局队列；Service Worker 保留上一版缓存，避免长开页面懒加载 chunk 404；插件深链等待 iframe `addPage` 注册后再判定 notFound。
+- **文案与安全**：vue-i18n 字面 `|` 统一用 `{'|'}` 转义，回退语言固定 `zh-CN`；登录 / 2FA / SSO 回流统一 `safeRedirect` 站内白名单；令牌审计改为退出码 1 的真实门禁，上传卡片 / 后台进度条硬编码颜色改走 `--td-*` / `--mc-*` 令牌。
+- **包体**：聊天页低频面板改异步组件，Vite 不再强制合并 TDesign 大 chunk；`npm test` 固定 `--pool=forks` 以兼容 Node 26。
+- **跨端契约**：新增 `scripts/check-contracts.mjs`，CI 校验 `contracts/*.sha256`（LF 归一化）、REST 版本样本与 CHANGELOG 一致、WS 帧类型存在于 `proto.ts`；金样本版本同步到 0.13.0。
+- **CI / 发版**：AI 审查缺密钥时 fail-closed；集成测试在 `DB_DSN` / `CI` 环境下连接失败直接 FAIL；Release 强制 tag 版本号等于 CHANGELOG 基准，增加 `concurrency` 与按 tag 精确资产列表；官网 i18n 特殊字符自检进 CI。
+- **运维脚本**：`update-release.sh` 支持指定 tag 并输出版本对比；`install.sh` 强制校验 sha256 与执行位、备份 nginx 配置；Markdown 纳入预压缩并由 nginx `text/markdown` 提供；插件同步校验能发现残留副本；文档站补齐旧站迁移方案与邮件模板目录镜像。

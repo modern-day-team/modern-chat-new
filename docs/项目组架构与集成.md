@@ -8,7 +8,7 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 
 | 仓库 | GitHub | 形态 | 定位 | 开发默认端口（web / 后端 / DB） | 最新发布 |
 |---|---|---|---|---|---|
-| **Modernchat-new（核心）** | modern-chat-new | Go 1.26 + Vue 3 monorepo | 聊天平台本体：REST / WS / 插件 / 官网 / 站长后台 | 5173、官网 5174 / 8080 / 3306 | 0.12.0 |
+| **Modernchat-new（核心）** | modern-chat-new | Go 1.26 + Vue 3 monorepo | 聊天平台本体：REST / WS / 插件 / 官网 / 站长后台 | 5173、官网 5174 / 8080 / 3306 | 0.13.0 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | 项目组统一管理面板：服务实例注册与探测、更新编排、统一管理后台、**OAuth Provider（统一登录中心）** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | 独立 SSO 身份服务：注册登录 / 邮箱验证码 / 站长账号管理，可脱离 Hub 单独给主仓库做身份源 | 5175 / 8090 / 3307 | 0.1.0 |
 | Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | 桌面客户端（扫码登录 + 最小聊天闭环，token 存系统钥匙串） | 1420 / — / — | 0.1.0 |

@@ -8,12 +8,8 @@ import { CallIcon, CameraIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
 import AddFriendDialog from '@/components/chat/AddFriendDialog.vue'
 import AppRail from '@/components/chat/AppRail.vue'
 import ConvSidebar from '@/components/chat/ConvSidebar.vue'
-import DetailPanel from '@/components/chat/DetailPanel.vue'
-import FavoriteDrawer from '@/components/chat/FavoriteDrawer.vue'
 import GroupPane from '@/components/chat/GroupPane.vue'
 import MessagePane from '@/components/chat/MessagePane.vue'
-import NotificationDrawer from '@/components/chat/NotificationDrawer.vue'
-import PluginDrawer from '@/components/chat/PluginDrawer.vue'
 import { readPluginInstallQuery } from '@/components/chat/pluginMarket'
 import PaneResizer from '@/components/common/PaneResizer.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -30,9 +26,14 @@ import { PANE_LIMITS, useLayoutStore, type PaneKey } from '@/stores/layout'
 import { usePluginsStore } from '@/stores/plugins'
 import { useSiteStore } from '@/stores/site'
 
-// 公告弹窗只在收到公告时显示：拆成异步 chunk，聊天首屏少下载 TDesign Dialog/表单样式（gzip ~48KB）
+// 低频面板按需加载：聊天首屏不再下载详情面板 / 收藏 / 通知 / 插件抽屉 / 通话浮层。
+// 公告弹窗只在收到公告时显示，同样拆成异步 chunk（gzip ~48KB）。
 const AnnouncementDialog = defineAsyncComponent(() => import('@/components/chat/AnnouncementDialog.vue'))
-import CallOverlay from '@/components/call/CallOverlay.vue'
+const DetailPanel = defineAsyncComponent(() => import('@/components/chat/DetailPanel.vue'))
+const FavoriteDrawer = defineAsyncComponent(() => import('@/components/chat/FavoriteDrawer.vue'))
+const NotificationDrawer = defineAsyncComponent(() => import('@/components/chat/NotificationDrawer.vue'))
+const PluginDrawer = defineAsyncComponent(() => import('@/components/chat/PluginDrawer.vue'))
+const CallOverlay = defineAsyncComponent(() => import('@/components/call/CallOverlay.vue'))
 import { useWsStore } from '@/stores/ws'
 import type { ServerFrame } from '@/types/proto'
 

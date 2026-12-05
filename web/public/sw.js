@@ -5,7 +5,7 @@
  * 注册时的 scope 也默认落在这个目录，不会拦截根路径的官网。
  */
 const ROOT = new URL('./', self.location).pathname // '/app/'
-const CACHE = 'mc-pwa-v3'
+const CACHE = 'mc-pwa-v4'
 const SHELL = [ROOT, `${ROOT}manifest.webmanifest`, `${ROOT}icon-192.png`]
 
 /** 站内路径补上 base 前缀；已经是绝对地址 / 已带 base 的保持原样 */
@@ -29,9 +29,15 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))),
+    caches.keys().then((keys) => {
+      // 只保留当前与上一版缓存：长开的旧页面仍可能请求上一版 hash 的懒加载 chunk，
+      // 立刻全删会让设置/后台/插件页 404。按版本号保留最近两版，其余清理。
+      const outdated = keys
+        .filter((k) => k.startsWith('mc-pwa-') && k !== CACHE)
+        .sort()
+        .slice(0, -1)
+      return Promise.all(outdated.map((k) => caches.delete(k)))
+    }),
   )
   self.clients.claim()
 })

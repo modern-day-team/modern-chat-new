@@ -44,6 +44,11 @@
 - **限流与 WS 握手边界收紧**：内存令牌桶不再每 10 分钟整体清空；WS 握手改用可信代理解析后的 `ClientIP()`，同机反代不再绕过 IP 配额。
 - **WASM 与 AI 超时**：WASM 使用跨 Runtime 编译缓存 + 并发上限，避免公开路由反复编译打满 CPU；AI 代理的管理员配置超时真正生效。
 - **发信风控故障改拒绝**：发信统计查询失败时不再放行注册 / 验证码 / 重置接口；`LOG_RESET_LINK` 只记录链接哈希前缀。
+- **前端状态机与视觉一致性**：乐观消息改用单调本地 id，杜绝同毫秒连发索引碰撞；虚拟列表补 `sizeDependencies`，编辑/表情/撤回后不再高度错乱；历史上翻增加页数上限，避免缓存无限增长。上传补 15s 预签名超时与全局并发队列；PWA 保留上一版缓存，避免长开页面懒加载 404；插件深链等待页面注册完成，不再先闪“页面不存在”。
+- **前端安全与文案**：登录 / 2FA / SSO 回流统一走 `safeRedirect` 站内白名单，堵住 `//evil.com` 开放重定向；vue-i18n 文案中的字面 `|` 全部转义，提示不再被截断；固定回退语言为简体中文。令牌审计从“只报告”改为真正门禁，上传卡片与后台进度条硬编码颜色改走主题令牌。
+- **首屏包体**：聊天页详情 / 收藏 / 通知 / 插件抽屉 / 通话浮层改为异步组件，TDesign 不再强制合成超大 chunk；`npm test` 固定 `vitest run --pool=forks` 兼容 Node 26。
+- **CI 与契约门禁**：新增 `scripts/check-contracts.mjs --check`，校验金样本指纹、版本与 WS 帧同步，REST 版本样本对齐 0.13.0；AI 审查缺密钥时 fail-closed，不再“未审查也自动合并”；集成测试在 CI 下连库失败直接 FAIL，杜绝假通过；发版强制 tag 与 CHANGELOG 版本一致并加并发保护、按 tag 精确上传资产。
+- **官网与脚本**：官网 i18n 特殊字符自检进 CI；Markdown 纳入预压缩且 nginx 开启 `text/markdown`；插件同步 `--check` 能发现源码已删的残留副本；`update-release.sh` 的 `TAG` 参数真正生效、`--check` 输出版本对比；安装脚本强制校验 sha256 与执行位并备份 nginx 配置。
 
 - **通话 ICE 配置从未真正下发**：`CallOverlay` 取 `GET /api/call/config` 时用裸 `fetch` 不带 `Authorization` 头，而该接口在鉴权组（仅认 Bearer），登录用户也恒 401 且被静默吞掉——STUN/TURN 配置从未到达 `RTCPeerConnection`，同网靠 host candidates 能通、跨 NAT 部署打不通。改走统一 REST 客户端（带鉴权 / 超时 / 401 处理）。
 - **网络抖动不再立即挂断**：WebRTC `disconnected` 常是暂态（ICE 换路径、Wi-Fi 抖动），原先与终态 `failed` 同等处理直接结束通话。现在 `disconnected` 给 10s 宽限，恢复 `connected` 即撤销，超时才挂断；`failed` 仍是终态。
