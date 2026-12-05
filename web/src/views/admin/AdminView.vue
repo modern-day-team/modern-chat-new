@@ -2346,7 +2346,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
                 </UiTag>
               </span>
             </div>
-            <div v-if="updateStatus.progress" class="mc-admin__update-progress">
+            <div v-if="updateStatus.progress && updateStatus.progress.phase === 'downloading'" class="mc-admin__update-progress">
               <div class="mc-admin__update-progress-bar" :style="{ width: `${Math.min(100, updateStatus.progress.percent)}%` }"></div>
               <span class="num">{{ updateStatus.progress.percent.toFixed(1) }}% · {{ fmtBytes(updateStatus.progress.bytes) }} / {{ fmtBytes(updateStatus.progress.total) }}</span>
             </div>
