@@ -135,7 +135,8 @@ func (s *SourceWatcher) SetRepo(repo string) {
 	}
 }
 
-// Start 启动轮询。只有源码模式且仓库根有 .git 时可用；否则只写状态不启动。
+// Start 启动轮询。只有 git clone 部署（仓库根有 .git）才可用；与站长选择的
+// 「更新方式」无关——选了二进制更新时，实时源码更新仍可独立开启。
 func (s *SourceWatcher) Start() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -147,7 +148,7 @@ func (s *SourceWatcher) Start() bool {
 		s.state.SkipReason = "更新功能未装配（WEB_UPDATE=false）"
 		return false
 	}
-	if s.updater.Mode() != "source" {
+	if !s.updater.ModeAvailable("source") {
 		s.state.Available = false
 		s.state.SkipReason = "当前不是源码（git clone）部署，实时源码更新不可用"
 		return false

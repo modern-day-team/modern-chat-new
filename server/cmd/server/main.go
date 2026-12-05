@@ -156,6 +156,7 @@ func main() {
 	// RELEASE_REPO_GITHUB 或默认官方仓库走 GitHub Release，git clone 部署仍走源码模式）。
 	// Docker / 裸机自动不可用。
 	var updater *service.Updater
+	logDir := filepath.Join(cfg.DataDir, "logs")
 	if cfg.WebUpdate {
 		wd, wdErr := os.Getwd()
 		root := ""
@@ -168,6 +169,10 @@ func main() {
 			Repo:  cfg.ReleaseRepoGithub,
 			Token: cfg.GithubToken,
 		})
+		// 日志目录必须先于模式日志设置：更新方式偏好持久化在 DATA_DIR/logs/update-mode，
+		// 否则启动日志里的 mode 与随后几个小时的后台展示会不一致。
+		updater.SetLogDir(logDir)
+		updater.LoadModePref()
 		if updater.Available() {
 			slog.Info("web update enabled", "mode", updater.Mode(), "repo", updater.Repo(), "root", updater.RootDir(), "port", updater.Port())
 		}
@@ -181,37 +186,32 @@ func main() {
 	// 源码模式与 Docker / 裸机在 Start() 里自行跳过并写入 skipReason。
 	auditStore := store.NewAuditStore(db)
 	var autoScheduler *service.AutoScheduler
-	if cfg.AutoUpdate && cfg.WebUpdate {
-		autoScheduler = service.NewAutoScheduler(updater,
-			time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute,
-			func(tag, local, remote string) {
-				detail := "检测到新版本 " + tag + "（本地 " + local + "），自动触发升级"
-				if err := auditStore.Record(store.AuditEntry{
-					AdminID:    0, // 系统触发，非某位站长手动操作
-					Action:     "auto_update",
-					TargetType: "system",
-					TargetName: "web_update",
-					Detail:     detail,
-					IP:         "system",
-				}); err != nil {
-					slog.Warn("auto update audit write failed", "err", err.Error())
-				}
-			})
-		autoScheduler.Start()
-	} else {
-		slog.Info("auto update disabled", "autoUpdate", cfg.AutoUpdate, "webUpdate", cfg.WebUpdate)
-		// 即使关闭也构造一个未启动的调度器，让后台能显示「已关闭」状态
-		autoScheduler = service.NewAutoScheduler(updater, time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute, nil)
+	onAutoTrigger := func(tag, local, remote string) {
+		detail := "检测到新版本 " + tag + "（本地 " + local + "），自动触发升级"
+		if err := auditStore.Record(store.AuditEntry{
+			AdminID:    0, // 系统触发，非某位站长手动操作
+			Action:     "auto_update",
+			TargetType: "system",
+			TargetName: "web_update",
+			Detail:     detail,
+			IP:         "system",
+		}); err != nil {
+			slog.Warn("auto update audit write failed", "err", err.Error())
+		}
+	}
+	autoScheduler = service.NewAutoScheduler(updater,
+		time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute, onAutoTrigger)
+	// 后台站长手动启停（DATA_DIR/logs/update-auto）优先于 .env 的 AUTO_UPDATE。
+	autoScheduler.SetDefaultEnabled(cfg.AutoUpdate && cfg.WebUpdate)
+	if !autoScheduler.Start() {
+		slog.Info("auto update not running", "autoUpdate", cfg.AutoUpdate, "webUpdate", cfg.WebUpdate,
+			"reason", autoScheduler.State().SkipReason)
 	}
 
 	// 实时源码编译更新：轮询 GitHub main 分支 commit，发现新提交触发源码更新。
 	// 默认关闭；启用需站长在后台输入登录密码。仅源码（git clone）部署可用，
 	// 其余部署在 Start() 内写 skipReason，后台展示「不可用 + 原因」。
 	// 更新任务日志持久化到 DATA_DIR/logs（进程重启后仍可回看历史）。
-	logDir := filepath.Join(cfg.DataDir, "logs")
-	if cfg.WebUpdate {
-		updater.SetLogDir(logDir)
-	}
 	var sourceWatcher *service.SourceWatcher
 	if cfg.WebUpdate {
 		sourceWatcher = service.NewSourceWatcher(updater, 2*time.Minute, logDir)

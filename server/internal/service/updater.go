@@ -58,6 +58,10 @@ type Updater struct {
 	lines  []string
 	errMsg string
 
+	// modePref 站长选择的更新方式偏好（release | source），持久化到
+	// DATA_DIR/logs/update-mode；与「当前任务方式」mode 分离，任务结束不污染偏好。
+	modePref string
+
 	// 发行版下载进度（供 Status 快照使用）
 	downloadBytes int64
 	downloadTotal int64
@@ -69,7 +73,11 @@ type Updater struct {
 	jobID  string // 当前（或最近一次）任务 id
 }
 
-const maxLogLines = 600
+const (
+	maxLogLines = 600
+	// updateModeFile 更新方式偏好文件名（落在 DATA_DIR/logs）。
+	updateModeFile = "update-mode"
+)
 
 // DefaultReleaseRepo 官方发行版托管仓库。RELEASE_API_URL / RELEASE_DL_URL /
 // RELEASE_REPO_GITHUB 都未配置时的兜底更新源，与 install.sh 默认值保持一致。
@@ -158,27 +166,44 @@ func (u *Updater) isReleaseMode() bool {
 	return err != nil
 }
 
-func (u *Updater) rootDirOK() bool {
-	if u.rootDir == "" {
-		return false
-	}
-	// systemd 模板单元是自重启的唯一可靠方式，两种模式都必须存在
+// systemdOK systemd 模板单元是两种更新方式自重启的唯一可靠方式。
+func (u *Updater) systemdOK() bool {
 	if _, err := os.Stat("/etc/systemd/system/modernchat@.service"); err != nil {
 		return false
 	}
-	if _, err := os.Stat("/run/systemd/system"); err != nil {
+	_, err := os.Stat("/run/systemd/system")
+	return err == nil
+}
+
+// modeCapable 部署是否具备指定更新方式的产物条件：
+//   - release（二进制更新）：bin/modernchat-server 存在，发行包直接替换二进制
+//   - source（源码更新）：.git 存在，拉取源码后本地编译
+func (u *Updater) modeCapable(mode string) bool {
+	if u.rootDir == "" {
 		return false
 	}
-	if u.isReleaseMode() {
-		// 发行版：安装目录 + 后端二进制存在即可
-		if _, err := os.Stat(filepath.Join(u.rootDir, "bin", "modernchat-server")); err != nil {
-			return false
-		}
-		return true
+	switch mode {
+	case "release":
+		_, err := os.Stat(filepath.Join(u.rootDir, "bin", "modernchat-server"))
+		return err == nil
+	case "source":
+		_, err := os.Stat(filepath.Join(u.rootDir, ".git"))
+		return err == nil
 	}
-	// 源码模式：git 仓库
-	_, err := os.Stat(filepath.Join(u.rootDir, ".git"))
-	return err == nil
+	return false
+}
+
+// ModeAvailable 当前部署是否支持指定更新方式（前端据此提示不可用选项）。
+func (u *Updater) ModeAvailable(mode string) bool {
+	return u.systemdOK() && u.modeCapable(mode)
+}
+
+// rootDirOK 是否支持图形化更新：systemd 部署 + 至少一种更新方式可用。
+func (u *Updater) rootDirOK() bool {
+	if u.rootDir == "" || !u.systemdOK() {
+		return false
+	}
+	return u.modeCapable("release") || u.modeCapable("source")
 }
 
 // Available 是否支持图形化更新（Docker / 裸机 nohup 部署返回 false）。
@@ -193,10 +218,32 @@ func (u *Updater) Port() string { return u.port }
 // Repo Release 托管仓库（owner/repo；发行版模式下是实际更新源）。
 func (u *Updater) Repo() string { return u.repo }
 
-// Mode 更新模式名。
+// Mode 生效的更新方式：release（二进制更新）/ source（源码更新）。
+// 优先用站长保存的偏好；偏好对应方式不可用时退回另一种可用方式；
+// 未保存偏好时默认 release（二进制更新），不可用再退回 source。
 func (u *Updater) Mode() string {
-	if u.mode != "" {
-		return u.mode
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.effectiveModeLocked()
+}
+
+// effectiveModeLocked 计算生效方式。调用方必须持有 u.mu。
+func (u *Updater) effectiveModeLocked() string {
+	if pref := u.modePref; pref == "release" || pref == "source" {
+		if u.ModeAvailable(pref) {
+			return pref
+		}
+		if u.ModeAvailable(otherMode(pref)) {
+			return otherMode(pref)
+		}
+		return pref
+	}
+	// 无持久化偏好：产品默认二进制更新，不可用时退回源码更新
+	if u.ModeAvailable("release") {
+		return "release"
+	}
+	if u.ModeAvailable("source") {
+		return "source"
 	}
 	if u.isReleaseMode() {
 		return "release"
@@ -204,8 +251,89 @@ func (u *Updater) Mode() string {
 	return "source"
 }
 
+// otherMode 另一种更新方式。
+func otherMode(mode string) string {
+	if mode == "source" {
+		return "release"
+	}
+	return "source"
+}
+
+// ModeLabel 更新方式的中文名（错误信息 / 审计用）。
+func ModeLabel(mode string) string {
+	switch mode {
+	case "release":
+		return "二进制更新"
+	case "source":
+		return "源码更新"
+	}
+	return mode
+}
+
+// SetMode 保存站长选择的更新方式（持久化到 DATA_DIR/logs/update-mode）。
+func (u *Updater) SetMode(mode string) error {
+	mode = strings.TrimSpace(mode)
+	if mode != "release" && mode != "source" {
+		return fmt.Errorf("更新方式只能是 release（二进制更新）或 source（源码更新）")
+	}
+	if !u.ModeAvailable(mode) {
+		return fmt.Errorf("当前部署不支持「%s」", ModeLabel(mode))
+	}
+	u.mu.Lock()
+	u.modePref = mode
+	u.mu.Unlock()
+	return u.writeModePref(mode)
+}
+
+// modePrefPath 偏好文件路径；无日志目录时返回空（无法持久化）。
+func (u *Updater) modePrefPath() string {
+	dir := u.effectiveLogDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, updateModeFile)
+}
+
+// writeModePref 原子写偏好文件（临时文件 + rename）。
+func (u *Updater) writeModePref(mode string) error {
+	p := u.modePrefPath()
+	if p == "" {
+		return nil // 无持久化目录：内存生效即可，不阻断使用
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, []byte(mode+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// LoadModePref 读取偏好文件；缺失 / 非法时保持空（Mode() 按默认 release 处理）。
+// 必须在 SetLogDir 之后调用，否则读不到 DATA_DIR/logs/update-mode。
+func (u *Updater) LoadModePref() {
+	p := u.modePrefPath()
+	if p == "" {
+		return
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	v := strings.TrimSpace(string(data))
+	if v != "release" && v != "source" {
+		return
+	}
+	u.mu.Lock()
+	u.modePref = v
+	u.mu.Unlock()
+}
+
 // Status 当前状态快照。
 func (u *Updater) Status() StatusView {
+	// Mode() 内部持 u.mu，必须在锁定前求值，否则自锁。
+	mode := u.Mode()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	progress := Progress{Phase: u.phase}
@@ -222,10 +350,10 @@ func (u *Updater) Status() StatusView {
 		Error:     u.errMsg,
 		Version:   version.Current().Version,
 		Commit:    version.Current().Commit,
-		Mode:      u.Mode(),
+		Mode:      mode,
 		Progress:  progress,
 	}
-	if u.isReleaseMode() {
+	if mode == "release" {
 		view.Repo = u.repo
 	}
 	return view
@@ -294,11 +422,22 @@ func versionParts(s string) []int {
 	return out
 }
 
-// Check 检查是否有新版本。发行版模式查询 Release API；源码模式对比 origin/main。
-func (u *Updater) Check() (CheckResult, error) {
+// Check 按生效的更新方式检查是否有新版本。
+func (u *Updater) Check() (CheckResult, error) { return u.CheckMode("") }
+
+// CheckMode 检查指定更新方式（mode 为空时用生效方式）：
+// release 查询 Release API；source 对比 origin/main。
+func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 	var res CheckResult
+	mode = strings.TrimSpace(mode)
+	if mode != "release" && mode != "source" {
+		mode = u.Mode()
+	}
 	if !u.rootDirOK() {
 		return res, fmt.Errorf("当前部署方式不支持在线更新（需要 install.sh 的 systemd 部署）")
+	}
+	if !u.ModeAvailable(mode) {
+		return res, fmt.Errorf("当前部署不支持「%s」", ModeLabel(mode))
 	}
 	u.mu.Lock()
 	if u.busy {
@@ -307,7 +446,7 @@ func (u *Updater) Check() (CheckResult, error) {
 	}
 	u.mu.Unlock()
 
-	if u.isReleaseMode() {
+	if mode == "release" {
 		info, err := u.latestRelease()
 		if err != nil {
 			return res, err
@@ -348,8 +487,8 @@ func (u *Updater) Check() (CheckResult, error) {
 	return res, nil
 }
 
-// Start 启动后台更新任务（手动触发）。返回 false 表示已在进行中。
-// mode 取 "release" 或 "source"，为空时按当前部署方式选择。
+// Start 启动后台更新任务（手动触发）。返回 false 表示已在进行中或方式不可用。
+// mode 取 "release"（二进制更新）或 "source"（源码更新），为空时按生效方式。
 func (u *Updater) Start(mode string) bool { return u.startUpdate(mode, "manual") }
 
 // StartAuto 自动调度触发（SourceWatcher / 自动更新），历史记录标记为 auto。
@@ -359,15 +498,19 @@ func (u *Updater) startUpdate(mode, trigger string) bool {
 	if !u.rootDirOK() {
 		return false
 	}
+	// Mode() 内部持 u.mu，必须在锁定前求值，否则自锁
+	if mode != "release" && mode != "source" {
+		mode = u.Mode()
+	}
+	if !u.ModeAvailable(mode) {
+		return false
+	}
 	u.mu.Lock()
 	if u.busy {
 		u.mu.Unlock()
 		return false
 	}
 	u.busy = true
-	if mode != "release" && mode != "source" {
-		mode = u.Mode()
-	}
 	u.mode = mode
 	u.phase = "pulling"
 	u.errMsg = ""

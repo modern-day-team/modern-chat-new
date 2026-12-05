@@ -984,8 +984,12 @@ export default {
     globalNormal: '正常',
     // 在线更新
     tabUpdates: '在线更新',
-    updateModeRelease: '更新方式：下载发行版（无需本机编译）',
-    updateModeSource: '更新方式：源码编译（需要服务器已安装 Go / Node）',
+    updateModeRelease: '二进制更新（下载发行版，无需编译）',
+    updateModeSource: '源码更新（服务器本机编译）',
+    updateModeHint:
+      '默认二进制更新：直接下载官方发行版资产，速度快、不依赖服务器上的 Go / Node。源码更新会拉取 main 分支并在服务器编译，耗时较长；实时源码编译更新仍可单独开启。',
+    updateWatchExclusiveHint:
+      '已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。',
     updateHint:
       '从代码仓库拉取最新版本并在本机编译，随后自动重启服务。仅支持一键安装（systemd）部署；Docker / 裸机请用服务器上的 scripts/update.sh。',
     updateUnavailable:
@@ -1006,6 +1010,10 @@ export default {
     autoUpdateTitle: '自动更新',
     autoUpdateOn: '已开启',
     autoUpdateOff: '未开启',
+    autoUpdateEnable: '启用自动更新',
+    autoUpdateDisable: '关闭自动更新',
+    autoUpdateEnabled: '自动更新已启用',
+    autoUpdateDisabled: '自动更新已关闭',
     autoUpdateInterval: '检查间隔',
     autoUpdateMinutes: '分钟',
     autoUpdateLastCheck: '上次检查',
@@ -1037,6 +1045,15 @@ export default {
       '将定期检查 GitHub main 分支的新提交；发现新提交时在旧进程运行期间完成编译，成功后替换并重启。请输入当前登录密码确认：',
     updateWatchPasswordPlaceholder: '当前登录密码',
     updateWatchPasswordRequired: '请输入当前登录密码',
+    updateWatchWarnTitle: '开启实时源码更新前的风险提示',
+    updateWatchWarnBody:
+      '本选项用于调试。若您完全不了解本项目代码，不建议开启。开启后如导致不稳定或数据丢失，本项目负责人不予处理；在未经项目开发者或他人协助的情况下自行开启本设置，因而导致数据丢失或不稳定，本项目负责人不予负责。',
+    updateWatchWarnAsk: '请问您要开启吗？',
+    updateWatchWarnCountdown: '请仔细阅读以上说明，{seconds} 秒后才能继续',
+    updateWatchWarnConfirmWait: '请等待（{seconds} 秒）',
+    updateWatchWarnConfirm: '我已知晓风险，继续',
+    updateWatchPasswordConfirmWait: '确认（{seconds} 秒）',
+    updateWatchEnableSubmit: '确认启用',
     updateWatchEnabled: '已启用实时源码更新，将自动检查新提交',
     updateWatchDisabled: '已关闭实时源码更新',
     updateWatchResult_idle: '等待首次检查',

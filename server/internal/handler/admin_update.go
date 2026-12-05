@@ -54,6 +54,23 @@ func (h *AdminUpdateHandler) ensureAvailable(c *gin.Context) bool {
 	return true
 }
 
+// updateWatchExclusiveHint 实时源码更新与原更新逻辑互斥的提示（前端文案保持一致）。
+const updateWatchExclusiveHint = "已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。"
+
+// watchEnabled 实时源码更新是否已开启；开启后原更新逻辑（检查/开始更新/更新方式）与自动更新一律不可用。
+func (h *AdminUpdateHandler) watchEnabled() bool {
+	return h.watch != nil && h.watch.Enabled()
+}
+
+// ensureNotWatchBlocked 实时源码更新开启时拒绝原更新逻辑，返回 409 + 提示。
+func (h *AdminUpdateHandler) ensureNotWatchBlocked(c *gin.Context) bool {
+	if h.watchEnabled() {
+		fail(c, http.StatusConflict, updateWatchExclusiveHint)
+		return false
+	}
+	return true
+}
+
 // updateStatusView 更新状态 + 自动更新运行态（合并成单个响应，前端一次拿到）。
 type updateStatusView struct {
 	service.StatusView
@@ -79,12 +96,16 @@ func (h *AdminUpdateHandler) Status(c *gin.Context) {
 	c.JSON(http.StatusOK, view)
 }
 
-// Check 检查远端是否有新版本。
+// Check 检查远端是否有新版本。可选 ?mode=release|source 指定按哪种方式检查
+// （缺省/非法时按站长持久化的更新方式）。
 func (h *AdminUpdateHandler) Check(c *gin.Context) {
 	if !h.ensureAvailable(c) {
 		return
 	}
-	res, err := h.updater.Check()
+	if !h.ensureNotWatchBlocked(c) {
+		return
+	}
+	res, err := h.updater.CheckMode(c.Query("mode"))
 	if err != nil {
 		internal(c, err)
 		return
@@ -98,11 +119,23 @@ func (h *AdminUpdateHandler) Start(c *gin.Context) {
 	if !h.ensureAvailable(c) {
 		return
 	}
+	if !h.ensureNotWatchBlocked(c) {
+		return
+	}
 	var req struct {
 		Mode string `json:"mode"`
 	}
 	_ = c.ShouldBindJSON(&req)
-	if !h.updater.Start(req.Mode) {
+	mode := req.Mode
+	if mode != "" && mode != "release" && mode != "source" {
+		fail(c, http.StatusBadRequest, "更新方式只能是 release（二进制更新）或 source（源码更新）")
+		return
+	}
+	if mode != "" && !h.updater.ModeAvailable(mode) {
+		fail(c, http.StatusBadRequest, "当前部署不支持「"+service.ModeLabel(mode)+"」")
+		return
+	}
+	if !h.updater.Start(mode) {
 		fail(c, http.StatusConflict, "有更新任务正在进行中，请稍候")
 		return
 	}
@@ -160,11 +193,11 @@ func (h *AdminUpdateHandler) JobLog(c *gin.Context) {
 	c.JSON(http.StatusOK, window)
 }
 
-// requireOwner 实时源码更新的启用开关仅站长可操作。
+// requireOwner 在线更新相关设置（更新方式、自动更新、实时源码更新）仅站长可操作。
 func (h *AdminUpdateHandler) requireOwner(c *gin.Context) bool {
 	admin := middleware.UserFrom(c)
 	if admin == nil || !admin.IsOwner {
-		fail(c, http.StatusForbidden, "仅站长可操作实时源码更新")
+		fail(c, http.StatusForbidden, "仅站长可操作在线更新设置")
 		return false
 	}
 	return true
@@ -196,7 +229,11 @@ func (h *AdminUpdateHandler) WatchEnable(c *gin.Context) {
 		return
 	}
 	h.watch.SetEnabled(true)
-	h.audit(c, "web_update_watch", "站长校验密码后启用实时源码编译更新")
+	// 实时源码更新与原更新逻辑互斥：开启即停用自动更新，避免两条链路抢同一个任务槽。
+	if h.auto != nil {
+		h.auto.SetEnabled(false)
+	}
+	h.audit(c, "web_update_watch", "站长校验密码后启用实时源码编译更新（原更新逻辑与自动更新已停用）")
 	c.JSON(http.StatusOK, gin.H{"enabled": true})
 }
 
@@ -211,5 +248,83 @@ func (h *AdminUpdateHandler) WatchDisable(c *gin.Context) {
 	}
 	h.watch.SetEnabled(false)
 	h.audit(c, "web_update_watch", "站长关闭实时源码编译更新")
+	c.JSON(http.StatusOK, gin.H{"enabled": false})
+}
+
+// SetMode 站长切换「更新方式」偏好（release=二进制更新 / source=源码更新）。
+// 偏好持久化到 DATA_DIR/logs/update-mode，并让自动更新按新方式重新评估。
+func (h *AdminUpdateHandler) SetMode(c *gin.Context) {
+	if !h.requireOwner(c) {
+		return
+	}
+	if h.updater == nil {
+		fail(c, http.StatusBadRequest, "更新功能未装配")
+		return
+	}
+	if !h.ensureNotWatchBlocked(c) {
+		return
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	if err := h.updater.SetMode(req.Mode); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if h.auto != nil {
+		h.auto.Reapply()
+	}
+	h.audit(c, "web_update_mode", "站长切换更新方式为 "+service.ModeLabel(h.updater.Mode()))
+	c.JSON(http.StatusOK, gin.H{"mode": h.updater.Mode()})
+}
+
+// AutoEnable 启用自动更新。必须：站长 + 当前登录密码校验通过。
+func (h *AdminUpdateHandler) AutoEnable(c *gin.Context) {
+	if !h.requireOwner(c) {
+		return
+	}
+	if h.auto == nil || h.updater == nil {
+		fail(c, http.StatusBadRequest, "自动更新未装配（WEB_UPDATE=false）")
+		return
+	}
+	if !h.ensureNotWatchBlocked(c) {
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Password) == "" {
+		fail(c, http.StatusBadRequest, "请输入当前登录密码")
+		return
+	}
+	admin := middleware.UserFrom(c)
+	if admin == nil || bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)) != nil {
+		fail(c, http.StatusForbidden, "密码校验失败")
+		return
+	}
+	h.audit(c, "web_update_auto", "站长启用自动更新（跟随"+service.ModeLabel(h.updater.Mode())+"）")
+	ok, reason := h.auto.SetEnabled(true)
+	if !ok {
+		fail(c, http.StatusBadRequest, "已记录开启意图，但当前无法运行："+reason)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"enabled": true})
+}
+
+// AutoDisable 关闭自动更新（降低权限的方向，无需密码）。
+func (h *AdminUpdateHandler) AutoDisable(c *gin.Context) {
+	if !h.requireOwner(c) {
+		return
+	}
+	if h.auto == nil {
+		fail(c, http.StatusBadRequest, "自动更新未装配")
+		return
+	}
+	h.auto.SetEnabled(false)
+	h.audit(c, "web_update_auto", "站长关闭自动更新")
 	c.JSON(http.StatusOK, gin.H{"enabled": false})
 }

@@ -496,6 +496,10 @@ func New(d Deps) *gin.Engine {
 		// 实时源码编译更新（默认关闭；启用需站长密码）
 		admin.POST("/update/watch/enable", updateH.WatchEnable)
 		admin.POST("/update/watch/disable", updateH.WatchDisable)
+		// 更新方式偏好（二进制 / 源码）与自动更新启停（站长）
+		admin.POST("/update/mode", updateH.SetMode)
+		admin.POST("/update/auto/enable", updateH.AutoEnable)
+		admin.POST("/update/auto/disable", updateH.AutoDisable)
 	}
 
 	// WebSocket（握手自行校验 JWT 与 Origin，不走中间件组）
