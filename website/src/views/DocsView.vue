@@ -120,6 +120,13 @@ const DOCS: DocItem[] = [
     descEn: 'Design tokens, motion, component feel and acceptance criteria',
   },
   {
+    file: 'code-review-skills.md',
+    zh: '代码审查技能',
+    en: 'Code review skills',
+    descZh: 'PR-Agent 审查清单：安全审计、正确性、契约、测试与输出要求',
+    descEn: 'PR-Agent review checklist: security, correctness, contracts, tests and output',
+  },
+  {
     file: 'plugin-guide.md',
     zh: '插件开发',
     en: 'Plugin development',
@@ -133,6 +140,13 @@ const DOCS: DocItem[] = [
     en: 'Ops manual',
     descZh: '环境变量全表、部署、备份升级、排障 FAQ',
     descEn: 'Env vars, deploy, backup & upgrade, troubleshooting',
+  },
+  {
+    file: 'email-templates.md',
+    zh: '邮件模板',
+    en: 'Email templates',
+    descZh: '7 个 HTML 邮件模板的变量、域名与 SES 控制台使用说明',
+    descEn: '7 HTML email templates, variables, domains and SES console usage',
   },
   {
     file: 'security-migration-guide.md',
@@ -214,6 +228,8 @@ const LINK_MAP: Record<string, string> = {
   'docs/客户端接入指南.md': 'client-guide.md',
   'docs/项目组架构与集成.md': 'ecosystem.md',
   'docs/Git开发与提交规范.md': 'git-workflow.md',
+  'docs/代码审查技能.md': 'code-review-skills.md',
+  'docs/邮件模板.md': 'email-templates.md',
   'docs/设计文档.md': 'design.md',
   'docs/后端需求规格.md': 'api-spec.md',
   'docs/API文档.md': 'api-reference.md',
