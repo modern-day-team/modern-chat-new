@@ -1880,6 +1880,11 @@ func TestAdminActions(t *testing.T) {
 	bobToken, bob := register(t, e, "act-bob")
 	register(t, e, "act-carol")
 
+	// 角色调整只允许站长执行：测试库没有初始化站长，直接把首个账号提升为 owner。
+	if err := e.db.Exec("UPDATE users SET role = 'owner' WHERE id = ?", admin.ID).Error; err != nil {
+		t.Fatalf("set owner: %v", err)
+	}
+
 	call := func(method, path, asToken, body string) (int, map[string]any) {
 		t.Helper()
 		var reader *strings.Reader

@@ -256,8 +256,12 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
 	// 当前 mailer 已启用，或本次提交带齐了对应通道的必填项，都算配好。
 	if req.Site.RequireEmailVerify {
+		// 密钥类字段出于安全不会回显：站长只改其它项时 apiKey/pass 提交为空，
+		// 不能再要求本次请求携带密钥，否则「已保存过密钥」的站点会误判为未配置。
+		// 因此同时参考库里已保存的完整配置。
+		_, savedReady := h.settings.MailConfig(h.cfg.SMTP.LogResetLink)
 		p := strings.TrimSpace(req.SMTP.Provider)
-		ready := h.mailer.Config().Enabled() || strings.TrimSpace(req.SMTP.Host) != "" ||
+		ready := h.mailer.Ready() || savedReady || strings.TrimSpace(req.SMTP.Host) != "" ||
 			(p == "api" && strings.TrimSpace(req.SMTP.APIURL) != "" && strings.TrimSpace(req.SMTP.APIKey) != "") ||
 			(p == "ses" && strings.TrimSpace(req.SMTP.SESSecretID) != "" &&
 				strings.TrimSpace(req.SMTP.SESSecretKey) != "" && strings.TrimSpace(req.SMTP.From) != "")
