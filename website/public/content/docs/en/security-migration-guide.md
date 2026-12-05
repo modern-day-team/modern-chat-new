@@ -13,10 +13,10 @@
 | Topic | One-line conclusion | Code location |
 |---|---|---|
 | `/uploads` authorization | Login required; either `Authorization` or the same-origin `mc_auth` cookie; directory listing returns 404; cache is `private, max-age=3600` | `server/internal/router/router.go` `serveUpload`, `onlyFilesFS`; `server/internal/middleware/jwt.go` `UploadAuth` |
-| Logout | `POST /api/auth/logout` only clears the cookie, it does not revoke the JWT; only "log out all devices" bumps `token_version` and kicks the WS | `handler/auth.go` `Logout`; `handler/user.go` `LogoutOthers`; `ws/hub.go` `KickUser` |
+| Logout | `POST /api/auth/logout` only clears the cookie, it does not revoke the JWT; only "log out all devices" bumps `token_version` and kicks the WS | `api/auth/auth.go` `Logout`; `api/user/user.go` `LogoutOthers`; `ws/hub.go` `KickUser` |
 | Realtime channel | Handshake keeps `?token=`, falling back to the cookie when missing; **every frame** re-checks ban state and tv, and on failure sends an error frame and disconnects | `ws/serve.go` `Serve`; `ws/dispatch.go` `Dispatch` / `checkConnState` |
 | Plugin isolation | `sandbox="allow-scripts"` (no same-origin), started via `srcdoc`, CSP closes the egress; **bare `fetch` no longer works, `mc.request` must be used** | `web/src/composables/usePluginHost.ts` `mountRuntime` / `buildSandboxCsp` / `hostAllowed` |
-| Upload pipeline | Sniff the first 512 bytes first and **write them back**; limits follow the admin-console settings; one file per image (no derived thumbnail); GC decides by the `/uploads/` prefix | `service/storage.go` `SaveStream` / `extFor`; `handler/ops.go` `referencedUploads` |
+| Upload pipeline | Sniff the first 512 bytes first and **write them back**; limits follow the admin-console settings; one file per image (no derived thumbnail); GC decides by the `/uploads/` prefix | `service/storage.go` `SaveStream` / `extFor`; `api/admin/ops.go` `referencedUploads` |
 | Migrations | 0023 widens to TEXT, 0024 unique key for direct chats, 0025 unique indexes for friends / email codes; back up before upgrading | `server/migrations/0023..0025` |
 | Deployment | Docker version comes from `VERSION`/`COMMIT`/`BUILD_TIME`, image sources from `GO_IMAGE`/`RUNTIME_IMAGE`/`GOPROXY`/`APK_MIRROR` | `server/Dockerfile`; `docker-compose.yml` |
 
@@ -46,7 +46,7 @@ The cookie is named `mc_auth` and holds **the same string** as the JWT in localS
 
 Issued when:
 
-1. Login / registration succeeds (`handler/auth.go`);
+1. Login / registration succeeds (`api/auth/auth.go`);
 2. The WebSocket handshake succeeds (`ws/serve.go` `Serve`, `SetAuthCookie` before the upgrade);
 3. Any authenticated REST request carrying `Authorization` (`setAuthCookie` in `middleware.Auth`, skipped when the cookie is identical);
 4. `/uploads` is accessed with `Authorization` (`UploadAuth` re-issues it).
@@ -125,9 +125,9 @@ When you need "revoke immediately", use "log out all devices" in the next sectio
 - Every authentication compares `u.TokenVersion == cl.TV` against the database; a mismatch is 401;
 - Scenarios that bump it:
   - "Log out all devices" (`UserStore.BumpTokenVersion`);
-  - Password reset via email token (`handler/auth.go` `Reset` does `u.TokenVersion++` in the same transaction);
-  - Admin ban / unban and random password reset (`handler/admin.go` `TokenVersion++`);
-- An admin changing a role does **not** bump it (`handler/admin.go` comment: the auth middleware queries the database every time, so role changes take effect immediately);
+  - Password reset via email token (`api/auth/auth.go` `Reset` does `u.TokenVersion++` in the same transaction);
+  - Admin ban / unban and random password reset (`api/admin/admin.go` `TokenVersion++`);
+- An admin changing a role does **not** bump it (`api/admin/admin.go` comment: the auth middleware queries the database every time, so role changes take effect immediately);
 - The semantics are "invalidate everywhere"; there is no per-session ID, so a single device cannot be kicked.
 
 ### 2.4 Why "log out all devices" must kick WS
@@ -290,7 +290,7 @@ This is one of the most serious fixes of this round: previously only the remaini
 
 | Type | Cap | Source |
 |---|---|---|
-| Image / audio / group file / video | Admin console `MaxImageMB` / `MaxAudioMB` / `MaxFileMB` / `MaxVideoMB` | `handler/upload.go` `limits` |
+| Image / audio / group file / video | Admin console `MaxImageMB` / `MaxAudioMB` / `MaxFileMB` / `MaxVideoMB` | `api/upload/upload.go` `limits` |
 | Sticker | 2 MB (`MaxStickerBytes`) | `service/storage.go` |
 | Request body | `maxBytes + 1 MB` (multipart boundary overhead) | `http.MaxBytesReader` |
 
@@ -317,7 +317,7 @@ Legacy `_t.jpg` files are no longer referenced by any message and `referencedUpl
 
 ### 5.5 Rules for attachment GC
 
-`handler/ops.go`:
+`api/admin/ops.go`:
 
 - `referencedUploads` collects five reference kinds: message `content LIKE '/uploads/%'`, sticker `url`, group file `url`, group avatar, user avatar;
 - **It does not enumerate by `msg_type`**: any message whose content starts with an upload path counts as a reference, so new message types cannot be missed;
@@ -434,16 +434,16 @@ All defaults are official sources, so behavior is unchanged when no argument is 
 |---|---|---|
 | `/uploads` routing, cache, directory rejection | `server/internal/router/router.go` | `serveUpload`, `onlyFilesFS` |
 | Cookie issuance/clearing, REST/upload auth | `server/internal/middleware/jwt.go` | `AuthCookieName`, `SetAuthCookie`, `ClearAuthCookie`, `Auth`, `UploadAuth` |
-| Logout endpoint | `server/internal/handler/auth.go` | `Logout` |
-| Log out all devices | `server/internal/handler/user.go` | `LogoutOthers` |
+| Logout endpoint | `server/internal/api/auth/auth.go` | `Logout` |
+| Log out all devices | `server/internal/api/user/user.go` | `LogoutOthers` |
 | WS handshake and cookie fallback | `server/internal/ws/serve.go` | `Serve` |
 | Per-frame re-validation | `server/internal/ws/dispatch.go` | `Dispatch`, `checkConnState` |
 | Kick connection | `server/internal/ws/hub.go` | `KickUser` |
 | Plugin manifest / permissions | `server/internal/plugin/manifest.go` | `Manifest`, `ValidPermissions` |
 | Plugin URL install SSRF protection | `server/internal/plugin/fetch.go` | `Fetch` |
 | Plugin sandbox / CSP / permission filtering | `web/src/composables/usePluginHost.ts` | `mountRuntime`, `buildSandboxCsp`, `bootHtml`, `API_PERMISSION`, `EVENT_PERMISSION`, `hostAllowed` |
-| Upload limits and streaming save | `server/internal/handler/upload.go`, `server/internal/service/storage.go` | `Upload`, `SaveStream`, `sniffMime`, `extFor` |
-| Attachment GC | `server/internal/handler/ops.go` | `referencedUploads`, `addUploadRefs`, `gcOrphans` |
+| Upload limits and streaming save | `server/internal/api/upload/upload.go`, `server/internal/service/storage.go` | `Upload`, `SaveStream`, `sniffMime`, `extFor` |
+| Attachment GC | `server/internal/api/admin/ops.go` | `referencedUploads`, `addUploadRefs`, `gcOrphans` |
 | Migration execution | `server/internal/store/migrations.go` | `RunMigrations` |
 | Docker parameters | `server/Dockerfile`, `docker-compose.yml` | `GO_IMAGE` / `RUNTIME_IMAGE` / `GOPROXY` / `APK_MIRROR` / `VERSION` / `COMMIT` / `BUILD_TIME` |
 

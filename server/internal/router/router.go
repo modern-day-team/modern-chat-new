@@ -15,8 +15,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	adminapi "github.com/modern-day-team/modern-chat-new/server/internal/api/admin"
+	authapi "github.com/modern-day-team/modern-chat-new/server/internal/api/auth"
+	chatapi "github.com/modern-day-team/modern-chat-new/server/internal/api/chat"
+	migrateapi "github.com/modern-day-team/modern-chat-new/server/internal/api/migrate"
+	plugapi "github.com/modern-day-team/modern-chat-new/server/internal/api/plugin"
+	siteapi "github.com/modern-day-team/modern-chat-new/server/internal/api/site"
+	uploadapi "github.com/modern-day-team/modern-chat-new/server/internal/api/upload"
+	userapi "github.com/modern-day-team/modern-chat-new/server/internal/api/user"
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
-	"github.com/modern-day-team/modern-chat-new/server/internal/handler"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/metrics"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/serverplugin"
@@ -30,7 +38,7 @@ type Deps struct {
 	Cfg           config.Config
 	DB            *gorm.DB
 	Mailer        *service.Mailer
-	Notifier      handler.Notifier
+	Notifier      httpx.Notifier
 	WS            *ws.Hub
 	AuthLimiter   middleware.Limiter // 认证类接口按 IP 限流
 	PluginLimiter middleware.Limiter // 插件安装按用户限流
@@ -170,42 +178,42 @@ func New(d Deps) *gin.Engine {
 	// 旧站迁移：旧库连接懒建（首次请求才 dial），功能关闭时不连接、不影响启动
 	migrateSvc := service.NewMigrateService(d.Cfg, d.DB, users, convs, msgs)
 	twofaCodes := store.NewTwofaRecoveryStore(d.DB)
-	authH := handler.NewAuthHandler(d.Cfg, users, resets, d.Mailer, convs, msgs, settings, invites, loginAttempts, emailCodes, twofaCodes, migrateSvc)
+	authH := authapi.NewAuthHandler(d.Cfg, users, resets, d.Mailer, convs, msgs, settings, invites, loginAttempts, emailCodes, twofaCodes, migrateSvc)
 	// 登录签发按设备指纹激活会话，避免重复登录刷出多条相同设备。
 	authH.SetSessions(sessions)
 	// 头像转存：跟随当前存储实现（本地磁盘 / 对象存储），与上传接口共用一套。
 	authH.SetStorage(d.Storage)
 	authH.SetMailGuard(d.MailSends)
 	inviteSvc := service.NewInviteService(invites)
-	inviteH := handler.NewInviteHandler(inviteSvc)
+	inviteH := adminapi.NewInviteHandler(inviteSvc)
 	sessionSvc := service.NewSessionService(sessions)
-	userH := handler.NewUserHandler(users)
+	userH := userapi.NewUserHandler(users)
 	userH.SetSessions(sessionSvc)
-	sessionH := handler.NewSessionHandler(sessionSvc, d.WS)
-	friendH := handler.NewFriendHandler(service.NewFriendService(friends, users, moderation))
+	sessionH := authapi.NewSessionHandler(sessionSvc, d.WS)
+	friendH := chatapi.NewFriendHandler(service.NewFriendService(friends, users, moderation))
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
-	convH := handler.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
-	modH := handler.NewModerationHandler(users, convs, msgs, moderation)
-	stickerH := handler.NewStickerHandler(stickers, d.Storage)
-	fileH := handler.NewFileHandler(files, convs, d.Storage)
-	pluginH := handler.NewPluginHandler(d.Cfg, plugins, audits)
+	convH := chatapi.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
+	modH := chatapi.NewModerationHandler(users, convs, msgs, moderation)
+	stickerH := chatapi.NewStickerHandler(stickers, d.Storage)
+	fileH := chatapi.NewFileHandler(files, convs, d.Storage)
+	pluginH := plugapi.NewPluginHandler(d.Cfg, plugins, audits)
 	pluginH.SetPluginData(pluginData)
-	pluginDataH := handler.NewPluginDataHandler(plugins, pluginData)
-	serverPluginH := handler.NewServerPluginHandler(serverPluginStore, audits, spRuntime)
-	aiH := handler.NewAIHandler(d.Cfg)
-	adminH := handler.NewAdminHandler(d.Cfg, users, convs, msgs, plugins, audits, settings, d.Mailer)
-	opsH := handler.NewOpsHandler(d.Cfg, d.DB, d.Backup)
-	pushH := handler.NewPushHandler(d.Push, pushSubs)
+	pluginDataH := plugapi.NewPluginDataHandler(plugins, pluginData)
+	serverPluginH := plugapi.NewServerPluginHandler(serverPluginStore, audits, spRuntime)
+	aiH := siteapi.NewAIHandler(d.Cfg)
+	adminH := adminapi.NewAdminHandler(d.Cfg, users, convs, msgs, plugins, audits, settings, d.Mailer)
+	opsH := adminapi.NewOpsHandler(d.Cfg, d.DB, d.Backup)
+	pushH := siteapi.NewPushHandler(d.Push, pushSubs)
 	// 旧站迁移接口（PHP 侧服务端调用，靠 X-Migrate-Secret 鉴权，不走 JWT）
-	migrateH := handler.NewMigrateHandler(d.Cfg, migrateSvc)
+	migrateH := migrateapi.NewMigrateHandler(d.Cfg, migrateSvc)
 	// 站长后台群聊管理（只读）
-	adminGroupsH := handler.NewAdminGroupsHandler(convs, msgs)
+	adminGroupsH := adminapi.NewAdminGroupsHandler(convs, msgs)
 
 	// 上传文件存储由 main 依据配置构造（本地或 S3 兼容），这里只挂接口与静态服务
 	storage := d.Storage
-	var uploadH *handler.UploadHandler
+	var uploadH *uploadapi.UploadHandler
 	if storage != nil {
-		uploadH = handler.NewUploadHandler(storage, settings)
+		uploadH = uploadapi.NewUploadHandler(storage, settings)
 		// 静态服务**始终**挂载：改用对象存储后，历史消息里的 /uploads/... 仍要能打开
 		// （否则老图片/语音全部 404，而数据库里还留着这些 URL）。
 		// 新文件走当前存储，本地目录只服务历史文件，留空也只是 404，无副作用。
@@ -241,16 +249,16 @@ func New(d Deps) *gin.Engine {
 	}
 
 	api := r.Group("/api")
-	api.GET("/health", handler.Health)
-	api.GET("/version", handler.Version)
+	api.GET("/health", siteapi.Health)
+	api.GET("/version", siteapi.Version)
 	// Prometheus 指标（可通过 METRICS_TOKEN 加 Bearer 保护）
 	api.GET("/metrics", metrics.Handler(d.Cfg.MetricsToken))
 	// 站点信息（免鉴权）：站点名、注册开关、消息长度/撤回时限/上传上限。
 	// 不含任何密钥类配置。
-	siteH := handler.NewSiteHandler(settings, d.Mailer, users, d.Cfg.Call)
+	siteH := siteapi.NewSiteHandler(settings, d.Mailer, users, d.Cfg.Call)
 	api.GET("/site", siteH.Get)
 	// 客户端版本探测（免鉴权）：各端启动时提示升级，不阻断旧端登录
-	api.GET("/client/version", handler.ClientVersion(d.Cfg.MinClientVersion))
+	api.GET("/client/version", siteapi.ClientVersion(d.Cfg.MinClientVersion))
 	// 群邀请落地页信息（免登录可看；实际加入需要登录）
 	api.GET("/invite/:token", convH.InviteInfo)
 
@@ -474,7 +482,7 @@ func New(d Deps) *gin.Engine {
 		admin.GET("/settings/storage/providers", adminH.StorageProviders)
 		admin.POST("/settings/storage/test", adminH.TestStorage)
 		// 邮件模板（本地优先 + 云端下载；SMTP 发信使用本地 HTML）
-		mailTplH := handler.NewMailTemplateHandler()
+		mailTplH := adminapi.NewMailTemplateHandler()
 		admin.GET("/mail-templates", mailTplH.List)
 		admin.POST("/mail-templates/sync", mailTplH.Sync)
 
@@ -485,7 +493,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/backups", opsH.RunBackup)
 
 		// 在线更新（图形化；Docker / 裸机部署自动不可用，WEB_UPDATE=false 可整体关闭）
-		updateH := handler.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch)
+		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch)
 		admin.GET("/update/status", updateH.Status)
 		admin.GET("/update/check", updateH.Check)
 		admin.POST("/update/start", updateH.Start)

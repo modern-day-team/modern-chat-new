@@ -405,8 +405,8 @@ server/
 │   ├── version/           # 构建版本（ldflags 注入，GET /api/version）
 │   ├── model/             # GORM 模型 + 响应视图
 │   ├── store/             # 数据访问 + RunMigrations（golang-migrate）+ secretbox + Redis
-│   ├── handler/           # HTTP（auth/user/friend/conversation/moderation/plugin/admin/
-│   │                      #       admin_settings/upload/file/sticker/push/ops/site/health/version）
+│   ├── api/<domain>/      # HTTP 传输层：auth/admin/chat/plugin/upload/site/user/migrate
+│   ├── httpx/             # 共享 HTTP 工具（fail/bind/parse/validate/notifier）
 │   ├── middleware/        # logger / jwt / ban / admin / limiter / maintenance / guard
 │   ├── ws/                # hub(64 分片) / serve(握手+读写 pump) / dispatch / presence
 │   ├── plugin/            # manifest 解析校验 / esbuild TS 转译 / from-url 拉取 + SSRF 防护
