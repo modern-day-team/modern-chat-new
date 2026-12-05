@@ -446,7 +446,7 @@ async function enableEmail() {
 
 /** 恢复码以文本文件下载（仅展示一次，用户自行保存） */
 function downloadRecovery() {
-  const blob = new Blob([twofaRecovery.value.join('\\n')], { type: 'text/plain;charset=utf-8' })
+  const blob = new Blob([twofaRecovery.value.join('\n')], { type: 'text/plain;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = 'modernchat-recovery-codes.txt'
@@ -1053,7 +1053,7 @@ function goBack() {
           <template v-if="twofaSetup === 'recovery'">
             <p class="settings-field__hint">{{ t('auth.setupDoneDesc') }}</p>
             <p class="settings-field__hint">{{ t('auth.recoveryWarn') }}</p>
-            <pre class="settings-twofa-codes num">{{ twofaRecovery.join('\\n') }}</pre>
+            <pre class="settings-twofa-codes num">{{ twofaRecovery.join('\n') }}</pre>
             <div class="settings-actions">
               <UiButton variant="outline" size="small" @click="downloadRecovery">
                 {{ t('auth.downloadRecovery') }}

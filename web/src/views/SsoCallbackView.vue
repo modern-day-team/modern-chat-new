@@ -17,7 +17,8 @@
  */
 import AuthScene from '@/components/common/AuthScene.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, onMounted, ref } from 'vue'
+import UiInput from '@/components/ui/UiInput.vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { safeRedirect } from '@/core/network/safeRedirect'
@@ -32,7 +33,7 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 const site = useSiteStore()
-const { t } = useAppI18n()
+const { t, te } = useAppI18n()
 
 const siteName = computed(() => (site.loaded ? site.config.name : t('app.name')))
 const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
@@ -42,6 +43,62 @@ const exchanging = ref(true)
 /** 票据失效 / 授权被拒：提示后回登录页 */
 const failed = ref(false)
 let redirectTo = '/chat'
+
+// SSO 只完成第一因子；账号开启 2FA 时后端返回票据，必须在此继续第二因子校验。
+const twofaStep = ref(false)
+const twofaTicket = ref('')
+const twofaMethod = ref<'' | 'app' | 'email'>('')
+const twofaUsingRecovery = ref(false)
+const twofaCode = ref('')
+const twofaVerifying = ref(false)
+const twofaCooldown = ref(0)
+let twofaTimer: ReturnType<typeof setInterval> | null = null
+
+function stopTwofaTimer() {
+  if (twofaTimer) {
+    clearInterval(twofaTimer)
+    twofaTimer = null
+  }
+}
+
+function switchRecovery() {
+  twofaUsingRecovery.value = !twofaUsingRecovery.value
+  twofaCode.value = ''
+}
+
+async function sendTwofaEmail() {
+  if (!twofaTicket.value) return
+  try {
+    const r = await authApi.twofaEmailCodeForLogin(twofaTicket.value)
+    twofaCooldown.value = r.cooldownSeconds ?? 60
+    void MessagePlugin.success(t('auth.codeSent'))
+    stopTwofaTimer()
+    twofaTimer = setInterval(() => {
+      if (twofaCooldown.value > 0) twofaCooldown.value--
+      else stopTwofaTimer()
+    }, 1000)
+  } catch (e) {
+    void MessagePlugin.error(te(e) || t('auth.sendFailed'))
+  }
+}
+
+async function verifySsoTwofa() {
+  const code = twofaCode.value.trim()
+  if (!code) return
+  twofaVerifying.value = true
+  try {
+    await auth.verifyTwofa(twofaTicket.value, code)
+    stopTwofaTimer()
+    void MessagePlugin.success(t('auth.loginOk'))
+    await router.replace(redirectTo)
+  } catch (e) {
+    void MessagePlugin.error(te(e) || t('auth.verifyFailed'))
+  } finally {
+    twofaVerifying.value = false
+  }
+}
+
+onBeforeUnmount(stopTwofaTimer)
 
 onMounted(async () => {
   const error = typeof route.query.error === 'string' ? route.query.error : ''
@@ -57,6 +114,12 @@ onMounted(async () => {
     const payload = await authApi.ssoExchange({ ticket })
     // 先摘掉地址栏里的票据：刷新/复制不应再次消费，也不该把凭据留在历史记录里
     await router.replace({ query: { redirect: redirectTo } })
+    if ('twofa' in payload) {
+      twofaTicket.value = payload.ticket
+      twofaMethod.value = payload.method
+      twofaStep.value = true
+      return
+    }
     auth.applyAuth(payload)
     // WS 已改为凭 HttpOnly Cookie 握手（不再把 token 放 URL），而 ssoExchange
     // 响应本身不写 cookie：先打一次带 Authorization 的 /me，让后端补发新账号的
@@ -91,6 +154,58 @@ onMounted(async () => {
         <div class="sso-spinner" aria-hidden="true" />
         <h1 class="sso-title">{{ t('auth.ssoLogin') }}</h1>
         <p class="sso-note">{{ t('auth.ssoExchanging') }}</p>
+      </template>
+
+      <!-- 账号已开启 2FA：SSO 只完成第一因子，继续校验第二因子 -->
+      <template v-else-if="twofaStep">
+        <h1 class="sso-title">{{ t('auth.twofaLoginTitle') }}</h1>
+        <p class="sso-note">{{ t('auth.twofaLoginDesc') }}</p>
+        <div class="sso-twofa">
+          <p class="sso-note">
+            {{
+              twofaUsingRecovery
+                ? t('auth.twofaRecoveryDesc')
+                : twofaMethod === 'app'
+                  ? t('auth.twofaMethodApp')
+                  : twofaMethod === 'email'
+                    ? t('auth.twofaMethodEmail')
+                    : t('auth.twofaNotConfigured')
+            }}
+          </p>
+          <UiInput
+            v-model="twofaCode"
+            size="large"
+            :maxlength="twofaUsingRecovery ? 20 : 6"
+            :placeholder="twofaUsingRecovery ? t('auth.twofaRecoveryCode') : t('auth.enterCode')"
+            clearable
+            @enter="verifySsoTwofa"
+          />
+          <UiButton
+            theme="primary"
+            block
+            size="large"
+            :loading="twofaVerifying"
+            :disabled="!twofaCode.trim()"
+            @click="verifySsoTwofa"
+          >
+            {{ t('auth.twofaVerify') }}
+          </UiButton>
+          <button
+            v-if="twofaMethod === 'email' && !twofaUsingRecovery"
+            type="button"
+            class="sso-link-btn"
+            :disabled="twofaCooldown > 0"
+            @click="sendTwofaEmail"
+          >
+            {{ twofaCooldown > 0 ? t('auth.twofaResendIn', { n: twofaCooldown }) : t('auth.twofaSendCode') }}
+          </button>
+          <button type="button" class="sso-link-btn" @click="switchRecovery">
+            {{ twofaUsingRecovery ? t('auth.twofaBackToCode') : t('auth.twofaUseRecovery') }}
+          </button>
+          <button type="button" class="sso-link-btn" @click="router.replace({ name: 'login' })">
+            {{ t('auth.twofaBackToLogin') }}
+          </button>
+        </div>
       </template>
 
       <!-- 票据无效 / 授权被拒 -->
@@ -190,6 +305,27 @@ onMounted(async () => {
 
 .sso-note.is-error {
   color: var(--td-error-color);
+}
+
+.sso-twofa {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mc-sp-2);
+  width: 100%;
+}
+
+.sso-link-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--td-brand-color);
+  font-size: var(--mc-fs-sm);
+  cursor: pointer;
+}
+
+.sso-link-btn:disabled {
+  color: var(--td-text-color-disabled);
+  cursor: not-allowed;
 }
 
 /* ===== 账号信息块：头像 + 昵称 + @用户名 · 邮箱 ===== */

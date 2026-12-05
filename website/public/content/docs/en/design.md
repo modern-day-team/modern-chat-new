@@ -787,3 +787,8 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - `storage.publicBase` is used for public file URLs (CDN domain); a missing scheme gets `https://`, and Endpoint/Bucket is only the fallback. Presigned PUT still targets the storage endpoint because CDNs normally do not accept uploads.
 - Upload progress card uses TDesign theme tokens with a dark-mode fallback instead of a fixed dark surface.
 - The admin role action is shown only to the owner; admins can edit ordinary users' nickname/email via `PUT /api/admin/users/:id`, but cannot edit admins/owner or change roles.
+
+### 13.14 SSO enforces 2FA and recovery-code fixes (2026-12-05)
+- `POST /api/auth/sso/exchange` now checks `u.TwofaEnabled`; enabled accounts receive a short-lived 2FA ticket (`{twofa:true,ticket,method}`) instead of a JWT. The SSO callback page continues with authenticator / email / recovery-code verification; only `/auth/2fa/verify` issues the session.
+- Recovery codes in settings use a real newline (`join('\n')`) for display and download, one code per line.
+- Added the missing `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` Chinese and English copy.
