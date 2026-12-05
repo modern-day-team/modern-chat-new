@@ -528,7 +528,8 @@ export const adminApi = {
   /** 在线更新（图形化；仅 install.sh 的 systemd 部署可用） */
   updateStatus: () => http.get<AdminUpdateStatus>('/admin/update/status'),
   updateCheck: () => http.get<AdminUpdateCheck>('/admin/update/check'),
-  updateStart: () => http.post<{ started: true }>('/admin/update/start'),
+  updateStart: (mode?: string) =>
+    http.post<{ started: true }>('/admin/update/start', mode ? { mode } : {}),
 
   /** 服务端插件：list 返回计数视图，install 直接把 manifest JSON 字符串作为 raw body */
   serverPlugins: {
@@ -587,6 +588,7 @@ export interface AdminUpdateStatus {
   commit: string
   mode?: string // release = 发行版下载 | source = 源码本地编译
   repo?: string // Release 托管仓库（发行版模式展示用）
+  progress: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
 }
 
@@ -598,6 +600,7 @@ export interface AdminUpdateCheck {
   remoteTag: string
   remoteMsg: string
   remoteNotes?: string // Release 说明（纯文本展示，服务端已截断）
+  assets?: { name: string; size: number; url: string; sha256?: string }[]
 }
 
 /** 注册邀请码 */

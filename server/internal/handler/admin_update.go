@@ -82,14 +82,23 @@ func (h *AdminUpdateHandler) Check(c *gin.Context) {
 }
 
 // Start 启动更新任务（异步执行；前端轮询 Status 看进度）。
+// 请求体可选 {"mode":"release"|"source"}，省略时按当前部署方式。
 func (h *AdminUpdateHandler) Start(c *gin.Context) {
 	if !h.ensureAvailable(c) {
 		return
 	}
-	if !h.updater.Start() {
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	if !h.updater.Start(req.Mode) {
 		fail(c, http.StatusConflict, "有更新任务正在进行中，请稍候")
 		return
 	}
-	h.audit(c, "web_update", "站长触发了在线更新（拉取最新代码并重启服务）")
+	detail := "站长触发了在线更新（拉取最新代码并重启服务）"
+	if req.Mode == "release" {
+		detail = "站长触发了在线更新（下载 Release 发行包并重启服务）"
+	}
+	h.audit(c, "web_update", detail)
 	c.JSON(http.StatusOK, gin.H{"started": true})
 }

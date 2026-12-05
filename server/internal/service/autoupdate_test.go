@@ -64,7 +64,7 @@ func TestAutoSchedulerTickTriggersOnNewTag(t *testing.T) {
 		return CheckResult{Local: "v0.11.0", Remote: "v0.12.0", RemoteTag: "v0.12.0", UpToDate: false}, nil
 	}
 	started := false
-	s.start = func() bool { started = true; return true }
+	s.start = func(string) bool { started = true; return true }
 	gotTag := ""
 	s.onTrigger = func(tag, local, remote string) { gotTag = tag }
 
@@ -84,7 +84,7 @@ func TestAutoSchedulerTickUpToDate(t *testing.T) {
 	s.check = func() (CheckResult, error) {
 		return CheckResult{Local: "v0.11.0", Remote: "v0.11.0", RemoteTag: "v0.11.0", UpToDate: true}, nil
 	}
-	s.start = func() bool { t.Fatal("start should not be called"); return false }
+	s.start = func(string) bool { t.Fatal("start should not be called"); return false }
 	s.tick()
 	if s.State().Result != "up_to_date" {
 		t.Fatalf("expected up_to_date, got %s", s.State().Result)
@@ -106,7 +106,7 @@ func TestAutoSchedulerTickSkips(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewAutoScheduler(nil, 10*time.Minute, nil)
 			s.check = func() (CheckResult, error) { return tc.res, nil }
-			s.start = func() bool { return tc.start }
+			s.start = func(string) bool { return tc.start }
 			s.onTrigger = func(string, string, string) { t.Fatal("trigger should not fire") }
 			s.tick()
 			if s.State().Result != tc.want {

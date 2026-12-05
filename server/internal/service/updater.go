@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,9 +52,14 @@ type Updater struct {
 
 	mu     sync.Mutex
 	busy   bool
-	phase  string // idle / checking / pulling / building / swapping / restarting / done / failed
+	mode   string // release | source
+	phase  string // idle / checking / pulling / downloading / building / swapping / restarting / done / failed
 	lines  []string
 	errMsg string
+
+	// 发行版下载进度（供 Status 快照使用）
+	downloadBytes int64
+	downloadTotal int64
 }
 
 const maxLogLines = 600
@@ -123,6 +129,15 @@ type StatusView struct {
 	Commit    string   `json:"commit"`
 	Mode      string   `json:"mode"`           // release | source
 	Repo      string   `json:"repo,omitempty"` // Release 托管仓库（发行版模式展示用）
+	Progress  Progress `json:"progress"`
+}
+
+// Progress 下载/解压进度快照。
+type Progress struct {
+	Percent float64 `json:"percent"`
+	Phase   string  `json:"phase"`
+	Bytes   int64   `json:"bytes"`
+	Total   int64   `json:"total"`
 }
 
 func (u *Updater) isReleaseMode() bool {
@@ -173,6 +188,9 @@ func (u *Updater) Repo() string { return u.repo }
 
 // Mode 更新模式名。
 func (u *Updater) Mode() string {
+	if u.mode != "" {
+		return u.mode
+	}
 	if u.isReleaseMode() {
 		return "release"
 	}
@@ -185,6 +203,12 @@ func (u *Updater) Status() StatusView {
 	defer u.mu.Unlock()
 	lines := make([]string, len(u.lines))
 	copy(lines, u.lines)
+	progress := Progress{Phase: u.phase}
+	if u.phase == "downloading" && u.downloadTotal > 0 {
+		progress.Percent = float64(u.downloadBytes) / float64(u.downloadTotal) * 100
+		progress.Bytes = u.downloadBytes
+		progress.Total = u.downloadTotal
+	}
 	view := StatusView{
 		Available: u.rootDirOK(),
 		Busy:      u.busy,
@@ -194,6 +218,7 @@ func (u *Updater) Status() StatusView {
 		Version:   version.Current().Version,
 		Commit:    version.Current().Commit,
 		Mode:      u.Mode(),
+		Progress:  progress,
 	}
 	if u.isReleaseMode() {
 		view.Repo = u.repo
@@ -206,12 +231,62 @@ const maxNotesBytes = 8192
 
 // CheckResult 检查更新结果。
 type CheckResult struct {
-	UpToDate    bool   `json:"upToDate"`
-	Local       string `json:"local"`
-	Remote      string `json:"remote"`
-	RemoteTag   string `json:"remoteTag"`
-	RemoteMsg   string `json:"remoteMsg"`
-	RemoteNotes string `json:"remoteNotes,omitempty"` // Release 说明（纯文本展示，已截断）
+	UpToDate    bool    `json:"upToDate"`
+	Local       string  `json:"local"`
+	Remote      string  `json:"remote"`
+	RemoteTag   string  `json:"remoteTag"`
+	RemoteMsg   string  `json:"remoteMsg"`
+	RemoteNotes string  `json:"remoteNotes,omitempty"` // Release 说明（纯文本展示，已截断）
+	Assets      []Asset `json:"assets"`
+}
+
+// Asset 可供下载的发行版资产。
+type Asset struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// compareVersion 比较两个语义版本号（忽略 v/V 前缀与 -beta 等后缀）。
+// 返回值：a>b 为 1，a<b 为 -1，相等为 0。
+func compareVersion(a, b string) int {
+	pa, pb := versionParts(a), versionParts(b)
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			x = pa[i]
+		}
+		if i < len(pb) {
+			y = pb[i]
+		}
+		if x != y {
+			if x > y {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+func versionParts(s string) []int {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimPrefix(s, "V")
+	if i := strings.IndexAny(s, "-+ "); i >= 0 {
+		s = s[:i]
+	}
+	parts := strings.Split(s, ".")
+	out := make([]int, 0, len(parts))
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			n = 0
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // Check 检查是否有新版本。发行版模式查询 Release API；源码模式对比 origin/main。
@@ -237,7 +312,10 @@ func (u *Updater) Check() (CheckResult, error) {
 		res.RemoteNotes = truncateNotes(info.Body)
 		res.Remote = info.TagName
 		res.Local = version.Current().Version
-		res.UpToDate = info.TagName == "" || info.TagName == version.Current().Version
+		res.UpToDate = info.TagName == "" || compareVersion(info.TagName, version.Current().Version) <= 0
+		for _, a := range info.Assets {
+			res.Assets = append(res.Assets, Asset{Name: a.Name, Size: a.Size, URL: a.BrowserDownloadURL})
+		}
 		return res, nil
 	}
 
@@ -266,7 +344,8 @@ func (u *Updater) Check() (CheckResult, error) {
 }
 
 // Start 启动后台更新任务。返回 false 表示已在进行中。
-func (u *Updater) Start() bool {
+// mode 取 "release" 或 "source"，为空时按当前部署方式选择。
+func (u *Updater) Start(mode string) bool {
 	if !u.rootDirOK() {
 		return false
 	}
@@ -276,12 +355,16 @@ func (u *Updater) Start() bool {
 		return false
 	}
 	u.busy = true
+	if mode != "release" && mode != "source" {
+		mode = u.Mode()
+	}
+	u.mode = mode
 	u.phase = "pulling"
 	u.errMsg = ""
 	u.lines = nil
 	u.mu.Unlock()
 
-	if u.isReleaseMode() {
+	if mode == "release" {
 		go u.runReleaseUpdate()
 	} else {
 		go u.runSourceUpdate()
@@ -318,9 +401,17 @@ func (u *Updater) newGitHubReq(ctx context.Context, url string) (*http.Request, 
 }
 
 type releaseInfo struct {
-	TagName string `json:"tag_name"`
-	Name    string `json:"name"`
-	Body    string `json:"body"` // Release 说明（Markdown 源文本，前端按纯文本展示）
+	TagName string         `json:"tag_name"`
+	Name    string         `json:"name"`
+	Body    string         `json:"body"` // Release 说明（Markdown 源文本，前端按纯文本展示）
+	Assets  []releaseAsset `json:"assets"`
+}
+
+// releaseAsset 发行版资产（GitHub Release 附件）。
+type releaseAsset struct {
+	Name               string `json:"name"`
+	Size               int64  `json:"size"`
+	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
 // latestRelease 查询最新 Release 的 tag / 名称 / 说明。
@@ -375,6 +466,43 @@ func goArch() string {
 	}
 }
 
+// pickReleaseAsset 从 Release 资产中挑出当前平台可用的安装包。
+// 优先匹配带版本号的 modernchat-<ver>-linux-<arch>.tar.gz；找不到时退回
+// 任意 *-linux-<arch>.tar.gz，避免发布方改名前缀导致更新中断。
+func pickReleaseAsset(assets []releaseAsset, tag string) string {
+	suffix := "-linux-" + goArch() + ".tar.gz"
+	ver := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
+	preferred := "modernchat-" + ver + suffix
+	var fallback string
+	for _, a := range assets {
+		if !strings.HasSuffix(a.Name, suffix) {
+			continue
+		}
+		if a.Name == preferred {
+			return a.Name
+		}
+		if fallback == "" || strings.HasPrefix(a.Name, "modernchat-") {
+			fallback = a.Name
+		}
+	}
+	return fallback
+}
+
+// assetNames 汇总资产名，用于失败提示（最多 5 个，避免日志过长）。
+func assetNames(assets []releaseAsset) string {
+	names := make([]string, 0, len(assets))
+	for _, a := range assets {
+		if len(names) >= 5 {
+			break
+		}
+		names = append(names, a.Name)
+	}
+	if len(names) == 0 {
+		return "无"
+	}
+	return strings.Join(names, ", ")
+}
+
 func (u *Updater) runReleaseUpdate() {
 	defer func() {
 		u.mu.Lock()
@@ -392,12 +520,16 @@ func (u *Updater) runReleaseUpdate() {
 		return
 	}
 	tag := info.TagName
-	if tag == version.Current().Version {
+	if tag == "" || compareVersion(tag, version.Current().Version) <= 0 {
 		u.fail("已是最新版本（%s），无需更新", tag)
 		return
 	}
 
-	asset := fmt.Sprintf("modernchat-%s-linux-%s.tar.gz", strings.TrimPrefix(tag, "v"), goArch())
+	asset := pickReleaseAsset(info.Assets, tag)
+	if asset == "" {
+		u.fail("Release %s 未找到 linux-%s 安装包（可用资产：%s）", tag, goArch(), assetNames(info.Assets))
+		return
+	}
 	url := strings.TrimSuffix(u.releaseDL, "/") + "/" + tag + "/" + asset
 	tmp, err := os.MkdirTemp("", "mc-update-")
 	if err != nil {
@@ -407,6 +539,11 @@ func (u *Updater) runReleaseUpdate() {
 	defer func() { _ = os.RemoveAll(tmp) }()
 
 	archive := filepath.Join(tmp, asset)
+	u.mu.Lock()
+	u.phase = "downloading"
+	u.downloadBytes = 0
+	u.downloadTotal = 0
+	u.mu.Unlock()
 	u.log("%s", "==> 下载 "+asset)
 	if err := u.download(url, archive); err != nil {
 		u.fail("下载失败：%v", err)
@@ -696,8 +833,33 @@ func (u *Updater) download(url, dst string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	_, err = io.Copy(f, resp.Body)
-	return err
+
+	u.mu.Lock()
+	u.downloadBytes = 0
+	u.downloadTotal = resp.ContentLength
+	u.mu.Unlock()
+
+	buf := make([]byte, 32*1024)
+	var written int64
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, writeErr := f.Write(buf[:n]); writeErr != nil {
+				return writeErr
+			}
+			written += int64(n)
+			u.mu.Lock()
+			u.downloadBytes = written
+			u.mu.Unlock()
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	return nil
 }
 
 // fetchText 拉取小文本（sha256 清单）；任何失败返回空串与错误。
