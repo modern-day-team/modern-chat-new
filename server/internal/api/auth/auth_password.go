@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 
@@ -21,17 +22,17 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 	var req struct {
 		Email string `json:"email"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	req.Email = service.NormalizeEmail(req.Email)
-	if msg := validateEmail(req.Email); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidateEmail(req.Email); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
 	u, err := h.users.ByEmail(req.Email)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if u != nil {
@@ -39,9 +40,9 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 		if !h.mailGuard(c, req.Email, "reset") {
 			return
 		}
-		token := randomToken(32)
+		token := httpx.RandomToken(32)
 		if err := h.resets.Create(u.ID, token); err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		link := h.cfg.FrontendURLs[0] + "/forgot?token=" + token
@@ -60,34 +61,34 @@ func (h *AuthHandler) Reset(c *gin.Context) {
 		Token       string `json:"token"`
 		NewPassword string `json:"newPassword"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
-	if msg := validatePassword(req.NewPassword); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidatePassword(req.NewPassword); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
 	pr, err := h.resets.Valid(req.Token)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if pr == nil {
-		fail(c, http.StatusUnprocessableEntity, "重置令牌无效或已过期")
+		httpx.Fail(c, http.StatusUnprocessableEntity, "重置令牌无效或已过期")
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), 10)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	u, err := h.users.ByID(pr.UserID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if u == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
+		httpx.Fail(c, http.StatusNotFound, "用户不存在")
 		return
 	}
 	err = h.resets.Use(pr, func(tx *gorm.DB) error {
@@ -102,15 +103,15 @@ func (h *AuthHandler) Reset(c *gin.Context) {
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrResetTokenUsed) {
-			fail(c, http.StatusBadRequest, "重置链接已失效，请重新申请")
+			httpx.Fail(c, http.StatusBadRequest, "重置链接已失效，请重新申请")
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("password reset", "uid", u.ID)
 	// 密码重置后旧连接仍缓存着握手时的 tv，必须主动断开（否则可继续收发）。
-	notifyFor(c).KickUser(u.ID, "密码已被重置，请重新登录")
+	httpx.NotifyFor(c).KickUser(u.ID, "密码已被重置，请重新登录")
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -124,43 +125,43 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 		ops = h.settings.Ops()
 	}
 	if !ops.AllowRegister {
-		fail(c, http.StatusForbidden, "站点已关闭注册，请联系管理员")
+		httpx.Fail(c, http.StatusForbidden, "站点已关闭注册，请联系管理员")
 		return
 	}
 	if !ops.RequireEmailVerify {
-		fail(c, http.StatusBadRequest, "本站未开启邮箱验证")
+		httpx.Fail(c, http.StatusBadRequest, "本站未开启邮箱验证")
 		return
 	}
 
 	var req struct {
 		Email string `json:"email"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	email := service.NormalizeEmail(req.Email)
 	if email == "" {
-		fail(c, http.StatusBadRequest, "请填写邮箱")
+		httpx.Fail(c, http.StatusBadRequest, "请填写邮箱")
 		return
 	}
-	if msg := validateEmail(email); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidateEmail(email); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
 	if existing, err := h.users.ByEmail(email); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	} else if existing != nil {
-		fail(c, http.StatusConflict, "邮箱已被绑定")
+		httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
 		return
 	}
 	if h.emailCodes == nil {
-		internal(c, fmt.Errorf("email code store not initialized"))
+		httpx.Internal(c, fmt.Errorf("email code store not initialized"))
 		return
 	}
 
 	if !h.mailerReady() {
-		fail(c, http.StatusServiceUnavailable, "站点尚未配置邮件服务，暂时无法发送验证码")
+		httpx.Fail(c, http.StatusServiceUnavailable, "站点尚未配置邮件服务，暂时无法发送验证码")
 		return
 	}
 
@@ -170,7 +171,7 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 	}
 	code, retryAfter, err := h.emailCodes.Issue(email, store.EmailVerifyPurposeRegister)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if code == "" {
@@ -179,7 +180,7 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 	}
 	if err := h.mailer.SendVerifyCode(email, "", code, store.EmailCodeTTL); err != nil {
 		// 发不出去必须明说：否则用户会一直等一封不会来的邮件
-		fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
+		httpx.Fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
 		return
 	}
 	h.mailRecord(email, c.ClientIP(), "code")

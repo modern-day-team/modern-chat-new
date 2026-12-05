@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"net/http"
 	"time"
 
@@ -47,17 +48,17 @@ func (h *AdminHandler) viewOf(t *store.OwnershipTransfer) ownershipView {
 func (h *AdminHandler) PendingOwnership(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "未登录")
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 	incoming, err := h.users.PendingTransfersFor(me.ID)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "读取转让请求失败")
+		httpx.Fail(c, http.StatusInternalServerError, "读取转让请求失败")
 		return
 	}
 	outgoing, err := h.users.OutgoingTransfer(me.ID)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "读取转让请求失败")
+		httpx.Fail(c, http.StatusInternalServerError, "读取转让请求失败")
 		return
 	}
 	in := make([]ownershipView, 0, len(incoming))
@@ -75,12 +76,12 @@ func (h *AdminHandler) PendingOwnership(c *gin.Context) {
 func (h *AdminHandler) StaffList(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "未登录")
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 	var staff []model.User
 	if err := h.users.ListStaff(&staff); err != nil {
-		fail(c, http.StatusInternalServerError, "读取管理员列表失败")
+		httpx.Fail(c, http.StatusInternalServerError, "读取管理员列表失败")
 		return
 	}
 	out := make([]gin.H, 0, len(staff))
@@ -100,49 +101,49 @@ func (h *AdminHandler) StaffList(c *gin.Context) {
 func (h *AdminHandler) TransferOwnership(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "未登录")
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 	if !me.IsOwner {
-		fail(c, http.StatusForbidden, store.ErrOwnerOnly.Error())
+		httpx.Fail(c, http.StatusForbidden, store.ErrOwnerOnly.Error())
 		return
 	}
 	var req struct {
 		ToUserID uint `json:"toUserId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.ToUserID == 0 {
-		fail(c, http.StatusBadRequest, "缺少转让对象")
+		httpx.Fail(c, http.StatusBadRequest, "缺少转让对象")
 		return
 	}
 	if req.ToUserID == me.ID {
-		fail(c, http.StatusBadRequest, store.ErrTransferTarget.Error())
+		httpx.Fail(c, http.StatusBadRequest, store.ErrTransferTarget.Error())
 		return
 	}
 	target, err := h.users.ByID(req.ToUserID)
 	if err != nil || target == nil {
-		fail(c, http.StatusNotFound, "账号不存在")
+		httpx.Fail(c, http.StatusNotFound, "账号不存在")
 		return
 	}
 	raw, err := h.users.RawRole(req.ToUserID)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "读取账号失败")
+		httpx.Fail(c, http.StatusInternalServerError, "读取账号失败")
 		return
 	}
 	if raw == "owner" {
-		fail(c, http.StatusBadRequest, store.ErrTransferTarget.Error())
+		httpx.Fail(c, http.StatusBadRequest, store.ErrTransferTarget.Error())
 		return
 	}
 	if raw != "admin" {
-		fail(c, http.StatusBadRequest, "只能转让给管理员，请先把对方设为管理员")
+		httpx.Fail(c, http.StatusBadRequest, "只能转让给管理员，请先把对方设为管理员")
 		return
 	}
 	if target.BannedUntil != nil && target.BannedUntil.After(time.Now()) {
-		fail(c, http.StatusBadRequest, "该账号已被封禁，不能接手站长")
+		httpx.Fail(c, http.StatusBadRequest, "该账号已被封禁，不能接手站长")
 		return
 	}
 	tr, err := h.users.CreateTransfer(me.ID, req.ToUserID)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "创建转让请求失败")
+		httpx.Fail(c, http.StatusInternalServerError, "创建转让请求失败")
 		return
 	}
 	h.audit(c, "transfer_owner", "user", target.ID, target.Username, "to="+target.Username)
@@ -153,7 +154,7 @@ func (h *AdminHandler) TransferOwnership(c *gin.Context) {
 func (h *AdminHandler) RespondOwnership(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "未登录")
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 	var req struct {
@@ -161,20 +162,20 @@ func (h *AdminHandler) RespondOwnership(c *gin.Context) {
 		Accept bool `json:"accept"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.ID == 0 {
-		fail(c, http.StatusBadRequest, "缺少转让请求编号")
+		httpx.Fail(c, http.StatusBadRequest, "缺少转让请求编号")
 		return
 	}
 	tr, err := h.users.RespondTransfer(req.ID, me.ID, req.Accept)
 	if err != nil {
 		switch err {
 		case store.ErrTransferNotFound:
-			fail(c, http.StatusNotFound, "转让请求不存在")
+			httpx.Fail(c, http.StatusNotFound, "转让请求不存在")
 		case store.ErrTransferExpired:
-			fail(c, http.StatusBadRequest, "转让请求已过期")
+			httpx.Fail(c, http.StatusBadRequest, "转让请求已过期")
 		case store.ErrTransferTarget:
-			fail(c, http.StatusForbidden, "这个转让请求不是发给你的")
+			httpx.Fail(c, http.StatusForbidden, "这个转让请求不是发给你的")
 		default:
-			fail(c, http.StatusInternalServerError, "处理转让请求失败")
+			httpx.Fail(c, http.StatusInternalServerError, "处理转让请求失败")
 		}
 		return
 	}
@@ -190,24 +191,24 @@ func (h *AdminHandler) RespondOwnership(c *gin.Context) {
 func (h *AdminHandler) CancelOwnership(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "未登录")
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 	var req struct {
 		ID uint `json:"id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.ID == 0 {
-		fail(c, http.StatusBadRequest, "缺少转让请求编号")
+		httpx.Fail(c, http.StatusBadRequest, "缺少转让请求编号")
 		return
 	}
 	if err := h.users.CancelTransfer(req.ID, me.ID); err != nil {
 		switch err {
 		case store.ErrTransferNotFound:
-			fail(c, http.StatusNotFound, "转让请求不存在")
+			httpx.Fail(c, http.StatusNotFound, "转让请求不存在")
 		case store.ErrTransferTarget:
-			fail(c, http.StatusForbidden, "只能撤回自己发起的转让")
+			httpx.Fail(c, http.StatusForbidden, "只能撤回自己发起的转让")
 		default:
-			fail(c, http.StatusInternalServerError, "撤回失败")
+			httpx.Fail(c, http.StatusInternalServerError, "撤回失败")
 		}
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -244,13 +245,13 @@ func (h *AuthHandler) SSOStatus(c *gin.Context) {
 // SSOStart 跳转聚合登录中心的授权页。
 func (h *AuthHandler) SSOStart(c *gin.Context) {
 	if !h.cfg.SSOEnabled() {
-		fail(c, http.StatusNotFound, "统一登录未启用")
+		httpx.Fail(c, http.StatusNotFound, "统一登录未启用")
 		return
 	}
 	redirect := ssoSafeNext(c.Query("redirect"))
 	nonce := ssoIssueStateNonce()
 	if nonce == "" {
-		fail(c, http.StatusInternalServerError, "登录请求生成失败，请重试")
+		httpx.Fail(c, http.StatusInternalServerError, "登录请求生成失败，请重试")
 		return
 	}
 	// 随机串同时写入 Cookie，回调时要求浏览器带回同一个值：
@@ -269,13 +270,13 @@ func (h *AuthHandler) SSOStart(c *gin.Context) {
 // SSOCallback 聚合登录中心回调：用 code 换令牌、取资料、关联本地账号、签一次性票据。
 func (h *AuthHandler) SSOCallback(c *gin.Context) {
 	if !h.cfg.SSOEnabled() {
-		fail(c, http.StatusNotFound, "统一登录未启用")
+		httpx.Fail(c, http.StatusNotFound, "统一登录未启用")
 		return
 	}
 	stateCookie, _ := c.Cookie(ssoStateCookie)
 	redirect, err := h.ssoVerifyState(c.Query("state"), stateCookie)
 	if err != nil {
-		fail(c, http.StatusBadRequest, "登录请求已失效，请重新发起")
+		httpx.Fail(c, http.StatusBadRequest, "登录请求已失效，请重新发起")
 		return
 	}
 	// state 已核销，清掉浏览器里的副本
@@ -289,35 +290,35 @@ func (h *AuthHandler) SSOCallback(c *gin.Context) {
 	}
 	code := strings.TrimSpace(c.Query("code"))
 	if code == "" {
-		fail(c, http.StatusBadRequest, "缺少授权码")
+		httpx.Fail(c, http.StatusBadRequest, "缺少授权码")
 		return
 	}
 	access, err := h.ssoExchangeCode(code)
 	if err != nil {
 		slog.Warn("sso token exchange failed", "err", err.Error())
-		fail(c, http.StatusBadGateway, "统一登录失败，请重试")
+		httpx.Fail(c, http.StatusBadGateway, "统一登录失败，请重试")
 		return
 	}
 	profile, err := h.ssoFetchProfile(access)
 	if err != nil {
 		slog.Warn("sso userinfo failed", "err", err.Error())
-		fail(c, http.StatusBadGateway, "统一登录失败，请重试")
+		httpx.Fail(c, http.StatusBadGateway, "统一登录失败，请重试")
 		return
 	}
 	u, err := h.ssoLinkUser(profile)
 	if err != nil {
 		slog.Warn("sso link user failed", "err", err.Error())
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	bind, err := ssoNewTicketBind()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	ticket, err := ssoIssueTicket(u.ID, bind)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 票据只对发起本次登录的浏览器有效：把绑定串写进 HttpOnly cookie，
@@ -337,27 +338,27 @@ func (h *AuthHandler) SSOExchange(c *gin.Context) {
 	var req struct {
 		Ticket string `json:"ticket"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	bindCookie, _ := c.Cookie(ssoTicketBindCookie)
 	c.SetCookie(ssoTicketBindCookie, "", -1, "/api/auth/sso/exchange", "", false, true)
 	uid, err := ssoConsumeTicket(req.Ticket, bindCookie)
 	if err != nil {
-		fail(c, http.StatusUnauthorized, "登录票据无效或已过期，请重新登录")
+		httpx.Fail(c, http.StatusUnauthorized, "登录票据无效或已过期，请重新登录")
 		return
 	}
 	u, err := h.users.ByID(uid)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if u == nil {
-		fail(c, http.StatusUnauthorized, "账号不存在")
+		httpx.Fail(c, http.StatusUnauthorized, "账号不存在")
 		return
 	}
 	if u.IsBanned() {
-		fail(c, http.StatusForbidden, "账号已被封禁")
+		httpx.Fail(c, http.StatusForbidden, "账号已被封禁")
 		return
 	}
 	// 聚合登录只完成第一因子；开启 2FA 的账号必须再走 /auth/2fa/verify，
@@ -365,7 +366,7 @@ func (h *AuthHandler) SSOExchange(c *gin.Context) {
 	if u.TwofaEnabled {
 		ticket, tErr := twofaIssueTicket(u.ID)
 		if tErr != nil {
-			internal(c, tErr)
+			httpx.Internal(c, tErr)
 			return
 		}
 		slog.Info("2fa required via sso", "uid", u.ID, "method", u.TwofaMethod)
@@ -374,7 +375,7 @@ func (h *AuthHandler) SSOExchange(c *gin.Context) {
 	}
 	token, err := h.issueLoginToken(c, u)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "token": token, "user": u})

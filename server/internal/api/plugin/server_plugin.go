@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"io"
 	"log/slog"
 	"net/http"
@@ -35,7 +36,7 @@ func NewServerPluginHandler(st *store.ServerPluginStore, audits *store.AuditStor
 func (h *ServerPluginHandler) List(c *gin.Context) {
 	rows, err := h.store.All()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	out := make([]model.ServerPluginView, 0, len(rows))
@@ -50,24 +51,24 @@ func (h *ServerPluginHandler) List(c *gin.Context) {
 func (h *ServerPluginHandler) Install(c *gin.Context) {
 	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, (1<<20)+1))
 	if err != nil {
-		fail(c, http.StatusBadRequest, "读取请求体失败")
+		httpx.Fail(c, http.StatusBadRequest, "读取请求体失败")
 		return
 	}
 	if len(raw) > 1<<20 {
-		fail(c, http.StatusRequestEntityTooLarge, "manifest 超过 1MB")
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "manifest 超过 1MB")
 		return
 	}
 	m, err := serverplugin.ParseManifest(raw)
 	if err != nil {
 		slog.Warn("server plugin manifest parse failed", "err", err.Error())
-		fail(c, http.StatusBadRequest, clientErr(err, "插件 manifest 不合法"))
+		httpx.Fail(c, http.StatusBadRequest, httpx.ClientErr(err, "插件 manifest 不合法"))
 		return
 	}
 	me := middleware.UserFrom(c)
 	now := time.Now()
 	existing, err := h.store.ByName(m.Name)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	action := "server_plugin_install"
@@ -79,7 +80,7 @@ func (h *ServerPluginHandler) Install(c *gin.Context) {
 		existing.InstalledBy = me.ID
 		existing.UpdatedAt = now
 		if err := h.store.Save(existing); err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		h.audit(c, action, existing.ID, existing.Name, "version="+m.Version)
@@ -93,7 +94,7 @@ func (h *ServerPluginHandler) Install(c *gin.Context) {
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := h.store.Create(row); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	h.audit(c, action, row.ID, row.Name, "version="+m.Version)
@@ -106,34 +107,34 @@ func (h *ServerPluginHandler) Install(c *gin.Context) {
 func (h *ServerPluginHandler) UploadWASM(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Query("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
 	}
 	row, err := h.store.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if row == nil {
-		fail(c, http.StatusNotFound, "插件不存在")
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(c.Request.Body, (8<<20)+1))
 	if err != nil {
-		fail(c, http.StatusBadRequest, "读取 WASM 失败")
+		httpx.Fail(c, http.StatusBadRequest, "读取 WASM 失败")
 		return
 	}
 	if len(data) > 8<<20 {
-		fail(c, http.StatusRequestEntityTooLarge, "WASM 超过 8MB")
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "WASM 超过 8MB")
 		return
 	}
 	if len(data) < 4 || string(data[:4]) != "\x00asm" {
-		fail(c, http.StatusBadRequest, "不是有效的 WASM 文件")
+		httpx.Fail(c, http.StatusBadRequest, "不是有效的 WASM 文件")
 		return
 	}
 	if err := serverplugin.ValidateWASM(c.Request.Context(), data); err != nil {
 		slog.Warn("server plugin wasm validation failed", "id", id, "err", err.Error())
-		fail(c, http.StatusBadRequest, "WASM 文件校验失败，请确认文件完整且由官方工具链编译")
+		httpx.Fail(c, http.StatusBadRequest, "WASM 文件校验失败，请确认文件完整且由官方工具链编译")
 		return
 	}
 	sum := sha256.Sum256(data)
@@ -141,7 +142,7 @@ func (h *ServerPluginHandler) UploadWASM(c *gin.Context) {
 	row.WasmHash = hex.EncodeToString(sum[:])
 	row.UpdatedAt = time.Now()
 	if err := h.store.Save(row); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	h.audit(c, "server_plugin_wasm_upload", row.ID, row.Name, "size="+strconv.Itoa(len(data)))
@@ -177,30 +178,30 @@ func (h *ServerPluginHandler) SetEnabled(c *gin.Context) {
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.Enabled {
 		m, err := serverplugin.ParseManifest([]byte(row.ManifestJSON))
 		if err != nil {
-			fail(c, http.StatusBadRequest, err.Error())
+			httpx.Fail(c, http.StatusBadRequest, err.Error())
 			return
 		}
 		if m.Runtime == "wasm" && len(row.WasmData) == 0 {
-			fail(c, http.StatusBadRequest, "WASM 插件尚未上传 wasm 文件")
+			httpx.Fail(c, http.StatusBadRequest, "WASM 插件尚未上传 wasm 文件")
 			return
 		}
 		// 依赖检查与用户插件同一口径：装上允许，启用才拦。被依赖者必须「在」且「已启用」，
 		// 否则本插件的页面/接口会引用到不存在的服务。
 		if unmet := m.CheckDependencies(h.depLookup(row.Name)); len(unmet) > 0 {
-			fail(c, http.StatusForbidden, "依赖未就绪："+strings.Join(unmet, "、"))
+			httpx.Fail(c, http.StatusForbidden, "依赖未就绪："+strings.Join(unmet, "、"))
 			return
 		}
 	}
 	row.Enabled = req.Enabled
 	row.UpdatedAt = time.Now()
 	if err := h.store.Save(row); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	h.audit(c, "server_plugin_toggle", row.ID, row.Name, "enabled="+strconv.FormatBool(req.Enabled))
@@ -215,7 +216,7 @@ func (h *ServerPluginHandler) Delete(c *gin.Context) {
 		return
 	}
 	if err := h.store.Delete(row.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if h.runtime != nil {
@@ -263,7 +264,7 @@ func (h *ServerPluginHandler) DynamicPublic(c *gin.Context) {
 
 func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 	if h.runtime == nil {
-		fail(c, http.StatusNotFound, "接口不存在")
+		httpx.Fail(c, http.StatusNotFound, "接口不存在")
 		return
 	}
 	name := c.Param("plugin")
@@ -273,14 +274,14 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 	}
 	res, ok := h.runtime.MatchRoute(name, c.Request.Method, path)
 	if !ok || (public && !res.Public) || (!public && res.Public && middleware.UserFrom(c) == nil) {
-		fail(c, http.StatusNotFound, "接口不存在")
+		httpx.Fail(c, http.StatusNotFound, "接口不存在")
 		return
 	}
 	// 路由的角色声明必须在这里强制生效：插件页面动作走 /api/ext，
 	// 不在服务端拦，普通用户拿到 admin 页面 body 后仍可直接调用。
 	if res.Scope == "admin" {
 		if u := middleware.UserFrom(c); u == nil || u.Role != "admin" {
-			fail(c, http.StatusForbidden, "仅管理员可访问")
+			httpx.Fail(c, http.StatusForbidden, "仅管理员可访问")
 			return
 		}
 	}
@@ -297,12 +298,12 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 		return
 	}
 	if res.Proxy == "" {
-		fail(c, http.StatusNotFound, "接口不存在")
+		httpx.Fail(c, http.StatusNotFound, "接口不存在")
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	if err != nil {
-		fail(c, http.StatusBadRequest, "读取请求体失败")
+		httpx.Fail(c, http.StatusBadRequest, "读取请求体失败")
 		return
 	}
 	headers := make(map[string]string, 1)
@@ -312,7 +313,7 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 	status, resp, err := plugin.SafeRequestWithHosts(c.Request.Method, res.Proxy, body, headers, 2<<20, res.AllowedHosts)
 	if err != nil {
 		slog.Warn("server plugin proxy failed", "plugin", name, "path", path, "err", err.Error())
-		fail(c, http.StatusBadGateway, "上游服务不可用")
+		httpx.Fail(c, http.StatusBadGateway, "上游服务不可用")
 		return
 	}
 	ct := http.DetectContentType(resp)
@@ -326,11 +327,11 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 func (h *ServerPluginHandler) wasm(c *gin.Context, name, path string, public bool) {
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, (1<<20)+1))
 	if err != nil {
-		fail(c, http.StatusBadRequest, "读取请求体失败")
+		httpx.Fail(c, http.StatusBadRequest, "读取请求体失败")
 		return
 	}
 	if len(body) > 1<<20 {
-		fail(c, http.StatusRequestEntityTooLarge, "请求体超过 1MB")
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "请求体超过 1MB")
 		return
 	}
 	headers := map[string]string{}
@@ -354,7 +355,7 @@ func (h *ServerPluginHandler) wasm(c *gin.Context, name, path string, public boo
 	resp, err := h.runtime.HandleWASM(c.Request.Context(), name, req)
 	if err != nil {
 		slog.Warn("server plugin wasm call failed", "plugin", name, "path", path, "err", err.Error())
-		fail(c, http.StatusBadGateway, "插件执行失败")
+		httpx.Fail(c, http.StatusBadGateway, "插件执行失败")
 		return
 	}
 	contentType := "application/json; charset=utf-8"
@@ -374,16 +375,16 @@ func (h *ServerPluginHandler) wasm(c *gin.Context, name, path string, public boo
 func (h *ServerPluginHandler) byID(c *gin.Context) (*model.ServerPlugin, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return nil, false
 	}
 	row, err := h.store.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return nil, false
 	}
 	if row == nil {
-		fail(c, http.StatusNotFound, "插件不存在")
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return nil, false
 	}
 	return row, true

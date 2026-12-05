@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -19,7 +20,7 @@ import (
 // Login 登录；封禁用户直接拒绝。
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req credentials
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	username := strings.TrimSpace(req.Username)
@@ -33,11 +34,11 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if locking {
 		locked, remaining, lErr := h.loginAttempts.IsLocked(username)
 		if lErr != nil {
-			internal(c, lErr)
+			httpx.Internal(c, lErr)
 			return
 		}
 		if locked {
-			fail(c, http.StatusTooManyRequests,
+			httpx.Fail(c, http.StatusTooManyRequests,
 				fmt.Sprintf("登录失败次数过多，账号已锁定，请 %d 分钟后重试", int(remaining.Minutes())+1))
 			return
 		}
@@ -45,7 +46,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	u, err := h.users.ByUsername(username)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if u == nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
@@ -57,7 +58,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		}
 		// 登录失败是安全审计要点（撞库/暴力破解的早期信号），只记用户名与来源，不记密码
 		slog.Warn("login failed", "username", req.Username, "ip", c.ClientIP())
-		fail(c, http.StatusBadRequest, "用户名或密码错误")
+		httpx.Fail(c, http.StatusBadRequest, "用户名或密码错误")
 		return
 	}
 	// 凭据正确即清零：封禁与否不影响，避免被封用户解锁后还背着旧计数
@@ -73,7 +74,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		if u.BannedUntil != nil && u.BannedUntil.Year() < 2100 {
 			msg += "（至 " + u.BannedUntil.Format("2006-01-02 15:04") + "）"
 		}
-		fail(c, http.StatusForbidden, msg)
+		httpx.Fail(c, http.StatusForbidden, msg)
 		return
 	}
 	// 两步验证（默认关闭，用户在设置页自行开启）：密码正确后还要第二因子。
@@ -82,7 +83,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if u.TwofaEnabled {
 		ticket, tErr := twofaIssueTicket(u.ID)
 		if tErr != nil {
-			internal(c, tErr)
+			httpx.Internal(c, tErr)
 			return
 		}
 		slog.Info("2fa required", "uid", u.ID, "method", u.TwofaMethod)
@@ -91,7 +92,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 	token, err := h.issueLoginToken(c, u)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	middleware.SetAuthCookie(c.Writer, c.Request, token)
@@ -107,37 +108,37 @@ func (h *AuthHandler) Login(c *gin.Context) {
 // complete-existing 签发，10 分钟有效且只能消费一次（used_at）。
 func (h *AuthHandler) MigrateLogin(c *gin.Context) {
 	if h.migrate == nil || !h.migrate.Enabled() {
-		fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
+		httpx.Fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
 		return
 	}
 	var req struct {
 		Token string `json:"token"`
 		Key   string `json:"key"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	u, err := h.migrate.LoginByTicket(req.Token, req.Key)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrTicketInvalid):
-			fail(c, http.StatusUnauthorized, "登录票据无效或已过期")
+			httpx.Fail(c, http.StatusUnauthorized, "登录票据无效或已过期")
 		case errors.Is(err, service.ErrMigrateDisabled):
-			fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
+			httpx.Fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
 		default:
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	if u.IsBanned() {
-		fail(c, http.StatusForbidden, "账号已被封禁")
+		httpx.Fail(c, http.StatusForbidden, "账号已被封禁")
 		return
 	}
 	// 迁移票据只证明旧站身份；新站 2FA 仍需第二因子校验，避免绕过。
 	if u.TwofaEnabled {
 		ticket, tErr := twofaIssueTicket(u.ID)
 		if tErr != nil {
-			internal(c, tErr)
+			httpx.Internal(c, tErr)
 			return
 		}
 		slog.Info("2fa required via migration", "uid", u.ID, "method", u.TwofaMethod)
@@ -146,7 +147,7 @@ func (h *AuthHandler) MigrateLogin(c *gin.Context) {
 	}
 	token, err := h.issueLoginToken(c, u)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	middleware.SetAuthCookie(c.Writer, c.Request, token)

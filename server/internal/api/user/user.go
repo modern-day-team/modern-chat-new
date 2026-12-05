@@ -1,6 +1,7 @@
 package user
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 
@@ -30,12 +31,12 @@ func (h *UserHandler) SetSessions(sessions SessionRevoker) { h.sessions = sessio
 func (h *UserHandler) Search(c *gin.Context) {
 	kw := c.Query("kw")
 	if len([]rune(kw)) == 0 || len([]rune(kw)) > 50 {
-		fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
 		return
 	}
 	rows, err := h.users.Search(kw, 20)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -48,7 +49,7 @@ func (h *UserHandler) Search(c *gin.Context) {
 func (h *UserHandler) LogoutOthers(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if err := h.users.BumpTokenVersion(me.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 仅 bump token_version 不会影响已建立的 WS 连接（它们只缓存握手时的 tv），
@@ -59,7 +60,7 @@ func (h *UserHandler) LogoutOthers(c *gin.Context) {
 			slog.Warn("logout others revoke sessions failed", "uid", me.ID, "err", err.Error())
 		}
 	}
-	notifyFor(c).KickUser(me.ID, "已退出所有设备，请重新登录")
+	httpx.NotifyFor(c).KickUser(me.ID, "已退出所有设备，请重新登录")
 	slog.Info("logout all devices", "uid", me.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

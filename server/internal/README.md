@@ -41,5 +41,5 @@
 
 ## 已完成 / 下一步
 
-- **已完成**：`handler` 单包已按域拆为 `api/auth|admin|chat|plugin|upload|site|user|migrate`，共享工具收口到 `httpx`；REST/WS 契约与状态码未变。
+- **已完成**：`handler` 单包已按域拆为 `api/auth|admin|chat|plugin|upload|site|user|migrate`，共享工具收口到 `httpx`；域包 `compat.go` 兼容层已全部删除，调用点直接使用 `httpx.Xxx`；REST/WS 契约与状态码未变。
 - **下一步**：`service` 仍按域平铺（50 文件），继续按「消费方窄接口 + 组合根注入 + stub 单测」逐域收敛；优先 `admin_settings`、`announce`、`auth` 剩余规则。

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -26,17 +27,17 @@ func NewFriendHandler(svc *service.FriendService) *FriendHandler {
 func friendFail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrFriendUserNotFound):
-		fail(c, http.StatusNotFound, "用户不存在")
+		httpx.Fail(c, http.StatusNotFound, "用户不存在")
 	case errors.Is(err, service.ErrFriendSelf), errors.Is(err, service.ErrFriendSelfDelete):
-		fail(c, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(c, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, service.ErrFriendBlocked):
-		fail(c, http.StatusForbidden, "无法向对方发送好友申请")
+		httpx.Fail(c, http.StatusForbidden, "无法向对方发送好友申请")
 	case errors.Is(err, service.ErrFriendConflict):
-		fail(c, http.StatusConflict, "对方已是好友或申请中")
+		httpx.Fail(c, http.StatusConflict, "对方已是好友或申请中")
 	case errors.Is(err, service.ErrFriendRequestGone):
-		fail(c, http.StatusNotFound, "申请不存在或已处理")
+		httpx.Fail(c, http.StatusNotFound, "申请不存在或已处理")
 	default:
-		internal(c, err)
+		httpx.Internal(c, err)
 	}
 }
 
@@ -44,7 +45,7 @@ func friendFail(c *gin.Context, err error) {
 func (h *FriendHandler) List(c *gin.Context) {
 	rows, err := h.svc.List(middleware.UserFrom(c).ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -54,7 +55,7 @@ func (h *FriendHandler) List(c *gin.Context) {
 func (h *FriendHandler) Requests(c *gin.Context) {
 	rows, err := h.svc.Requests(middleware.UserFrom(c).ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -65,7 +66,7 @@ func (h *FriendHandler) Apply(c *gin.Context) {
 	var req struct {
 		ToUsername string `json:"toUsername"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -84,7 +85,7 @@ func (h *FriendHandler) Handle(c *gin.Context) {
 		RequestID uint `json:"requestId"`
 		Accept    bool `json:"accept"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -96,7 +97,7 @@ func (h *FriendHandler) Handle(c *gin.Context) {
 	if req.Accept {
 		slog.Info("friend request accepted", "from", applicantID, "by", me.ID)
 		// 好友关系变化改变 presence / user_change 的广播受众，立即失效双方缓存
-		notifyFor(c).InvalidateRelated(me.ID, applicantID)
+		httpx.NotifyFor(c).InvalidateRelated(me.ID, applicantID)
 	} else {
 		slog.Info("friend request rejected", "from", applicantID, "by", me.ID)
 	}
@@ -108,7 +109,7 @@ func (h *FriendHandler) Handle(c *gin.Context) {
 func (h *FriendHandler) Remove(c *gin.Context) {
 	friendID, err := strconv.ParseUint(c.Param("friendId"), 10, 64)
 	if err != nil || friendID == 0 {
-		fail(c, http.StatusBadRequest, "路径参数不合法")
+		httpx.Fail(c, http.StatusBadRequest, "路径参数不合法")
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -117,6 +118,6 @@ func (h *FriendHandler) Remove(c *gin.Context) {
 		return
 	}
 	slog.Info("friend removed", "user", me.ID, "friend", friendID)
-	notifyFor(c).InvalidateRelated(me.ID, uint(friendID))
+	httpx.NotifyFor(c).InvalidateRelated(me.ID, uint(friendID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

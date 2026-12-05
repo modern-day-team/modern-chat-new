@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"os"
@@ -46,7 +47,7 @@ type storageStatsView struct {
 func (h *OpsHandler) StorageStats(c *gin.Context) {
 	ref, err := h.referencedUploads()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	root := service.UploadsDir(h.cfg.DataDir)
@@ -75,7 +76,7 @@ func (h *OpsHandler) StorageStats(c *gin.Context) {
 		return nil
 	})
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, view)
@@ -86,18 +87,18 @@ func (h *OpsHandler) GC(c *gin.Context) {
 	var req struct {
 		DryRun bool `json:"dryRun"`
 	}
-	if c.Request.ContentLength > 0 && !bind(c, &req) {
+	if c.Request.ContentLength > 0 && !httpx.Bind(c, &req) {
 		return
 	}
 	ref, err := h.referencedUploads()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	root := service.UploadsDir(h.cfg.DataDir)
 	deleted, freed, err := gcOrphans(root, ref, orphanMinAge, time.Now(), req.DryRun)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("orphan uploads gc", "dryRun", req.DryRun, "deleted", deleted, "freed", freed)
@@ -213,7 +214,7 @@ func (h *OpsHandler) Backups(c *gin.Context) {
 	}
 	files, err := h.backup.List()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"backups": files, "dir": h.backup.Dir()})
@@ -222,13 +223,13 @@ func (h *OpsHandler) Backups(c *gin.Context) {
 // RunBackup 立即执行一次数据库备份。
 func (h *OpsHandler) RunBackup(c *gin.Context) {
 	if h.backup == nil {
-		fail(c, http.StatusServiceUnavailable, "未启用备份功能")
+		httpx.Fail(c, http.StatusServiceUnavailable, "未启用备份功能")
 		return
 	}
 	file, err := h.backup.RunOnce()
 	if err != nil {
 		slog.Error("manual backup failed", "err", err.Error())
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "file": filepath.Base(file)})

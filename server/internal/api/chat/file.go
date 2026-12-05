@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,7 +27,7 @@ func NewFileHandler(files *store.FileStore, convs *store.ConversationStore, stor
 
 // List 会话文件列表。
 func (h *FileHandler) List(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -35,7 +36,7 @@ func (h *FileHandler) List(c *gin.Context) {
 	}
 	rows, err := h.files.List(convID, 100)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 空列表给 `[]`：nil slice 会序列化成 null，客户端 .map 会崩
@@ -47,7 +48,7 @@ func (h *FileHandler) List(c *gin.Context) {
 
 // Add 记录一条群文件（文件已先通过 /api/upload?kind=file 上传）。
 func (h *FileHandler) Add(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -59,25 +60,25 @@ func (h *FileHandler) Add(c *gin.Context) {
 		URL  string `json:"url"`
 		Size int64  `json:"size"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	url := strings.TrimSpace(req.URL)
 	name := strings.TrimSpace(req.Name)
 	if url == "" {
-		fail(c, http.StatusBadRequest, "缺少文件地址")
+		httpx.Fail(c, http.StatusBadRequest, "缺少文件地址")
 		return
 	}
 	if h.storage == nil || !h.storage.Owns(url) {
-		fail(c, http.StatusBadRequest, "文件必须上传到本站")
+		httpx.Fail(c, http.StatusBadRequest, "文件必须上传到本站")
 		return
 	}
 	if n := len([]rune(name)); n < 1 || n > 120 {
-		fail(c, http.StatusBadRequest, "文件名需为 1-120 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "文件名需为 1-120 个字符")
 		return
 	}
 	if req.Size < 0 || req.Size > service.MaxFileBytes {
-		fail(c, http.StatusBadRequest, "文件大小不合法")
+		httpx.Fail(c, http.StatusBadRequest, "文件大小不合法")
 		return
 	}
 
@@ -90,7 +91,7 @@ func (h *FileHandler) Add(c *gin.Context) {
 		Size:           req.Size,
 	}
 	if err := h.files.Add(row); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	row.UploaderName = me.Nickname
@@ -101,16 +102,16 @@ func (h *FileHandler) Add(c *gin.Context) {
 func (h *FileHandler) Delete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "文件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "文件 id 不合法")
 		return
 	}
 	f, err := h.files.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if f == nil {
-		fail(c, http.StatusNotFound, "文件不存在")
+		httpx.Fail(c, http.StatusNotFound, "文件不存在")
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -121,21 +122,21 @@ func (h *FileHandler) Delete(c *gin.Context) {
 	if f.UploaderID != me.ID {
 		conv, cErr := h.convs.ByID(f.ConversationID)
 		if cErr != nil {
-			internal(c, cErr)
+			httpx.Internal(c, cErr)
 			return
 		}
 		if conv == nil || conv.OwnerID == nil || *conv.OwnerID != me.ID {
-			fail(c, http.StatusForbidden, "只有上传者或群主可以删除")
+			httpx.Fail(c, http.StatusForbidden, "只有上传者或群主可以删除")
 			return
 		}
 	}
 	ok, err := h.files.Delete(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if !ok {
-		fail(c, http.StatusNotFound, "文件不存在")
+		httpx.Fail(c, http.StatusNotFound, "文件不存在")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -146,11 +147,11 @@ func (h *FileHandler) requireMember(c *gin.Context, convID uint) bool {
 	me := middleware.UserFrom(c)
 	m, err := h.convs.MemberOf(convID, me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return false
 	}
 	if m == nil {
-		fail(c, http.StatusForbidden, "无权访问该会话")
+		httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
 		return false
 	}
 	return true

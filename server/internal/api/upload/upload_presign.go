@@ -3,6 +3,7 @@ package upload
 import (
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -57,20 +58,20 @@ func validatePresign(kind string, size int64, imageMax, audioMax, fileMax, video
 func (h *UploadHandler) Presign(c *gin.Context) {
 	var req presignRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, 400, "参数不合法")
+		httpx.Fail(c, 400, "参数不合法")
 		return
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	imageMax, audioMax, fileMax, videoMax := h.limits()
 	if _, msg := validatePresign(kind, req.Size, imageMax, audioMax, fileMax, videoMax); msg != "" {
-		fail(c, 400, msg)
+		httpx.Fail(c, 400, msg)
 		return
 	}
 
 	key, contentType, err := service.PresignKey(req.Name, req.ContentType)
 	if err != nil {
-		fail(c, 400, err.Error())
+		httpx.Fail(c, 400, err.Error())
 		return
 	}
 
@@ -86,7 +87,7 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 			c.JSON(200, gin.H{"supported": false, "kind": kind})
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 

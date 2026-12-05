@@ -3,6 +3,7 @@ package chat
 import (
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -20,7 +21,7 @@ func (h *ConversationHandler) CreateSingle(c *gin.Context) {
 	var req struct {
 		ToUserID uint `json:"toUserId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -31,7 +32,7 @@ func (h *ConversationHandler) CreateSingle(c *gin.Context) {
 	}
 	if created {
 		// 通知对方刷新列表
-		notifyFor(c).ToUsers([]uint{target.ID}, convMetaFrame(conv.ID))
+		httpx.NotifyFor(c).ToUsers([]uint{target.ID}, httpx.ConvMetaFrame(conv.ID))
 		slog.Info("conversation created", "type", "single", "conv", conv.ID, "a", me.ID, "b", target.ID)
 	}
 	c.JSON(http.StatusOK, h.buildSingleView(conv, target, me.ID))
@@ -42,7 +43,7 @@ func (h *ConversationHandler) CreateGroup(c *gin.Context) {
 	var req struct {
 		Name string `json:"name"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -59,29 +60,29 @@ func (h *ConversationHandler) CreateGroup(c *gin.Context) {
 
 // Join 加群。
 func (h *ConversationHandler) Join(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	me := middleware.UserFrom(c)
 	conv, err := h.convs.ByID(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if conv == nil {
-		fail(c, http.StatusNotFound, "会话不存在")
+		httpx.Fail(c, http.StatusNotFound, "会话不存在")
 		return
 	}
 	if conv.Type != 2 {
-		fail(c, http.StatusUnprocessableEntity, "单聊无需加入")
+		httpx.Fail(c, http.StatusUnprocessableEntity, "单聊无需加入")
 		return
 	}
 	if m, err := h.convs.MemberOf(convID, me.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	} else if m != nil {
-		fail(c, http.StatusConflict, "你已在群中")
+		httpx.Fail(c, http.StatusConflict, "你已在群中")
 		return
 	}
 	// 原子入群：容量判断与插入在同一事务内（SELECT ... FOR UPDATE 锁会话行），
@@ -89,26 +90,26 @@ func (h *ConversationHandler) Join(c *gin.Context) {
 	maxMembers := int64(h.maxGroupMembers())
 	if err := h.convs.JoinGroup(convID, me.ID, maxMembers); err != nil {
 		if errors.Is(err, store.ErrGroupFull) {
-			fail(c, http.StatusUnprocessableEntity,
+			httpx.Fail(c, http.StatusUnprocessableEntity,
 				fmt.Sprintf("群成员已满（%d 人上限）", maxMembers))
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if err := h.initInboxes(convID, me.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// WS 控制帧与消息 fan-out 走成员列表短 TTL 缓存；不失效的话新成员
 	// 最长 30 秒内收不到新消息帧，收件箱也不在 fan-out 目标里。
-	notifyFor(c).InvalidateMembers(convID)
+	httpx.NotifyFor(c).InvalidateMembers(convID)
 	ids, err := h.convs.MemberUserIDs(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	slog.Info("conversation joined", "conv", convID, "uid", me.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -116,14 +117,14 @@ func (h *ConversationHandler) Join(c *gin.Context) {
 // Invite 拉好友入群：任意群成员都可以邀请，但只能邀请自己的好友。
 // 已在群中的人会被忽略（幂等），整批超出人数上限则整体拒绝。
 func (h *ConversationHandler) Invite(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		UserIDs []uint `json:"userIds"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -132,15 +133,15 @@ func (h *ConversationHandler) Invite(c *gin.Context) {
 	}
 	conv, err := h.convs.ByID(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if conv == nil {
-		fail(c, http.StatusNotFound, "会话不存在")
+		httpx.Fail(c, http.StatusNotFound, "会话不存在")
 		return
 	}
 	if conv.Type != 2 {
-		fail(c, http.StatusUnprocessableEntity, "只有群聊可以拉人")
+		httpx.Fail(c, http.StatusUnprocessableEntity, "只有群聊可以拉人")
 		return
 	}
 
@@ -155,18 +156,18 @@ func (h *ConversationHandler) Invite(c *gin.Context) {
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
-		fail(c, http.StatusBadRequest, "请选择要邀请的好友")
+		httpx.Fail(c, http.StatusBadRequest, "请选择要邀请的好友")
 		return
 	}
 	if len(ids) > 50 {
-		fail(c, http.StatusBadRequest, "一次最多邀请 50 人")
+		httpx.Fail(c, http.StatusBadRequest, "一次最多邀请 50 人")
 		return
 	}
 
 	// 只能拉自己的好友：避免任意用户被陌生人强行拉进群
 	friendIDs, err := h.friends.FriendIDs(me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	isFriend := make(map[uint]bool, len(friendIDs))
@@ -175,7 +176,7 @@ func (h *ConversationHandler) Invite(c *gin.Context) {
 	}
 	for _, id := range ids {
 		if !isFriend[id] {
-			fail(c, http.StatusUnprocessableEntity, "只能邀请自己的好友")
+			httpx.Fail(c, http.StatusUnprocessableEntity, "只能邀请自己的好友")
 			return
 		}
 	}
@@ -184,35 +185,35 @@ func (h *ConversationHandler) Invite(c *gin.Context) {
 	added, err := h.convs.InviteMembers(convID, ids, maxMembers)
 	if err != nil {
 		if errors.Is(err, store.ErrGroupFull) {
-			fail(c, http.StatusUnprocessableEntity,
+			httpx.Fail(c, http.StatusUnprocessableEntity,
 				fmt.Sprintf("群成员已满（%d 人上限）", maxMembers))
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if len(added) > 0 {
 		if err := h.initInboxes(convID, added...); err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 	}
 	allIDs, err := h.convs.MemberUserIDs(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("members invited", "conv", convID, "by", me.ID, "added", len(added))
 	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
-	notifyFor(c).InvalidateMembers(convID)
+	httpx.NotifyFor(c).InvalidateMembers(convID)
 	// 新成员也要收到：他们的会话列表需要立刻出现这个群
-	notifyFor(c).ToUsers(allIDs, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(allIDs, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true, "added": len(added)})
 }
 
 // CreateInviteLink 生成群邀请链接（任意群成员可用，与「拉人」的权限一致）。
 func (h *ConversationHandler) CreateInviteLink(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -221,26 +222,26 @@ func (h *ConversationHandler) CreateInviteLink(c *gin.Context) {
 	}
 	conv, err := h.convs.ByID(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if conv == nil {
-		fail(c, http.StatusNotFound, "会话不存在")
+		httpx.Fail(c, http.StatusNotFound, "会话不存在")
 		return
 	}
 	if conv.Type != 2 {
-		fail(c, http.StatusUnprocessableEntity, "只有群聊可以生成邀请链接")
+		httpx.Fail(c, http.StatusUnprocessableEntity, "只有群聊可以生成邀请链接")
 		return
 	}
 	var req struct {
 		// ExpiresDays 有效期（天）；0 表示永久有效
 		ExpiresDays int `json:"expiresDays"`
 	}
-	if c.Request.ContentLength > 0 && !bind(c, &req) {
+	if c.Request.ContentLength > 0 && !httpx.Bind(c, &req) {
 		return
 	}
 	if req.ExpiresDays < 0 || req.ExpiresDays > 30 {
-		fail(c, http.StatusBadRequest, "有效期需为 0-30 天")
+		httpx.Fail(c, http.StatusBadRequest, "有效期需为 0-30 天")
 		return
 	}
 	var expiresAt *time.Time
@@ -250,7 +251,7 @@ func (h *ConversationHandler) CreateInviteLink(c *gin.Context) {
 	}
 	inv, err := h.convs.CreateInvite(convID, middleware.UserFrom(c).ID, expiresAt)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	resp := gin.H{"token": inv.Token, "path": "/join/" + inv.Token}
@@ -269,16 +270,16 @@ func (h *ConversationHandler) InviteInfo(c *gin.Context) {
 	}
 	conv, err := h.convs.ByID(inv.ConversationID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if conv == nil || conv.Type != 2 {
-		fail(c, http.StatusNotFound, "群聊不存在")
+		httpx.Fail(c, http.StatusNotFound, "群聊不存在")
 		return
 	}
 	n, err := h.convs.CountMembers(conv.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -296,15 +297,15 @@ func (h *ConversationHandler) JoinByInvite(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	conv, err := h.convs.ByID(inv.ConversationID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if conv == nil || conv.Type != 2 {
-		fail(c, http.StatusNotFound, "群聊不存在")
+		httpx.Fail(c, http.StatusNotFound, "群聊不存在")
 		return
 	}
 	if m, err := h.convs.MemberOf(conv.ID, me.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	} else if m != nil {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "convId": conv.ID, "alreadyMember": true})
@@ -313,25 +314,25 @@ func (h *ConversationHandler) JoinByInvite(c *gin.Context) {
 	maxMembers := int64(h.maxGroupMembers())
 	if err := h.convs.JoinGroup(conv.ID, me.ID, maxMembers); err != nil {
 		if errors.Is(err, store.ErrGroupFull) {
-			fail(c, http.StatusUnprocessableEntity,
+			httpx.Fail(c, http.StatusUnprocessableEntity,
 				fmt.Sprintf("群成员已满（%d 人上限）", maxMembers))
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if err := h.initInboxes(conv.ID, me.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 与 Join 同理：成员列表缓存必须失效，否则新成员短 TTL 内收不到消息帧。
-	notifyFor(c).InvalidateMembers(conv.ID)
+	httpx.NotifyFor(c).InvalidateMembers(conv.ID)
 	ids, err := h.convs.MemberUserIDs(conv.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
-	notifyFor(c).ToUsers(ids, convMetaFrame(conv.ID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(conv.ID))
 	slog.Info("conversation joined by invite", "conv", conv.ID, "uid", me.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "convId": conv.ID})
 }
@@ -348,7 +349,7 @@ func (h *ConversationHandler) validInvite(c *gin.Context, token string) (*model.
 
 // Leave 退群（群主须先转让）。
 func (h *ConversationHandler) Leave(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -359,8 +360,8 @@ func (h *ConversationHandler) Leave(c *gin.Context) {
 		return
 	}
 	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
-	notifyFor(c).InvalidateMembers(convID)
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).InvalidateMembers(convID)
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	slog.Info("conversation left", "conv", convID, "uid", me.ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

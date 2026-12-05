@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -100,7 +101,7 @@ func NewConversationHandler(
 func (h *ConversationHandler) List(c *gin.Context) {
 	rows, err := h.convs.ListFor(middleware.UserFrom(c).ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -110,12 +111,12 @@ func (h *ConversationHandler) List(c *gin.Context) {
 func (h *ConversationHandler) SearchGroups(c *gin.Context) {
 	kw := c.Query("kw")
 	if len([]rune(kw)) == 0 || len([]rune(kw)) > 50 {
-		fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
 		return
 	}
 	rows, err := h.convs.SearchGroups(kw, 20)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -126,16 +127,16 @@ func convFail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrConvSelfChat), errors.Is(err, service.ErrConvNotFriend),
 		errors.Is(err, service.ErrConvOwnerCannotLeave):
-		fail(c, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(c, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, service.ErrConvUserNotFound), errors.Is(err, service.ErrConvNotFound),
 		errors.Is(err, service.ErrConvInviteNotFound), errors.Is(err, service.ErrConvInviteExpired):
-		fail(c, http.StatusNotFound, err.Error())
+		httpx.Fail(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrConvBlocked):
-		fail(c, http.StatusForbidden, err.Error())
+		httpx.Fail(c, http.StatusForbidden, err.Error())
 	case errors.Is(err, service.ErrConvGroupName):
-		fail(c, http.StatusBadRequest, err.Error())
+		httpx.Fail(c, http.StatusBadRequest, err.Error())
 	default:
-		internal(c, err)
+		httpx.Internal(c, err)
 	}
 }
 
@@ -143,22 +144,22 @@ func convFail(c *gin.Context, err error) {
 func groupFail(c *gin.Context, err error) bool {
 	switch {
 	case errors.Is(err, service.ErrGroupNotFound):
-		fail(c, http.StatusNotFound, err.Error())
+		httpx.Fail(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, service.ErrGroupNotMember), errors.Is(err, service.ErrGroupOwnerOnly),
 		errors.Is(err, service.ErrGroupManagerOnly), errors.Is(err, service.ErrGroupAdminPeer),
 		errors.Is(err, service.ErrGroupMuteAdminPeer):
-		fail(c, http.StatusForbidden, err.Error())
+		httpx.Fail(c, http.StatusForbidden, err.Error())
 	case errors.Is(err, service.ErrGroupName), errors.Is(err, service.ErrGroupAnnouncementLong),
 		errors.Is(err, service.ErrGroupMuteMinutes), errors.Is(err, service.ErrGroupAvatarURL),
 		errors.Is(err, service.ErrGroupAnnouncementOnly):
-		fail(c, http.StatusBadRequest, err.Error())
+		httpx.Fail(c, http.StatusBadRequest, err.Error())
 	case errors.Is(err, service.ErrGroupAvatarOnly):
-		fail(c, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(c, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, service.ErrGroupTargetNotMember), errors.Is(err, service.ErrGroupSelfKick),
 		errors.Is(err, service.ErrGroupKickOwner), errors.Is(err, service.ErrGroupSelfRole),
 		errors.Is(err, service.ErrGroupRoleOwner), errors.Is(err, service.ErrGroupSelfMute),
 		errors.Is(err, service.ErrGroupMuteOwner), errors.Is(err, service.ErrGroupTransferSelf):
-		fail(c, http.StatusUnprocessableEntity, err.Error())
+		httpx.Fail(c, http.StatusUnprocessableEntity, err.Error())
 	default:
 		return false
 	}
@@ -167,16 +168,16 @@ func groupFail(c *gin.Context, err error) bool {
 
 // Messages 历史分页（游标 beforeId，降序）。
 func (h *ConversationHandler) Messages(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	if !h.requireMember(c, convID) {
 		return
 	}
-	beforeID := parseUint64(c.Query("beforeId"))
-	limit := int(parseUint64Default(c.Query("limit"), 30))
-	afterID := parseUint64(c.Query("afterId"))
+	beforeID := httpx.ParseUint64(c.Query("beforeId"))
+	limit := int(httpx.ParseUint64Default(c.Query("limit"), 30))
+	afterID := httpx.ParseUint64(c.Query("afterId"))
 	maxLimit := 50
 	if afterID > 0 {
 		// 增量补齐一次可以多取一些，减少离线恢复时的往返次数
@@ -195,7 +196,7 @@ func (h *ConversationHandler) Messages(c *gin.Context) {
 		rows, hasMore, err = h.msgs.PageBefore(convID, middleware.UserFrom(c).ID, beforeID, limit)
 	}
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 空会话时 rows 可能是 nil → 序列化成 "messages": null，
@@ -205,7 +206,7 @@ func (h *ConversationHandler) Messages(c *gin.Context) {
 	}
 	// 表情回应是聚合数据，随历史分页一并下发，避免前端逐条请求
 	if err := h.msgs.AttachReactions(rows, middleware.UserFrom(c).ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"messages": rows, "hasMore": hasMore})
@@ -213,11 +214,11 @@ func (h *ConversationHandler) Messages(c *gin.Context) {
 
 // DeleteMessage 仅自己删除：只从调用者的聊天记录移除，对方与其它成员仍可见。
 func (h *ConversationHandler) DeleteMessage(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
-	msgID, ok := parseMessageID(c)
+	msgID, ok := httpx.ParseMessageID(c)
 	if !ok {
 		return
 	}
@@ -226,16 +227,16 @@ func (h *ConversationHandler) DeleteMessage(c *gin.Context) {
 	}
 	msg, err := h.msgs.ByID(msgID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if msg == nil || msg.ConversationID != convID {
-		fail(c, http.StatusNotFound, "消息不存在")
+		httpx.Fail(c, http.StatusNotFound, "消息不存在")
 		return
 	}
 	me := middleware.UserFrom(c)
 	if err := h.msgs.DeleteForUser(me.ID, msg); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("message deleted for user", "msg", msgID, "conv", convID, "uid", me.ID)
@@ -250,7 +251,7 @@ func (h *ConversationHandler) Favorite(c *gin.Context) {
 	}
 	me := middleware.UserFrom(c)
 	if err := h.favorites.Favorite(me.ID, msg.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -264,7 +265,7 @@ func (h *ConversationHandler) Unfavorite(c *gin.Context) {
 	}
 	me := middleware.UserFrom(c)
 	if err := h.favorites.Unfavorite(me.ID, msg.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -274,20 +275,20 @@ func (h *ConversationHandler) Unfavorite(c *gin.Context) {
 func (h *ConversationHandler) SearchMessages(c *gin.Context) {
 	kw := strings.TrimSpace(c.Query("kw"))
 	if n := len([]rune(kw)); n < 1 || n > 50 {
-		fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
 		return
 	}
-	convID := uint(parseUint64(c.Query("convId")))
+	convID := uint(httpx.ParseUint64(c.Query("convId")))
 	if convID > 0 && !h.requireMember(c, convID) {
 		return
 	}
-	limit := parseUint64Default(c.Query("limit"), 30)
+	limit := httpx.ParseUint64Default(c.Query("limit"), 30)
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
 	rows, err := h.msgs.Search(middleware.UserFrom(c).ID, convID, kw, limit)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -295,10 +296,10 @@ func (h *ConversationHandler) SearchMessages(c *gin.Context) {
 
 // Favorites 收藏列表（按收藏时间倒序）。
 func (h *ConversationHandler) Favorites(c *gin.Context) {
-	limit := parseUint64Default(c.Query("limit"), 100)
+	limit := httpx.ParseUint64Default(c.Query("limit"), 100)
 	rows, err := h.favorites.Favorites(middleware.UserFrom(c).ID, limit)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -306,16 +307,16 @@ func (h *ConversationHandler) Favorites(c *gin.Context) {
 
 // ownedMessage 取路径里的消息并校验调用者是该会话成员。
 func (h *ConversationHandler) ownedMessage(c *gin.Context) (*model.Message, bool) {
-	msgID, ok := parseMessageID(c)
+	msgID, ok := httpx.ParseMessageID(c)
 	if !ok {
 		return nil, false
 	}
 	msg, err := h.favorites.MessageByID(msgID)
 	if err != nil {
 		if errors.Is(err, service.ErrMessageNotFound) {
-			fail(c, http.StatusNotFound, "消息不存在")
+			httpx.Fail(c, http.StatusNotFound, "消息不存在")
 		} else {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return nil, false
 	}
@@ -327,7 +328,7 @@ func (h *ConversationHandler) ownedMessage(c *gin.Context) (*model.Message, bool
 
 // Members 成员列表。
 func (h *ConversationHandler) Members(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -336,7 +337,7 @@ func (h *ConversationHandler) Members(c *gin.Context) {
 	}
 	rows, err := h.convs.MembersView(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)

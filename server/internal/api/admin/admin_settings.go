@@ -2,6 +2,7 @@ package admin
 
 import (
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -139,7 +140,7 @@ type settingsView struct {
 func (h *AdminHandler) GetSettings(c *gin.Context) {
 	all, err := h.settings.All()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	view := settingsView{
@@ -216,21 +217,21 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 // SaveSettings 保存系统设置并让 SMTP 立即生效。
 func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	var req settingsPayload
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 
 	// 校验：端口必须数字；发件人邮箱格式（同时防 SMTP 头注入，见 validateEmail）
 	if p := strings.TrimSpace(req.SMTP.Port); p != "" && !isAllDigits(p) {
-		fail(c, http.StatusBadRequest, "SMTP 端口必须是数字")
+		httpx.Fail(c, http.StatusBadRequest, "SMTP 端口必须是数字")
 		return
 	}
-	if msg := validateEmail(strings.TrimSpace(req.SMTP.From)); msg != "" {
-		fail(c, http.StatusBadRequest, "发件人"+msg)
+	if msg := httpx.ValidateEmail(strings.TrimSpace(req.SMTP.From)); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, "发件人"+msg)
 		return
 	}
 	if db := strings.TrimSpace(req.Redis.DB); db != "" && !isAllDigits(db) {
-		fail(c, http.StatusBadRequest, "Redis DB 必须是数字")
+		httpx.Fail(c, http.StatusBadRequest, "Redis DB 必须是数字")
 		return
 	}
 
@@ -245,12 +246,12 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	// 站长填了 50000 却被悄悄改成 5000，会以为没保存成功。
 	siteName := strings.TrimSpace(req.Site.Name)
 	if n := len([]rune(siteName)); n > 40 {
-		fail(c, http.StatusBadRequest, "站点名称最多 40 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "站点名称最多 40 个字符")
 		return
 	}
 	maintenanceMsg := strings.TrimSpace(req.Site.MaintenanceMessage)
 	if n := len([]rune(maintenanceMsg)); n > 200 {
-		fail(c, http.StatusBadRequest, "维护提示最多 200 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "维护提示最多 200 个字符")
 		return
 	}
 	// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
@@ -266,16 +267,16 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 			(p == "ses" && strings.TrimSpace(req.SMTP.SESSecretID) != "" &&
 				strings.TrimSpace(req.SMTP.SESSecretKey) != "" && strings.TrimSpace(req.SMTP.From) != "")
 		if !ready {
-			fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置邮件服务（SMTP / API / 腾讯云 SES）")
+			httpx.Fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置邮件服务（SMTP / API / 腾讯云 SES）")
 			return
 		}
 	}
 	if v := req.Security.LoginMaxAttempts; v != 0 && (v < 2 || v > 20) {
-		fail(c, http.StatusBadRequest, "登录失败次数阈值需为 0（关闭）或 2-20")
+		httpx.Fail(c, http.StatusBadRequest, "登录失败次数阈值需为 0（关闭）或 2-20")
 		return
 	}
 	if v := req.Security.LoginLockMinutes; v < 1 || v > 1440 {
-		fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
+		httpx.Fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
 		return
 	}
 	checks := []struct {
@@ -294,7 +295,7 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 	for _, ck := range checks {
 		if ck.v < ck.min || ck.v > ck.max {
-			fail(c, http.StatusBadRequest,
+			httpx.Fail(c, http.StatusBadRequest,
 				fmt.Sprintf("%s需为 %d-%d", ck.label, ck.min, ck.max))
 			return
 		}
@@ -302,21 +303,21 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	// 敏感词按行分隔；限制总长度，避免误粘贴超长文本拖慢每条消息的匹配
 	blockedWords := strings.TrimSpace(req.Chat.BlockedWords)
 	if n := len([]rune(blockedWords)); n > 2000 {
-		fail(c, http.StatusBadRequest, "敏感词总长度最多 2000 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "敏感词总长度最多 2000 个字符")
 		return
 	}
 	if v := req.Upload.MaxStorageMB; v < 0 || v > 102400 {
-		fail(c, http.StatusBadRequest, "存储配额需为 0（不限制）或 1-102400 MB")
+		httpx.Fail(c, http.StatusBadRequest, "存储配额需为 0（不限制）或 1-102400 MB")
 		return
 	}
 	// 邮件 / 存储服务商 ID 白名单：拒绝任意值（避免把错拼的字符串存进去，
 	// 下次启动时静默走错通道）。
 	if p := strings.TrimSpace(req.SMTP.Provider); p != "" && p != "smtp" && p != "api" && p != "ses" {
-		fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp、api 或 ses")
+		httpx.Fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp、api 或 ses")
 		return
 	}
 	if p := strings.TrimSpace(req.Storage.Provider); p != "" && !validStorageProvider(p) {
-		fail(c, http.StatusBadRequest, "对象存储服务商不在支持列表中")
+		httpx.Fail(c, http.StatusBadRequest, "对象存储服务商不在支持列表中")
 		return
 	}
 
@@ -378,7 +379,7 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 
 	if err := h.settings.Save(updates, middleware.UserFrom(c).ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 
@@ -432,7 +433,7 @@ func (h *AdminHandler) StorageProviders(c *gin.Context) {
 func (h *AdminHandler) TestStorage(c *gin.Context) {
 	ss := h.settings.StorageSettings()
 	if !ss.Configured {
-		fail(c, http.StatusBadRequest, "尚未配置对象存储（bucket 为空）")
+		httpx.Fail(c, http.StatusBadRequest, "尚未配置对象存储（bucket 为空）")
 		return
 	}
 	cfg := service.StorageConfig{
@@ -442,16 +443,16 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 	}
 	s, err := service.NewStorage(cfg)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	probe, ok := s.(interface{ Probe() error })
 	if !ok {
-		fail(c, http.StatusBadRequest, "当前存储不支持连接自检")
+		httpx.Fail(c, http.StatusBadRequest, "当前存储不支持连接自检")
 		return
 	}
 	if err := probe.Probe(); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "provider": ss.Provider, "endpoint": service.ResolveEndpoint(ss.Provider, ss.Endpoint, service.ResolveRegion(ss.Provider, ss.Region))})
@@ -462,23 +463,23 @@ func (h *AdminHandler) TestSMTP(c *gin.Context) {
 	var req struct {
 		To string `json:"to"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	to := strings.TrimSpace(req.To)
-	if msg := validateEmail(to); msg != "" {
-		fail(c, http.StatusBadRequest, "收件"+msg)
+	if msg := httpx.ValidateEmail(to); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, "收件"+msg)
 		return
 	}
 	if to == "" {
-		fail(c, http.StatusBadRequest, "请填写收件邮箱")
+		httpx.Fail(c, http.StatusBadRequest, "请填写收件邮箱")
 		return
 	}
 
 	h.reloadSMTP() // 确保用最新配置
 	if err := h.mailer.SendTest(to); err != nil {
 		slog.Warn("smtp test failed", "to", to, "err", err.Error())
-		fail(c, http.StatusBadRequest, "发送失败，请检查邮件服务器配置")
+		httpx.Fail(c, http.StatusBadRequest, "发送失败，请检查邮件服务器配置")
 		return
 	}
 	h.audit(c, "test_smtp", "system", 0, "SMTP", "to="+to)

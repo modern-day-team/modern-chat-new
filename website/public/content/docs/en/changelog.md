@@ -17,6 +17,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **WASM examples moved**: `server-examples/` is now `plugins/server-examples/`, next to user-plugin examples.
 - **Backend boundary doc**: new `server/internal/README.md` documents api → service → store one-way dependencies and domain ownership.
 - **Backend split into domain packages (Phase 2)**: `server/internal/handler` (47 files / 9k lines) is now `internal/api/{auth,admin,chat,plugin,upload,site,user,migrate}`; shared `fail/bind/parse/validate/notifier` moved to `internal/httpx`. `router` imports each domain package; REST/WS contracts, status codes and copy are unchanged. Per-domain `compat.go` shims keep the move call-site-free and can be removed in Phase 3.
+- **Removing the split shims (Phase 3)**: all eight `compat.go` files are deleted; 32 files now call `httpx.Fail` / `Bind` / `Parse*` / `Validate*` / `NotifyFor` directly, and avatar constants / the `Notifier` type come from `httpx`. The `internal/api/*` packages no longer carry a per-domain shim; the `handler` package and temporary migration scripts are gone.
 
 ### New Features
 

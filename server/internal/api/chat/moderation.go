@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -30,13 +31,13 @@ func NewModerationHandler(
 
 // BlockStatus 查询我是否拉黑了目标用户。
 func (h *ModerationHandler) BlockStatus(c *gin.Context) {
-	targetID, ok := parseUserID(c)
+	targetID, ok := httpx.ParseUserID(c)
 	if !ok {
 		return
 	}
 	blocked, err := h.mod.IsBlocked(middleware.UserFrom(c).ID, targetID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"blocked": blocked})
@@ -44,26 +45,26 @@ func (h *ModerationHandler) BlockStatus(c *gin.Context) {
 
 // Block 拉黑用户（幂等）。
 func (h *ModerationHandler) Block(c *gin.Context) {
-	targetID, ok := parseUserID(c)
+	targetID, ok := httpx.ParseUserID(c)
 	if !ok {
 		return
 	}
 	me := middleware.UserFrom(c)
 	if targetID == me.ID {
-		fail(c, http.StatusUnprocessableEntity, "不能拉黑自己")
+		httpx.Fail(c, http.StatusUnprocessableEntity, "不能拉黑自己")
 		return
 	}
 	target, err := h.users.ByID(targetID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if target == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
+		httpx.Fail(c, http.StatusNotFound, "用户不存在")
 		return
 	}
 	if err := h.mod.Block(me.ID, targetID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("user blocked", "blocker", me.ID, "blocked", targetID)
@@ -72,13 +73,13 @@ func (h *ModerationHandler) Block(c *gin.Context) {
 
 // Unblock 取消拉黑（幂等）。
 func (h *ModerationHandler) Unblock(c *gin.Context) {
-	targetID, ok := parseUserID(c)
+	targetID, ok := httpx.ParseUserID(c)
 	if !ok {
 		return
 	}
 	me := middleware.UserFrom(c)
 	if err := h.mod.Unblock(me.ID, targetID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("user unblocked", "blocker", me.ID, "blocked", targetID)
@@ -87,46 +88,46 @@ func (h *ModerationHandler) Unblock(c *gin.Context) {
 
 // Report 举报消息。举报者必须是消息所在会话的成员，且消息未被撤回。
 func (h *ModerationHandler) Report(c *gin.Context) {
-	msgID, ok := parseMessageID(c)
+	msgID, ok := httpx.ParseMessageID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		Reason string `json:"reason"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	msg, err := h.msgs.ByID(msgID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if msg == nil || msg.AdminDeletedAt != nil {
-		fail(c, http.StatusNotFound, "消息不存在")
+		httpx.Fail(c, http.StatusNotFound, "消息不存在")
 		return
 	}
 	m, err := h.convs.MemberOf(msg.ConversationID, middleware.UserFrom(c).ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if m == nil {
-		fail(c, http.StatusForbidden, "无权访问该会话")
+		httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
 		return
 	}
 	if msg.IsRecalled {
-		fail(c, http.StatusUnprocessableEntity, "已撤回的消息无需举报")
+		httpx.Fail(c, http.StatusUnprocessableEntity, "已撤回的消息无需举报")
 		return
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if n := len([]rune(reason)); n < 1 || n > 200 {
-		fail(c, http.StatusBadRequest, "举报理由需为 1-200 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "举报理由需为 1-200 个字符")
 		return
 	}
 	created, err := h.mod.Report(middleware.UserFrom(c).ID, msg.ID, reason)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("message reported", "msg", msg.ID, "conv", msg.ConversationID,
@@ -137,17 +138,17 @@ func (h *ModerationHandler) Report(c *gin.Context) {
 // AdminDeleteMessage 管理员删除违规消息：站点管理员，或该群群主 / 管理员。
 // 消息本体保留（审计用），仅通过查询过滤让所有成员不可见。
 func (h *ModerationHandler) AdminDeleteMessage(c *gin.Context) {
-	msgID, ok := parseMessageID(c)
+	msgID, ok := httpx.ParseMessageID(c)
 	if !ok {
 		return
 	}
 	msg, err := h.msgs.ByID(msgID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if msg == nil {
-		fail(c, http.StatusNotFound, "消息不存在")
+		httpx.Fail(c, http.StatusNotFound, "消息不存在")
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -155,12 +156,12 @@ func (h *ModerationHandler) AdminDeleteMessage(c *gin.Context) {
 	if !allowed {
 		conv, err := h.convs.ByID(msg.ConversationID)
 		if err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		if conv != nil && conv.Type == 2 {
 			if m, err := h.convs.MemberOf(msg.ConversationID, me.ID); err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			} else {
 				allowed = m != nil && (m.Role == "owner" || m.Role == "admin")
@@ -168,13 +169,13 @@ func (h *ModerationHandler) AdminDeleteMessage(c *gin.Context) {
 		}
 	}
 	if !allowed {
-		fail(c, http.StatusForbidden, "无权删除该消息")
+		httpx.Fail(c, http.StatusForbidden, "无权删除该消息")
 		return
 	}
 
 	changed, err := h.mod.AdminDeleteMessage(msg.ID, me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if !changed {
@@ -186,11 +187,11 @@ func (h *ModerationHandler) AdminDeleteMessage(c *gin.Context) {
 
 	ids, err := h.convs.MemberUserIDs(msg.ConversationID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 广播给所有成员（含发送者）：各端都要把这条从聊天记录里移除
-	notifyFor(c).ToUsers(ids, gin.H{
+	httpx.NotifyFor(c).ToUsers(ids, gin.H{
 		"type": "message_admin_deleted", "messageId": msg.ID, "convId": msg.ConversationID,
 	})
 	c.JSON(http.StatusOK, gin.H{"ok": true})

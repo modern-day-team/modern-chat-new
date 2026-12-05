@@ -3,6 +3,7 @@ package upload
 import (
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,13 +55,13 @@ func (h *UploadHandler) limits() (image, audio, file, video int64) {
 func (h *UploadHandler) Upload(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "未登录")
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 
 	kind := strings.TrimSpace(c.Query("kind"))
 	if kind != "image" && kind != "audio" && kind != "sticker" && kind != "file" && kind != "video" {
-		fail(c, http.StatusBadRequest, "kind 只能是 image / audio / sticker / file / video")
+		httpx.Fail(c, http.StatusBadRequest, "kind 只能是 image / audio / sticker / file / video")
 		return
 	}
 
@@ -85,11 +86,11 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		// MaxBytesReader 超限时 MultipartReader 也会失败：优先说「文件过大」
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			fail(c, http.StatusRequestEntityTooLarge,
+			httpx.Fail(c, http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("文件过大（%s 上限 %d MB）", kind, maxBytes>>20))
 			return
 		}
-		fail(c, http.StatusBadRequest, "缺少文件字段 file")
+		httpx.Fail(c, http.StatusBadRequest, "缺少文件字段 file")
 		return
 	}
 
@@ -104,11 +105,11 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				fail(c, http.StatusRequestEntityTooLarge,
+				httpx.Fail(c, http.StatusRequestEntityTooLarge,
 					fmt.Sprintf("文件过大（%s 上限 %d MB）", kind, maxBytes>>20))
 				return
 			}
-			fail(c, http.StatusBadRequest, "读取上传内容失败")
+			httpx.Fail(c, http.StatusBadRequest, "读取上传内容失败")
 			return
 		}
 		if p.FormName() == "file" {
@@ -118,7 +119,7 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		}
 	}
 	if !found {
-		fail(c, http.StatusBadRequest, "缺少文件字段 file")
+		httpx.Fail(c, http.StatusBadRequest, "缺少文件字段 file")
 		return
 	}
 	defer func() {
@@ -136,11 +137,11 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		if rooter, ok := h.storage.(interface{ Root() string }); ok {
 			used, err := service.CachedDirUsage(rooter.Root())
 			if err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			}
 			if used >= int64(quotaMB)<<20 {
-				fail(c, http.StatusInsufficientStorage, "存储空间已满，请联系管理员清理")
+				httpx.Fail(c, http.StatusInsufficientStorage, "存储空间已满，请联系管理员清理")
 				return
 			}
 		}
@@ -165,16 +166,16 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		var tooLarge *http.MaxBytesError
 		// MaxBytesReader 在请求体整体超限时触发
 		if errors.As(err, &tooLarge) {
-			fail(c, http.StatusRequestEntityTooLarge,
+			httpx.Fail(c, http.StatusRequestEntityTooLarge,
 				fmt.Sprintf("文件过大（%s 上限 %d MB）", kind, maxBytes>>20))
 			return
 		}
 		if strings.Contains(err.Error(), "超过") || strings.Contains(err.Error(), "文件为空") ||
 			strings.Contains(err.Error(), "不支持的文件格式") || strings.Contains(err.Error(), "不支持的文件类型") {
-			fail(c, http.StatusBadRequest, err.Error())
+			httpx.Fail(c, http.StatusBadRequest, err.Error())
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 

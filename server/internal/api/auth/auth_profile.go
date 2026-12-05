@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/base64"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -41,7 +42,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 			}
 			// 撤销只影响后续 HTTP 鉴权；已建立的 WS 仍缓存着握手时的身份，
 			// 必须显式断开，否则该设备还能继续收发消息。
-			notifyFor(c).KickSession(cl.SID, "该设备已退出登录")
+			httpx.NotifyFor(c).KickSession(cl.SID, "该设备已退出登录")
 		}
 	}
 	middleware.ClearAuthCookie(c)
@@ -58,7 +59,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	}
 	full, err := h.users.ByID(me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if full == nil {
@@ -107,7 +108,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		// Password 换绑/解绑邮箱时的再认证：仅凭会话令牌不足以改登录邮箱。
 		Password string `json:"password"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	// Auth 只装载鉴权最小行；Save(u) 会写回所有列，必须取完整行再改，
@@ -119,7 +120,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 	}
 	u, err := h.users.ByID(me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if u == nil {
@@ -131,11 +132,11 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		a := strings.TrimSpace(*req.Avatar)
 		if a == "" {
 			u.Avatar = ""
-		} else if !validAvatarDataURL(a) && !validAvatarThumbDataURL(a) {
+		} else if !httpx.ValidAvatarDataURL(a) && !httpx.ValidAvatarThumbDataURL(a) {
 			// 已经上传好的本站 URL（新客户端先 upload 再 PATCH）也允许，
 			// 只要归属本站——否则可把头像换成任意外链，泄露访客 IP。
 			if h.storage == nil || !h.storage.Owns(a) {
-				fail(c, http.StatusBadRequest, "头像格式不支持（仅 png/jpeg/webp 或本站上传地址）")
+				httpx.Fail(c, http.StatusBadRequest, "头像格式不支持（仅 png/jpeg/webp 或本站上传地址）")
 				return
 			}
 			u.Avatar = a
@@ -143,9 +144,9 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 			// data URL：服务端转存到当前存储实现（本地磁盘 / 对象存储），
 			// 数据库只留 URL。这样头像跟着 storage 配置走，不再把 256KB
 			// base64 塞进用户行，也避免每次 GET /me 都拉一遍大字段。
-			stored, err := h.storeAvatarDataURL(a, maxAvatarLen)
+			stored, err := h.storeAvatarDataURL(a, httpx.MaxAvatarLen)
 			if err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			}
 			u.Avatar = stored
@@ -157,16 +158,16 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		th := strings.TrimSpace(*req.AvatarThumb)
 		if th == "" {
 			u.AvatarThumb = ""
-		} else if !validAvatarThumbDataURL(th) {
+		} else if !httpx.ValidAvatarThumbDataURL(th) {
 			if h.storage == nil || !h.storage.Owns(th) {
-				fail(c, http.StatusBadRequest, "头像缩略图格式不支持（仅 png/jpeg/webp 或本站上传地址）")
+				httpx.Fail(c, http.StatusBadRequest, "头像缩略图格式不支持（仅 png/jpeg/webp 或本站上传地址）")
 				return
 			}
 			u.AvatarThumb = th
 		} else {
-			stored, err := h.storeAvatarDataURL(th, maxAvatarThumbLen)
+			stored, err := h.storeAvatarDataURL(th, httpx.MaxAvatarThumbLen)
 			if err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			}
 			u.AvatarThumb = stored
@@ -175,8 +176,8 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 
 	if req.Nickname != nil {
 		n := strings.TrimSpace(*req.Nickname)
-		if msg := validateNickname(n); msg != "" {
-			fail(c, http.StatusBadRequest, msg)
+		if msg := httpx.ValidateNickname(n); msg != "" {
+			httpx.Fail(c, http.StatusBadRequest, msg)
 			return
 		}
 		u.Nickname = n
@@ -184,8 +185,8 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 	emailChanged := false
 	if req.Email != nil {
 		e := service.NormalizeEmail(*req.Email)
-		if msg := validateEmail(e); msg != "" {
-			fail(c, http.StatusBadRequest, msg)
+		if msg := httpx.ValidateEmail(e); msg != "" {
+			httpx.Fail(c, http.StatusBadRequest, msg)
 			return
 		}
 		emailChanged = e == "" || u.Email == nil || *u.Email != e
@@ -194,7 +195,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		// 拿到会话就能把账号邮箱改成攻击者的地址，再走忘记密码接管账号。
 		if emailChanged {
 			if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
-				fail(c, http.StatusBadRequest, "密码不正确")
+				httpx.Fail(c, http.StatusBadRequest, "密码不正确")
 				return
 			}
 		}
@@ -205,34 +206,34 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		} else if emailChanged {
 			// 换绑：必须验证新邮箱归属
 			if !h.mailerReady() {
-				fail(c, http.StatusBadRequest, "站点未配置邮件服务，暂不支持修改邮箱")
+				httpx.Fail(c, http.StatusBadRequest, "站点未配置邮件服务，暂不支持修改邮箱")
 				return
 			}
 			existing, err := h.users.ByEmail(e)
 			if err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			}
 			if existing != nil && existing.ID != u.ID {
-				fail(c, http.StatusConflict, "邮箱已被绑定")
+				httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
 				return
 			}
 			code := strings.TrimSpace(req.EmailCode)
 			if code == "" {
-				fail(c, http.StatusBadRequest, "请先获取新邮箱的验证码")
+				httpx.Fail(c, http.StatusBadRequest, "请先获取新邮箱的验证码")
 				return
 			}
 			if h.emailCodes == nil {
-				internal(c, fmt.Errorf("email code store not initialized"))
+				httpx.Internal(c, fmt.Errorf("email code store not initialized"))
 				return
 			}
 			ok, err := h.emailCodes.Verify(e, store.EmailVerifyPurposeChange, code)
 			if err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			}
 			if !ok {
-				fail(c, http.StatusUnprocessableEntity, "验证码错误或已过期，请重新获取")
+				httpx.Fail(c, http.StatusUnprocessableEntity, "验证码错误或已过期，请重新获取")
 				return
 			}
 			u.Email = &e
@@ -246,7 +247,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 	// 安全字段，只覆盖本次请求实际改动的资料列，把并发窗口缩到一次查询。
 	fresh, err := h.users.ByID(me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if fresh == nil {
@@ -270,12 +271,12 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 	}
 	u = fresh
 	if err := h.users.Save(u); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 资料变更实时同步：广播给好友与同会话成员（含本人多端），
 	// 否则对方会话列表里的昵称/头像要刷新页面才更新。
-	notifyFor(c).NotifyUserChange(u.ID, u.Nickname, u.Avatar, u.AvatarColor)
+	httpx.NotifyFor(c).NotifyUserChange(u.ID, u.Nickname, u.Avatar, u.AvatarColor)
 	c.JSON(http.StatusOK, u)
 }
 
@@ -286,7 +287,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 // 发码前校验当前密码：否则被盗会话可以把接口当成向任意邮箱发信的跳板。
 func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 	if !h.mailerReady() {
-		fail(c, http.StatusServiceUnavailable, "站点未配置邮件服务，暂不支持修改邮箱")
+		httpx.Fail(c, http.StatusServiceUnavailable, "站点未配置邮件服务，暂不支持修改邮箱")
 		return
 	}
 	u := middleware.UserFrom(c)
@@ -296,35 +297,35 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 		// 也让换绑链路从第一步起就要求本人凭据。
 		Password string `json:"password"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
-		fail(c, http.StatusBadRequest, "密码不正确")
+		httpx.Fail(c, http.StatusBadRequest, "密码不正确")
 		return
 	}
 	email := service.NormalizeEmail(req.Email)
 	if email == "" {
-		fail(c, http.StatusBadRequest, "请填写邮箱")
+		httpx.Fail(c, http.StatusBadRequest, "请填写邮箱")
 		return
 	}
-	if msg := validateEmail(email); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidateEmail(email); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
 	if u.Email != nil && *u.Email == email {
-		fail(c, http.StatusBadRequest, "新邮箱与当前邮箱相同")
+		httpx.Fail(c, http.StatusBadRequest, "新邮箱与当前邮箱相同")
 		return
 	}
 	if existing, err := h.users.ByEmail(email); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	} else if existing != nil && existing.ID != u.ID {
-		fail(c, http.StatusConflict, "邮箱已被绑定")
+		httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
 		return
 	}
 	if h.emailCodes == nil {
-		internal(c, fmt.Errorf("email code store not initialized"))
+		httpx.Internal(c, fmt.Errorf("email code store not initialized"))
 		return
 	}
 
@@ -333,7 +334,7 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 	}
 	code, retryAfter, err := h.emailCodes.Issue(email, store.EmailVerifyPurposeChange)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if code == "" {
@@ -341,7 +342,7 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 		return
 	}
 	if err := h.mailer.SendVerifyCode(email, u.Username, code, store.EmailCodeTTL); err != nil {
-		fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请稍后重试")
+		httpx.Fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请稍后重试")
 		return
 	}
 	h.mailRecord(email, c.ClientIP(), "code")

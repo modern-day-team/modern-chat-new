@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -28,7 +29,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		ops = h.settings.Ops()
 	}
 	if !ops.AllowRegister {
-		fail(c, http.StatusForbidden, "站点已关闭注册，请联系管理员")
+		httpx.Fail(c, http.StatusForbidden, "站点已关闭注册，请联系管理员")
 		return
 	}
 
@@ -40,29 +41,29 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Email      string `json:"email"`
 		EmailCode  string `json:"emailCode"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
-	if msg := validateUsername(req.Username); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidateUsername(req.Username); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
-	if msg := validatePassword(req.Password); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidatePassword(req.Password); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
 	nickname := strings.TrimSpace(req.Nickname)
-	if msg := validateNickname(nickname); msg != "" {
-		fail(c, http.StatusBadRequest, msg)
+	if msg := httpx.ValidateNickname(nickname); msg != "" {
+		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
 
 	if existing, err := h.users.ByUsername(req.Username); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	} else if existing != nil {
-		fail(c, http.StatusConflict, "用户名已被占用")
+		httpx.Fail(c, http.StatusConflict, "用户名已被占用")
 		return
 	}
 
@@ -80,20 +81,20 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	if ops.RequireInviteCode {
 		code := strings.TrimSpace(req.InviteCode)
 		if code == "" {
-			fail(c, http.StatusBadRequest, "请填写邀请码")
+			httpx.Fail(c, http.StatusBadRequest, "请填写邀请码")
 			return
 		}
 		if h.invites == nil {
-			internal(c, fmt.Errorf("invite store not initialized"))
+			httpx.Internal(c, fmt.Errorf("invite store not initialized"))
 			return
 		}
 		ok, err := h.invites.Consume(code)
 		if err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		if !ok {
-			fail(c, http.StatusBadRequest, "邀请码无效、已用完或已过期")
+			httpx.Fail(c, http.StatusBadRequest, "邀请码无效、已用完或已过期")
 			return
 		}
 		inviteUsed = code
@@ -103,7 +104,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	// 注册路径同样不该为一次判空扫全表
 	hasUsers, err := h.users.HasUsers()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 
@@ -117,37 +118,37 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	if ops.RequireEmailVerify {
 		email := service.NormalizeEmail(req.Email)
 		if email == "" {
-			fail(c, http.StatusBadRequest, "请填写邮箱")
+			httpx.Fail(c, http.StatusBadRequest, "请填写邮箱")
 			return
 		}
-		if msg := validateEmail(email); msg != "" {
-			fail(c, http.StatusBadRequest, msg)
+		if msg := httpx.ValidateEmail(email); msg != "" {
+			httpx.Fail(c, http.StatusBadRequest, msg)
 			return
 		}
 		if existing, err := h.users.ByEmail(email); err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		} else if existing != nil {
-			fail(c, http.StatusConflict, "邮箱已被绑定")
+			httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
 			return
 		}
 		if needCode {
 			if h.emailCodes == nil {
-				internal(c, fmt.Errorf("email code store not initialized"))
+				httpx.Internal(c, fmt.Errorf("email code store not initialized"))
 				return
 			}
 			code := strings.TrimSpace(req.EmailCode)
 			if code == "" {
-				fail(c, http.StatusBadRequest, "请填写邮箱验证码")
+				httpx.Fail(c, http.StatusBadRequest, "请填写邮箱验证码")
 				return
 			}
 			ok, err := h.emailCodes.Verify(email, store.EmailVerifyPurposeRegister, code)
 			if err != nil {
-				internal(c, err)
+				httpx.Internal(c, err)
 				return
 			}
 			if !ok {
-				fail(c, http.StatusUnprocessableEntity, "验证码错误或已过期，请重新获取")
+				httpx.Fail(c, http.StatusUnprocessableEntity, "验证码错误或已过期，请重新获取")
 				return
 			}
 			emailVerified = true
@@ -162,13 +163,13 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	// 首账号豁免（上面已放行），部署者不会被锁在注册页外。
 	if ops.RequireEmailVerify && !h.mailerReady() && hasUsers {
 		slog.Warn("registration rejected: email verification required but SMTP is not configured")
-		fail(c, http.StatusServiceUnavailable, "站点要求邮箱验证但邮件服务未配置，请联系站长")
+		httpx.Fail(c, http.StatusServiceUnavailable, "站点要求邮箱验证但邮件服务未配置，请联系站长")
 		return
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 10)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 
@@ -185,10 +186,10 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	if err := h.users.CreateWithAdminElection(u); err != nil {
 		// 并发同名注册落到唯一索引
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
-			fail(c, http.StatusConflict, "用户名已被占用")
+			httpx.Fail(c, http.StatusConflict, "用户名已被占用")
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 用户已落库：邀请码不再退还（后续发欢迎消息/签发 token 失败也不该重复占名额）
@@ -199,7 +200,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	token, err := h.issueLoginToken(c, u)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 登录/注册响应就把 cookie 种下：用户登录后立刻能看到历史图片，
