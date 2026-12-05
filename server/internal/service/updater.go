@@ -1264,6 +1264,16 @@ func (u *Updater) runSourceUpdate() {
 	serverDir := filepath.Join(srcRoot, "server")
 	webSrcDir := filepath.Join(srcRoot, "web")
 
+	// 构建临时目录固定在工作区内：不依赖服务的私有 /tmp（可能被清理工具删掉，
+	// 导致 go build 报 mkdir /tmp/go-build...: no such file or directory），
+	// 且编译结束随工作区一并删除，不在服务器留残留。
+	workTmp := filepath.Join(work, "tmp")
+	if err := os.MkdirAll(workTmp, 0o755); err != nil {
+		u.fail("创建构建临时目录失败：%v", err)
+		return
+	}
+	buildEnv := []string{"TMPDIR=" + workTmp, "GOTMPDIR=" + workTmp}
+
 	u.mu.Lock()
 	u.phase = "building"
 	u.mu.Unlock()
@@ -1287,7 +1297,7 @@ func (u *Updater) runSourceUpdate() {
 		"-s -w -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.BuildTime=%s",
 		ver, commit, time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 	)
-	out, err := u.run(ctx2, serverDir, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
+	out, err := u.runIn(ctx2, serverDir, buildEnv, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
 	cancel2()
 	if err != nil {
 		u.fail("go build 失败：%s", tail(out, err))
@@ -1299,12 +1309,12 @@ func (u *Updater) runSourceUpdate() {
 	// 3) 前端：在克隆出的源码树里构建，再把产物搬到安装目录的 dist.new
 	u.log("==> 构建前端（npm ci + vite build，约 1-3 分钟）")
 	ctx3, cancel3 := context.WithTimeout(context.Background(), 20*time.Minute)
-	out, err = u.run(ctx3, webSrcDir, "npm", "ci", "--no-audit", "--no-fund")
+	out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npm", "ci", "--no-audit", "--no-fund")
 	if err == nil {
-		out, err = u.run(ctx3, webSrcDir, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
+		out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
 	}
 	if err == nil {
-		out, err = u.run(ctx3, webSrcDir, "node", "scripts/precompress.mjs", "dist")
+		out, err = u.runIn(ctx3, webSrcDir, buildEnv, "node", "scripts/precompress.mjs", "dist")
 	}
 	cancel3()
 	if err != nil {
@@ -1378,8 +1388,19 @@ func (u *Updater) fail(format string, args ...any) {
 
 // run 执行命令并把输出行记入日志。
 func (u *Updater) run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	return u.runIn(ctx, dir, nil, name, args...)
+}
+
+// runIn 与 run 相同，但可追加环境变量（在父进程环境之上覆盖）。构建类命令用它把
+// TMPDIR / GOTMPDIR 固定到工作区内：服务单元开了 PrivateTmp，若私有 /tmp 目录被
+// 清理（systemd 不会重建正在运行实例的目录），进程在 /tmp 下 mkdir 会报
+// 「no such file or directory」，源码更新就会卡在 go build 创建 work dir 这一步。
+func (u *Updater) runIn(ctx context.Context, dir string, extraEnv []string, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	outBytes, err := cmd.CombinedOutput()
 	out := string(outBytes)
 	if strings.TrimSpace(out) != "" {
