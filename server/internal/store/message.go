@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
+
+// ErrDuplicateMessage 表示唯一键冲突：同一 client_msg_id 已被并发请求写入。
+// 调用方应回查原消息并回放，而不是给用户报“发送失败”。
+var ErrDuplicateMessage = errors.New("duplicate client message")
 
 // MessageStore 消息与收件箱。
 type MessageStore struct{ db *gorm.DB }
@@ -200,12 +205,41 @@ func (s *MessageStore) MarkRecalled(id uint) (bool, time.Time, error) {
 	return res.RowsAffected > 0, now, res.Error
 }
 
+// RecallWithUnreadAdjust 在同一事务内完成撤回标记与未读回退。
+// 原实现两步分开执行，第二步失败只记日志，撤回仍广播，重复撤回又因条件不成立
+// 不再补账，最终留下永久不一致的未读数。
+func (s *MessageStore) RecallWithUnreadAdjust(id uint, convID, senderID uint, msgID uint64) (bool, time.Time, error) {
+	var changed bool
+	var at time.Time
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		at = time.Now()
+		res := tx.Model(&model.Message{}).
+			Where("id = ? AND is_recalled = ?", id, false).
+			Updates(map[string]any{"is_recalled": true, "recalled_at": at})
+		if res.Error != nil {
+			return res.Error
+		}
+		changed = res.RowsAffected > 0
+		if !changed {
+			return nil
+		}
+		return tx.Model(&model.UserConversation{}).
+			Where("conversation_id = ? AND user_id <> ? AND unread_count > 0 AND last_read_message_id < ?",
+				convID, senderID, msgID).
+			UpdateColumn("unread_count", gorm.Expr("GREATEST(unread_count - 1, 0)")).Error
+	})
+	return changed, at, err
+}
+
 // CreateWithInbox 在一个事务里完成「写消息 + 全员收件箱 last/时间推进 +
 // 未读 +1 + @ 标记」。任一步失败整体回滚，调用方不再广播——
 // 否则会出现消息已入库、收件箱/未读没更新的永久不一致。
 func (s *MessageStore) CreateWithInbox(m *model.Message, memberIDs []uint) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(m).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return ErrDuplicateMessage
+			}
 			return err
 		}
 		rows := make([]model.UserConversation, 0, len(memberIDs))

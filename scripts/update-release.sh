@@ -60,9 +60,17 @@ fi
 GITHUB_TOKEN="${GITHUB_TOKEN:-$(get_env GITHUB_TOKEN)}"
 
 CHECK_ONLY=0
+TARGET_TAG=""
 for arg in "$@"; do
-  case "$arg" in --check) CHECK_ONLY=1 ;; *) TAG="$arg" ;; esac
+  case "$arg" in --check) CHECK_ONLY=1 ;; *) TARGET_TAG="$arg" ;; esac
 done
+# 指定 tag 时查询 /releases/tags/<tag>，而不是永远取 latest
+if [ -n "$TARGET_TAG" ]; then
+  case "$API_URL" in
+    */releases/latest) API_URL="${API_URL%/latest}/tags/$TARGET_TAG" ;;
+    *) API_URL="https://api.github.com/repos/${RELEASE_REPO_GITHUB:-modern-day-team/modern-chat-new}/releases/tags/$TARGET_TAG" ;;
+  esac
+fi
 
 # 当前版本：打包时写入 bin/.release-version
 CURRENT="$(cat "$ROOT/bin/.release-version" 2>/dev/null || echo unknown)"
@@ -82,7 +90,14 @@ LATEST_TAG="$(printf '%s' "$RESP" | grep -o '"tag_name"[^,}]*' | sed 's/.*: *"//
 info "最新版本：$LATEST_TAG"
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
-  echo "  本地：$(cat "$ROOT/bin/.release-version" 2>/dev/null || echo unknown)"
+  local_version="$(cat "$ROOT/bin/.release-version" 2>/dev/null || echo unknown)"
+  echo "  本地：$local_version"
+  echo "  目标：$LATEST_TAG"
+  if [ "$local_version" = "${LATEST_TAG#v}" ] || [ "$local_version" = "$LATEST_TAG" ]; then
+    info "已是目标版本"
+  else
+    info "存在可更新版本"
+  fi
   exit 0
 fi
 

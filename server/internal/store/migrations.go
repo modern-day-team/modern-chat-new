@@ -3,28 +3,39 @@ package store
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/mysql"
-	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
+
+	"github.com/modern-day-team/modern-chat-new/server/migrations"
 )
 
-// RunMigrations 生产建表：按 migrations/ 版本化 SQL 执行到最新。
+// RunMigrations 生产建表：按嵌入二进制的版本化 SQL 执行到最新。
 // DSN（GORM 格式）转 migrate URL：加 mysql:// 前缀。
 func RunMigrations(gormDSN string) error {
-	url := "mysql://" + gormDSN
-	m, err := migrate.New("file://migrations", url)
+	src, err := iofs.New(migrations.FS, ".")
 	if err != nil {
-		// 无迁移文件视为完成
-		if strings.Contains(err.Error(), "no migration found") || strings.Contains(err.Error(), "no source driver") {
-			return nil
-		}
+		return fmt.Errorf("migrate source: %w", err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", src, "mysql://"+gormDSN)
+	if err != nil {
 		return fmt.Errorf("migrate init: %w", err)
 	}
 	defer m.Close()
+
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("migrate up: %w", err)
+	}
+	version, dirty, err := m.Version()
+	if err != nil {
+		return fmt.Errorf("migrate version: %w", err)
+	}
+	if dirty {
+		return fmt.Errorf("migrate: version %d 处于 dirty 状态，请人工修复后再启动", version)
+	}
+	if version < migrations.ExpectedVersion {
+		return fmt.Errorf("migrate: 数据库版本 %d 低于代码期望 %d，拒绝启动", version, migrations.ExpectedVersion)
 	}
 	return nil
 }

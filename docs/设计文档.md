@@ -778,3 +778,21 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **单测与验证**：新增 `service/friend_test.go`（空数组兜底、自检与拉黑、两类冲突、拒绝复活方向、并发重复键、同意/拒绝状态机、自删校验），`go build` / `go vet` / `go test ./...` 与前端全量检查全绿。
 - **会话生命周期归位（同批）**：新增 `service/conversation.go`（`ConversationService` + `convStore` / `convUserStore` / `convFriendStore` / `convBlockStore` / `convMessageStore` 五个消费方窄接口），把单聊准入（自检 / 好友 / 双向拉黑）、建群群名校验与创建者群主初始化、邀请链接有效性（长度 / 存在 / 过期 / 撤销）、退群的群主约束与清理、收件箱初始化（新成员同步最新消息预览、已读游标推到最新、不追溯历史未读）从 handler 收敛到内核。`ConversationHandler` 新增 `ConversationManager` 窄接口，`initInboxes` / `leaveCleanup` / `validInvite` 改为薄包装兼容其余调用点（Join / Invite / Kick 等），通知副作用（`InvalidateMembers` / `ToUsers`）留在 handler（依赖 gin context）。新增 `service/conversation_test.go`（单聊四类准入、群名边界、邀请过期、群主退群、收件箱预览）。
 - **剩余直连 store 的大户**：`conversation.go` 其余部分、`auth.go`、`admin.go` 仍待后续分项收敛，按 §9.5 二期边界推进。
+
+### 13.10 后端稳定性与边界加固（2026-12-05）
+- **迁移源内嵌与 fail-fast**：`server/migrations/embed.go` 用 `go:embed` 把 SQL 编入二进制，`store.RunMigrations` 改用 `iofs` source，不再依赖进程工作目录；“找不到迁移文件”不再当成功，启动还会比对 `schema_migrations` 与 `ExpectedVersion`（当前 39），dirty 或落后直接拒绝启动。新增 `embed_test.go` 校验 up/down 成对且最大版本与常量一致。
+- **建表双轨对齐**：`store.AutoMigrate` 补齐 `OwnershipTransfer`，消除 `MIGRATE=false` 环境站长转让缺表。
+- **消息链路一致性**：撤回标记与未读回退合并进同一事务，失败不再广播；并发重发命中唯一键时回查原消息并回放，不再误报发送失败。
+- **角色与后台更新**：`SetRole` 真实加入 `FOR UPDATE` 行锁；封禁/解封/重置密码改为字段级 `Updates` + `token_version` 表达式自增，不再整行 `Save` 覆盖并发修改。
+- **限流与握手**：内存限流改为按空闲时间清理活跃桶，消除 10 分钟边界的双倍配额；WS 握手改用 gin 按 `TRUSTED_PROXIES` 解析后的 `ClientIP()`，同机反代不再绕过 IP 配额。
+- **WASM 与 AI**：WASM 使用跨 Runtime 编译缓存 + 16 并发信号量，相同字节码只编译一次；AI 代理 `SafeRequestWithAuthTimeout` 的 `client.Timeout` 改为传入值，管理员配置的长超时真正生效。
+- **发信风控**：发信统计查询失败改为 fail-closed，避免计数表故障期间被当无配额发信通道；`LOG_RESET_LINK` 仅记录链接 SHA-256 前缀而非明文。
+
+### 13.11 前端与工程门禁加固（2026-12-05）
+- **前端状态机**：乐观消息本地 id 改为「时间戳×1000 + 自增序号」，消除同毫秒碰撞；历史上翻增加 20 页上限（`loadMore` 是前置插入，不能复用裁剪最新消息的 `trimMessages`）；`DynamicScrollerItem` 增加 `sizeDependencies`，编辑/表情/撤回后重新测量。
+- **上传与 PWA**：预签名请求加 15s 超时；上传执行进入并发为 3 的全局队列；Service Worker 保留上一版缓存，避免长开页面懒加载 chunk 404；插件深链等待 iframe `addPage` 注册后再判定 notFound。
+- **文案与安全**：vue-i18n 字面 `|` 统一用 `{'|'}` 转义，回退语言固定 `zh-CN`；登录 / 2FA / SSO 回流统一 `safeRedirect` 站内白名单；令牌审计改为退出码 1 的真实门禁，上传卡片 / 后台进度条硬编码颜色改走 `--td-*` / `--mc-*` 令牌。
+- **包体**：聊天页低频面板改异步组件，Vite 不再强制合并 TDesign 大 chunk；`npm test` 固定 `--pool=forks` 以兼容 Node 26。
+- **跨端契约**：新增 `scripts/check-contracts.mjs`，CI 校验 `contracts/*.sha256`（LF 归一化）、REST 版本样本与 CHANGELOG 一致、WS 帧类型存在于 `proto.ts`；金样本版本同步到 0.13.0。
+- **CI / 发版**：AI 审查缺密钥时 fail-closed；集成测试在 `DB_DSN` / `CI` 环境下连接失败直接 FAIL；Release 强制 tag 版本号等于 CHANGELOG 基准，增加 `concurrency` 与按 tag 精确资产列表；官网 i18n 特殊字符自检进 CI。
+- **运维脚本**：`update-release.sh` 支持指定 tag 并输出版本对比；`install.sh` 强制校验 sha256 与执行位、备份 nginx 配置；Markdown 纳入预压缩并由 nginx `text/markdown` 提供；插件同步校验能发现残留副本；文档站补齐旧站迁移方案与邮件模板目录镜像。

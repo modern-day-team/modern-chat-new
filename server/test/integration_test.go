@@ -46,6 +46,14 @@ func setup(t *testing.T) *env {
 	// 测试库
 	db, err := store.Open(dsn, 3, time.Second)
 	if err != nil {
+		// CI 显式提供 DB_DSN（或设置 CI）时，连不上数据库必须是失败而不是 SKIP，
+		// 否则 MySQL 服务异常时整条集成链路仍显示绿色。
+		if os.Getenv("DB_DSN") != "" || os.Getenv("CI") != "" {
+			t.Fatalf("集成测试数据库连接失败：%v", err)
+		}
+		if os.Getenv("MC_ALLOW_DB_SKIP") == "" {
+			t.Fatalf("无可用 MySQL，且未设置 MC_ALLOW_DB_SKIP=true：%v", err)
+		}
 		t.Skipf("需要本机 MySQL：%v", err)
 	}
 	if err := store.AutoMigrate(db); err != nil {

@@ -9,7 +9,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 
 const DIST = path.resolve(process.argv[2] || 'dist')
-const EXT = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.txt', '.xml', '.map'])
+const EXT = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.txt', '.xml', '.md'])
 const MIN_BYTES = 1024
 
 function walk(dir, out = []) {

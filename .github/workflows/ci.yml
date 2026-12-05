@@ -30,6 +30,8 @@ jobs:
         run: sh scripts/check-version.sh
       - name: sync-plugins --check（插件市场副本与 index.json 和 examples 对齐）
         run: node scripts/sync-plugins.mjs --check
+      - name: check-contracts --check（金样本指纹、版本与 WS 帧一致）
+        run: node scripts/check-contracts.mjs --check
 
   server:
     name: 后端（Go）
@@ -120,6 +122,9 @@ jobs:
       - name: 类型检查（vue-tsc）
         working-directory: website
         run: npm run type-check
+      - name: i18n 特殊字符自检
+        working-directory: website
+        run: node scripts/check-i18n.mjs
       - name: Lint（只检查不改写）
         working-directory: website
         run: |

@@ -27,6 +27,11 @@ async function start() {
   loadError.value = ''
   try {
     await host.start()
+    // iframe 启动后才通过 postMessage 注册 addPage；start() 返回时页面还不存在。
+    // 短暂等待注册完成，避免深链先闪一帧“页面不存在”。
+    for (let i = 0; i < 20 && !page.value; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
   } catch {
     // 启动失败也要落到明确错误态，不能永远卡在「加载中」
     loadError.value = t('pluginPage.loadFailed')

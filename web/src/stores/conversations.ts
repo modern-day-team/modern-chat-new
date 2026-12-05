@@ -8,6 +8,14 @@ import { useAuthStore } from './auth'
 import { useSiteStore } from './site'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
+// 乐观消息本地 id：同毫秒连发时 -Date.now() 会碰撞并污染 msgIdx。
+// 时间戳放大 1000 倍再叠加进程内自增序号，既保持负数语义又保证短时间唯一。
+let localIdSeq = 0
+function nextLocalMessageId(): number {
+  localIdSeq += 1
+  return -(Date.now() * 1000 + (localIdSeq % 1000))
+}
+
 /** 会话列表 + 消息缓存 + 收发件状态机（§9.1 链路的前端侧） */
 export const useConversationsStore = defineStore('conversations', () => {
   const auth = useAuthStore()
@@ -21,6 +29,10 @@ export const useConversationsStore = defineStore('conversations', () => {
    */
   const drafts = reactive<Record<number, string>>({})
   const messagesByConv = reactive<Record<number, Message[]>>({})
+  // 历史上翻页数上限：loadMore 是前置插入，不能复用 trimMessages（会裁掉刚加载的旧消息）。
+  // 20 页 × 30 条 = 600 条历史，加上最近 800 条缓存，单会话内存有确定上界。
+  const HISTORY_PAGE_CAP = 20
+  const historyPagesByConv = reactive<Record<number, number>>({})
 
   // ===== 消息与会话索引 =====
   // messagesByConv / conversations 的伴随索引：每帧 WS 消息的热路径此前要做
@@ -74,6 +86,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   function dropMsgIndex(convId: number) {
     msgIdx.delete(convId)
     maxIdByConv.delete(convId)
+    delete historyPagesByConv[convId]
     for (const [k, v] of msgByClient) if (v.conversationId === convId) msgByClient.delete(k)
   }
 
@@ -384,12 +397,17 @@ export const useConversationsStore = defineStore('conversations', () => {
   async function loadMore(convId: number) {
     const list = messagesByConv[convId]
     if (!list || list.length === 0 || !hasMoreByConv[convId]) return
+    if ((historyPagesByConv[convId] ?? 0) >= HISTORY_PAGE_CAP) {
+      hasMoreByConv[convId] = false
+      return
+    }
     const oldest = list[0]
     if (!oldest || oldest.id <= 0) return
     loadingMessages.value = true
     try {
       const page = await convApi.messages(convId, oldest.id)
-      hasMoreByConv[convId] = page.hasMore
+      historyPagesByConv[convId] = (historyPagesByConv[convId] ?? 0) + 1
+      hasMoreByConv[convId] = page.hasMore && historyPagesByConv[convId] < HISTORY_PAGE_CAP
       if ((page.messages ?? []).length) {
         messagesByConv[convId] = [...(page.messages ?? []).slice().reverse(), ...list]
         rebuildMsgIndex(convId)
@@ -575,7 +593,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     // 内网 http 访问时不存在，抛错会让发送链路整段静默中断。
     const clientMsgId = uuid()
     const optimistic: Message = {
-      id: -Date.now(),
+      id: nextLocalMessageId(),
       conversationId: convId,
       senderId: auth.user?.id ?? 0,
       clientMsgId,
