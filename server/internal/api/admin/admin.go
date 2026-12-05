@@ -30,6 +30,7 @@ type AdminHandler struct {
 	mailer    *service.Mailer
 	cfg       config.Config
 	userAdmin UserAdminManager
+	announce  AnnounceManager
 }
 
 // adminStartedAt 进程启动时间，用于概览里的运行时长。
@@ -43,6 +44,11 @@ type UserAdminManager interface {
 	Unban(id uint) error
 	ResetPassword(id uint, plaintext string, hashFn func(string) (string, error)) error
 	SetRole(callerID uint, callerIsOwner bool, id uint, role string) (bool, error)
+}
+
+// AnnounceManager 公告业务窄接口（由 service.AnnounceService 实现）。
+type AnnounceManager interface {
+	Publish(adminID uint, rawContent string) (*model.Conversation, *model.Message, []uint, error)
 }
 
 func NewAdminHandler(
@@ -59,6 +65,7 @@ func NewAdminHandler(
 		users: users, convs: convs, msgs: msgs, plugins: plugins,
 		audits: audits, settings: settings, mailer: mailer, cfg: cfg,
 		userAdmin: service.NewUserAdminService(users),
+		announce:  service.NewAnnounceService(convs),
 	}
 }
 
@@ -497,26 +504,23 @@ func (h *AdminHandler) Announce(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	content := strings.TrimSpace(req.Content)
-	if content == "" || len([]rune(content)) > 1000 {
-		httpx.Fail(c, http.StatusBadRequest, "公告内容需为 1-1000 字")
-		return
-	}
 	admin := middleware.UserFrom(c)
 	if admin == nil {
 		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
 
-	conv, msg, userIDs, err := h.convs.Announce(admin.ID, content)
+	conv, msg, userIDs, err := h.announce.Publish(admin.ID, req.Content)
 	if err != nil {
-		if errors.Is(err, store.ErrNoUsers) {
-			httpx.Fail(c, http.StatusBadRequest, "还没有用户")
-			return
+		switch {
+		case errors.Is(err, service.ErrAnnounceContent), errors.Is(err, service.ErrAnnounceNoUsers):
+			httpx.Fail(c, http.StatusBadRequest, err.Error())
+		default:
+			httpx.Internal(c, err)
 		}
-		httpx.Internal(c, err)
 		return
 	}
+	content := strings.TrimSpace(req.Content)
 
 	frame := gin.H{
 		"type":      "message",

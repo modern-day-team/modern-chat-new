@@ -372,6 +372,10 @@ func New(d Deps) *gin.Engine {
 		authed.POST("/conversations/:id/read", convH.Read)
 		authed.PATCH("/conversations/:id", convH.Rename)
 		authed.DELETE("/conversations/:id", convH.Delete)
+		authed.DELETE("/conversations/:id/messages", convH.Clear)
+		authed.PUT("/conversations/:id/mute-all", convH.SetMuteAll)
+		authed.PUT("/conversations/:id/read-cursor", convH.Read)
+		// 旧动作端点（deprecated，保留兼容）
 		authed.POST("/conversations/:id/clear", convH.Clear)
 		authed.POST("/conversations/:id/mute-all", convH.SetMuteAll)
 		authed.PUT("/conversations/:id/avatar", convH.SetAvatar)
@@ -479,6 +483,11 @@ func New(d Deps) *gin.Engine {
 		admin.PATCH("/server-plugins/:id", serverPluginH.SetEnabled)
 		admin.DELETE("/server-plugins/:id", serverPluginH.Delete)
 		admin.POST("/users/:id/role", adminH.SetRole)
+		admin.GET("/ownership-transfers", adminH.PendingOwnership)
+		admin.POST("/ownership-transfers", adminH.TransferOwnership)
+		admin.PATCH("/ownership-transfers/:id", adminH.PatchOwnershipTransfer)
+		admin.GET("/ownership-transfers/staff", adminH.StaffList)
+		// 旧动作端点（deprecated，保留兼容）
 		admin.GET("/ownership/pending", adminH.PendingOwnership)
 		admin.POST("/ownership/transfer", adminH.TransferOwnership)
 		admin.POST("/ownership/respond", adminH.RespondOwnership)

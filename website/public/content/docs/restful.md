@@ -43,6 +43,13 @@
 | 实时源码更新设置 | `PUT\|DELETE /api/admin/update/watch` `{password?}` | `POST /api/admin/update/watch/enable|disable` |
 | 自动更新设置 | `PUT\|DELETE /api/admin/update/auto` `{password?}` | `POST /api/admin/update/auto/enable|disable` |
 | 更新方式偏好 | `PATCH /api/admin/update-settings` `{mode}` | `POST /api/admin/update/mode` |
+| 列出站长转让 | `GET /api/admin/ownership-transfers` | `GET /api/admin/ownership/pending` |
+| 发起站长转让 | `POST /api/admin/ownership-transfers` `{toUserId}` | `POST /api/admin/ownership/transfer` |
+| 接受/拒绝/撤回转让 | `PATCH /api/admin/ownership-transfers/{id}` `{status:"accepted"\|"rejected"\|"cancelled"}` | `POST /api/admin/ownership/respond`、`cancel` |
+| 转让候选管理员 | `GET /api/admin/ownership-transfers/staff` | `GET /api/admin/ownership/staff` |
+| 全员禁言 | `PUT /api/conversations/{id}/mute-all` `{muted}` | `POST /api/conversations/{id}/mute-all` |
+| 已读游标 | `PUT /api/conversations/{id}/read-cursor` `{upToId}` | `POST /api/conversations/{id}/read` |
+| 清空我的记录 | `DELETE /api/conversations/{id}/messages?upToId=` | `POST /api/conversations/{id}/clear` |
 
 行为、权限、错误文案与响应字段与旧端点一致；新端点只改变“方法 + 路径”语义。
 
@@ -57,6 +64,8 @@
 - **群成员是会话的子资源**：`PUT/DELETE/PATCH /conversations/{id}/members/{userId}` 分别表达加入/移除/改属性；目标为自己时 `PUT` 是入群、`DELETE` 是退群，目标为他人时走邀请/踢人权限。批量拉人仍用集合 `POST .../members`。
 - **群主是子资源**：`PUT /conversations/{id}/owner` 全量替换群主，等价于旧 `transfer`。
 - **更新任务是资源**：`POST /admin/update-jobs` 创建一次任务；`/update/start` 保留为别名。实时源码 / 自动更新是布尔设置，用 `PUT` 开启、`DELETE` 关闭。
+- **站长转让是工作流资源**：`POST` 创建、`GET` 查待处理、`PATCH {status}` 接受/拒绝/撤回；`staff` 是候选管理员的只读子集合。
+- **清空聊天记录是消息集合删除**：`DELETE /conversations/{id}/messages?upToId=` 只设个人水位，不删消息本体；`upToId` 缺省=清到最新。
 
 ## 4. 不应改成 RESTful 的例外
 
@@ -80,6 +89,6 @@
 
 ## 6. 后续批次
 
-- 站长转让：`POST /admin/ownership-transfers`、`PATCH /admin/ownership-transfers/{id}`。
-- 会话其余动作：`PUT /conversations/{id}/prefs`、`PUT /conversations/{id}/announcement`、`PUT /conversations/{id}/mute-all`、`PUT /conversations/{id}/read-cursor`。
+- 群邀请链接删除：`DELETE /conversations/{id}/invite-links/{token}`（当前仅创建/校验）。
+- 消息收藏：`PUT|DELETE /messages/{id}/favorite`（当前 POST/DELETE）。
 - 每批保持旧端点别名，直至客户端 `minVersion` 提升。

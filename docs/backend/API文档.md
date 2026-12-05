@@ -122,8 +122,10 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | PUT `/api/conversations/:id/avatar` | `{avatar}` | `{ok:true}`；群主/管理员；URL 须属本站存储；空串恢复默认 |
 | DELETE `/api/conversations/:id` | — | `{ok:true}`；只删自己的收件箱行，不退群不删消息 |
 | PATCH `/api/conversations/:id/prefs` | `{pinned?, muted?, archived?}` | `{ok:true, pinned, muted, archived}`；个人设置，只影响自己的收件箱行 |
-| POST `/api/conversations/:id/read` | `{upToId}` | `{ok:true}`；清未读与 @ 标记，向在线成员推 `read` 帧；游标只前进（GREATEST） |
-| POST `/api/conversations/:id/clear` | `{upToId?}` | `{ok:true, clearedBeforeId}`；清空我的记录，消息本体保留 |
+| **PUT** `/api/conversations/:id/read-cursor` | `{upToId}` | `{ok:true}`；清未读与 @ 标记（规范端点）；游标只前进 |
+| POST `/api/conversations/:id/read` | 同上 | 旧动作端点（deprecated） |
+| **DELETE** `/api/conversations/:id/messages` | `?upToId=`（可空=清到最新） | `{ok:true, clearedBeforeId}`；只清我的记录，消息本体保留（规范端点） |
+| POST `/api/conversations/:id/clear` | `{upToId?}` | 旧动作端点（deprecated） |
 
 ### 5.2 成员与群管理（仅 type=2）
 
@@ -137,7 +139,8 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | **PUT** `/api/conversations/:id/owner` | `{userId}` | `{ok:true}`；双方 role 互换（规范端点） |
 | **POST** `/api/conversations/:id/invite-links` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久（规范端点） |
 | POST `/api/conversations/:id/join` / `invite` / `leave` / `kick` / `admin` / `mute` / `transfer` / `invite-link` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
-| POST `/api/conversations/:id/mute-all` | `{muted}` | 群主/管理员；全员禁言后群主与管理员仍可发言 |
+| **PUT** `/api/conversations/:id/mute-all` | `{muted}` | 群主/管理员；全员禁言后群主与管理员仍可发言（规范端点） |
+| POST `/api/conversations/:id/mute-all` | `{muted}` | 旧动作端点（deprecated） |
 | PUT `/api/conversations/:id/announcement` | `{content}`（≤500 字） | 仅群主；空串=撤销；变更推全员 `conv_change` |
 
 ### 5.3 邀请链接（落地页）
@@ -257,7 +260,17 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | **PATCH** `/api/admin/invites/:id` | `{disabled}` | `{ok:true}`；停用不删除（规范端点） |
 | POST `/api/admin/invites/:id/disable` | `{disabled}` | 旧动作端点（deprecated） |
 
-### 9.3 存储 / 备份 / 在线更新
+### 9.3 站长转让
+
+| 方法 路径 | 请求 | 说明 |
+|---|---|---|
+| **GET** `/api/admin/ownership-transfers` | — | `{incoming, outgoing, isOwner}`；规范端点 |
+| **POST** `/api/admin/ownership-transfers` | `{toUserId}` | `{ok:true, transfer}`；仅站长，目标须为管理员（规范端点） |
+| **PATCH** `/api/admin/ownership-transfers/:id` | `{status:"accepted"\|"rejected"\|"cancelled"}` | `{ok:true, transfer?}`；目标接受/拒绝，发起方撤回（规范端点） |
+| **GET** `/api/admin/ownership-transfers/staff` | — | `{staff}`；候选管理员（规范端点） |
+| GET `/api/admin/ownership/pending` / POST `transfer` / `respond` / `cancel` / GET `staff` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
+
+### 9.4 存储 / 备份 / 在线更新
 
 | 方法 路径 | 请求 | 说明 |
 |---|---|---|
@@ -287,7 +300,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/admin/plugins/global-disable` | `{name, disabled}` | 旧动作端点（deprecated） |
 | POST `/api/admin/plugins/purge` | `{name, userId?:0}` | 旧动作端点（deprecated） |
 
-### 9.4 服务端插件（全站 WASM / JSON manifest）
+### 9.5 服务端插件（全站 WASM / JSON manifest）
 
 | 方法 路径 | 请求 | 说明 |
 |---|---|---|
@@ -297,7 +310,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | PATCH `/api/admin/server-plugins/:id` | `{enabled}` | 启停全站插件 |
 | DELETE `/api/admin/server-plugins/:id` | — | `{ok:true}` |
 
-### 9.5 群聊管理（只读；详见 `docs/architecture/旧站迁移方案.md` §8）
+### 9.6 群聊管理（只读；详见 `docs/architecture/旧站迁移方案.md` §8）
 
 | 方法 路径 | 说明 |
 |---|---|

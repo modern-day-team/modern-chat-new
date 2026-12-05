@@ -132,8 +132,10 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/invite/:token` | — | `{convId,name,avatar,memberCount}`；**免登录** |
 | POST `/api/invite/:token/join` | — | `{ok:true, convId, alreadyMember?}` |
 | DELETE `/api/conversations/:id` | — | `{ok:true}`；只删自己的收件箱行，不退出群、不删消息 |
-| POST `/api/conversations/:id/clear` | `{upToId?}` | `{ok:true, clearedBeforeId}`；清空我的记录（消息本体保留） |
-| POST `/api/conversations/:id/read` | `{upToId}` | `{ok:true}`；清未读与 `mention_unread`、写 last_read_message_id、向在线成员推 `read` 帧 |
+| DELETE `/api/conversations/:id/messages` | `?upToId=`（可空=清到最新） | `{ok:true, clearedBeforeId}`；清空我的记录（消息本体保留；规范端点） |
+| POST `/api/conversations/:id/clear` | `{upToId?}` | 旧动作端点（deprecated） |
+| PUT `/api/conversations/:id/read-cursor` | `{upToId}` | `{ok:true}`；清未读与 `mention_unread`、写 last_read_message_id（规范端点） |
+| POST `/api/conversations/:id/read` | 同上 | 旧动作端点（deprecated） |
 | PATCH `/api/conversations/:id/prefs` | `{pinned?:bool, muted?:bool, archived?:bool}`（至少一项） | `{ok:true, pinned, muted, archived}`；**个人设置**，只影响调用者自己的收件箱行；不传表示不改 |
 | PUT `/api/conversations/:id/announcement` | `{content}`（≤500 字，空串=撤销） | `{ok:true}`；仅群主、仅 `type=2`；变更后向全员推 `conv_change` |
 | GET `/api/conversations/:id/files` | — | `ConversationFile[]`（`{id,conversationId,uploaderId,uploaderName,name,url,size,createdAt}`，新→旧，≤100，空为 `[]`） |
@@ -144,7 +146,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | DELETE `/api/stickers/:id` | — | `{ok:true}`；只能删自己的 |
 | PATCH `/api/conversations/:id` | `{name}` | `{ok:true}`（仅群主） |
 | PUT `/api/conversations/:id/avatar` | `{avatar}`（空串=恢复默认） | `{ok:true}`；群主 / 管理员；URL 必须属于本站存储 |
-| POST `/api/conversations/:id/mute-all` | `{muted:boolean}` | `{ok:true}`；群主 / 管理员；全员禁言后群主与管理员仍可发言 |
+| PUT `/api/conversations/:id/mute-all` | `{muted:boolean}` | `{ok:true}`；群主 / 管理员；全员禁言后群主与管理员仍可发言（规范端点） |
+| POST `/api/conversations/:id/mute-all` | 同上 | 旧动作端点（deprecated） |
 | POST `/api/upload?kind=image\|audio\|sticker\|file\|video` | multipart `file`（图片 ≤8 MB / 语音 ≤5 MB / 表情 ≤2 MB / 群文件 ≤20 MB / **视频 ≤30 MB，均后台可配**） | `{kind, size, url}`；**按文件头判定真实类型**（伪装扩展名 → 400）；**流式处理**（multipart 分段直接交给存储层，文件不整块进内存）；每用户 10 次/分限流。**图片服务端统一转 WebP**：`kind=image\|sticker` 的静态 JPEG/PNG 在落盘前转为 WebP（最长边 1600、质量 82、保留 alpha）；GIF 动画跳过、像素超限拒绝转换、转换失败或变大保留原图，绝不阻断上传；兼容非 Web 来源（移动端/第三方客户端）。**每张图只存一份**：服务端不再生成缩略图，气泡与灯箱同源 |
 | GET `/uploads/<年>/<月>/<文件名>` | — | 静态文件（始终挂载，兼容历史 URL）。**必须登录**：`Authorization: Bearer` 或同源 `mc_auth` cookie（`UploadAuth`）；未登录 401，封禁 403；目录列举 404；`Cache-Control: private, max-age=31536000, immutable`（文件名随机不可变，仅浏览器私有缓存，禁止代理共享）、`ETag`（mtime+size，条件请求 304）、`X-Content-Type-Options: nosniff`；标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`，支撑视频拖动播放与流式传输；gzip 排除该路径避免二次压缩。维护模式下非管理员不可访问。S3 模式的新文件由桶/CDN 提供，不经过此鉴权 |
 | GET `/api/favorites` | `?limit=1..200`（默认 100） | `FavoriteItem[]`（按收藏时间倒序）；**空时返回 `[]` 而非 `null`** |
@@ -185,6 +188,11 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/users/:id/role` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | POST `/api/admin/announcements` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；规范端点；写入系统会话（`conversations.type=3`）并 WS 推送给全部用户 |
 | POST `/api/admin/announce` | 同上 | 旧动作端点（deprecated，保留兼容） |
+| GET `/api/admin/ownership-transfers` | — | `{incoming, outgoing, isOwner}`；规范端点 |
+| POST `/api/admin/ownership-transfers` | `{toUserId}` | `{ok:true, transfer}`；仅站长，目标须为管理员（规范端点） |
+| PATCH `/api/admin/ownership-transfers/:id` | `{status:"accepted"\|"rejected"\|"cancelled"}` | `{ok:true, transfer?}`；规范端点 |
+| GET `/api/admin/ownership-transfers/staff` | — | `{staff}`；候选管理员（规范端点） |
+| GET `/api/admin/ownership/pending` / POST `transfer` / `respond` / `cancel` / GET `staff` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
 | GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值** |
 | GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |

@@ -1,12 +1,13 @@
 package admin
 
 import (
-	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
@@ -150,13 +151,8 @@ func (h *AdminHandler) TransferOwnership(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "transfer": h.viewOf(tr)})
 }
 
-// RespondOwnership 目标账号接受或拒绝站长转让。
+// RespondOwnership 旧动作端点：body {id, accept}。
 func (h *AdminHandler) RespondOwnership(c *gin.Context) {
-	me := middleware.UserFrom(c)
-	if me == nil {
-		httpx.Fail(c, http.StatusUnauthorized, "未登录")
-		return
-	}
 	var req struct {
 		ID     uint `json:"id"`
 		Accept bool `json:"accept"`
@@ -165,7 +161,54 @@ func (h *AdminHandler) RespondOwnership(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "缺少转让请求编号")
 		return
 	}
-	tr, err := h.users.RespondTransfer(req.ID, me.ID, req.Accept)
+	h.respondOwnershipCore(c, req.ID, req.Accept)
+}
+
+// CancelOwnership 旧动作端点：body {id}。
+func (h *AdminHandler) CancelOwnership(c *gin.Context) {
+	var req struct {
+		ID uint `json:"id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.ID == 0 {
+		httpx.Fail(c, http.StatusBadRequest, "缺少转让请求编号")
+		return
+	}
+	h.cancelOwnershipCore(c, req.ID)
+}
+
+// PatchOwnershipTransfer RESTful 资源端点：
+// PATCH /admin/ownership-transfers/:id {status:"accepted"|"rejected"|"cancelled"}。
+func (h *AdminHandler) PatchOwnershipTransfer(c *gin.Context) {
+	id64, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id64 == 0 {
+		httpx.Fail(c, http.StatusBadRequest, "转让请求编号不合法")
+		return
+	}
+	var req struct {
+		Status string `json:"status"`
+	}
+	if !httpx.Bind(c, &req) {
+		return
+	}
+	switch req.Status {
+	case "accepted":
+		h.respondOwnershipCore(c, uint(id64), true)
+	case "rejected":
+		h.respondOwnershipCore(c, uint(id64), false)
+	case "cancelled":
+		h.cancelOwnershipCore(c, uint(id64))
+	default:
+		httpx.Fail(c, http.StatusBadRequest, "status 只能是 accepted / rejected / cancelled")
+	}
+}
+
+func (h *AdminHandler) respondOwnershipCore(c *gin.Context, id uint, accept bool) {
+	me := middleware.UserFrom(c)
+	if me == nil {
+		httpx.Fail(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+	tr, err := h.users.RespondTransfer(id, me.ID, accept)
 	if err != nil {
 		switch err {
 		case store.ErrTransferNotFound:
@@ -180,28 +223,20 @@ func (h *AdminHandler) RespondOwnership(c *gin.Context) {
 		return
 	}
 	action := "decline_owner"
-	if req.Accept {
+	if accept {
 		action = "accept_owner"
 	}
 	h.audit(c, action, "user", me.ID, me.Username, "transfer="+tr.Status)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "transfer": h.viewOf(tr)})
 }
 
-// CancelOwnership 发起方撤回仍在等待的转让请求。
-func (h *AdminHandler) CancelOwnership(c *gin.Context) {
+func (h *AdminHandler) cancelOwnershipCore(c *gin.Context, id uint) {
 	me := middleware.UserFrom(c)
 	if me == nil {
 		httpx.Fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
-	var req struct {
-		ID uint `json:"id"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.ID == 0 {
-		httpx.Fail(c, http.StatusBadRequest, "缺少转让请求编号")
-		return
-	}
-	if err := h.users.CancelTransfer(req.ID, me.ID); err != nil {
+	if err := h.users.CancelTransfer(id, me.ID); err != nil {
 		switch err {
 		case store.ErrTransferNotFound:
 			httpx.Fail(c, http.StatusNotFound, "转让请求不存在")
