@@ -320,8 +320,8 @@ watch(
 </script>
 
 <template>
-  <main class="mc-container doc mc-grid">
-    <aside class="doc__side mc-col-3">
+  <main class="mc-container doc">
+    <aside class="doc__side">
       <nav class="doc__nav" aria-label="Docs">
         <template v-for="(item, i) in DOCS" :key="i">
           <div v-if="item.group" class="doc__group">{{ label(item) }}</div>
@@ -333,7 +333,7 @@ watch(
       <p class="doc__side-note">{{ t('docs.zhNote') }}</p>
     </aside>
 
-    <article class="doc__main mc-col-9">
+    <article class="doc__main">
       <header class="mc-page-head doc__head">
         <p class="doc__crumb">{{ t('docs.crumb') }}</p>
         <h1 class="mc-page-head__title doc__title">{{ label(items[activeIndex] ?? items[0]) }}</h1>

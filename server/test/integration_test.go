@@ -95,7 +95,7 @@ func setup(t *testing.T) *env {
 	r := router.New(router.Deps{
 		Cfg:      config.Config{JWTSecret: jwtSecret, PluginMaxSize: 1 << 20},
 		DB:       db,
-		Mailer:   service.NewMailer(config.SMTPConfig{}),
+		Mailer:   service.NewMailer(config.SMTPConfig{}, config.SESConfig{}),
 		Notifier: hub,
 		WS:       hub,
 		Settings: settingsStore,

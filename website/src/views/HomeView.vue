@@ -244,8 +244,8 @@ const eco = computed(() => [
 
     <!-- ============ 能力 ============ -->
     <section id="capabilities" class="section section--plain">
-      <div class="mc-container cap mc-grid">
-        <div class="cap__side mc-col-3">
+      <div class="mc-container cap">
+        <div class="cap__side">
           <p class="eyebrow">{{ t('cap.eyebrow') }}</p>
           <h2>{{ t('cap.title') }}</h2>
           <p>{{ t('cap.desc') }}</p>
@@ -255,7 +255,7 @@ const eco = computed(() => [
           </RouterLink>
         </div>
 
-        <div class="cap__groups mc-col-9">
+        <div class="cap__groups">
           <div v-for="g in capGroups" :key="g.title" class="cap__group">
             <p class="cap__group-title">{{ g.title }}</p>
             <ul class="cap__list">
