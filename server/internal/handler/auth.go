@@ -481,6 +481,17 @@ func (h *AuthHandler) MigrateLogin(c *gin.Context) {
 		fail(c, http.StatusForbidden, "账号已被封禁")
 		return
 	}
+	// 迁移票据只证明旧站身份；新站 2FA 仍需第二因子校验，避免绕过。
+	if u.TwofaEnabled {
+		ticket, tErr := twofaIssueTicket(u.ID)
+		if tErr != nil {
+			internal(c, tErr)
+			return
+		}
+		slog.Info("2fa required via migration", "uid", u.ID, "method", u.TwofaMethod)
+		c.JSON(http.StatusOK, gin.H{"twofa": true, "ticket": ticket, "method": u.TwofaMethod})
+		return
+	}
 	token, err := h.issueLoginToken(c, u)
 	if err != nil {
 		internal(c, err)

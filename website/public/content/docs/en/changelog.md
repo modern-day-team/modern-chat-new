@@ -31,7 +31,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixes
 
-- **SSO enforces two-factor authentication**: after exchanging the SSO ticket, accounts with 2FA enabled receive a short-lived 2FA ticket instead of a JWT; the callback page continues with authenticator / email / recovery-code verification, closing the 2FA bypass.
+- **All login paths enforce two-factor authentication**: password login, SSO exchange, legacy migration and QR login all check `TwofaEnabled` before issuing a JWT; enabled accounts receive a short-lived 2FA ticket and must pass `/auth/2fa/verify`. The login page and SSO callback page both continue with the second-factor form, so there is no bypass across the four login paths.
 - **Recovery codes and 2FA copy**: recovery codes are displayed and downloaded with real newlines (previously the literal `\\n`); the missing `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` copy is added.
 - **All upload kinds can go directly to object storage**: presign now covers audio / sticker / video in addition to image / file, with per-kind limits and mp4/webm/mov/mp3/m4a/aac/ogg/opus/wav extensions. Presigned PUT no longer sends site cookies, avoiding CORS credential preflight failures; multipart remains the fallback.
 - **File URLs use the configured CDN domain**: `storage.publicBase` is used for public URLs, with `https://` added when the scheme is missing; Endpoint/Bucket is only the fallback. The admin label is now "CDN domain".
