@@ -796,3 +796,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **跨端契约**：新增 `scripts/check-contracts.mjs`，CI 校验 `contracts/*.sha256`（LF 归一化）、REST 版本样本与 CHANGELOG 一致、WS 帧类型存在于 `proto.ts`；金样本版本同步到 0.13.0。
 - **CI / 发版**：AI 审查缺密钥时 fail-closed；集成测试在 `DB_DSN` / `CI` 环境下连接失败直接 FAIL；Release 强制 tag 版本号等于 CHANGELOG 基准，增加 `concurrency` 与按 tag 精确资产列表；官网 i18n 特殊字符自检进 CI。
 - **运维脚本**：`update-release.sh` 支持指定 tag 并输出版本对比；`install.sh` 强制校验 sha256 与执行位、备份 nginx 配置；Markdown 纳入预压缩并由 nginx `text/markdown` 提供；插件同步校验能发现残留副本；文档站补齐旧站迁移方案与邮件模板目录镜像。
+
+### 13.12 群成员治理归位内核（2026-12-05）
+延续 §13.6 / §13.7 / §13.9 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把群成员治理从 `handler/conversation.go` 收敛到 `service/groupmoderation.go`，REST 形状、状态码与文案均未改动：
+- **新增 `GroupModerationService`**：`groupMemberRepo` / `groupInboxRepo` 两个消费方窄接口（由 `ConversationStore` / `MessageStore` 实现），把角色层级判定、踢人、禁言、管理员设置、群主转让、群名 / 公告 / 头像 / 全员禁言配置统一归内核；`GroupModerationManager` 由 handler 定义窄接口并在 `NewConversationHandler` 单点注入。
+- **哨兵错误隔离存储细节**：`ErrGroupNotFound` / `ErrGroupNotMember` / `ErrGroupOwnerOnly` / `ErrGroupManagerOnly` / `ErrGroupTargetNotMember` / `ErrGroupAdminPeer` 等由 service 定义，`groupFail` 在 handler 统一映射 404 / 403 / 422 / 400，错误文案与迁移前逐字一致。
+- **基础设施依赖以回调注入**：群头像 URL 归属由 handler 传入 `owns func(string) bool`（内部走 `Storage.Owns` 或本地前缀兜底），service 不依赖存储实现；`Mute` 接收 handler 注入的 `now time.Time`，时间边界可稳定单测。
+- **通知副作用留在传输层**：`InvalidateMembers` / `ToUsers(convMetaFrame)` 仍由 handler 在 service 成功后按原顺序执行；service 只返回变更后的成员 ID 列表与禁言截止时间。
+- **单测**：新增 `service/groupmoderation_test.go`，用假仓储覆盖角色矩阵（owner/admin/member × owner/admin/member）、自操作、目标不存在、群主不可变、管理员同级禁止、禁言 0/43200/43201 边界、群名 1-30、公告 500 字与头像 URL 回调；`go test ./...` 全绿。
+- **尚未纳入**：入群准入（`Join` / `Invite` / 邀请链接）涉及 `maxGroupMembers` 运营配置，列为 A2 小批；`auth.go`、`admin.go` 其余直连 store 继续按域收敛。
