@@ -3,7 +3,7 @@
 
 [config]
 response_language = "zh-CN"
-# DeepSeek Flash 上下文按 128K 保守声明；模型不在 PR-Agent 内置表时显式声明上限。
+# SenseNova 6.8 Flash 上下文按 128K 保守声明；模型不在 PR-Agent 内置表时显式声明上限。
 custom_model_max_tokens = 128000
 
 [pr_reviewer]
