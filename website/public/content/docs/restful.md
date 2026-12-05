@@ -50,6 +50,8 @@
 | 全员禁言 | `PUT /api/conversations/{id}/mute-all` `{muted}` | `POST /api/conversations/{id}/mute-all` |
 | 已读游标 | `PUT /api/conversations/{id}/read-cursor` `{upToId}` | `POST /api/conversations/{id}/read` |
 | 清空我的记录 | `DELETE /api/conversations/{id}/messages?upToId=` | `POST /api/conversations/{id}/clear` |
+| 撤销邀请链接 | `DELETE /api/conversations/{id}/invite-links/{token}` | 无（新增） |
+| 收藏消息 | `PUT /api/messages/{id}/favorite` | `POST /api/messages/{id}/favorite` |
 
 行为、权限、错误文案与响应字段与旧端点一致；新端点只改变“方法 + 路径”语义。
 
@@ -66,6 +68,8 @@
 - **更新任务是资源**：`POST /admin/update-jobs` 创建一次任务；`/update/start` 保留为别名。实时源码 / 自动更新是布尔设置，用 `PUT` 开启、`DELETE` 关闭。
 - **站长转让是工作流资源**：`POST` 创建、`GET` 查待处理、`PATCH {status}` 接受/拒绝/撤回；`staff` 是候选管理员的只读子集合。
 - **清空聊天记录是消息集合删除**：`DELETE /conversations/{id}/messages?upToId=` 只设个人水位，不删消息本体；`upToId` 缺省=清到最新。
+- **邀请链接撤销是子资源删除**：`DELETE /conversations/{id}/invite-links/{token}` 只标记 `revoked`，保留审计线索；仅创建者或群主/管理员可操作。
+- **收藏是消息的子资源**：`PUT /messages/{id}/favorite` 幂等收藏，`DELETE` 取消；旧 `POST` 保留为别名。
 
 ## 4. 不应改成 RESTful 的例外
 
@@ -89,6 +93,5 @@
 
 ## 6. 后续批次
 
-- 群邀请链接删除：`DELETE /conversations/{id}/invite-links/{token}`（当前仅创建/校验）。
-- 消息收藏：`PUT|DELETE /messages/{id}/favorite`（当前 POST/DELETE）。
+- 插件运行时数据：`/api/plugins/{id}/...` 由插件 manifest 定义，保持 ABI。
 - 每批保持旧端点别名，直至客户端 `minVersion` 提升。

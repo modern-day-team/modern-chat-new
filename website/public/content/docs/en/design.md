@@ -840,3 +840,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Announcement kernel**: new `service/announce.go` (`AnnounceService` + `announceRepo`) owns trimming, the 1-1000 character rule and `store.ErrNoUsers` → `ErrAnnounceNoUsers`; `AdminHandler` injects `AnnounceManager`, while mail copy and WS broadcast stay in the transport layer. Added `service/announce_test.go`.
 - **Tests**: admin/chat route tests now cover ownership and conversation canonical endpoints plus their deprecated aliases.
 - Invariant: REST/WS contracts, status codes, error copy and notification order are unchanged.
+
+### 13.22 RESTful batch 4: invite-link revocation and idempotent favorite (2026-12-06)
+- **Invite-link revocation**: `DELETE /conversations/:id/invite-links/:token`; store adds `RevokeInvite` (only `UPDATE revoked=true`, no hard delete); creator or owner/admin only, the token must belong to the conversation, and a repeat returns 404.
+- **Idempotent favorite**: `PUT /messages/:messageId/favorite` pairs with `DELETE`; old `POST` remains a deprecated alias. Favoriting still requires membership in the message's conversation.
+- **Tests**: chat route tests cover the invite revocation endpoint, favorite PUT and the old POST; `go test ./...` is green.
+- Invariant: error copy, permissions, status codes and notification side effects are unchanged.

@@ -345,6 +345,55 @@ func (h *ConversationHandler) JoinByInvite(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "convId": conv.ID})
 }
 
+// RevokeInviteLink DELETE /conversations/:id/invite-links/:token
+// 仅创建者或群主/管理员可撤销；只标记 revoked，不物理删除。
+func (h *ConversationHandler) RevokeInviteLink(c *gin.Context) {
+	convID, ok := httpx.ParseConvID(c)
+	if !ok {
+		return
+	}
+	token := strings.TrimSpace(c.Param("token"))
+	if token == "" {
+		httpx.Fail(c, http.StatusBadRequest, "邀请链接 token 不能为空")
+		return
+	}
+	if !h.requireMember(c, convID) {
+		return
+	}
+	inv, err := h.convs.InviteByToken(token)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if inv == nil || inv.ConversationID != convID {
+		httpx.Fail(c, http.StatusNotFound, "邀请链接不存在")
+		return
+	}
+	me := middleware.UserFrom(c)
+	if inv.CreatedBy != me.ID {
+		m, err := h.convs.MemberOf(convID, me.ID)
+		if err != nil {
+			httpx.Internal(c, err)
+			return
+		}
+		if m == nil || (m.Role != "owner" && m.Role != "admin") {
+			httpx.Fail(c, http.StatusForbidden, "只能撤销自己创建的邀请链接")
+			return
+		}
+	}
+	changed, err := h.convs.RevokeInvite(convID, token)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if !changed {
+		httpx.Fail(c, http.StatusNotFound, "邀请链接不存在或已撤销")
+		return
+	}
+	slog.Info("invite link revoked", "conv", convID, "by", me.ID)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
 // validInvite 校验 token 长度、存在性、过期与撤销状态；失败时已写响应。
 func (h *ConversationHandler) validInvite(c *gin.Context, token string) (*model.ConversationInvite, bool) {
 	inv, err := h.lifecycle.ValidateInvite(token)

@@ -128,6 +128,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | PATCH `/api/conversations/:id/members/:userId` | `{admin?:bool}` 或 `{minutes?:0-43200}` | 改角色（仅群主）/ 禁言（群主/管理员）；一次只能改一种（规范端点） |
 | PUT `/api/conversations/:id/owner` | `{userId}`（须为成员） | `{ok:true}`；双方 role 互换（规范端点） |
 | POST `/api/conversations/:id/invite-links` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久（规范端点） |
+| DELETE `/api/conversations/:id/invite-links/:token` | — | `{ok:true}`；仅创建者或群主/管理员可撤销，只标记 revoked（规范端点） |
 | POST `/api/conversations/:id/join` / `invite` / `invite-link` / `leave` / `kick` / `admin` / `mute` / `transfer` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/invite/:token` | — | `{convId,name,avatar,memberCount}`；**免登录** |
 | POST `/api/invite/:token/join` | — | `{ok:true, convId, alreadyMember?}` |
@@ -151,8 +152,9 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/upload?kind=image\|audio\|sticker\|file\|video` | multipart `file`（图片 ≤8 MB / 语音 ≤5 MB / 表情 ≤2 MB / 群文件 ≤20 MB / **视频 ≤30 MB，均后台可配**） | `{kind, size, url}`；**按文件头判定真实类型**（伪装扩展名 → 400）；**流式处理**（multipart 分段直接交给存储层，文件不整块进内存）；每用户 10 次/分限流。**图片服务端统一转 WebP**：`kind=image\|sticker` 的静态 JPEG/PNG 在落盘前转为 WebP（最长边 1600、质量 82、保留 alpha）；GIF 动画跳过、像素超限拒绝转换、转换失败或变大保留原图，绝不阻断上传；兼容非 Web 来源（移动端/第三方客户端）。**每张图只存一份**：服务端不再生成缩略图，气泡与灯箱同源 |
 | GET `/uploads/<年>/<月>/<文件名>` | — | 静态文件（始终挂载，兼容历史 URL）。**必须登录**：`Authorization: Bearer` 或同源 `mc_auth` cookie（`UploadAuth`）；未登录 401，封禁 403；目录列举 404；`Cache-Control: private, max-age=31536000, immutable`（文件名随机不可变，仅浏览器私有缓存，禁止代理共享）、`ETag`（mtime+size，条件请求 304）、`X-Content-Type-Options: nosniff`；标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`，支撑视频拖动播放与流式传输；gzip 排除该路径避免二次压缩。维护模式下非管理员不可访问。S3 模式的新文件由桶/CDN 提供，不经过此鉴权 |
 | GET `/api/favorites` | `?limit=1..200`（默认 100） | `FavoriteItem[]`（按收藏时间倒序）；**空时返回 `[]` 而非 `null`** |
-| POST `/api/messages/:messageId/favorite` | — | `{ok:true}`；须为该消息所在会话的成员；幂等 |
-| DELETE `/api/messages/:messageId/favorite` | — | `{ok:true}` |
+| PUT `/api/messages/:messageId/favorite` | — | `{ok:true}`；须为该消息所在会话的成员；幂等（规范端点） |
+| DELETE `/api/messages/:messageId/favorite` | — | `{ok:true}`（规范端点） |
+| POST `/api/messages/:messageId/favorite` | — | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/search/messages` | `?kw=（1–50 字符）&convId=&limit=（1–100，默认 30）` | `SearchHit[]`（空为 `[]`）。`convId` 传了=会话内搜索（须为成员），省略=全局搜索（只搜本人已加入的会话）；**≥2 字符关键词走 FULLTEXT ngram 短语匹配**（迁移 `0022`，启动时幂等兜底建索引），单字符与索引异常回退 LIKE；已撤回、管理员删除、本人删除的消息不计入，按 id 倒序；单聊 `convName` 用对方昵称补全 |
 | GET `/api/users/:id/block` | — | `{blocked:boolean}`；查询我是否拉黑了该用户 |
 | POST `/api/users/:id/block` | — | `{ok:true}`；幂等；不能拉黑自己 |

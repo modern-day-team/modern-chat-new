@@ -49,6 +49,8 @@
 | Mute all | `PUT /api/conversations/{id}/mute-all` `{muted}` | `POST /api/conversations/{id}/mute-all` |
 | Read cursor | `PUT /api/conversations/{id}/read-cursor` `{upToId}` | `POST /api/conversations/{id}/read` |
 | Clear my history | `DELETE /api/conversations/{id}/messages?upToId=` | `POST /api/conversations/{id}/clear` |
+| Revoke invite link | `DELETE /api/conversations/{id}/invite-links/{token}` | none (new) |
+| Favorite message | `PUT /api/messages/{id}/favorite` | `POST /api/messages/{id}/favorite` |
 
 Behavior, permissions, error copy and response fields are identical to the old endpoints; only method + path semantics change.
 
@@ -65,6 +67,8 @@ Behavior, permissions, error copy and response fields are identical to the old e
 - **Update job is a resource**: `POST /admin/update-jobs` creates one job; `/update/start` remains an alias. Live-source / auto update are boolean settings: `PUT` enables, `DELETE` disables.
 - **Ownership transfer is a workflow resource**: `POST` creates, `GET` lists pending, `PATCH {status}` accepts/rejects/cancels; `staff` is a read-only candidate subcollection.
 - **Clearing history is a message-collection delete**: `DELETE /conversations/{id}/messages?upToId=` sets the personal watermark only; `upToId` defaults to latest.
+- **Invite-link revocation is a subresource delete**: `DELETE /conversations/{id}/invite-links/{token}` only sets `revoked` (audit trail preserved); creator or owner/admin only.
+- **Favorite is a message subresource**: `PUT /messages/{id}/favorite` idempotently favorites, `DELETE` unfavorites; old `POST` remains an alias.
 
 ## 4. Deliberate exceptions
 
@@ -87,6 +91,5 @@ Behavior, permissions, error copy and response fields are identical to the old e
 
 ## 6. Next batches
 
-- Invite-link deletion: `DELETE /conversations/{id}/invite-links/{token}` (currently create/validate only).
-- Message favorite: `PUT|DELETE /messages/{id}/favorite` (currently POST/DELETE).
+- Plugin runtime data: `/api/plugins/{id}/...` is defined by the plugin manifest (ABI).
 - Keep old aliases until client `minVersion` is raised.
