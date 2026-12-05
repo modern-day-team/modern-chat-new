@@ -19,6 +19,7 @@
 - **AI PR 审查接入 GitHub Actions**：新增 `.github/workflows/ai-review.yml`，PR 打开/更新时用 PR-Agent（社区版 v0.51.0，固定到 commit）分析 diff 并留下中文审查评论，无需自建服务器。默认走 SenseNova 的 OpenAI 兼容端点 `https://token.sensenova.cn/v1` + `openai/sensenova-6.8-flash-lite`，密钥只读仓库 Secret `AI_REVIEW_API_KEY`，端点/模型可用仓库变量 `AI_REVIEW_API_BASE` / `AI_REVIEW_MODEL` 覆盖；draft / Bot / fork PR 跳过，同 PR 新推送取消旧运行。审查重点（安全/契约/文档/前端/错误/迁移）写在 `.pr_agent.toml`，AI 只评论、不 approve、不 merge。未配置密钥时只告警跳过，不阻塞 CI。
 
 - **AI 审查通过后自动合并**：新增 `AI 审查门禁` job，`PR-Agent` 与四组 CI 全绿后由 `Auto Merge` job 调用 `gh pr merge --auto --squash` 自动合并；`PR-Agent` 发现 `Possible Issue` / `Security` / `Bug` 时 job 失败并阻断合并。规则集关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁。
+- **合并后自动删除 head 分支**：`Auto Merge` job 在 PR 真正进入 `MERGED` 后显式调用 GitHub API 删除同仓库 head 分支，作为 `delete_branch_on_merge` 与 `pull_request: closed` 工作流的兜底，避免分支残留。
 
 ### 修复
 
