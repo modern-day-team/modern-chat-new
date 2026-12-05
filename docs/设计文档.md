@@ -814,8 +814,8 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **后台角色边界**：前端只在当前账号为站长时展示「设为 / 取消管理员」；后端 `SetRole` 继续强制站长专属。
 - **管理员编辑用户资料**：新增 `PUT /api/admin/users/:id`，仅允许改昵称与邮箱；邮箱唯一、改后清除已验证标记；非站长不能编辑管理员 / 站长资料。详情弹窗新增编辑表单。
 
-### 13.14 SSO 强制 2FA 与恢复码展示修复（2026-12-05）
-- **聚合登录不再绕过 2FA**：`POST /api/auth/sso/exchange` 核销票据后检查 `u.TwofaEnabled`；已开启账号只签发 5 分钟 2FA 票据并返回 `{twofa:true,ticket,method}`，不签发 JWT。`SsoCallbackView` 继续展示验证器 / 邮箱 / 恢复码表单，`/auth/2fa/verify` 通过后才落登录态。
+### 13.14 全部登录路径强制 2FA 与恢复码展示修复（2026-12-05）
+- **四条登录路径口径统一**：密码登录、聚合登录（SSO）、旧站迁移（`POST /auth/migrate-login`）、扫码登录（`POST /auth/qr/status`）在签发 JWT 前都检查 `u.TwofaEnabled`；已开启账号只签发 5 分钟 2FA 票据并返回 `{twofa:true,ticket,method}`，不签发 JWT，必须 `/auth/2fa/verify` 通过后才落登录态。扫码路径发 2FA 票据前先作废 QR 会话（`qrTakeResult` 已原子消费 + `qrInvalidateSession` 兜底），无重放窗口；SSO 回跳页与登录页（迁移 / 扫码）都继续展示第二因子表单。
 - **恢复码换行**：`SettingsView` 的展示与下载由错误的 JS 字面量 `join('\\n')`（反斜杠 + n）改为真实换行 `join('\n')`，配合 `white-space: pre-wrap` 一行显示一个恢复码。
 - **缺失文案**：补齐 `settings.twofaDisableLabel` / `settings.twofaDisableHint` / `settings.twofaDisableBtn` 中英文案，设置页不再显示 i18n 键名。
 - **验证**：`go test ./...`、`vue-tsc`、oxlint / eslint、Vitest 119 用例与 `npm run build` 全绿。

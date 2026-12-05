@@ -85,6 +85,18 @@ func (h *AuthHandler) QRStatus(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"status": "expired"})
 			return
 		}
+		// 扫码只完成第一因子；开启 2FA 的账号需继续第二因子校验。
+		if u.TwofaEnabled {
+			ticket, tErr := twofaIssueTicket(u.ID)
+			if tErr != nil {
+				internal(c, tErr)
+				return
+			}
+			qrInvalidateSession(strings.TrimSpace(req.Token))
+			slog.Info("2fa required via qr", "uid", u.ID, "method", u.TwofaMethod)
+			c.JSON(http.StatusOK, gin.H{"status": "confirmed", "twofa": true, "ticket": ticket, "method": u.TwofaMethod})
+			return
+		}
 		jwtToken, err := h.issueLoginToken(c, u)
 		if err != nil {
 			internal(c, err)
