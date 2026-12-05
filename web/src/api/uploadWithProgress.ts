@@ -99,12 +99,6 @@ export function dismissUpload(id: string) {
   removeTask(id)
 }
 
-export function clearFinishedUploads() {
-  for (const task of uploadTasks.slice()) {
-    if (task.status !== 'uploading') removeTask(task.id)
-  }
-}
-
 export interface XhrUploadOptions {
   method?: 'POST' | 'PUT'
   headers?: Record<string, string>

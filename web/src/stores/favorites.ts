@@ -57,5 +57,5 @@ export const useFavoritesStore = defineStore('favorites', () => {
     loading.value = false
   }
 
-  return { items, ids, loading, load, isFavorited, add, remove, reset }
+  return { items, ids, load, isFavorited, add, remove, reset }
 })

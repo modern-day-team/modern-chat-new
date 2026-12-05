@@ -173,10 +173,6 @@ export const useWsStore = defineStore('ws', () => {
     onlineUsers.value = new Set()
   }
 
-  function resetPresence() {
-    onlineUsers.value = new Set()
-  }
-
   return {
     connected,
     hasConnected,
@@ -185,6 +181,5 @@ export const useWsStore = defineStore('ws', () => {
     send,
     disconnect,
     onFrame,
-    resetPresence,
   }
 })

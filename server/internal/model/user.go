@@ -54,9 +54,6 @@ func (u *User) AfterFind(*gorm.DB) error {
 	return nil
 }
 
-// IsAdmin 站点管理员。
-func (u *User) IsAdmin() bool { return u.Role == "admin" }
-
 // IsBanned 当前是否处于封禁期。
 func (u *User) IsBanned() bool {
 	return u.BannedUntil != nil && u.BannedUntil.After(time.Now())

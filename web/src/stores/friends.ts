@@ -84,7 +84,6 @@ export const useFriendsStore = defineStore('friends', () => {
   }
 
   return {
-    friends,
     requests,
     accepted,
     pendingRequests,

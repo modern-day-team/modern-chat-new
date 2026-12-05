@@ -204,13 +204,6 @@ func (s *UserStore) Search(kw string, limit int) ([]model.UserBrief, error) {
 	return rows, err
 }
 
-// List 分页用户列表（站长后台）。
-func (s *UserStore) List(page, pageSize int) ([]model.User, error) {
-	var rows []model.User
-	err := s.db.Order("id ASC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error
-	return rows, err
-}
-
 // BumpTokenVersion token_version+1：旧 JWT 全部失效。
 // TouchLogin 记录本次登录来源，供下一次登录判定是否异地（IPv4 前两段变化）。
 // 只更新这两列，避免整行 Save 覆盖别处并发修改的字段。

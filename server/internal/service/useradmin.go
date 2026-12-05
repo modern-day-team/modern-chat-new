@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // 用户治理域哨兵错误（handler 映射 HTTP 状态码）。
@@ -196,6 +197,10 @@ func (s *UserAdminService) SetRole(
 	}
 	changed, err := s.users.SetRole(id, role)
 	if err != nil {
+		// store 返回 ErrLastAdmin（英文哨兵），统一映射为 service 层中文哨兵。
+		if errors.Is(err, store.ErrLastAdmin) {
+			return false, ErrLastStaff
+		}
 		return false, err
 	}
 	// 角色变化后让目标账号旧会话失效，避免降级后仍带管理员权限。
