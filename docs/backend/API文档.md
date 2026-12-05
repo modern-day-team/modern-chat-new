@@ -138,6 +138,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | **PATCH** `/api/conversations/:id/members/:userId` | `{admin?}` 或 `{minutes?}` | 改角色（仅群主）/ 禁言（群主/管理员）；一次只能改一种（规范端点） |
 | **PUT** `/api/conversations/:id/owner` | `{userId}` | `{ok:true}`；双方 role 互换（规范端点） |
 | **POST** `/api/conversations/:id/invite-links` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久（规范端点） |
+| **DELETE** `/api/conversations/:id/invite-links/:token` | — | `{ok:true}`；仅创建者或群主/管理员可撤销，只标记 revoked（规范端点） |
 | POST `/api/conversations/:id/join` / `invite` / `leave` / `kick` / `admin` / `mute` / `transfer` / `invite-link` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | **PUT** `/api/conversations/:id/mute-all` | `{muted}` | 群主/管理员；全员禁言后群主与管理员仍可发言（规范端点） |
 | POST `/api/conversations/:id/mute-all` | `{muted}` | 旧动作端点（deprecated） |
@@ -157,8 +158,9 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/conversations/:id/messages` | `?beforeId=&afterId=&limit=` | `{messages: Message[], hasMore}`；limit 默认 30 ≤50，`afterId` 增量补齐时 ≤200；历史只走游标分页 |
 | DELETE `/api/conversations/:id/messages/:messageId` | — | `{ok:true}`；仅自己删除（对方仍可见），未读且未读到时 unread-1 |
 | GET `/api/search/messages` | `?kw=&convId=&limit=` | `SearchHit[]`；`convId` 缺省=全局（本人会话）；≥2 字符走 FULLTEXT ngram；撤回/删除消息不计入 |
-| POST `/api/messages/:messageId/favorite` | — | `{ok:true}`；须为会话成员；幂等 |
-| DELETE `/api/messages/:messageId/favorite` | — | `{ok:true}` |
+| **PUT** `/api/messages/:messageId/favorite` | — | `{ok:true}`；须为会话成员；幂等（规范端点） |
+| **DELETE** `/api/messages/:messageId/favorite` | — | `{ok:true}`（规范端点） |
+| POST `/api/messages/:messageId/favorite` | — | 旧动作端点（deprecated） |
 | GET `/api/favorites` | `?limit=1..200` | `FavoriteItem[]`（倒序） |
 | POST `/api/messages/:messageId/report` | `{reason:1-200 字}` | `{ok:true, duplicate?}`；已撤回→422；每人每条一次 |
 | POST `/api/messages/:messageId/admin-delete` | — | `{ok:true, duplicate?}`；站点管理员或群主/管理员；广播 `message_admin_deleted` |

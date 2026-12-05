@@ -359,6 +359,17 @@ func (s *ConversationStore) CreateInvite(convID, by uint, expiresAt *time.Time) 
 	return inv, nil
 }
 
+// RevokeInvite 作废邀请链接（只标记 revoked，不物理删除，保留审计线索）。
+func (s *ConversationStore) RevokeInvite(convID uint, token string) (bool, error) {
+	res := s.db.Model(&model.ConversationInvite{}).
+		Where("token = ? AND conversation_id = ? AND revoked = ?", token, convID, false).
+		Update("revoked", true)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // InviteByToken 按 token 查邀请链接（不存在返回 nil,nil）。
 func (s *ConversationStore) InviteByToken(token string) (*model.ConversationInvite, error) {
 	var inv model.ConversationInvite

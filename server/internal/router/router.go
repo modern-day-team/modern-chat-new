@@ -363,6 +363,7 @@ func New(d Deps) *gin.Engine {
 		authed.PATCH("/conversations/:id/members/:userId", convH.PatchMember)
 		authed.PUT("/conversations/:id/owner", convH.Transfer)
 		authed.POST("/conversations/:id/invite-links", convH.CreateInviteLink)
+		authed.DELETE("/conversations/:id/invite-links/:token", convH.RevokeInviteLink)
 		// 旧动作端点（deprecated，保留兼容）
 		authed.POST("/conversations/:id/join", convH.Join)
 		authed.POST("/conversations/:id/invite", convH.Invite)
@@ -400,8 +401,9 @@ func New(d Deps) *gin.Engine {
 		authed.GET("/stickers", stickerH.List)
 		authed.POST("/stickers", stickerH.Add)
 		authed.DELETE("/stickers/:id", stickerH.Delete)
-		authed.POST("/messages/:messageId/favorite", convH.Favorite)
+		authed.PUT("/messages/:messageId/favorite", convH.Favorite)
 		authed.DELETE("/messages/:messageId/favorite", convH.Unfavorite)
+		authed.POST("/messages/:messageId/favorite", convH.Favorite) // deprecated
 		// 治理：拉黑 / 举报 / 管理员删除违规消息
 		authed.GET("/users/:id/block", modH.BlockStatus)
 		authed.POST("/users/:id/block", modH.Block)

@@ -872,3 +872,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **公告域归位内核**：新增 `service/announce.go`（`AnnounceService` + `announceRepo` 窄接口），把内容 trim、1-1000 字校验、`store.ErrNoUsers` → `ErrAnnounceNoUsers` 映射从 `api/admin` 收敛到 service；`AdminHandler` 通过 `AnnounceManager` 窄接口注入，邮件副本与 WS 广播仍留在传输层。新增 `service/announce_test.go`。
 - **测试**：扩展 admin/chat 路由测试，覆盖站长转让 4 个规范端点 + 4 个旧别名、会话 3 个规范端点 + 3 个旧别名。
 - **不变式**：REST/WS 契约、状态码、错误文案与通知顺序不变。
+
+### 13.22 RESTful 第四批：邀请链接撤销与收藏幂等（2026-12-06）
+- **邀请链接撤销**：新增 `DELETE /conversations/:id/invite-links/:token`；store 增加 `RevokeInvite`（只 `UPDATE revoked=true`，不物理删除）；仅创建者或群主/管理员可撤销，校验 token 归属会话，重复撤销返回 404。
+- **收藏幂等**：`PUT /messages/:messageId/favorite` 与 `DELETE` 成对；旧 `POST` 保留为 deprecated 别名。收藏仍要求调用者是消息所在会话成员。
+- **测试**：chat 路由测试补充邀请撤销规范端点与收藏 PUT / 旧 POST；`go test ./...` 全绿。
+- **不变式**：错误文案、权限、状态码与通知副作用不变。
