@@ -1,4 +1,5 @@
-﻿// ModernChat 鍗曞疄渚嬪悗绔細Gin + GORM(MySQL) + gorilla/websocket銆?package main
+// ModernChat 单实例后端：Gin + GORM(MySQL) + gorilla/websocket。
+package main
 
 import (
 	"context"
@@ -27,7 +28,7 @@ import (
 )
 
 func main() {
-	// 鏈湴寮€鍙戜究鍒╋細瀛樺湪 .env 鏃跺姞杞斤紙宸?gitignore锛夛紱鐜鍙橀噺浼樺厛浜?.env
+	// 本地开发便利：存在 .env 时加载（已 gitignore）；环境变量优先于 .env
 	_ = godotenv.Load()
 
 	cfg, err := config.Load()
@@ -42,7 +43,8 @@ func main() {
 	}
 	gin.SetMode(cfg.GinMode)
 
-	// 鏁版嵁搴擄紙閲嶈瘯杩炴帴锛?	db, err := store.Open(cfg.DBDSN, 10, 2*time.Second)
+	// 数据库（重试连接）
+	db, err := store.Open(cfg.DBDSN, 10, 2*time.Second)
 	if err != nil {
 		slog.Error("db open", "err", err)
 		os.Exit(1)
@@ -59,17 +61,21 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// FULLTEXT ngram 绱㈠紩锛氳縼绉?0022 鍦ㄧ敓浜ц礋璐ｏ紝杩欓噷骞傜瓑鍏滃簳锛圓utoMigrate 涓嶅缓鍏ㄦ枃绱㈠紩锛?	if err := store.EnsureMessageFulltext(db); err != nil {
+	// FULLTEXT ngram 索引：迁移 0022 在生产负责，这里幂等兜底（AutoMigrate 不建全文索引）
+	if err := store.EnsureMessageFulltext(db); err != nil {
 		slog.Warn("ensure message fulltext index", "err", err)
 	}
 
-	// 鍒濆鍏紑缇わ細棣栨鍚姩鏃跺垱寤哄苟鎶婄幇鏈夌敤鎴峰姞鍏ワ紱涔嬪悗娉ㄥ唽鐨勬柊鐢ㄦ埛鑷姩鍔犲叆
+	// 初始公开群：首次启动时创建并把现有用户加入；之后注册的新用户自动加入
 	if err := store.BootstrapDefaultGroup(db); err != nil {
 		slog.Warn("bootstrap default group failed", "err", err.Error())
 	}
 
-	// 闄愭祦鍚庣锛氫紭鍏?Redis锛堝瀹炰緥鍏变韩閰嶉锛夛紝涓嶅彲鐢ㄦ椂闄嶇骇涓哄唴瀛樸€?	// 鎸夌敤閫旂敓鎴愮嫭绔嬮敭鍓嶇紑锛岄伩鍏嶈璇?娑堟伅/鎻掍欢/涓婁紶绛夋帴鍙ｅ叡鐢ㄥ悓涓€ IP/UID 閿椂
-	// 浜掔浉鎸ゅ崰閰嶉锛堜緥濡傜櫥褰曞け璐ュ娆″悗锛屽悓 IP 鐨勮縼绉绘帴鍙ｄ篃琚繛甯﹂檺娴侊級銆?	// 鐧诲綍 cookie 鐨勪綔鐢ㄥ煙锛氶厤缃簡鐖跺煙锛?example.com锛夋椂锛屽悓鐖跺煙鐨勭鐞嗛潰鏉胯兘璇诲埌鐧诲綍鎬併€?	middleware.CookieDomain = cfg.CookieDomain
+	// 限流后端：优先 Redis（多实例共享配额），不可用时降级为内存。
+	// 按用途生成独立键前缀，避免认证/消息/插件/上传等接口共用同一 IP/UID 键时
+	// 互相挤占配额（例如登录失败多次后，同 IP 的迁移接口也被连带限流）。
+	// 登录 cookie 的作用域：配置了父域（.example.com）时，同父域的管理面板能读到登录态。
+	middleware.CookieDomain = cfg.CookieDomain
 	var limiterFactory middleware.LimiterFactory = middleware.MemoryLimiterFactory
 	rdb, redisErr := store.OpenRedis(cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB)
 	if rdb != nil {
@@ -85,13 +91,17 @@ func main() {
 	msgLimiter := limiterFactory("msg", 20, 20)
 	pluginLimiter := limiterFactory("plugin", 5, 5)
 
-	// 绯荤粺璁剧疆 + 涓婁紶瀛樺偍锛欻ub 涓?router 閮借鐢紝鎵€浠ュ湪瑁呴厤澶勬瀯閫犱竴娆°€?	// 瀛樺偍绫诲瀷鍙栧喅浜庡悗鍙版槸鍚﹂厤浜嗗璞″瓨鍌紙鏁版嵁搴撲紭鍏堜簬鐜鍙橀噺锛夈€?	box, boxErr := store.NewSecretBox(cfg.JWTSecret)
+	// 系统设置 + 上传存储：Hub 与 router 都要用，所以在装配处构造一次。
+	// 存储类型取决于后台是否配了对象存储（数据库优先于环境变量）。
+	box, boxErr := store.NewSecretBox(cfg.JWTSecret)
 	if boxErr != nil {
 		slog.Error("init secretbox failed", "err", boxErr.Error())
 	}
 	settings := store.NewSettingStore(db, box)
 
-	// 鍙戜俊椋庢帶璁℃暟琛細绾繍琛屾湡鏁版嵁锛屼笉杩?golang-migrate 鐗堟湰搴忓垪锛?	// 鍚姩鏃跺箓绛夊缓琛ㄥ苟娓呮帀涓ゅぉ鍓嶇殑璁℃暟锛堢獥鍙ｅ彧瑕?24h锛岀暀涓€鍊嶅啑浣欎究浜庢帓鏌ワ級銆?	mailSends := store.NewMailSendStore(db)
+	// 发信风控计数表：纯运行期数据，不进 golang-migrate 版本序列，
+	// 启动时幂等建表并清掉两天前的计数（窗口只要 24h，留一倍冗余便于排查）。
+	mailSends := store.NewMailSendStore(db)
 	if err := mailSends.AutoMigrate(); err != nil {
 		slog.Warn("mail send log migrate failed", "err", err)
 	}
@@ -116,14 +126,15 @@ func main() {
 	}
 	uploadStorage, stErr := service.NewStorage(storageCfg)
 	if stErr != nil {
-		// 瀛樺偍涓嶅彲鐢ㄤ笉闃绘柇鍚姩锛氭枃鏈亰澶╀粛鍙敤锛屼笂浼犳帴鍙ｄ笉娉ㄥ唽
+		// 存储不可用不阻断启动：文本聊天仍可用，上传接口不注册
 		slog.Error("init upload storage failed; upload API disabled", "err", stErr.Error())
 		uploadStorage = nil
 	} else {
 		slog.Info("upload storage ready", "kind", uploadStorage.Kind())
 	}
 
-	// 鏁版嵁搴撳浠斤細鎵嬪姩鎺ュ彛闅忔椂鍙敤锛涢厤缃簡闂撮殧鍚庨澶栧紑鍚畾鏃跺浠?	backupDir := cfg.BackupDir
+	// 数据库备份：手动接口随时可用；配置了间隔后额外开启定时备份
+	backupDir := cfg.BackupDir
 	if backupDir == "" {
 		backupDir = filepath.Join(cfg.DataDir, "backups")
 	}
@@ -134,15 +145,17 @@ func main() {
 		go backup.Loop(time.Hour * time.Duration(cfg.BackupIntervalHours))
 	}
 
-	// Web Push锛堟湭閰嶇疆 VAPID 瀵嗛挜鏃?Enabled=false锛屾墍鏈夋帹閫侀潤榛樿烦杩囷級
+	// Web Push（未配置 VAPID 密钥时 Enabled=false，所有推送静默跳过）
 	pushService := service.NewPushService(cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
 	if pushService.Enabled() {
 		slog.Info("web push enabled")
 	}
 
-	// 鍥惧舰鍖栨洿鏂帮紙绔欓暱鍚庡彴锛夛細WEB_UPDATE=false 鍏抽棴锛涢儴缃茶兘鍔涚敱 Updater.Available()
-	// 妫€娴嬶紙systemd 閮ㄧ讲锛涙洿鏂版簮浼樺厛 RELEASE_API_URL/RELEASE_DL_URL锛屾湭閰嶇疆鏃舵寜
-	// RELEASE_REPO_GITHUB 鎴栭粯璁ゅ畼鏂逛粨搴撹蛋 GitHub Release锛実it clone 閮ㄧ讲浠嶈蛋婧愮爜妯″紡锛夈€?	// Docker / 瑁告満鑷姩涓嶅彲鐢ㄣ€?	var updater *service.Updater
+	// 图形化更新（站长后台）：WEB_UPDATE=false 关闭；部署能力由 Updater.Available()
+	// 检测（systemd 部署；更新源优先 RELEASE_API_URL/RELEASE_DL_URL，未配置时按
+	// RELEASE_REPO_GITHUB 或默认官方仓库走 GitHub Release，git clone 部署仍走源码模式）。
+	// Docker / 裸机自动不可用。
+	var updater *service.Updater
 	if cfg.WebUpdate {
 		wd, wdErr := os.Getwd()
 		root := ""
@@ -163,16 +176,18 @@ func main() {
 		slog.Info("web update disabled (WEB_UPDATE=false)")
 	}
 
-	// 鑷姩鏇存柊锛氬畾鏃舵鏌?GitHub Release 鐨勬柊 tag锛屽懡涓垯澶嶇敤鍥惧舰鍖栨洿鏂扮殑 Start()
-	// 閾捐矾锛堜笅杞?/ sha256 / 鍘熷瓙鏇挎崲 / 閲嶅惎锛夈€備粎鍙戣鐗?+ systemd 閮ㄧ讲鐢熸晥锛?	// 婧愮爜妯″紡涓?Docker / 瑁告満鍦?Start() 閲岃嚜琛岃烦杩囧苟鍐欏叆 skipReason銆?	auditStore := store.NewAuditStore(db)
+	// 自动更新：定时检查 GitHub Release 的新 tag，命中则复用图形化更新的 Start()
+	// 链路（下载 / sha256 / 原子替换 / 重启）。仅发行版 + systemd 部署生效，
+	// 源码模式与 Docker / 裸机在 Start() 里自行跳过并写入 skipReason。
+	auditStore := store.NewAuditStore(db)
 	var autoScheduler *service.AutoScheduler
 	if cfg.AutoUpdate && cfg.WebUpdate {
 		autoScheduler = service.NewAutoScheduler(updater,
 			time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute,
 			func(tag, local, remote string) {
-				detail := "妫€娴嬪埌鏂扮増鏈?" + tag + "锛堟湰鍦?" + local + "锛夛紝鑷姩瑙﹀彂鍗囩骇"
+				detail := "检测到新版本 " + tag + "（本地 " + local + "），自动触发升级"
 				if err := auditStore.Record(store.AuditEntry{
-					AdminID:    0, // 绯荤粺瑙﹀彂锛岄潪鏌愪綅绔欓暱鎵嬪姩鎿嶄綔
+					AdminID:    0, // 系统触发，非某位站长手动操作
 					Action:     "auto_update",
 					TargetType: "system",
 					TargetName: "web_update",
@@ -185,10 +200,13 @@ func main() {
 		autoScheduler.Start()
 	} else {
 		slog.Info("auto update disabled", "autoUpdate", cfg.AutoUpdate, "webUpdate", cfg.WebUpdate)
-		// 鍗充娇鍏抽棴涔熸瀯閫犱竴涓湭鍚姩鐨勮皟搴﹀櫒锛岃鍚庡彴鑳芥樉绀恒€屽凡鍏抽棴銆嶇姸鎬?		autoScheduler = service.NewAutoScheduler(updater, time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute, nil)
+		// 即使关闭也构造一个未启动的调度器，让后台能显示「已关闭」状态
+		autoScheduler = service.NewAutoScheduler(updater, time.Duration(cfg.AutoUpdateIntervalMin)*time.Minute, nil)
 	}
 
-	// 鏈嶅姟绔０鏄庡紡鎻掍欢锛歳untime 鐢?main 鎷ユ湁锛宺outer 涓?WS 鍏辩敤鍚屼竴瀹炰緥銆?	// 鍚姩鏈熷姞杞戒竴娆★紝涔嬪悗绠＄悊鍛樺畨瑁?鍚仠/鍒犻櫎鏃朵細 Reload銆?	serverPluginStore := store.NewServerPluginStore(db)
+	// 服务端声明式插件：runtime 由 main 拥有，router 与 WS 共用同一实例。
+	// 启动期加载一次，之后管理员安装/启停/删除时会 Reload。
+	serverPluginStore := store.NewServerPluginStore(db)
 	serverPluginRuntime := serverplugin.NewRuntime(cfg.JWTSecret, serverPluginStore)
 	serverPluginRuntime.SetKVStore(store.NewServerPluginKVStore(db))
 	if cfg.AIEnabled() {
@@ -198,23 +216,26 @@ func main() {
 		})
 	}
 
-	// 瀹夸富鑳藉姏渚濊禆锛氫笌 Hub 鍏辩敤鍚屼竴缁?store锛岄伩鍏嶅瀹炰緥鍙ｅ緞婕傜Щ銆?	pluginUsers := store.NewUserStore(db)
+	// 宿主能力依赖：与 Hub 共用同一组 store，避免多实例口径漂移。
+	pluginUsers := store.NewUserStore(db)
 	pluginConvs := store.NewConversationStore(db)
 	pluginMsgs := store.NewMessageStore(db)
 	pluginPushSubs := store.NewPushStore(db)
 
-	// 璺ㄥ疄渚嬭涪绾挎€荤嚎锛氫粎鍦?Redis 鍙敤鏃跺惎鐢ㄣ€傛湭閰嶇疆 Redis 鏃朵繚鎸?nil锛?	// Hub 閫€鍖栦负绾崟瀹炰緥锛堣涪鏈湴杩炴帴锛岃繙绔潬杩炴帴绾у鏍革級锛岀粍浠跺彲鐙珛閮ㄧ讲銆?	var clusterBus *cluster.Bus
+	// 跨实例踢线总线：仅在 Redis 可用时启用。未配置 Redis 时保持 nil，
+	// Hub 退化为纯单实例（踢本地连接，远端靠连接级复核），组件可独立部署。
+	var clusterBus *cluster.Bus
 	if rdb != nil {
 		clusterBus = cluster.NewBus(rdb, "")
 		slog.Info("cross-instance kick bus enabled", "node", clusterBus.NodeID())
 	}
 
-	// WebSocket Hub锛堝涓?message.send 闇€瑕佸畠骞挎挱锛屽洜姝ゅ厛浜?SetHost 鏋勯€狅級
+	// WebSocket Hub（宿主 message.send 需要它广播，因此先于 SetHost 构造）
 	hubDeps := &ws.Deps{
 		Convs:      pluginConvs,
 		Messages:   pluginMsgs,
 		Friends:    store.NewFriendStore(db),
-		Users:      pluginUsers, // 杩炴帴绾у皝绂?/ tv 澶嶆牳锛坱ask-4 淇鐐癸級
+		Users:      pluginUsers, // 连接级封禁 / tv 复核（task-4 修复点）
 		Moderation: store.NewModerationStore(db),
 		MsgLimiter: msgLimiter,
 		Storage:    uploadStorage,
@@ -230,7 +251,8 @@ func main() {
 	hub := ws.NewHub(hubDeps)
 	go hub.Run()
 
-	// 娉ㄥ叆瀹夸富涓氬姟鑳藉姏锛屽繀椤诲厛浜?Reload/Start锛氭彃浠堕涓?host call 灏辫兘鐢ㄥ埌瀹屾暣鑳藉姏銆?	router.WireServerPluginHost(serverPluginRuntime, pluginUsers, pluginConvs, pluginMsgs,
+	// 注入宿主业务能力，必须先于 Reload/Start：插件首个 host call 就能用到完整能力。
+	router.WireServerPluginHost(serverPluginRuntime, pluginUsers, pluginConvs, pluginMsgs,
 		hub, settings, uploadStorage, pluginPushSubs, pushService, msgLimiter)
 	if err := serverPluginRuntime.Reload(); err != nil {
 		slog.Warn("server plugin reload failed", "err", err.Error())
@@ -241,7 +263,7 @@ func main() {
 	r := router.New(router.Deps{
 		Cfg:            cfg,
 		DB:             db,
-		Mailer:         service.NewMailer(cfg.SMTP),
+		Mailer:         service.NewMailer(cfg.SMTP, cfg.SES),
 		MailSends:      mailSends,
 		Notifier:       hub,
 		WS:             hub,
@@ -258,7 +280,11 @@ func main() {
 		ServerPlugins:  serverPluginRuntime,
 	})
 
-	// 鍙璇诲ご/绌洪棽瓒呮椂锛屼笉璁?ReadTimeout / WriteTimeout锛?	// WebSocket 涓庢枃浠朵笂浼?涓嬭浇閮芥槸闀胯繛鎺ワ紝鏁翠綋璇诲啓瓒呮椂浼氳鏉€姝ｅ父浼氳瘽銆?	// ReadHeaderTimeout 闃?Slowloris锛堝彧鍙戜竴鍗婅姹傚ご闀挎湡鍗犺繛鎺ワ級锛?	// IdleTimeout 鍥炴敹 keep-alive 绌洪棽杩炴帴锛堥粯璁ゆ棤涓婇檺锛夈€?	srv := &http.Server{
+	// 只设读头/空闲超时，不设 ReadTimeout / WriteTimeout：
+	// WebSocket 与文件上传/下载都是长连接，整体读写超时会误杀正常会话。
+	// ReadHeaderTimeout 防 Slowloris（只发一半请求头长期占连接），
+	// IdleTimeout 回收 keep-alive 空闲连接（默认无上限）。
+	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -268,7 +294,8 @@ func main() {
 		slog.Info("server started", "port", cfg.Port, "mode", cfg.GinMode, "tls", cfg.TLSCertFile != "" && cfg.TLSKeyFile != "")
 		var serveErr error
 		if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
-			// 閰嶇疆浜嗚瘉涔﹀垯鐩存帴鍚敤 HTTPS锛屼笉鍐嶄緷璧栧墠缃弽鍚戜唬鐞?			serveErr = srv.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
+			// 配置了证书则直接启用 HTTPS，不再依赖前置反向代理
+			serveErr = srv.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
 		} else {
 			serveErr = srv.ListenAndServe()
 		}
@@ -313,4 +340,3 @@ func setupLogger(cfg config.Config) (io.Closer, error) {
 	}
 	return logx.Setup(lv, cfg.LogDir, cfg.LogRetainDays)
 }
-

@@ -79,7 +79,7 @@ export function dismissUpload(id: string) {
 }
 
 export function clearFinishedUploads() {
-  for (const task of [...uploadTasks]) {
+  for (const task of uploadTasks.slice()) {
     if (task.status !== 'uploading') removeTask(task.id)
   }
 }

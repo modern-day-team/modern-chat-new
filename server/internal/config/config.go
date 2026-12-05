@@ -30,10 +30,10 @@ type Config struct {
 	TrustedProxies   []string // 可信反向代理网段；空表示不信任任何代理（不使用 XFF 判定 ClientIP）
 	// CookieDomain 登录 cookie 的作用域；留空为 host-only。填 .example.com 时，
 	// 同父域的管理面板可以在服务端读到当前登录态，实现「登录过聊天站即自动进入面板」。
-	CookieDomain     string
-	LogDir           string   // 日志目录；留空则只输出 stdout
-	DataDir          string   // 数据目录（图片/语音等上传文件），默认 ./data
-	LogRetainDays    int      // 日志保留天数（默认 15）
+	CookieDomain  string
+	LogDir        string // 日志目录；留空则只输出 stdout
+	DataDir       string // 数据目录（图片/语音等上传文件），默认 ./data
+	LogRetainDays int    // 日志保留天数（默认 15）
 	// MetricsToken 非空时 /api/metrics 需要 Bearer token
 	MetricsToken string
 	// BackupDir 备份目录；默认 <DataDir>/backups
@@ -142,11 +142,14 @@ type SMTPConfig struct {
 	// 腾讯云要求模板必须体现具体业务、变量与文字比不超过 1:5，因此验证码与重置密码
 	// 各用一个模板（变量分别是 code / token），不能共用一个「全内容」变量。
 	// SESTemplateID 未填时走 Simple 正文（需向腾讯云申请非模板发送权限）。
-	SESSecretID        string
-	SESSecretKey       string
-	SESRegion          string
-	SESTemplateID      string // 验证码模板（变量：code / email / minutes / username / year）
-	SESResetTemplateID string // 重置密码模板（变量：token / email / minutes / username / year）
+	SESSecretID           string
+	SESSecretKey          string
+	SESRegion             string
+	SESTemplateID         string // 验证码模板（变量：code / email / minutes / username / year）
+	SESResetTemplateID    string // 重置密码模板（变量：token / email / minutes / username / year）
+	SESNoticeTemplateID   string // 通知模板（变量：noticeTitle / noticeContent / noticePath / username / email / time / year）
+	SESLoginTemplateID    string // 登录通知模板（变量：loginTime / loginDevice / loginLocation / loginIp / username / email / year）
+	SESAnnounceTemplateID string // 公告模板（变量：announceTitle / announceContent / announcePath / time / year）
 	// LogResetLink 旧配置兼容项：开启时未配置邮件服务也只记录重置链接的
 	// 目标站点（scheme + host），令牌与完整链接永不写入日志。默认关闭。
 	LogResetLink bool
@@ -213,7 +216,7 @@ const (
 	SESPurposeCode     SESPurpose = "code"     // 验证码
 	SESPurposeReset    SESPurpose = "reset"    // 重置密码
 	SESPurposeNotice   SESPurpose = "notice"   // 单人通知
-	SESPurposeLogin    SESPurpose = "login" //账号登录通知
+	SESPurposeLogin    SESPurpose = "login"    //账号登录通知
 	SESPurposeAnnounce SESPurpose = "announce" // 全站公告
 )
 
@@ -329,7 +332,7 @@ func Load() (Config, error) {
 			TemplateCode:     getv("TENCENT_SES_TEMPLATE_CODE", "240868"),
 			TemplateReset:    getv("TENCENT_SES_TEMPLATE_RESET", "240870"),
 			TemplateNotice:   getv("TENCENT_SES_TEMPLATE_NOTICE", "240871"),
-			TemplateLogin:   getv("TENCENT_SES_TEMPLATE_LOGIN", "240879"),
+			TemplateLogin:    getv("TENCENT_SES_TEMPLATE_LOGIN", "240879"),
 			TemplateAnnounce: getv("TENCENT_SES_TEMPLATE_ANNOUNCE", "240872"),
 		},
 	}

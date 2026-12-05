@@ -1,4 +1,4 @@
-﻿import { runTrackedUpload, setAuthTokenProvider } from '../../api/uploadWithProgress'
+import { runTrackedUpload, setAuthTokenProvider } from '../../api/uploadWithProgress'
 /** REST 客户端：统一前缀 /api、Bearer 鉴权、错误归一。 */
 
 const BASE = '/api'
@@ -79,7 +79,6 @@ const CLIENT_HEADERS: Record<string, string> = {
  * finally 能正常收尾。
  */
 const REQUEST_TIMEOUT = 15_000
-const UPLOAD_TIMEOUT = 60_000
 
 export class ApiError extends Error {
   constructor(

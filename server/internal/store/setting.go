@@ -28,6 +28,10 @@ const (
 	// 重置密码单独一个模板：腾讯云要求模板体现具体业务、变量占比不超过 1:5，
 	// 验证码与重置共用一个「全内容」变量会被审核拒绝。
 	KeyMailSESResetTemplateID = "mail.sesResetTemplateId"
+	// 通知/登录通知/公告各自一个模板 ID；留空时该用途回退纯文本。
+	KeyMailSESNoticeTemplateID   = "mail.sesNoticeTemplateId"
+	KeyMailSESLoginTemplateID    = "mail.sesLoginTemplateId"
+	KeyMailSESAnnounceTemplateID = "mail.sesAnnounceTemplateId"
 
 	KeySMTPHost = "smtp.host"
 	KeySMTPPort = "smtp.port"
@@ -95,6 +99,7 @@ var knownKeys = map[string]bool{
 	KeyMailProvider: true, KeyMailAPIURL: true, KeyMailAPIKey: true,
 	KeyMailSESSecretID: true, KeyMailSESSecretKey: true, KeyMailSESRegion: true,
 	KeyMailSESTemplateID: true, KeyMailSESResetTemplateID: true,
+	KeyMailSESNoticeTemplateID: true, KeyMailSESLoginTemplateID: true, KeyMailSESAnnounceTemplateID: true,
 	KeySMTPHost: true, KeySMTPPort: true, KeySMTPUser: true, KeySMTPPass: true, KeySMTPFrom: true,
 	KeyMailNoticeDedupMin: true, KeyMailDailyLimit: true, KeyMailIntervalSec: true,
 	KeyRedisAddr: true, KeyRedisPass: true, KeyRedisDB: true,
@@ -555,10 +560,13 @@ func (s *SettingStore) MailConfig(logResetLink bool) (config.SMTPConfig, bool) {
 		}
 		return config.SMTPConfig{
 			Provider: "ses", SESSecretID: secretID, SESSecretKey: secretKey, From: from,
-			SESRegion:          strings.TrimSpace(all[KeyMailSESRegion]),
-			SESTemplateID:      strings.TrimSpace(all[KeyMailSESTemplateID]),
-			SESResetTemplateID: strings.TrimSpace(all[KeyMailSESResetTemplateID]),
-			LogResetLink:       logResetLink,
+			SESRegion:             strings.TrimSpace(all[KeyMailSESRegion]),
+			SESTemplateID:         strings.TrimSpace(all[KeyMailSESTemplateID]),
+			SESResetTemplateID:    strings.TrimSpace(all[KeyMailSESResetTemplateID]),
+			SESNoticeTemplateID:   strings.TrimSpace(all[KeyMailSESNoticeTemplateID]),
+			SESLoginTemplateID:    strings.TrimSpace(all[KeyMailSESLoginTemplateID]),
+			SESAnnounceTemplateID: strings.TrimSpace(all[KeyMailSESAnnounceTemplateID]),
+			LogResetLink:          logResetLink,
 		}, true
 	}
 	host := all[KeySMTPHost]

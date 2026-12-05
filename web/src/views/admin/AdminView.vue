@@ -258,7 +258,7 @@ async function testStorageConnection() {
 const settingsForm = ref<AdminSettingsPayload>({
   smtp: {
     provider: 'smtp', apiUrl: '', apiKey: '',
-    sesSecretId: '', sesSecretKey: '', sesRegion: 'ap-hongkong', sesTemplateId: '', sesResetTemplateId: '',
+    sesSecretId: '', sesSecretKey: '', sesRegion: 'ap-hongkong', sesTemplateId: '', sesResetTemplateId: '', sesLoginTemplateId: '', sesNoticeTemplateId: '', sesAnnounceTemplateId: '',
     host: '', port: '465', user: '', from: '', pass: '',
     noticeDedupMinutes: 5, dailyLimit: 50, intervalSeconds: 60,
   },
@@ -315,6 +315,9 @@ async function fetchSettings() {
         sesRegion: s.smtp.sesRegion || 'ap-hongkong',
         sesTemplateId: s.smtp.sesTemplateId || '',
         sesResetTemplateId: s.smtp.sesResetTemplateId || '',
+        sesLoginTemplateId: s.smtp.sesLoginTemplateId || '',
+        sesNoticeTemplateId: s.smtp.sesNoticeTemplateId || '',
+        sesAnnounceTemplateId: s.smtp.sesAnnounceTemplateId || '',
         host: s.smtp.host,
         port: s.smtp.port || '465',
         user: s.smtp.user,
@@ -2020,6 +2023,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </label>
             </template>
             <template v-else-if="settingsForm.smtp.provider === 'ses'">
+              <p class="mc-settings__note mc-settings__field--wide">{{ t('admin.sesTemplateMapHint') }}</p>
               <label class="mc-settings__field">
                 <span>{{ t('admin.sesSecretId') }}</span>
                 <UiInput v-model="settingsForm.smtp.sesSecretId" placeholder="AKIDXXXXXXXX" />
@@ -2049,6 +2053,21 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
                 <span>{{ t('admin.sesResetTemplateId') }}</span>
                 <UiInput v-model="settingsForm.smtp.sesResetTemplateId" placeholder="12345" />
                 <span class="mc-settings__note">{{ t('admin.sesResetTemplateHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesLoginTemplateId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesLoginTemplateId" placeholder="12345" />
+                <span class="mc-settings__note">{{ t('admin.sesLoginTemplateHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesNoticeTemplateId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesNoticeTemplateId" placeholder="12345" />
+                <span class="mc-settings__note">{{ t('admin.sesNoticeTemplateHint') }}</span>
+              </label>
+              <label class="mc-settings__field">
+                <span>{{ t('admin.sesAnnounceTemplateId') }}</span>
+                <UiInput v-model="settingsForm.smtp.sesAnnounceTemplateId" placeholder="12345" />
+                <span class="mc-settings__note">{{ t('admin.sesAnnounceTemplateHint') }}</span>
               </label>
               <label class="mc-settings__field">
                 <span>{{ t('admin.smtpFrom') }}</span>

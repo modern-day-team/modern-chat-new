@@ -655,6 +655,12 @@ export interface AdminSettings {
     sesTemplateId: string
     /** 重置密码模板（变量 token / minutes） */
     sesResetTemplateId: string
+    /** 登录通知模板（变量 loginTime / username） */
+    sesLoginTemplateId: string
+    /** 通知模板（变量 noticeTitle / noticeContent） */
+    sesNoticeTemplateId: string
+    /** 公告模板（变量） */
+    sesAnnounceTemplateId: string
     host: string; port: string; user: string; from: string; hasPass: boolean
     /** 发信风控（0 = 关闭该策略） */
     noticeDedupMinutes: number
@@ -758,6 +764,9 @@ export interface AdminSettingsPayload {
     sesRegion: string
     sesTemplateId: string
     sesResetTemplateId: string
+    sesLoginTemplateId: string
+    sesNoticeTemplateId: string
+    sesAnnounceTemplateId: string
     host: string; port: string; user: string; from: string; pass?: string
     noticeDedupMinutes: number
     dailyLimit: number
