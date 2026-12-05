@@ -215,6 +215,11 @@ async function tryMigrateLogin() {
   migrating.value = true
   try {
     const payload = await authApi.migrateLogin({ token, key })
+    // 开启 2FA：迁移票据只证明旧站身份，需继续第二因子校验
+    if ('twofa' in payload) {
+      startTwofa(payload.ticket, payload.method)
+      return
+    }
     // 契约返回 {token, user}；若后端只回 token，再拉一次 /me 补齐用户信息
     auth.applyAuth(payload)
     if (!payload.user) await auth.fetchMe()
@@ -366,8 +371,14 @@ async function pollQr() {
   if (!qrToken) return
   try {
     const s = await authApi.qrStatus(qrToken)
-    if (s.status === 'confirmed' && s.token && s.user) {
+    if (s.status === 'confirmed') {
       stopQrPolling()
+      qrToken = ''
+      // 开启 2FA：扫码只完成第一因子，继续第二因子校验
+      if (s.twofa === true) {
+        startTwofa(s.ticket, s.method)
+        return
+      }
       auth.applyAuth({ token: s.token, user: s.user })
       // qr/status 不写 Cookie，而 WS 已改为凭 HttpOnly Cookie 握手：
       // 先打一次带 Authorization 的 /me 让后端补发 mc_auth，再进聊天页。

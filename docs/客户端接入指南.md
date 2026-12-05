@@ -18,9 +18,9 @@
 ## 2. 登录与令牌
 
 - 密码登录 `POST /api/auth/login {username,password}` → `{token,user}`；开两步验证时先返回 `{twofa:true,ticket,method}`，再 `POST /api/auth/2fa/verify {ticket,code}` 换 token。
-- 桌面端推荐扫码登录：`POST /api/auth/qr/start` 渲染二维码 → `POST /api/auth/qr/status` 轮询（2.5s 一次）→ confirmed 时拿到 token；手机端 `POST /api/auth/qr/confirm` 授权。票据一次性消费（首个成功轮询取走，重试拿不到），轮询请用 POST body 避免进访问日志。
+- 桌面端推荐扫码登录：`POST /api/auth/qr/start` 渲染二维码 → `POST /api/auth/qr/status` 轮询（2.5s 一次）→ confirmed 时拿到 token；手机端 `POST /api/auth/qr/confirm` 授权。票据一次性消费（首个成功轮询取走，重试拿不到），轮询请用 POST body 避免进访问日志。**账号开启 2FA 时 confirmed 响应带 `twofa:true,ticket,method` 而不带 token**，需继续 `POST /api/auth/2fa/verify {ticket,code}` 才能拿到登录态。
   - **二维码载荷格式**：`https://<站点>/app/qr/<票据>`（票据是 `start` 返回的 `token`，256 位随机）。桌面端可用 `VITE_QR_BASE` 指定站点前端地址，默认取 API 根地址；**手机端扫描后只需取 URL 最后一段作为票据**，不必真的打开该 URL。
-  - **状态机**：`pending`（待确认）/ `confirmed`（带 `token` 与 `user`）/ `expired`（5 分钟过期或已消费）；过期后桌面端应重新 `start`。`confirm` 需手机端有效 JWT，票据无效返回 400。
+  - **状态机**：`pending`（待确认）/ `confirmed`（带 `token` 与 `user`；开启 2FA 时改为带 `twofa:true,ticket,method`）/ `expired`（5 分钟过期或已消费）；过期后桌面端应重新 `start`。`confirm` 需手机端有效 JWT，票据无效返回 400。
   - **已落地实现**：`Modernchat-desktop` 的 `src/components/QrLogin.vue`（生成 + 轮询 + 落 token）、`Modernchat-mobile` 的 `qr_confirm_page.dart`（`mobile_scanner` 扫描 + 解析票据 + 确认弹窗）。新端接入可照此口径。
 - SSO 场景：`GET /api/auth/sso/start?redirect=` 跳聚合中心 → `callback` 回跳 → `POST /api/auth/sso/exchange {ticket}` 换 token；若账号开启 2FA，exchange 返回 `{twofa:true,ticket,method}`，必须继续 `POST /api/auth/2fa/verify {ticket,code}` 才能拿到 token。
 - **Hub 作为 OAuth Provider（2026-11-23 已落地）**：项目组的统一登录中心是 Hub（`Modernchat-Hub`），不是 SSO 服务本身。本站作为 OAuth 客户端零代码改动，只需配置：

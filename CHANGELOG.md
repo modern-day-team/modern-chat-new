@@ -39,7 +39,7 @@
 
 ### 修复
 
-- **聚合登录强制两步验证**：SSO 交换票据后若账号开启 2FA，不再直接签发 JWT，而是返回 2FA 票据；回跳页继续展示验证器 / 邮箱 / 恢复码校验，通过后才落登录态，堵住绕过 2FA 的后门。
+- **全部登录路径强制两步验证**：聚合登录（SSO）、旧站迁移、扫码登录在签发 JWT 前都检查 `TwofaEnabled`，已开启账号一律先返回 2FA 票据，必须通过 `/api/auth/2fa/verify` 才能拿到登录态；前端登录页与 SSO 回跳页都会继续展示第二因子表单。至此密码、SSO、迁移、扫码四条登录路径口径一致，无绕过。
 - **两步验证恢复码与文案**：恢复码展示 / 下载的换行符由错误的两字符 `\\n` 修正为真实换行；补齐设置页缺失的 `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` 中英文案，不再显示变量名。
 - **上传全类型直传对象存储**：预签名从图片 / 文件扩展到语音、表情、视频，支持 mp4 / webm / mov / mp3 / m4a / aac / ogg / opus / wav；直传 PUT 不再携带站点 Cookie，规避对象存储 CORS credentials 预检失败后回退业务服务器；直传失败才回退 multipart。
 - **文件地址走后台 CDN 域名**：`storage.publicBase` 作为消息中的公开地址，未填协议时自动补 `https://`；后台文案改为「CDN 加速域名」，留空才回退 Endpoint/Bucket。

@@ -45,8 +45,9 @@ export const authApi = {
    * token/key 一次性、有时效，失败即失效（前端提示用原密码登录）。
    */
   migrateLogin: (body: { token: string; key: string }) =>
-    // 公开接口：旧票据换会话与当前登录态无关，不带 Authorization、401 也不跳登录页
-    http.post<AuthPayload>('/auth/migrate-login', body, { skipAuth: true }),
+    // 公开接口：旧票据换会话与当前登录态无关，不带 Authorization、401 也不跳登录页。
+    // 开启 2FA 时返回 {twofa:true,ticket,method}，需再走 twofaVerify。
+    http.post<LoginResult>('/auth/migrate-login', body, { skipAuth: true }),
   /** 统一登录是否启用（免鉴权）：登录页据此展示「统一登录」入口 */
   ssoStatus: () => http.get<{ enabled: boolean }>('/auth/sso/status'),
   /**
@@ -67,7 +68,11 @@ export const authApi = {
    * 首个成功轮询取走登录态，重试只会拿到 expired。
    */
   qrStatus: (token: string) =>
-    http.post<{ status: 'pending' | 'confirmed' | 'expired'; token?: string; user?: User }>(
+    http.post<
+      | { status: 'pending' | 'expired' }
+      | { status: 'confirmed'; twofa?: false; token: string; user: User }
+      | { status: 'confirmed'; twofa: true; ticket: string; method: '' | 'app' | 'email' }
+    >(
       '/auth/qr/status',
       { token },
       { skipAuth: true },

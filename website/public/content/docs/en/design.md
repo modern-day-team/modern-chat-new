@@ -788,7 +788,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Upload progress card uses TDesign theme tokens with a dark-mode fallback instead of a fixed dark surface.
 - The admin role action is shown only to the owner; admins can edit ordinary users' nickname/email via `PUT /api/admin/users/:id`, but cannot edit admins/owner or change roles.
 
-### 13.14 SSO enforces 2FA and recovery-code fixes (2026-12-05)
-- `POST /api/auth/sso/exchange` now checks `u.TwofaEnabled`; enabled accounts receive a short-lived 2FA ticket (`{twofa:true,ticket,method}`) instead of a JWT. The SSO callback page continues with authenticator / email / recovery-code verification; only `/auth/2fa/verify` issues the session.
+### 13.14 All login paths enforce 2FA and recovery-code fixes (2026-12-05)
+- Password login, SSO exchange, legacy migration (`POST /auth/migrate-login`) and QR login (`POST /auth/qr/status`) all check `u.TwofaEnabled` before issuing a JWT; enabled accounts receive a short-lived 2FA ticket (`{twofa:true,ticket,method}`) and must pass `/auth/2fa/verify`. The QR path invalidates the QR session before issuing the 2FA ticket (atomic consume + explicit cleanup), leaving no replay window.
 - Recovery codes in settings use a real newline (`join('\n')`) for display and download, one code per line.
 - Added the missing `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` Chinese and English copy.
