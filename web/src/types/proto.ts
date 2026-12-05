@@ -438,3 +438,43 @@ export interface AdminGroupMessagesResp {
   /** 是否还有更早的消息（before=当前最早消息 id 继续向上翻） */
   hasMore: boolean
 }
+
+/** 在线更新：状态快照（前端轮询） */
+export interface AdminUpdateStatus {
+  available: boolean
+  busy: boolean
+  phase: string
+  lines: string[]
+  error?: string
+  version: string
+  commit: string
+  mode?: string
+  repo?: string
+  progress: { percent: number; phase: string; bytes: number; total: number }
+  auto: AdminAutoUpdateState
+}
+
+export interface AdminAutoUpdateState {
+  enabled: boolean
+  available: boolean
+  intervalMin: number
+  lastCheck?: string
+  lastTag?: string
+  upToDate: boolean
+  result?: string
+  lastError?: string
+  nextCheck?: string
+  triggeredTag?: string
+  skipReason?: string
+}
+
+/** 在线更新：检查结果 */
+export interface AdminUpdateCheck {
+  upToDate: boolean
+  local: string
+  remote: string
+  remoteTag: string
+  remoteMsg: string
+  remoteNotes?: string
+  assets?: { name: string; size: number; url: string; sha256?: string }[]
+}
