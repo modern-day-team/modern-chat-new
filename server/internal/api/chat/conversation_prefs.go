@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // 存在 user_conversations（每人一份），我置顶不代表别人也置顶。
 // 字段用指针接收：不传表示「不改这项」，显式 false 才会取消。
 func (h *ConversationHandler) SetPrefs(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -26,11 +27,11 @@ func (h *ConversationHandler) SetPrefs(c *gin.Context) {
 		Muted    *bool `json:"muted"`
 		Archived *bool `json:"archived"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.Pinned == nil && req.Muted == nil && req.Archived == nil {
-		fail(c, http.StatusBadRequest, "没有要修改的设置")
+		httpx.Fail(c, http.StatusBadRequest, "没有要修改的设置")
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -38,12 +39,12 @@ func (h *ConversationHandler) SetPrefs(c *gin.Context) {
 		return
 	}
 	if err := h.convs.SetPrefs(me.ID, convID, req.Pinned, req.Muted, req.Archived); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	pinned, muted, archived, err := h.convs.PrefsOf(me.ID, convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "pinned": pinned, "muted": muted, "archived": archived})
@@ -51,7 +52,7 @@ func (h *ConversationHandler) SetPrefs(c *gin.Context) {
 
 // Delete 从自己的会话列表移除（不退出群、不删除消息）；之后新消息会重新出现。
 func (h *ConversationHandler) Delete(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -60,16 +61,16 @@ func (h *ConversationHandler) Delete(c *gin.Context) {
 		return
 	}
 	if err := h.convs.DeleteInbox(me.ID, convID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
-	notifyFor(c).ToUsers([]uint{me.ID}, gin.H{"type": "conv_change", "meta": true, "convId": convID})
+	httpx.NotifyFor(c).ToUsers([]uint{me.ID}, gin.H{"type": "conv_change", "meta": true, "convId": convID})
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // Clear 清空我在该会话的聊天记录：消息本体保留，仅设置个人水位。
 func (h *ConversationHandler) Clear(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -77,7 +78,7 @@ func (h *ConversationHandler) Clear(c *gin.Context) {
 		UpToID uint64 `json:"upToId"`
 	}
 	// 清空允许空 body（默认清到最新）；只有确实带了 body 才解析
-	if c.Request.ContentLength > 0 && !bind(c, &req) {
+	if c.Request.ContentLength > 0 && !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -88,65 +89,65 @@ func (h *ConversationHandler) Clear(c *gin.Context) {
 	if upTo == 0 {
 		latest, err := h.convs.LatestMessageID(convID)
 		if err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		upTo = latest
 	} else {
 		msg, err := h.msgs.ByID(uint(upTo))
 		if err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		if msg == nil || msg.ConversationID != convID {
-			fail(c, http.StatusBadRequest, "upToId 不合法")
+			httpx.Fail(c, http.StatusBadRequest, "upToId 不合法")
 			return
 		}
 	}
 	if err := h.convs.ClearHistory(me.ID, convID, upTo); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
-	notifyFor(c).ToUsers([]uint{me.ID}, gin.H{"type": "conv_change", "meta": true, "convId": convID})
+	httpx.NotifyFor(c).ToUsers([]uint{me.ID}, gin.H{"type": "conv_change", "meta": true, "convId": convID})
 	c.JSON(http.StatusOK, gin.H{"ok": true, "clearedBeforeId": upTo})
 }
 
 // SetMuteAll 群全员禁言（群主 / 管理员）。
 func (h *ConversationHandler) SetMuteAll(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		Muted bool `json:"muted"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	ids, err := h.groupMod.SetMuteAll(convID, me.ID, req.Muted)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	slog.Info("group mute all changed", "conv", convID, "muted", req.Muted, "by", me.ID)
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // Read 上报已读。
 func (h *ConversationHandler) Read(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		UpToID uint64 `json:"upToId"`
 	}
-	if !bind(c, &req) || req.UpToID == 0 {
-		fail(c, http.StatusBadRequest, "upToId 不合法")
+	if !httpx.Bind(c, &req) || req.UpToID == 0 {
+		httpx.Fail(c, http.StatusBadRequest, "upToId 不合法")
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -157,22 +158,22 @@ func (h *ConversationHandler) Read(c *gin.Context) {
 	// 造成 last_read_message_id 被写成越界值（未读计数错乱）。要求该消息存在且属于本会话。
 	msg, err := h.msgs.ByID(uint(req.UpToID))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if msg == nil || msg.ConversationID != convID {
-		fail(c, http.StatusBadRequest, "upToId 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "upToId 不合法")
 		return
 	}
 	affected, err := h.msgs.MarkRead(me.ID, convID, req.UpToID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if affected > 0 {
 		if ids, err := h.convs.MemberUserIDs(convID); err == nil {
 			// 包括调用的账号自身：同账号其他在线端需要同步清未读
-			notifyFor(c).ToUsers(ids, gin.H{
+			httpx.NotifyFor(c).ToUsers(ids, gin.H{
 				"type": "read", "convId": convID, "userId": me.ID, "upToId": req.UpToID,
 			})
 		}
@@ -183,14 +184,14 @@ func (h *ConversationHandler) Read(c *gin.Context) {
 // SetAvatar 修改群头像：群主 / 管理员可操作，空串表示恢复默认头像。
 // 头像地址必须来自本站上传接口，防止把群头像换成任意外链（会泄露成员 IP）。
 func (h *ConversationHandler) SetAvatar(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		Avatar string `json:"avatar"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -203,38 +204,38 @@ func (h *ConversationHandler) SetAvatar(c *gin.Context) {
 	ids, err := h.groupMod.SetAvatar(convID, me.ID, req.Avatar, owns)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	avatar := strings.TrimSpace(req.Avatar)
 	slog.Info("group avatar updated", "conv", convID, "by", me.ID, "empty", avatar == "")
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // Rename 群主改群名。
 func (h *ConversationHandler) Rename(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		Name string `json:"name"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	ids, err := h.groupMod.Rename(convID, me.ID, req.Name)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	slog.Info("conversation renamed", "conv", convID, "by", me.ID, "name", strings.TrimSpace(req.Name))
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -243,61 +244,61 @@ func (h *ConversationHandler) Rename(c *gin.Context) {
 // 公告存在 conversations 表上（所有成员共享同一份），
 // 与系统公告会话（type=3）不是一回事。
 func (h *ConversationHandler) SetAnnouncement(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		Content string `json:"content"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	ids, err := h.groupMod.SetAnnouncement(convID, me.ID, req.Content)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	slog.Info("group announcement updated", "conv", convID, "by", me.ID, "len", len([]rune(strings.TrimSpace(req.Content))))
 
 	// 通知所有成员刷新（公告显示在聊天页顶部，实时生效比等下拉刷新自然）
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // Kick 群主 / 管理员移出成员。
 func (h *ConversationHandler) Kick(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		UserID uint `json:"userId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	ids, err := h.groupMod.Kick(convID, me.ID, req.UserID)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
-	notifyFor(c).InvalidateMembers(convID)
+	httpx.NotifyFor(c).InvalidateMembers(convID)
 	slog.Info("member kicked", "conv", convID, "target", req.UserID, "by", me.ID)
-	notifyFor(c).ToUsers(append(ids, req.UserID), convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(append(ids, req.UserID), httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // SetAdmin 群主设置 / 取消管理员。
 func (h *ConversationHandler) SetAdmin(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -305,14 +306,14 @@ func (h *ConversationHandler) SetAdmin(c *gin.Context) {
 		UserID uint `json:"userId"`
 		Admin  bool `json:"admin"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	ids, err := h.groupMod.SetAdmin(convID, me.ID, req.UserID, req.Admin)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
@@ -321,13 +322,13 @@ func (h *ConversationHandler) SetAdmin(c *gin.Context) {
 		role = "admin"
 	}
 	slog.Info("group admin changed", "conv", convID, "target", req.UserID, "role", role, "by", me.ID)
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // Mute 群主 / 管理员禁言成员。minutes=0 表示解除禁言。
 func (h *ConversationHandler) Mute(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
@@ -335,19 +336,19 @@ func (h *ConversationHandler) Mute(c *gin.Context) {
 		UserID  uint `json:"userId"`
 		Minutes int  `json:"minutes"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	until, ids, err := h.groupMod.Mute(convID, me.ID, req.UserID, req.Minutes, time.Now())
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	slog.Info("group member mute changed", "conv", convID, "target", req.UserID, "minutes", req.Minutes, "by", me.ID)
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	resp := gin.H{"ok": true}
 	if until != nil {
 		resp["mutedUntil"] = until.UTC().Format(time.RFC3339Nano)
@@ -357,26 +358,26 @@ func (h *ConversationHandler) Mute(c *gin.Context) {
 
 // Transfer 转让群主。
 func (h *ConversationHandler) Transfer(c *gin.Context) {
-	convID, ok := parseConvID(c)
+	convID, ok := httpx.ParseConvID(c)
 	if !ok {
 		return
 	}
 	var req struct {
 		UserID uint `json:"userId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	ids, err := h.groupMod.Transfer(convID, me.ID, req.UserID)
 	if err != nil {
 		if !groupFail(c, err) {
-			internal(c, err)
+			httpx.Internal(c, err)
 		}
 		return
 	}
 	slog.Info("conversation owner transferred", "conv", convID, "from", me.ID, "to", req.UserID)
-	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	httpx.NotifyFor(c).ToUsers(ids, httpx.ConvMetaFrame(convID))
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -386,21 +387,21 @@ func (h *ConversationHandler) Transfer(c *gin.Context) {
 func (h *ConversationHandler) requireMember(c *gin.Context, convID uint) bool {
 	conv, err := h.convs.ByID(convID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return false
 	}
 	if conv == nil {
-		fail(c, http.StatusNotFound, "会话不存在")
+		httpx.Fail(c, http.StatusNotFound, "会话不存在")
 		return false
 	}
 	me := middleware.UserFrom(c)
 	m, err := h.convs.MemberOf(convID, me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return false
 	}
 	if m == nil {
-		fail(c, http.StatusForbidden, "无权访问该会话")
+		httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
 		return false
 	}
 	return true

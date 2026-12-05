@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -33,7 +34,7 @@ func NewInviteHandler(invites InviteManager) *InviteHandler {
 func (h *InviteHandler) List(c *gin.Context) {
 	rows, err := h.invites.List()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, rows)
@@ -46,7 +47,7 @@ func (h *InviteHandler) Create(c *gin.Context) {
 		ExpiresDays int `json:"expiresDays"`
 		Count       int `json:"count"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -54,10 +55,10 @@ func (h *InviteHandler) Create(c *gin.Context) {
 	switch {
 	case errors.Is(err, service.ErrInviteMaxUses), errors.Is(err, service.ErrInviteExpires),
 		errors.Is(err, service.ErrInviteCount):
-		fail(c, http.StatusBadRequest, err.Error())
+		httpx.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	case err != nil:
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("invite codes created", "by", me.ID, "count", len(out))
@@ -68,21 +69,21 @@ func (h *InviteHandler) Create(c *gin.Context) {
 func (h *InviteHandler) SetDisabled(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "邀请码 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "邀请码 id 不合法")
 		return
 	}
 	var req struct {
 		Disabled bool `json:"disabled"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if err := h.invites.Disable(uint(id), req.Disabled); err != nil {
 		if errors.Is(err, service.ErrInviteNotFound) {
-			fail(c, http.StatusNotFound, err.Error())
+			httpx.Fail(c, http.StatusNotFound, err.Error())
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

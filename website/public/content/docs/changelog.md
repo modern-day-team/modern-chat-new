@@ -17,6 +17,7 @@
 - **WASM 示例归位**：`server-examples/` 迁入 `plugins/server-examples/`，与用户插件示例同域，根 README、插件文档与 CHANGELOG 引用同步。
 - **后端领域边界说明**：新增 `server/internal/README.md`，明确 api → service → store 单向依赖、八个业务域的归属、哨兵错误与副作用约束。
 - **后端按域拆包（Phase 2）**：`server/internal/handler`（47 文件 / 9k 行）拆为 `internal/api/{auth,admin,chat,plugin,upload,site,user,migrate}` 八个域包；`fail/bind/parse/validate/notifier` 等共享工具收口到 `internal/httpx`。`router` 改为逐域导入与构造，REST/WS 契约、状态码与错误文案零变化；子包用兼容层保证迁出文件零调用点改动，后续可逐步删除。
+- **删除拆包兼容层（Phase 3）**：八个域包的 `compat.go` 全部移除，32 个文件的调用点直接改为 `httpx.Fail` / `Bind` / `Parse*` / `Validate*` / `NotifyFor`；`maxAvatarLen` 与 `Notifier` 类型直接引用 `httpx`。`internal/api/*` 不再有任何同域兼容层，`handler` 包与临时迁移脚本彻底消失。
 
 ## [0.13.0] — 2026-12-05
 

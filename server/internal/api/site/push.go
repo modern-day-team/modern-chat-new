@@ -1,6 +1,7 @@
 package site
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"net/http"
 	"strings"
 
@@ -37,7 +38,7 @@ func (h *PushHandler) Subscribe(c *gin.Context) {
 		P256dh   string `json:"p256dh"`
 		Auth     string `json:"auth"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	endpoint := strings.TrimSpace(req.Endpoint)
@@ -45,13 +46,13 @@ func (h *PushHandler) Subscribe(c *gin.Context) {
 	auth := strings.TrimSpace(req.Auth)
 	if !service.ValidPushEndpoint(endpoint) || len(endpoint) > 500 ||
 		p256dh == "" || len(p256dh) > 255 || auth == "" || len(auth) > 128 {
-		fail(c, http.StatusBadRequest, "推送订阅参数不合法")
+		httpx.Fail(c, http.StatusBadRequest, "推送订阅参数不合法")
 		return
 	}
 	if err := h.subs.Upsert(&model.PushSubscription{
 		UserID: middleware.UserFrom(c).ID, Endpoint: endpoint, P256dh: p256dh, Auth: auth,
 	}); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -64,17 +65,17 @@ func (h *PushHandler) Unsubscribe(c *gin.Context) {
 		var req struct {
 			Endpoint string `json:"endpoint"`
 		}
-		if !bind(c, &req) {
+		if !httpx.Bind(c, &req) {
 			return
 		}
 		endpoint = strings.TrimSpace(req.Endpoint)
 	}
 	if endpoint == "" {
-		fail(c, http.StatusBadRequest, "endpoint 不能为空")
+		httpx.Fail(c, http.StatusBadRequest, "endpoint 不能为空")
 		return
 	}
 	if err := h.subs.RemoveForUser(middleware.UserFrom(c).ID, endpoint); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

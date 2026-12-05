@@ -812,3 +812,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Migration is call-site-free: each domain package has a `compat.go` with lowercase shims forwarding to `httpx`; moved files only changed their `package` line. Phase 3 removes the shims and updates call sites to `httpx.Xxx`.
 - `router` now imports each domain package with aliases (`authapi` / `adminapi` / `chatapi` / `plugapi` / `uploadapi` / `siteapi` / `userapi` / `migrateapi`); route order and middleware are unchanged.
 - Invariant: REST/WS contracts, status codes, error copy, audit and notification side effects are unchanged; `go test ./...` covers all domain packages, `httpx` and `router`.
+
+### 13.18 Removing the split shims (2026-12-06)
+- All `compat.go` files under the eight domain packages are deleted; 32 files now call `httpx.Fail` / `httpx.Bind` / `httpx.Parse*` / `httpx.Validate*` / `httpx.NotifyFor` directly, and avatar constants / the `Notifier` type come from `httpx`.
+- Function values are handled separately: `admin.ResetPassword` receives `httpx.HashPassword` instead of the old shim.
+- `internal/api/*` now depends only on `httpx` plus `service/store/middleware`; the `handler` package, all shims and temporary migration scripts are gone.
+- `gofmt` / `go vet` / `go build` / `go test ./...` are green, including all domain packages, `httpx` and `router`.

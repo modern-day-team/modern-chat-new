@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -24,7 +25,7 @@ func (h *AuthHandler) mailGuard(c *gin.Context, email, kind string) bool {
 	restriction, err := h.mailSends.Guard(h.settings.Ops(), email, c.ClientIP(), time.Now())
 	if err != nil {
 		slog.Error("mail guard unavailable, fail closed", "err", err, "kind", kind)
-		fail(c, http.StatusTooManyRequests, "操作过于频繁，请稍后再试")
+		httpx.Fail(c, http.StatusTooManyRequests, "操作过于频繁，请稍后再试")
 		return false
 	}
 	if restriction == nil {
@@ -32,7 +33,7 @@ func (h *AuthHandler) mailGuard(c *gin.Context, email, kind string) bool {
 	}
 	slog.Warn("mail send restricted", "email", email, "ip", c.ClientIP(), "kind", kind,
 		"reason", restriction.Reason, "until", restriction.Until)
-	fail(c, http.StatusTooManyRequests, restriction.Message())
+	httpx.Fail(c, http.StatusTooManyRequests, restriction.Message())
 	return false
 }
 

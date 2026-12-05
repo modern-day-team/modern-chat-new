@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"math"
 	"net/http"
 	"strconv"
@@ -38,11 +39,11 @@ func NewAdminGroupsHandler(convs *store.ConversationStore, msgs *store.MessageSt
 // q 模糊匹配群名；分页 page>=1，size 1..100（非法值回退默认 20）。
 // 空结果固定返回 [] 而不是 null，前端表格无需额外判空。
 func (h *AdminGroupsHandler) Groups(c *gin.Context) {
-	page := parseUint64Default(c.Query("page"), 1)
+	page := httpx.ParseUint64Default(c.Query("page"), 1)
 	if page < 1 {
 		page = 1
 	}
-	size := parseUint64Default(c.Query("size"), adminGroupListDefaultSize)
+	size := httpx.ParseUint64Default(c.Query("size"), adminGroupListDefaultSize)
 	if size < 1 || size > adminGroupMaxSize {
 		size = adminGroupListDefaultSize
 	}
@@ -53,7 +54,7 @@ func (h *AdminGroupsHandler) Groups(c *gin.Context) {
 
 	rows, total, err := h.convs.ListAdminGroups(strings.TrimSpace(c.Query("q")), page, size)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"total": total, "items": rows})
@@ -69,11 +70,11 @@ func (h *AdminGroupsHandler) GroupDetail(c *gin.Context) {
 	}
 	detail, err := h.convs.AdminGroupDetail(id)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if detail == nil {
-		fail(c, http.StatusNotFound, "群聊不存在")
+		httpx.Fail(c, http.StatusNotFound, "群聊不存在")
 		return
 	}
 	c.JSON(http.StatusOK, detail)
@@ -88,7 +89,7 @@ func (h *AdminGroupsHandler) GroupMessages(c *gin.Context) {
 	if !ok {
 		return
 	}
-	size := parseUint64Default(c.Query("size"), adminGroupMessageDefaultSize)
+	size := httpx.ParseUint64Default(c.Query("size"), adminGroupMessageDefaultSize)
 	if size < 1 || size > adminGroupMaxSize {
 		size = adminGroupMessageDefaultSize
 	}
@@ -97,17 +98,17 @@ func (h *AdminGroupsHandler) GroupMessages(c *gin.Context) {
 	// 与「后台只管群聊」的边界不符。
 	conv, err := h.convs.ByID(id)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if conv == nil || conv.Type != 2 {
-		fail(c, http.StatusNotFound, "群聊不存在")
+		httpx.Fail(c, http.StatusNotFound, "群聊不存在")
 		return
 	}
 
-	items, hasMore, err := h.msgs.AdminGroupMessages(id, parseUint64(c.Query("before")), strings.TrimSpace(c.Query("q")), size)
+	items, hasMore, err := h.msgs.AdminGroupMessages(id, httpx.ParseUint64(c.Query("before")), strings.TrimSpace(c.Query("q")), size)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "hasMore": hasMore})
@@ -117,7 +118,7 @@ func (h *AdminGroupsHandler) GroupMessages(c *gin.Context) {
 func parseAdminGroupID(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "群聊 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "群聊 id 不合法")
 		return 0, false
 	}
 	return uint(id), true

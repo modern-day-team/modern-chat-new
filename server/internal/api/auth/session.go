@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -22,10 +23,10 @@ type SessionManager interface {
 // SessionHandler 登录会话管理（列表 / 单设备下线）：只做传输层职责，业务规则在 service。
 type SessionHandler struct {
 	sessions SessionManager
-	notifier Notifier
+	notifier httpx.Notifier
 }
 
-func NewSessionHandler(sessions SessionManager, notifier Notifier) *SessionHandler {
+func NewSessionHandler(sessions SessionManager, notifier httpx.Notifier) *SessionHandler {
 	return &SessionHandler{sessions: sessions, notifier: notifier}
 }
 
@@ -36,7 +37,7 @@ func (h *SessionHandler) List(c *gin.Context) {
 	sid, _ := currentSID.(string)
 	rows, err := h.sessions.List(me.ID, sid)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"sessions": rows})
@@ -47,16 +48,16 @@ func (h *SessionHandler) Revoke(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "会话 ID 无效")
+		httpx.Fail(c, http.StatusBadRequest, "会话 ID 无效")
 		return
 	}
 	sid, err := h.sessions.Revoke(me.ID, uint(id))
 	if errors.Is(err, service.ErrSessionNotFound) {
-		fail(c, http.StatusNotFound, "会话不存在或已退出")
+		httpx.Fail(c, http.StatusNotFound, "会话不存在或已退出")
 		return
 	}
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 显式注入的 notifier：不再从 gin context 旁路获取。

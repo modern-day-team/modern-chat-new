@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"io"
 	"log/slog"
 	"net/http"
@@ -40,7 +41,7 @@ func (h *PluginHandler) SetPluginData(data *store.PluginDataStore) { h.pluginDat
 func (h *PluginHandler) List(c *gin.Context) {
 	rows, err := h.plugins.ByUser(middleware.UserFrom(c).ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	out := make([]model.PluginView, 0, len(rows))
@@ -54,7 +55,7 @@ func (h *PluginHandler) List(c *gin.Context) {
 func (h *PluginHandler) Active(c *gin.Context) {
 	rows, err := h.plugins.Active(middleware.UserFrom(c).ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	out := make([]model.PluginView, 0, len(rows))
@@ -68,21 +69,21 @@ func (h *PluginHandler) Active(c *gin.Context) {
 func (h *PluginHandler) Code(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
 	}
 	p, err := h.plugins.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	me := middleware.UserFrom(c)
 	if p == nil || p.InstalledBy != me.ID {
-		fail(c, http.StatusNotFound, "插件不存在")
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return
 	}
 	if p.GlobalDisabled {
-		fail(c, http.StatusForbidden, "插件已被站长下架")
+		httpx.Fail(c, http.StatusForbidden, "插件已被站长下架")
 		return
 	}
 	c.Data(http.StatusOK, "text/javascript; charset=utf-8", []byte(p.CodeText))
@@ -93,11 +94,11 @@ func (h *PluginHandler) Code(c *gin.Context) {
 func (h *PluginHandler) Upload(c *gin.Context) {
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, h.cfg.PluginMaxSize+1))
 	if err != nil {
-		fail(c, http.StatusBadRequest, "读取上传内容失败")
+		httpx.Fail(c, http.StatusBadRequest, "读取上传内容失败")
 		return
 	}
 	if int64(len(body)) > h.cfg.PluginMaxSize {
-		fail(c, http.StatusRequestEntityTooLarge, "插件文件超过 1MB")
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "插件文件超过 1MB")
 		return
 	}
 	h.createFromCode(c, string(body), "upload", c.Query("lang"))
@@ -108,18 +109,18 @@ func (h *PluginHandler) FromURL(c *gin.Context) {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	code, err := plugin.Fetch(req.URL, h.cfg.PluginMaxSize)
 	if err != nil {
 		if errors.Is(err, plugin.ErrInvalid) {
-			fail(c, http.StatusBadRequest, clientErr(err, "插件地址不合法或拉取失败"))
+			httpx.Fail(c, http.StatusBadRequest, httpx.ClientErr(err, "插件地址不合法或拉取失败"))
 			return
 		}
 		// 理论上 Fetch 的错误都包着 ErrInvalid；走到这里说明出现了未知错误形态，留全量日志
 		slog.Warn("plugin fetch failed", "url", req.URL, "err", err.Error())
-		fail(c, http.StatusBadRequest, "插件拉取失败")
+		httpx.Fail(c, http.StatusBadRequest, "插件拉取失败")
 		return
 	}
 	// 按 URL 路径后缀判断语言：xxx.ts 直接当 TypeScript 转译
@@ -135,16 +136,16 @@ func (h *PluginHandler) FromURL(c *gin.Context) {
 func (h *PluginHandler) Validate(c *gin.Context) {
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, h.cfg.PluginMaxSize+1))
 	if err != nil {
-		fail(c, http.StatusBadRequest, "读取上传内容失败")
+		httpx.Fail(c, http.StatusBadRequest, "读取上传内容失败")
 		return
 	}
 	if int64(len(body)) > h.cfg.PluginMaxSize {
-		fail(c, http.StatusRequestEntityTooLarge, "插件文件超过 1MB")
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "插件文件超过 1MB")
 		return
 	}
 	compiled, m, err := plugin.Compile(string(body), c.Query("lang"))
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"ok": false, "errors": []string{clientErr(err, "插件代码不合法")}})
+		c.JSON(http.StatusOK, gin.H{"ok": false, "errors": []string{httpx.ClientErr(err, "插件代码不合法")}})
 		return
 	}
 	resp := gin.H{"ok": true, "compiledBytes": len(compiled), "manifest": m}
@@ -152,7 +153,7 @@ func (h *PluginHandler) Validate(c *gin.Context) {
 	// 安装本来允许先装使用者，所以放在 notes 里，不判失败。
 	if eErr := m.CheckEngines(plugin.SDKLevel); eErr != nil {
 		resp["ok"] = false
-		resp["errors"] = []string{clientErr(eErr, "插件 SDK 版本与当前宿主不兼容")}
+		resp["errors"] = []string{httpx.ClientErr(eErr, "插件 SDK 版本与当前宿主不兼容")}
 	}
 	if unmet := m.CheckDependencies(h.depLookup(middleware.UserFrom(c).ID)); len(unmet) > 0 {
 		resp["notes"] = []string{"依赖尚未就绪（安装不受影响，启用前需装好并启用）：" + strings.Join(unmet, "、")}
@@ -192,17 +193,17 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 	compiled, m, err := plugin.Compile(code, lang)
 	if err != nil {
 		if errors.Is(err, plugin.ErrInvalid) {
-			fail(c, http.StatusBadRequest, clientErr(err, "插件代码不合法"))
+			httpx.Fail(c, http.StatusBadRequest, httpx.ClientErr(err, "插件代码不合法"))
 			return
 		}
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	code = compiled
 	// SDK 兼容性是「相对当前宿主」的判断，必须在落库前挡住；不满足的插件装上
 	// 只会到处抛 undefined，让作者以为是自己的代码问题。
 	if err := m.CheckEngines(plugin.SDKLevel); err != nil {
-		fail(c, http.StatusBadRequest, clientErr(err, "插件 SDK 版本与当前宿主不兼容"))
+		httpx.Fail(c, http.StatusBadRequest, httpx.ClientErr(err, "插件 SDK 版本与当前宿主不兼容"))
 		return
 	}
 	perms, _ := json.Marshal(m.Permissions)
@@ -218,7 +219,7 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 
 	// 同名插件已安装：视为升级覆盖（保留 id / 启停状态 / 全局下架状态）
 	if existing, err := h.plugins.ByUserAndName(me, m.Name); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	} else if existing != nil {
 		// 权限 / 域名白名单与旧版不同时，旧授权不能默认延续到新代码上。
@@ -256,7 +257,7 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 			}
 		}
 		if err := h.plugins.Save(existing); err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		h.audit(c, "plugin_update", existing.ID, m.Name, detail)
@@ -276,7 +277,7 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 	// 否则「站长下架 → 用户卸载 → 重新安装」即可绕过下架（新记录默认 not disabled）。
 	globalDisabled, err := h.plugins.GlobalDisabledByName(m.Name)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 
@@ -294,7 +295,7 @@ func (h *PluginHandler) createFromCode(c *gin.Context, code string, source strin
 		InstalledBy:    me,
 	}
 	if err := h.plugins.Create(p); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("plugin installed",
@@ -349,27 +350,27 @@ func jsonSetEqual(a, b string) bool {
 func (h *PluginHandler) SetEnabled(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
 	}
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	p, err := h.plugins.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	me := middleware.UserFrom(c)
 	if p == nil || p.InstalledBy != me.ID {
-		fail(c, http.StatusNotFound, "插件不存在")
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return
 	}
 	if p.GlobalDisabled && req.Enabled {
-		fail(c, http.StatusForbidden, "插件已被站长下架")
+		httpx.Fail(c, http.StatusForbidden, "插件已被站长下架")
 		return
 	}
 	// 依赖检查放在启用而不是安装：一次导入多个插件时，使用者可能先落库。
@@ -378,17 +379,17 @@ func (h *PluginHandler) SetEnabled(c *gin.Context) {
 	if req.Enabled {
 		deps, dErr := plugin.ParseDependencies(decodeStringList(p.Dependencies), p.Name)
 		if dErr != nil {
-			fail(c, http.StatusBadRequest, dErr.Error())
+			httpx.Fail(c, http.StatusBadRequest, dErr.Error())
 			return
 		}
 		if unmet := plugin.UnmetDependencies(deps, h.depLookup(me.ID)); len(unmet) > 0 {
-			fail(c, http.StatusForbidden, "依赖未就绪："+strings.Join(unmet, "、"))
+			httpx.Fail(c, http.StatusForbidden, "依赖未就绪："+strings.Join(unmet, "、"))
 			return
 		}
 	}
 	p.Enabled = req.Enabled
 	if err := h.plugins.Save(p); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	slog.Info("plugin toggled", "uid", me.ID, "plugin", p.ID, "name", p.Name, "enabled", p.Enabled)
@@ -399,12 +400,12 @@ func (h *PluginHandler) SetEnabled(c *gin.Context) {
 func (h *PluginHandler) Remove(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
 	}
 	me := middleware.UserFrom(c)
 	if err := h.plugins.Delete(uint(id), me.ID); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if h.pluginData != nil {

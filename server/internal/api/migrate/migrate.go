@@ -11,6 +11,7 @@ package migrate
 import (
 	"crypto/subtle"
 	"errors"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 
@@ -35,14 +36,14 @@ func NewMigrateHandler(cfg config.Config, svc *service.MigrateService) *MigrateH
 // 返回 false 时响应已写好，调用方直接 return。
 func (h *MigrateHandler) guard(c *gin.Context) bool {
 	if h.svc == nil || !h.svc.Enabled() {
-		fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
+		httpx.Fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
 		return false
 	}
 	got := c.GetHeader("X-Migrate-Secret")
 	if subtle.ConstantTimeCompare([]byte(got), []byte(h.cfg.LegacyAPISecret)) != 1 {
 		// 密钥试错是安全信号（迁移接口能拖全站用户数据），必须留痕
 		slog.Warn("migrate secret rejected", "remote", c.ClientIP(), "path", c.Request.URL.Path)
-		fail(c, http.StatusUnauthorized, "无效的迁移密钥")
+		httpx.Fail(c, http.StatusUnauthorized, "无效的迁移密钥")
 		return false
 	}
 	return true
@@ -52,25 +53,25 @@ func (h *MigrateHandler) guard(c *gin.Context) bool {
 func (h *MigrateHandler) failMigrate(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrMigrateDisabled):
-		fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
+		httpx.Fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
 	case errors.Is(err, service.ErrLegacyUnavailable):
 		// 旧库连不上是运维事故（对用户只是 503），必须落到服务端日志
 		slog.Error("legacy database unavailable", "err", err.Error())
-		fail(c, http.StatusServiceUnavailable, "旧站数据库不可用，请稍后再试")
+		httpx.Fail(c, http.StatusServiceUnavailable, "旧站数据库不可用，请稍后再试")
 	case errors.Is(err, service.ErrLegacyUserNotFound):
-		fail(c, http.StatusNotFound, "旧站用户不存在")
+		httpx.Fail(c, http.StatusNotFound, "旧站用户不存在")
 	case errors.Is(err, service.ErrAlreadyMigrated):
-		fail(c, http.StatusConflict, "已迁移")
+		httpx.Fail(c, http.StatusConflict, "已迁移")
 	case errors.Is(err, service.ErrJobNotFound):
-		fail(c, http.StatusNotFound, "迁移任务不存在")
+		httpx.Fail(c, http.StatusNotFound, "迁移任务不存在")
 	case errors.Is(err, service.ErrJobNotFinished):
-		fail(c, http.StatusConflict, "迁移尚未完成")
+		httpx.Fail(c, http.StatusConflict, "迁移尚未完成")
 	case errors.Is(err, service.ErrNoLegacyMap):
-		fail(c, http.StatusNotFound, "该用户尚未迁移")
+		httpx.Fail(c, http.StatusNotFound, "该用户尚未迁移")
 	case errors.Is(err, service.ErrTicketInvalid):
-		fail(c, http.StatusUnauthorized, "登录票据无效或已过期")
+		httpx.Fail(c, http.StatusUnauthorized, "登录票据无效或已过期")
 	default:
-		internal(c, err)
+		httpx.Internal(c, err)
 	}
 }
 
@@ -83,11 +84,11 @@ func (h *MigrateHandler) Preview(c *gin.Context) {
 	var req struct {
 		LegacyUserID int32 `json:"legacyUserId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.LegacyUserID <= 0 {
-		fail(c, http.StatusBadRequest, "legacyUserId 无效")
+		httpx.Fail(c, http.StatusBadRequest, "legacyUserId 无效")
 		return
 	}
 	res, err := h.svc.Preview(req.LegacyUserID)
@@ -111,11 +112,11 @@ func (h *MigrateHandler) Start(c *gin.Context) {
 		ExcludePrivateIDs *[]int64 `json:"excludePrivateIds"`
 		ExcludeGroupIDs   *[]int64 `json:"excludeGroupIds"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.LegacyUserID <= 0 {
-		fail(c, http.StatusBadRequest, "legacyUserId 无效")
+		httpx.Fail(c, http.StatusBadRequest, "legacyUserId 无效")
 		return
 	}
 	res, err := h.svc.Start(req.LegacyUserID, excludeIDList(req.ExcludePrivateIDs), excludeIDList(req.ExcludeGroupIDs))
@@ -135,11 +136,11 @@ func (h *MigrateHandler) Tick(c *gin.Context) {
 	var req struct {
 		JobID string `json:"jobId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.JobID == "" {
-		fail(c, http.StatusBadRequest, "jobId 不能为空")
+		httpx.Fail(c, http.StatusBadRequest, "jobId 不能为空")
 		return
 	}
 	res, err := h.svc.Tick(req.JobID)
@@ -159,11 +160,11 @@ func (h *MigrateHandler) Complete(c *gin.Context) {
 	var req struct {
 		JobID string `json:"jobId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.JobID == "" {
-		fail(c, http.StatusBadRequest, "jobId 不能为空")
+		httpx.Fail(c, http.StatusBadRequest, "jobId 不能为空")
 		return
 	}
 	res, err := h.svc.Complete(req.JobID)
@@ -183,11 +184,11 @@ func (h *MigrateHandler) CompleteExisting(c *gin.Context) {
 	var req struct {
 		LegacyUserID int32 `json:"legacyUserId"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if req.LegacyUserID <= 0 {
-		fail(c, http.StatusBadRequest, "legacyUserId 无效")
+		httpx.Fail(c, http.StatusBadRequest, "legacyUserId 无效")
 		return
 	}
 	res, err := h.svc.CompleteExisting(req.LegacyUserID)

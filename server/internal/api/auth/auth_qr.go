@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -48,7 +49,7 @@ func qrInvalidateSession(token string) { qrsession.Default().Invalidate(token) }
 func (h *AuthHandler) QRStart(c *gin.Context) {
 	token, expiresAt, err := qrIssueSession()
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"token": token, "expiresAt": expiresAt.UTC().Format(time.RFC3339)})
@@ -59,7 +60,7 @@ func (h *AuthHandler) QRStatus(c *gin.Context) {
 	var req struct {
 		Token string `json:"token"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	res := qrTakeResult(strings.TrimSpace(req.Token))
@@ -67,7 +68,7 @@ func (h *AuthHandler) QRStatus(c *gin.Context) {
 	case qrsession.Confirmed:
 		u, err := h.users.ByID(res.UserID)
 		if err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		if u == nil || u.IsBanned() {
@@ -89,7 +90,7 @@ func (h *AuthHandler) QRStatus(c *gin.Context) {
 		if u.TwofaEnabled {
 			ticket, tErr := twofaIssueTicket(u.ID)
 			if tErr != nil {
-				internal(c, tErr)
+				httpx.Internal(c, tErr)
 				return
 			}
 			qrInvalidateSession(strings.TrimSpace(req.Token))
@@ -99,7 +100,7 @@ func (h *AuthHandler) QRStatus(c *gin.Context) {
 		}
 		jwtToken, err := h.issueLoginToken(c, u)
 		if err != nil {
-			internal(c, err)
+			httpx.Internal(c, err)
 			return
 		}
 		slog.Info("qr login", "uid", u.ID, "username", u.Username)
@@ -138,12 +139,12 @@ func (h *AuthHandler) QRConfirm(c *gin.Context) {
 	var req struct {
 		Token string `json:"token"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
 	if me == nil {
-		fail(c, http.StatusUnauthorized, "请先在本设备登录")
+		httpx.Fail(c, http.StatusUnauthorized, "请先在本设备登录")
 		return
 	}
 	// 确认必须落在一条仍有效的具体会话上：后续桌面端签发前会按这里的
@@ -151,11 +152,11 @@ func (h *AuthHandler) QRConfirm(c *gin.Context) {
 	sid, _ := c.Get("sid")
 	sidStr, _ := sid.(string)
 	if sidStr == "" {
-		fail(c, http.StatusUnauthorized, "登录态需要更新，请重新登录")
+		httpx.Fail(c, http.StatusUnauthorized, "登录态需要更新，请重新登录")
 		return
 	}
 	if !qrConfirmBound(strings.TrimSpace(req.Token), me.ID, sidStr, me.TokenVersion) {
-		fail(c, http.StatusBadRequest, "二维码无效或已过期，请在桌面端重新生成")
+		httpx.Fail(c, http.StatusBadRequest, "二维码无效或已过期，请在桌面端重新生成")
 		return
 	}
 	slog.Info("qr confirm", "uid", me.ID, "username", me.Username)

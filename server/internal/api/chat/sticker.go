@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ func (h *StickerHandler) List(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	rows, err := h.stickers.List(me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	// 空列表给 `[]` 而不是 `null`：客户端 .map 会直接崩
@@ -48,34 +49,34 @@ func (h *StickerHandler) Add(c *gin.Context) {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	url := strings.TrimSpace(req.URL)
 	if url == "" {
-		fail(c, http.StatusBadRequest, "缺少表情地址")
+		httpx.Fail(c, http.StatusBadRequest, "缺少表情地址")
 		return
 	}
 	// 必须是本站存储里的文件：否则可以收藏任意外链，面板会去加载外部资源
 	if h.storage == nil || !h.storage.Owns(url) {
-		fail(c, http.StatusBadRequest, "表情必须是本站上传的图片")
+		httpx.Fail(c, http.StatusBadRequest, "表情必须是本站上传的图片")
 		return
 	}
 
 	me := middleware.UserFrom(c)
 	n, err := h.stickers.Count(me.ID)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if n >= maxStickersPerUser {
-		fail(c, http.StatusBadRequest, "表情数量已达上限（200）")
+		httpx.Fail(c, http.StatusBadRequest, "表情数量已达上限（200）")
 		return
 	}
 
 	row, err := h.stickers.Add(me.ID, url)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, row)
@@ -85,17 +86,17 @@ func (h *StickerHandler) Add(c *gin.Context) {
 func (h *StickerHandler) Delete(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "表情 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "表情 id 不合法")
 		return
 	}
 	me := middleware.UserFrom(c)
 	ok, err := h.stickers.Delete(me.ID, uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	if !ok {
-		fail(c, http.StatusNotFound, "表情不存在")
+		httpx.Fail(c, http.StatusNotFound, "表情不存在")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

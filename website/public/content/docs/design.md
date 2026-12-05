@@ -844,3 +844,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **零调用点改动的迁移策略**：每个域包带一个 `compat.go`，用同名小写包装转发到 `httpx`，迁出的 40+ 文件只改 `package` 行即可编译；Phase 3 再逐域删除兼容层、把调用点改为 `httpx.Xxx`。
 - **组合根**：`router` 从单包改为逐域导入，构造器与类型加包别名（`authapi` / `adminapi` / `chatapi` / `plugapi` / `uploadapi` / `siteapi` / `userapi` / `migrateapi`），路由注册顺序与中间件不变。
 - **不变式**：REST/WS 契约、状态码、错误文案、审计与通知副作用零变化；`go test ./...` 覆盖八个域包、`httpx` 与 `router` 全绿。
+
+### 13.18 删除拆包兼容层（2026-12-06）
+- **兼容层清空**：八个域包下的 `compat.go` 全部删除；32 个文件的调用点改为 `httpx.Fail` / `httpx.Bind` / `httpx.Parse*` / `httpx.Validate*` / `httpx.NotifyFor` 等，头像常量与 `Notifier` 类型直接引用 `httpx`。
+- **函数值引用单独处理**：`admin.ResetPassword` 传入的 `hashPassword` 改为 `httpx.HashPassword`，避免只替换调用括号而漏掉函数值。
+- **结果**：`internal/api/*` 只依赖 `httpx` 与 `service/store/middleware`，不再有同域兼容层；`handler` 包、`compat.go` 与临时迁移脚本均已不存在。
+- **自检**：`gofmt` / `go vet` / `go build` / `go test ./...` 全绿；域包与 `httpx`、`router` 测试全部通过。

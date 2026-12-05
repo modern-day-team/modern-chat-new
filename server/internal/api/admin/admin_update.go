@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -48,7 +49,7 @@ func (h *AdminUpdateHandler) audit(c *gin.Context, action, detail string) {
 // ensureAvailable 部署方式不支持时统一 400。
 func (h *AdminUpdateHandler) ensureAvailable(c *gin.Context) bool {
 	if h.updater == nil || !h.updater.Available() {
-		fail(c, http.StatusBadRequest, "当前部署方式不支持在线更新（需要 scripts/install.sh 的 systemd 部署；Docker / 裸机请用 scripts/update.sh）")
+		httpx.Fail(c, http.StatusBadRequest, "当前部署方式不支持在线更新（需要 scripts/install.sh 的 systemd 部署；Docker / 裸机请用 scripts/update.sh）")
 		return false
 	}
 	return true
@@ -65,7 +66,7 @@ func (h *AdminUpdateHandler) watchEnabled() bool {
 // ensureNotWatchBlocked 实时源码更新开启时拒绝原更新逻辑，返回 409 + 提示。
 func (h *AdminUpdateHandler) ensureNotWatchBlocked(c *gin.Context) bool {
 	if h.watchEnabled() {
-		fail(c, http.StatusConflict, updateWatchExclusiveHint)
+		httpx.Fail(c, http.StatusConflict, updateWatchExclusiveHint)
 		return false
 	}
 	return true
@@ -107,7 +108,7 @@ func (h *AdminUpdateHandler) Check(c *gin.Context) {
 	}
 	res, err := h.updater.CheckMode(c.Query("mode"))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, res)
@@ -128,15 +129,15 @@ func (h *AdminUpdateHandler) Start(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 	mode := req.Mode
 	if mode != "" && mode != "release" && mode != "source" {
-		fail(c, http.StatusBadRequest, "更新方式只能是 release（二进制更新）或 source（源码更新）")
+		httpx.Fail(c, http.StatusBadRequest, "更新方式只能是 release（二进制更新）或 source（源码更新）")
 		return
 	}
 	if mode != "" && !h.updater.ModeAvailable(mode) {
-		fail(c, http.StatusBadRequest, "当前部署不支持「"+service.ModeLabel(mode)+"」")
+		httpx.Fail(c, http.StatusBadRequest, "当前部署不支持「"+service.ModeLabel(mode)+"」")
 		return
 	}
 	if !h.updater.Start(mode) {
-		fail(c, http.StatusConflict, "有更新任务正在进行中，请稍候")
+		httpx.Fail(c, http.StatusConflict, "有更新任务正在进行中，请稍候")
 		return
 	}
 	detail := "站长触发了在线更新（拉取最新代码并重启服务）"
@@ -159,7 +160,7 @@ func queryInt(c *gin.Context, key string) int {
 // Log 当前更新任务的日志窗口（默认最后 30 行，before 游标分页）。
 func (h *AdminUpdateHandler) Log(c *gin.Context) {
 	if h.updater == nil {
-		fail(c, http.StatusBadRequest, "更新功能未装配")
+		httpx.Fail(c, http.StatusBadRequest, "更新功能未装配")
 		return
 	}
 	c.JSON(http.StatusOK, h.updater.LogWindow(queryInt(c, "before"), queryInt(c, "limit")))
@@ -168,7 +169,7 @@ func (h *AdminUpdateHandler) Log(c *gin.Context) {
 // Jobs 最近更新任务索引（默认 20 条，最多 50 条）。
 func (h *AdminUpdateHandler) Jobs(c *gin.Context) {
 	if h.updater == nil {
-		fail(c, http.StatusBadRequest, "更新功能未装配")
+		httpx.Fail(c, http.StatusBadRequest, "更新功能未装配")
 		return
 	}
 	limit := queryInt(c, "limit")
@@ -181,13 +182,13 @@ func (h *AdminUpdateHandler) Jobs(c *gin.Context) {
 // JobLog 历史任务日志窗口（任务结束 / 进程重启后仍可读）。
 func (h *AdminUpdateHandler) JobLog(c *gin.Context) {
 	if h.updater == nil {
-		fail(c, http.StatusBadRequest, "更新功能未装配")
+		httpx.Fail(c, http.StatusBadRequest, "更新功能未装配")
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
 	window, ok := h.updater.JobLogWindow(id, queryInt(c, "before"), queryInt(c, "limit"))
 	if !ok {
-		fail(c, http.StatusNotFound, "更新任务不存在")
+		httpx.Fail(c, http.StatusNotFound, "更新任务不存在")
 		return
 	}
 	c.JSON(http.StatusOK, window)
@@ -197,7 +198,7 @@ func (h *AdminUpdateHandler) JobLog(c *gin.Context) {
 func (h *AdminUpdateHandler) requireOwner(c *gin.Context) bool {
 	admin := middleware.UserFrom(c)
 	if admin == nil || !admin.IsOwner {
-		fail(c, http.StatusForbidden, "仅站长可操作在线更新设置")
+		httpx.Fail(c, http.StatusForbidden, "仅站长可操作在线更新设置")
 		return false
 	}
 	return true
@@ -209,23 +210,23 @@ func (h *AdminUpdateHandler) WatchEnable(c *gin.Context) {
 		return
 	}
 	if h.watch == nil {
-		fail(c, http.StatusBadRequest, "实时源码更新未装配（WEB_UPDATE=false 或非源码部署）")
+		httpx.Fail(c, http.StatusBadRequest, "实时源码更新未装配（WEB_UPDATE=false 或非源码部署）")
 		return
 	}
 	if st := h.watch.State(); !st.Available {
-		fail(c, http.StatusBadRequest, "实时源码更新不可用："+st.SkipReason)
+		httpx.Fail(c, http.StatusBadRequest, "实时源码更新不可用："+st.SkipReason)
 		return
 	}
 	var req struct {
 		Password string `json:"password"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Password) == "" {
-		fail(c, http.StatusBadRequest, "请输入当前登录密码")
+		httpx.Fail(c, http.StatusBadRequest, "请输入当前登录密码")
 		return
 	}
 	admin := middleware.UserFrom(c)
 	if admin == nil || bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)) != nil {
-		fail(c, http.StatusForbidden, "密码校验失败")
+		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
 		return
 	}
 	h.watch.SetEnabled(true)
@@ -243,7 +244,7 @@ func (h *AdminUpdateHandler) WatchDisable(c *gin.Context) {
 		return
 	}
 	if h.watch == nil {
-		fail(c, http.StatusBadRequest, "实时源码更新未装配")
+		httpx.Fail(c, http.StatusBadRequest, "实时源码更新未装配")
 		return
 	}
 	h.watch.SetEnabled(false)
@@ -258,7 +259,7 @@ func (h *AdminUpdateHandler) SetMode(c *gin.Context) {
 		return
 	}
 	if h.updater == nil {
-		fail(c, http.StatusBadRequest, "更新功能未装配")
+		httpx.Fail(c, http.StatusBadRequest, "更新功能未装配")
 		return
 	}
 	if !h.ensureNotWatchBlocked(c) {
@@ -268,11 +269,11 @@ func (h *AdminUpdateHandler) SetMode(c *gin.Context) {
 		Mode string `json:"mode"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, "请求格式不正确")
+		httpx.Fail(c, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
 	if err := h.updater.SetMode(req.Mode); err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
+		httpx.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if h.auto != nil {
@@ -288,7 +289,7 @@ func (h *AdminUpdateHandler) AutoEnable(c *gin.Context) {
 		return
 	}
 	if h.auto == nil || h.updater == nil {
-		fail(c, http.StatusBadRequest, "自动更新未装配（WEB_UPDATE=false）")
+		httpx.Fail(c, http.StatusBadRequest, "自动更新未装配（WEB_UPDATE=false）")
 		return
 	}
 	if !h.ensureNotWatchBlocked(c) {
@@ -298,18 +299,18 @@ func (h *AdminUpdateHandler) AutoEnable(c *gin.Context) {
 		Password string `json:"password"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Password) == "" {
-		fail(c, http.StatusBadRequest, "请输入当前登录密码")
+		httpx.Fail(c, http.StatusBadRequest, "请输入当前登录密码")
 		return
 	}
 	admin := middleware.UserFrom(c)
 	if admin == nil || bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)) != nil {
-		fail(c, http.StatusForbidden, "密码校验失败")
+		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
 		return
 	}
 	h.audit(c, "web_update_auto", "站长启用自动更新（跟随"+service.ModeLabel(h.updater.Mode())+"）")
 	ok, reason := h.auto.SetEnabled(true)
 	if !ok {
-		fail(c, http.StatusBadRequest, "已记录开启意图，但当前无法运行："+reason)
+		httpx.Fail(c, http.StatusBadRequest, "已记录开启意图，但当前无法运行："+reason)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"enabled": true})
@@ -321,7 +322,7 @@ func (h *AdminUpdateHandler) AutoDisable(c *gin.Context) {
 		return
 	}
 	if h.auto == nil {
-		fail(c, http.StatusBadRequest, "自动更新未装配")
+		httpx.Fail(c, http.StatusBadRequest, "自动更新未装配")
 		return
 	}
 	h.auto.SetEnabled(false)

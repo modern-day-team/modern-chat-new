@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"net/http"
 	"strconv"
 
@@ -30,17 +31,17 @@ func NewPluginDataHandler(plugins *store.PluginStore, data *store.PluginDataStor
 func (h *PluginDataHandler) ownedPlugin(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return 0, false
 	}
 	me := middleware.UserFrom(c)
 	p, err := h.plugins.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return 0, false
 	}
 	if p == nil || me == nil || p.InstalledBy != me.ID {
-		fail(c, http.StatusNotFound, "插件不存在")
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return 0, false
 	}
 	return uint(id), true
@@ -50,21 +51,21 @@ func (h *PluginDataHandler) ownedPlugin(c *gin.Context) (uint, bool) {
 func (h *PluginDataHandler) writablePlugin(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
-		fail(c, http.StatusBadRequest, "插件 id 不合法")
+		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return 0, false
 	}
 	me := middleware.UserFrom(c)
 	p, err := h.plugins.ByID(uint(id))
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return 0, false
 	}
 	if p == nil || me == nil || p.InstalledBy != me.ID {
-		fail(c, http.StatusNotFound, "插件不存在")
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return 0, false
 	}
 	if p.GlobalDisabled {
-		fail(c, http.StatusForbidden, "插件已被站长下架")
+		httpx.Fail(c, http.StatusForbidden, "插件已被站长下架")
 		return 0, false
 	}
 	return uint(id), true
@@ -83,13 +84,13 @@ func (h *PluginDataHandler) Get(c *gin.Context) {
 	}
 	key := c.Query("key")
 	if !validPluginDataKey(key) {
-		fail(c, http.StatusBadRequest, "key 需为 1-120 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "key 需为 1-120 个字符")
 		return
 	}
 	me := middleware.UserFrom(c)
 	value, _, err := h.data.Get(me.ID, id, key)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"value": value})
@@ -105,20 +106,20 @@ func (h *PluginDataHandler) Set(c *gin.Context) {
 		Key   string `json:"key"`
 		Value string `json:"value"`
 	}
-	if !bind(c, &req) {
+	if !httpx.Bind(c, &req) {
 		return
 	}
 	if !validPluginDataKey(req.Key) {
-		fail(c, http.StatusBadRequest, "key 需为 1-120 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "key 需为 1-120 个字符")
 		return
 	}
 	if len(req.Value) > pluginDataMaxValueLen {
-		fail(c, http.StatusRequestEntityTooLarge, "value 不能超过 64KB")
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "value 不能超过 64KB")
 		return
 	}
 	me := middleware.UserFrom(c)
 	if err := h.data.Set(me.ID, id, req.Key, req.Value); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -132,12 +133,12 @@ func (h *PluginDataHandler) Delete(c *gin.Context) {
 	}
 	key := c.Query("key")
 	if !validPluginDataKey(key) {
-		fail(c, http.StatusBadRequest, "key 需为 1-120 个字符")
+		httpx.Fail(c, http.StatusBadRequest, "key 需为 1-120 个字符")
 		return
 	}
 	me := middleware.UserFrom(c)
 	if err := h.data.Delete(me.ID, id, key); err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
@@ -152,7 +153,7 @@ func (h *PluginDataHandler) Keys(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	keys, err := h.data.Keys(me.ID, id)
 	if err != nil {
-		internal(c, err)
+		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"keys": keys})
