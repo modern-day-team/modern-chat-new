@@ -170,23 +170,30 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/stats` | — | `{users:{total,today,banned,admins}, conversations:{single,group}, messages:{total,today}, plugins:{installed,enabled,disabled}, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=`（`kw` 匹配用户名/昵称，`role`=user\|admin，`status`=active\|banned） | `{users: AdminUserRow[], total, page, pageSize}`；AdminUserRow = User + `createdAt` |
 | GET `/api/admin/users/:id` | — | `{user: AdminUserRow, stats:{conversations,messages,plugins}, online}` |
-| PUT `/api/admin/users/:id` | `{nickname?, email?}`；昵称 1-20 字，邮箱可留空解绑，非空需合法且唯一 | `{user: AdminUserRow}`；管理员可编辑普通用户资料，非站长不能编辑管理员 / 站长；改邮箱会清空已验证标记 |
-| POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`；仅断开连接，不封禁（用户可立即重新登录） |
-| POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}`（0=永久） | `{ok:true}`；tv+1 并向其全部连接推 `kicked` |
-| POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
-| POST `/api/admin/users/:id/reset-password` | — | `{newPassword}`（随机 12 位；tv+1 强制下线） |
+| PATCH `/api/admin/users/:id` | `{nickname?, email?}`；昵称 1-20 字，邮箱可留空解绑，非空需合法且唯一 | `{user: AdminUserRow}`；规范资源端点；管理员可编辑普通用户资料，非站长不能编辑管理员 / 站长；改邮箱会清空已验证标记 |
+| PUT `/api/admin/users/:id` | 同上 | 旧端点（deprecated，保留兼容） |
+| PUT `/api/admin/users/:id/ban` | `{days:0-3650, reason?}`（0=永久） | `{ok:true}`；规范端点；tv+1 并向其全部连接推 `kicked` |
+| DELETE `/api/admin/users/:id/ban` | — | `{ok:true}`；规范端点 |
+| DELETE `/api/admin/users/:id/sessions` | — | `{ok:true, wasOnline}`；规范端点；仅断开连接，不封禁 |
+| POST `/api/admin/users/:id/password-resets` | — | `{newPassword}`（随机 12 位；tv+1 强制下线；规范端点） |
+| POST `/api/admin/users/:id/kick` / `ban` / `unban` / `reset-password` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | `{plugins: AdminPluginRow[], total, page, pageSize}`；**按 name 聚合**：`{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
-| POST `/api/admin/plugins/global-disable` | `{name, disabled:boolean}` | `{ok:true, affected}`；更新该 name 全部安装记录，立即对所有用户生效 |
-| POST `/api/admin/plugins/purge` | `{name, userId?:0}` | `{ok:true, affected}`；**物理删除**该 name 的安装记录（`userId=0` 表示所有用户）；无记录返回 404 |
-| POST `/api/admin/users/:id/role` | `{role:\"user\"\|\"admin\"}` | `{ok:true, changed}`；**仅站长可调用**；降级最后一个管理员返回 403；角色变更即时生效（鉴权中间件每次查库） |
-| POST `/api/admin/announce` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写入系统会话（`conversations.type=3`）并 WS 推送给全部用户 |
+| PATCH `/api/admin/plugins/:name` | `{disabled:boolean}` | `{ok:true, affected}`；更新该 name 全部安装记录，立即对所有用户生效（规范端点） |
+| DELETE `/api/admin/plugins/:name/installations` | `{userId?:0}` | `{ok:true, affected}`；**物理删除**该 name 的安装记录（`userId=0` 表示所有用户）；无记录返回 404（规范端点） |
+| POST `/api/admin/plugins/global-disable` | `{name, disabled:boolean}` | 旧动作端点（deprecated，保留兼容） |
+| POST `/api/admin/plugins/purge` | `{name, userId?:0}` | 旧动作端点（deprecated，保留兼容） |
+| PUT `/api/admin/users/:id/role` | `{role:\"user\"\|\"admin\"}` | `{ok:true, changed}`；规范端点；**仅站长可调用**；降级最后一个管理员返回 403；角色变更即时生效（鉴权中间件每次查库） |
+| POST `/api/admin/users/:id/role` | 同上 | 旧动作端点（deprecated，保留兼容） |
+| POST `/api/admin/announcements` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；规范端点；写入系统会话（`conversations.type=3`）并 WS 推送给全部用户 |
+| POST `/api/admin/announce` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
 | GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值** |
 | GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
 | PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
 | GET `/api/admin/invites` | — | `InviteCode[]`（`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`，新→旧） |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]`；码为 crypto/rand 12 字节 hex（24 位） |
-| POST `/api/admin/invites/:id/disable` | `{disabled}` | `{ok:true}`；停用 / 启用，不删除（保留审计线索） |
+| PATCH `/api/admin/invites/:id` | `{disabled}` | `{ok:true}`；规范端点；停用 / 启用，不删除（保留审计线索） |
+| POST `/api/admin/invites/:id/disable` | `{disabled}` | 旧动作端点（deprecated，保留兼容） |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；用当前通道（SMTP / API / SES）发测试邮件；失败返回 400「发送失败，请检查邮件服务器配置」，具体原因只落服务端日志（不回显凭证）；写审计 `test_smtp` |
 | GET `/api/admin/storage/stats` | — | `{files,bytes,referenced,orphans,orphanBytes}`；仅本地存储 |
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | `{ok:true,dryRun,deleted,freedBytes}`；删除未被消息 / 表情 / 群文件 / 头像引用的文件 |

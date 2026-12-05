@@ -23,6 +23,7 @@ $map = [ordered]@{
   'docs/architecture/设计文档.md'       = 'design.md'
   'docs/backend/后端需求规格.md'   = 'api-spec.md'
   'docs/backend/API文档.md'        = 'api-reference.md'
+  'docs/backend/RESTful规范.md'    = 'restful.md'
   'docs/frontend/前端技术方案.md'   = 'frontend-guide.md'
   'docs/ops/运维手册.md'       = 'ops-guide.md'
   'docs/backend/安全与迁移指南.md'  = 'security-migration-guide.md'

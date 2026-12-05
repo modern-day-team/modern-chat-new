@@ -31,6 +31,7 @@
 |---|---|
 | [后端需求规格](backend/后端需求规格.md) | **接口契约权威**；与设计文档冲突时以此为准 |
 | [API 文档](backend/API文档.md) | 面向对接方的 REST / WS 视图 |
+| [RESTful 规范](backend/RESTful规范.md) | 资源命名、方法、状态码、废弃策略与迁移表 |
 | [安全与迁移指南](backend/安全与迁移指南.md) | 认证、附件鉴权、插件边界、迁移安全 |
 | [对象存储](backend/storage-providers.md) | S3 兼容存储与 CDN 口径 |
 | [邮件模板](backend/邮件模板.md) | SMTP 本地 HTML 模板；`email-templates/` 为实际模板文件 |

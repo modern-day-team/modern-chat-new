@@ -232,25 +232,31 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/admin/stats` | — | `{users, conversations, messages, plugins, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=` | `{users: AdminUserRow[], total, page, pageSize}` |
 | GET `/api/admin/users/:id` | — | `{user, stats:{conversations,messages,plugins}, online}` |
-| PUT `/api/admin/users/:id` | `{nickname?, email?}` | `{user}`；管理员可编辑普通用户，非站长不能编辑管理员 / 站长；邮箱唯一，改后需重新验证 |
-| POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`；仅断线不封禁 |
-| POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`；0=永久；tv+1 并推 `kicked` |
-| POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
-| POST `/api/admin/users/:id/reset-password` | — | `{newPassword}`（随机 12 位；tv+1 强制下线） |
-| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；仅站长可调用；降级最后一个管理员→403；即时生效 |
+| **PATCH** `/api/admin/users/:id` | `{nickname?, email?}` | `{user}`；规范资源端点。管理员可编辑普通用户，非站长不能编辑管理员 / 站长；邮箱唯一，改后需重新验证 |
+| PUT `/api/admin/users/:id` | 同上 | 兼容旧客户端（deprecated） |
+| **PUT** `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`；0=永久；tv+1 并推 `kicked`（规范端点） |
+| **DELETE** `/api/admin/users/:id/ban` | — | `{ok:true}`；解除封禁（规范端点） |
+| **PUT** `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；仅站长可调用；降级最后一个管理员→403（规范端点） |
+| **DELETE** `/api/admin/users/:id/sessions` | — | `{ok:true, wasOnline}`；仅断线不封禁（规范端点） |
+| **POST** `/api/admin/users/:id/password-resets` | — | `{newPassword}`（随机 12 位；tv+1 强制下线；规范端点） |
+| POST `/api/admin/users/:id/ban` / `unban` / `kick` / `reset-password` / `role` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
+
+> 命名、方法、状态码与废弃策略见 [RESTful 规范](RESTful规范.md)。
 
 ### 9.2 公告 / 审计 / 设置 / 邀请码
 
 | 方法 路径 | 请求 | 说明 |
 |---|---|---|
-| POST `/api/admin/announce` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写系统会话并 WS 全员推送 |
+| **POST** `/api/admin/announcements` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写系统会话并 WS 全员推送（规范端点） |
+| POST `/api/admin/announce` | 同上 | 旧动作端点（deprecated） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits, total, page, pageSize}`；操作审计倒序 |
 | GET `/api/admin/settings` | — | 分域生效值；**密钥只给 hasXxx，永不回显** |
 | PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥留空=不改；SMTP 热生效，Redis 需重启；数值越界 400；写审计 |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；失败 400 含原始错误；写审计 |
 | GET `/api/admin/invites` | — | `InviteCode[]` |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]` |
-| POST `/api/admin/invites/:id/disable` | `{disabled}` | `{ok:true}`；停用不删除 |
+| **PATCH** `/api/admin/invites/:id` | `{disabled}` | `{ok:true}`；停用不删除（规范端点） |
+| POST `/api/admin/invites/:id/disable` | `{disabled}` | 旧动作端点（deprecated） |
 
 ### 9.3 存储 / 备份 / 在线更新
 
@@ -274,8 +280,10 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/admin/update/auto/enable` | `{"password"}` | `{enabled:true}`；仅站长 + 校验当前登录密码（失败 403）；`WEB_UPDATE=false` 400；实时源码更新开启时 409；当前方式不可用时 400 附原因；审计 `web_update_auto` |
 | POST `/api/admin/update/auto/disable` | — | `{enabled:false}`；仅站长；降低权限方向无需密码；审计 `web_update_auto` |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | 按 name 聚合 `{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
-| POST `/api/admin/plugins/global-disable` | `{name, disabled}` | `{ok:true, affected}`；立即对所有用户生效 |
-| POST `/api/admin/plugins/purge` | `{name, userId?:0}` | `{ok:true, affected}`；物理删除安装记录 |
+| **PATCH** `/api/admin/plugins/:name` | `{disabled}` | `{ok:true, affected}`；立即对所有用户生效（规范端点） |
+| **DELETE** `/api/admin/plugins/:name/installations` | `{userId?:0}`（可空） | `{ok:true, affected}`；物理删除安装记录（规范端点） |
+| POST `/api/admin/plugins/global-disable` | `{name, disabled}` | 旧动作端点（deprecated） |
+| POST `/api/admin/plugins/purge` | `{name, userId?:0}` | 旧动作端点（deprecated） |
 
 ### 9.4 服务端插件（全站 WASM / JSON manifest）
 

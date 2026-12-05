@@ -339,7 +339,7 @@ func (h *AdminHandler) Plugins(c *gin.Context) {
 	})
 }
 
-// SetPluginGlobalDisabled 按插件名全局下架 / 恢复（对所有用户立即生效）。
+// SetPluginGlobalDisabled 旧动作端点：body 携带 name + disabled。
 func (h *AdminHandler) SetPluginGlobalDisabled(c *gin.Context) {
 	var req struct {
 		Name     string `json:"name"`
@@ -348,11 +348,26 @@ func (h *AdminHandler) SetPluginGlobalDisabled(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	if req.Name == "" || len([]rune(req.Name)) > 30 {
+	h.setPluginGlobalDisabled(c, req.Name, req.Disabled)
+}
+
+// SetPluginGlobalDisabledByName RESTful 资源端点：PATCH /admin/plugins/:name。
+func (h *AdminHandler) SetPluginGlobalDisabledByName(c *gin.Context) {
+	var req struct {
+		Disabled bool `json:"disabled"`
+	}
+	if !httpx.Bind(c, &req) {
+		return
+	}
+	h.setPluginGlobalDisabled(c, c.Param("name"), req.Disabled)
+}
+
+func (h *AdminHandler) setPluginGlobalDisabled(c *gin.Context, name string, disabled bool) {
+	if name == "" || len([]rune(name)) > 30 {
 		httpx.Fail(c, http.StatusBadRequest, "插件名不合法")
 		return
 	}
-	affected, err := h.plugins.SetGlobalDisabledByName(req.Name, req.Disabled)
+	affected, err := h.plugins.SetGlobalDisabledByName(name, disabled)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -362,12 +377,12 @@ func (h *AdminHandler) SetPluginGlobalDisabled(c *gin.Context) {
 		return
 	}
 	action := "restore_plugin"
-	if req.Disabled {
+	if disabled {
 		action = "disable_plugin"
 	}
-	h.audit(c, action, "plugin", 0, req.Name, fmt.Sprintf("affected=%d", affected))
+	h.audit(c, action, "plugin", 0, name, fmt.Sprintf("affected=%d", affected))
 	slog.Warn("plugin globally toggled",
-		"name", req.Name, "disabled", req.Disabled, "affected", affected,
+		"name", name, "disabled", disabled, "affected", affected,
 		"by", middleware.UserFrom(c).ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "affected": affected})
 }
@@ -425,6 +440,8 @@ func userAdminFail(c *gin.Context, err error) bool {
 	}
 	return true
 }
+
+// PurgePlugin 旧动作端点：body 携带 name + userId。
 func (h *AdminHandler) PurgePlugin(c *gin.Context) {
 	var req struct {
 		Name   string `json:"name"`
@@ -433,11 +450,27 @@ func (h *AdminHandler) PurgePlugin(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	if req.Name == "" || len([]rune(req.Name)) > 30 {
+	h.purgePlugin(c, req.Name, req.UserID)
+}
+
+// PurgePluginInstallations RESTful 资源端点：DELETE /admin/plugins/:name/installations。
+// 可选 body {userId}；留空表示清除所有用户。
+func (h *AdminHandler) PurgePluginInstallations(c *gin.Context) {
+	var req struct {
+		UserID uint `json:"userId"`
+	}
+	if c.Request.ContentLength > 0 && !httpx.Bind(c, &req) {
+		return
+	}
+	h.purgePlugin(c, c.Param("name"), req.UserID)
+}
+
+func (h *AdminHandler) purgePlugin(c *gin.Context, name string, userID uint) {
+	if name == "" || len([]rune(name)) > 30 {
 		httpx.Fail(c, http.StatusBadRequest, "插件名不合法")
 		return
 	}
-	affected, err := h.plugins.PurgeByName(req.Name, req.UserID)
+	affected, err := h.plugins.PurgeByName(name, userID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -446,10 +479,10 @@ func (h *AdminHandler) PurgePlugin(c *gin.Context) {
 		httpx.Fail(c, http.StatusNotFound, "没有匹配的插件安装记录")
 		return
 	}
-	h.audit(c, "purge_plugin", "plugin", req.UserID, req.Name,
-		fmt.Sprintf("affected=%d userId=%d", affected, req.UserID))
+	h.audit(c, "purge_plugin", "plugin", userID, name,
+		fmt.Sprintf("affected=%d userId=%d", affected, userID))
 	slog.Warn("plugin purged",
-		"name", req.Name, "userId", req.UserID, "affected", affected, "by", middleware.UserFrom(c).ID)
+		"name", name, "userId", userID, "affected", affected, "by", middleware.UserFrom(c).ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "affected": affected})
 }
 

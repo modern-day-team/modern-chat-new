@@ -850,3 +850,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **函数值引用单独处理**：`admin.ResetPassword` 传入的 `hashPassword` 改为 `httpx.HashPassword`，避免只替换调用括号而漏掉函数值。
 - **结果**：`internal/api/*` 只依赖 `httpx` 与 `service/store/middleware`，不再有同域兼容层；`handler` 包、`compat.go` 与临时迁移脚本均已不存在。
 - **自检**：`gofmt` / `go vet` / `go build` / `go test ./...` 全绿；域包与 `httpx`、`router` 测试全部通过。
+
+### 13.19 RESTful 资源端点（2026-12-06）
+- **先定规范**：新增 `docs/backend/RESTful规范.md`，约束资源名词复数、方法语义、幂等、状态码、分页、错误体与「新端点先加、旧端点 deprecated」的兼容窗口；认证 / 2FA / SSO / 扫码 / WS / 插件 ABI 列为动作例外。
+- **后台用户治理**：新增 `PATCH /admin/users/:id`（资料）、`PUT|DELETE /admin/users/:id/ban`（封禁子资源）、`PUT /admin/users/:id/role`（角色子资源）、`DELETE /admin/users/:id/sessions`（断开会话）、`POST /admin/users/:id/password-resets`（创建重置）。
+- **插件 / 邀请码 / 公告**：`PATCH /admin/plugins/:name`、`DELETE /admin/plugins/:name/installations`、`PATCH /admin/invites/:id`、`POST /admin/announcements`。
+- **兼容策略**：旧动作端点全部保留为 deprecated 别名，handler 核心抽成共享函数（`setPluginGlobalDisabled` / `purgePlugin`），新旧端点行为、权限、错误文案与响应字段完全一致。
+- **测试**：新增 `restful_routes_test.go` 静态校验 10 个规范端点 + 8 个旧别名存在，并确认规范端点仍在 Admin 鉴权组内。
+- **后续批次**：群成员、站长转让、运维与在线更新按同一模式迁移，直至客户端 `minVersion` 提升后下线旧端点。
