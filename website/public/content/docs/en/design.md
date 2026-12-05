@@ -792,3 +792,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Password login, SSO exchange, legacy migration (`POST /auth/migrate-login`) and QR login (`POST /auth/qr/status`) all check `u.TwofaEnabled` before issuing a JWT; enabled accounts receive a short-lived 2FA ticket (`{twofa:true,ticket,method}`) and must pass `/auth/2fa/verify`. The QR path invalidates the QR session before issuing the 2FA ticket (atomic consume + explicit cleanup), leaving no replay window.
 - Recovery codes in settings use a real newline (`join('\n')`) for display and download, one code per line.
 - Added the missing `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` Chinese and English copy.
+
+### 13.15 User governance moved into the kernel (2026-12-05)
+- Added `service/useradmin.go` with `UserAdminService` and a `userAdminRepo` consumer-defined narrow interface (implemented by `store.UserStore`). Ban / unban / reset password / role change / profile edit business rules moved out of `handler/admin.go`; the handler declares a `UserAdminManager` interface and wires the service in its constructor.
+- Service-owned sentinel errors (`ErrUserNotFound` / `ErrBanOwnerOnly` / `ErrBanDays` / `ErrEmailTaken` / `ErrAdminProfileOnly` / `ErrSelfRoleChange` / `ErrOwnerImmutable` / `ErrLastStaff`) are mapped by `userAdminFail` to 404 / 403 / 409 / 400 with unchanged messages and status codes.
+- Password hashing is injected as a `hashFn func(string) (string, error)` callback and ban time is supplied by the handler, keeping bcrypt and the clock out of the kernel.
+- WS notification side effects (`KickUser` / audit / slog) remain in the handler. Added `service/useradmin_test.go` covering profile edit, ban boundaries, unban, password reset with hash injection, and role-change validation.

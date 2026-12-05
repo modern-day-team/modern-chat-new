@@ -819,3 +819,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **恢复码换行**：`SettingsView` 的展示与下载由错误的 JS 字面量 `join('\\n')`（反斜杠 + n）改为真实换行 `join('\n')`，配合 `white-space: pre-wrap` 一行显示一个恢复码。
 - **缺失文案**：补齐 `settings.twofaDisableLabel` / `settings.twofaDisableHint` / `settings.twofaDisableBtn` 中英文案，设置页不再显示 i18n 键名。
 - **验证**：`go test ./...`、`vue-tsc`、oxlint / eslint、Vitest 119 用例与 `npm run build` 全绿。
+
+### 13.15 用户治理归位内核（2026-12-05）
+延续 §13.6 / §13.9 / §13.12 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把用户治理从 `handler/admin.go` 收敛到 `service/useradmin.go`，REST 形状、状态码与文案均未改动：
+- **新增 `UserAdminService`**：`userAdminRepo` 消费方窄接口（由 `store.UserStore` 实现），把封禁 / 解封 / 重置密码 / 角色调整 / 资料编辑的业务规则统一归内核；`UserAdminManager` 由 handler 定义窄接口并在 `NewAdminHandler` 单点注入。
+- **哨兵错误隔离存储细节**：`ErrUserNotFound` / `ErrBanOwnerOnly` / `ErrBanDays` / `ErrEmailTaken` / `ErrAdminProfileOnly` / `ErrSelfRoleChange` / `ErrOwnerImmutable` / `ErrLastStaff` 等由 service 定义，`userAdminFail` 在 handler 统一映射 404 / 403 / 409 / 400，错误文案与迁移前逐字一致。
+- **基础设施依赖以回调注入**：密码哈希由 handler 传入 `hashFn func(string) (string, error)`，service 不依赖 bcrypt；封禁时间由 handler 传入 `now time.Time`，时间边界可稳定单测。
+- **通知副作用留在传输层**：`KickUser` / `audit` / `slog` 仍由 handler 在 service 成功后执行；service 只返回封禁截止时间与变更标记。
+- **单测**：新增 `service/useradmin_test.go`，用假仓储覆盖资料编辑（空字段 / 管理员权限 / 昵称 trim / 邮箱查重 / 解绑）、封禁（天数边界 / 站长不可封 / 永久 100 年 / 原因透传）、解封、重置密码（哈希注入 / tv 自增）、角色调整（非站长 / 非法角色 / 自改 / 站长不可变 / 无变化 / 变更 + tv）；`go test ./...` 全绿。
+- **尚未纳入**：公告域（`Announce` / `AnnounceRecipients`）列为下一小批；`admin_settings.go` 的系统设置读写仍直连 store。
