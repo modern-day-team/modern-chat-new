@@ -443,13 +443,25 @@ func New(d Deps) *gin.Engine {
 		admin.GET("/stats", adminH.Stats)
 		admin.GET("/users", adminH.Users)
 		admin.GET("/users/:id", adminH.UserDetail)
-		admin.PUT("/users/:id", adminH.UpdateUser)
+		// RESTful 规范资源：用户资料 / 封禁 / 角色 / 会话 / 密码重置
+		admin.PATCH("/users/:id", adminH.UpdateUser)
+		admin.PUT("/users/:id", adminH.UpdateUser) // 兼容旧客户端（语义同 PATCH）
+		admin.PUT("/users/:id/ban", adminH.Ban)
+		admin.DELETE("/users/:id/ban", adminH.Unban)
+		admin.PUT("/users/:id/role", adminH.SetRole)
+		admin.DELETE("/users/:id/sessions", adminH.Kick)
+		admin.POST("/users/:id/password-resets", adminH.ResetPassword)
+		// 旧动作端点（deprecated，保留兼容；新客户端用上方资源端点）
 		admin.POST("/users/:id/ban", adminH.Ban)
 		admin.POST("/users/:id/unban", adminH.Unban)
 		admin.POST("/users/:id/kick", adminH.Kick)
 		admin.POST("/users/:id/reset-password", adminH.ResetPassword)
 
 		admin.GET("/plugins", adminH.Plugins)
+		// RESTful 规范资源：插件全局启停 / 安装记录
+		admin.PATCH("/plugins/:name", adminH.SetPluginGlobalDisabledByName)
+		admin.DELETE("/plugins/:name/installations", adminH.PurgePluginInstallations)
+		// 旧动作端点（deprecated，保留兼容）
 		admin.POST("/plugins/global-disable", adminH.SetPluginGlobalDisabled)
 		admin.POST("/plugins/purge", adminH.PurgePlugin)
 		// 服务端声明式插件（manifest 安装 / 启停 / 删除）
@@ -467,8 +479,10 @@ func New(d Deps) *gin.Engine {
 		// 注册邀请码
 		admin.GET("/invites", inviteH.List)
 		admin.POST("/invites", inviteH.Create)
-		admin.POST("/invites/:id/disable", inviteH.SetDisabled)
-		admin.POST("/announce", adminH.Announce)
+		admin.PATCH("/invites/:id", inviteH.SetDisabled)
+		admin.POST("/invites/:id/disable", inviteH.SetDisabled) // deprecated
+		admin.POST("/announcements", adminH.Announce)
+		admin.POST("/announce", adminH.Announce) // deprecated
 		admin.GET("/audits", adminH.Audits)
 		// 群聊管理（只读；契约 docs/architecture/旧站迁移方案.md §8）
 		admin.GET("/groups", adminGroupsH.Groups)

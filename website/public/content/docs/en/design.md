@@ -818,3 +818,11 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Function values are handled separately: `admin.ResetPassword` receives `httpx.HashPassword` instead of the old shim.
 - `internal/api/*` now depends only on `httpx` plus `service/store/middleware`; the `handler` package, all shims and temporary migration scripts are gone.
 - `gofmt` / `go vet` / `go build` / `go test ./...` are green, including all domain packages, `httpx` and `router`.
+
+### 13.19 RESTful resource endpoints (2026-12-06)
+- New `docs/backend/RESTful规范.md` defines plural resource names, method semantics, idempotency, status codes, pagination, error bodies and a compatibility window (new endpoint first, old endpoint marked deprecated). Auth / 2FA / SSO / QR / WS / plugin ABI are explicit action exceptions.
+- Admin user governance: `PATCH /admin/users/:id`, `PUT|DELETE /admin/users/:id/ban`, `PUT /admin/users/:id/role`, `DELETE /admin/users/:id/sessions`, `POST /admin/users/:id/password-resets`.
+- Plugins / invites / announcements: `PATCH /admin/plugins/:name`, `DELETE /admin/plugins/:name/installations`, `PATCH /admin/invites/:id`, `POST /admin/announcements`.
+- Compatibility: all old action endpoints remain deprecated aliases; shared handler cores (`setPluginGlobalDisabled` / `purgePlugin`) keep behavior, permissions, error copy and fields identical.
+- Tests: `restful_routes_test.go` asserts 10 canonical routes + 8 aliases exist and that canonical routes stay inside the admin auth group.
+- Next batches: conversations/members, ownership transfer, ops and online update follow the same pattern until client `minVersion` is raised.

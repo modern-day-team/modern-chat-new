@@ -106,6 +106,13 @@ const DOCS: DocItem[] = [
     descEn: 'Full REST + WebSocket endpoints, params, responses & errors',
   },
   {
+    file: 'restful.md',
+    zh: 'RESTful 规范',
+    en: 'RESTful conventions',
+    descZh: '资源命名、方法、状态码、废弃策略与旧端点迁移表',
+    descEn: 'Resource naming, methods, status codes, deprecation & migration',
+  },
+  {
     file: 'frontend-guide.md',
     zh: '前端技术方案',
     en: 'Frontend guide',
@@ -249,6 +256,7 @@ const LINK_MAP: Record<string, string> = {
   'docs/architecture/设计文档.md': 'design.md',
   'docs/backend/后端需求规格.md': 'api-spec.md',
   'docs/backend/API文档.md': 'api-reference.md',
+  'docs/backend/RESTful规范.md': 'restful.md',
   'docs/frontend/前端技术方案.md': 'frontend-guide.md',
   'docs/ops/运维手册.md': 'ops-guide.md',
   'docs/backend/安全与迁移指南.md': 'security-migration-guide.md',
