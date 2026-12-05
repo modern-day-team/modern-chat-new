@@ -1,7 +1,11 @@
 // Package model 全部 GORM 模型（表结构见 docs/设计文档.md §5）。
 package model
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 // User 用户。JSON 输出即对外的 User 实体（camelCase）。
 type User struct {
@@ -26,12 +30,32 @@ type User struct {
 	TwofaMethod  string     `gorm:"size:8;default:''" json:"-"` // '' | app | email
 	TwofaEnabled bool       `gorm:"default:false" json:"-"`
 	Role         string     `gorm:"size:10;default:user" json:"role"` // user | admin
+	IsOwner      bool       `gorm:"-" json:"owner"`                   // 站长标记：DB 里 role='owner'，读库时归一为 admin + owner=true
 	TokenVersion int64      `gorm:"not null;default:1" json:"-"`
 	BannedUntil  *time.Time `json:"bannedUntil,omitempty"`
 	BanReason    *string    `gorm:"size:255" json:"banReason,omitempty"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"-"`
+	// LastLoginIP/LastLoginAt 上一次成功登录的来源：用于「换 IP 段 → 异地登录提醒」。
+	// 只留 IP 与时间，不进任何接口的 JSON（所以 json:"-"）。
+	LastLoginIP string     `gorm:"size:64" json:"-"`
+	LastLoginAt *time.Time `json:"-"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"-"`
 }
+
+// AfterFind 读库后归一历史角色：旧 fork 的首任账号 role='owner'（站长），
+// 新代码只有 user | admin 两档，统一按管理员处理，避免站长被后台挡在门外。
+func (u *User) AfterFind(*gorm.DB) error {
+	// 旧 fork 的首任账号 role='owner'（站长）。这里把它归一成「管理员 + 站长标记」，
+	// 这样存量鉴权代码（role=='admin'）不用改，而管理面板能用 owner 区分站长与管理员。
+	if u.Role == "owner" {
+		u.IsOwner = true
+		u.Role = "admin"
+	}
+	return nil
+}
+
+// IsAdmin 站点管理员。
+func (u *User) IsAdmin() bool { return u.Role == "admin" }
 
 // IsBanned 当前是否处于封禁期。
 func (u *User) IsBanned() bool {

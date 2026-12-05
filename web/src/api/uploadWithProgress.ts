@@ -1,0 +1,350 @@
+import { reactive } from 'vue'
+
+/**
+ * 带真实进度的上传底座。
+ *
+ * fetch 无法读取上传进度，所以所有上传都走 XMLHttpRequest；图片/普通文件优先尝试
+ * 服务端预签名直传（浏览器 → 对象存储，不经过业务服务器），存储不支持时自动回退到
+ * 原来的 multipart 接口。
+ */
+
+export interface UploadTask {
+  id: string
+  kind: string
+  name: string
+  size: number
+  loaded: number
+  percent: number
+  status: 'uploading' | 'done' | 'error' | 'cancelled'
+  error: string
+}
+
+/** 上传卡片的数据源，组件直接读这个数组。 */
+export const uploadTasks = reactive<UploadTask[]>([])
+
+interface UploadRuntime {
+  retry: () => void
+  abort: () => void
+  timer?: ReturnType<typeof setTimeout>
+}
+
+const runtimes = new Map<string, UploadRuntime>()
+
+let authTokenProvider: () => string | null = () => null
+
+/** 由 core/network/http.ts 注入，避免 api 层反向依赖网络层。 */
+export function setAuthTokenProvider(fn: () => string | null) {
+  authTokenProvider = fn
+}
+
+function nextId(): string {
+  return `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+}
+
+function removeTask(id: string) {
+  const index = uploadTasks.findIndex(t => t.id === id)
+  if (index >= 0) uploadTasks.splice(index, 1)
+  const runtime = runtimes.get(id)
+  if (runtime?.timer) clearTimeout(runtime.timer)
+  runtimes.delete(id)
+}
+
+export function cancelUpload(id: string) {
+  const runtime = runtimes.get(id)
+  const task = uploadTasks.find(t => t.id === id)
+  if (!runtime || !task) return
+  runtime.abort()
+  task.status = 'cancelled'
+  task.error = ''
+  runtime.timer = setTimeout(() => removeTask(id), 3000)
+}
+
+export function retryUpload(id: string) {
+  const runtime = runtimes.get(id)
+  const task = uploadTasks.find(t => t.id === id)
+  if (!runtime || !task) return
+  if (runtime.timer) {
+    clearTimeout(runtime.timer)
+    runtime.timer = undefined
+  }
+  task.status = 'uploading'
+  task.error = ''
+  task.loaded = 0
+  task.percent = 0
+  runtime.retry()
+}
+
+export function dismissUpload(id: string) {
+  removeTask(id)
+}
+
+export function clearFinishedUploads() {
+  for (const task of uploadTasks.slice()) {
+    if (task.status !== 'uploading') removeTask(task.id)
+  }
+}
+
+export interface XhrUploadOptions {
+  method?: 'POST' | 'PUT'
+  headers?: Record<string, string>
+  onProgress?: (loaded: number, total: number) => void
+  signal?: AbortSignal
+}
+
+function parseResponseHeaders(raw: string): Headers {
+  const headers = new Headers()
+  raw
+    .trim()
+    .split(/[\r\n]+/)
+    .forEach(line => {
+      const index = line.indexOf(':')
+      if (index > 0) {
+        headers.append(line.slice(0, index).trim(), line.slice(index + 1).trim())
+      }
+    })
+  return headers
+}
+
+/** 用 XHR 发请求并把进度回调出来，返回与 fetch 同构的 Response。 */
+export function uploadWithProgress(
+  url: string,
+  body: FormData | Blob,
+  options: XhrUploadOptions = {},
+): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open(options.method ?? 'POST', url, true)
+    xhr.withCredentials = true
+    xhr.responseType = 'text'
+
+    for (const [key, value] of Object.entries(options.headers ?? {})) {
+      xhr.setRequestHeader(key, value)
+    }
+
+    const signal = options.signal
+    if (signal) {
+      if (signal.aborted) {
+        reject(new DOMException('上传已取消', 'AbortError'))
+        return
+      }
+      signal.addEventListener('abort', () => xhr.abort(), { once: true })
+    }
+
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable && options.onProgress) {
+        options.onProgress(event.loaded, event.total)
+      }
+    }
+
+    xhr.onload = () => {
+      resolve(
+        new Response(xhr.responseText, {
+          status: xhr.status,
+          statusText: xhr.statusText,
+          headers: parseResponseHeaders(xhr.getAllResponseHeaders()),
+        }),
+      )
+    }
+    xhr.onerror = () => reject(new Error('网络错误，上传失败'))
+    xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'))
+    xhr.ontimeout = () => reject(new Error('上传超时'))
+
+    xhr.send(body)
+  })
+}
+
+export interface PresignResponse {
+  supported: boolean
+  kind?: string
+  key?: string
+  uploadUrl?: string
+  publicUrl?: string
+  contentType?: string
+  expiresIn?: number
+}
+
+/** 服务端不支持的 kd 返回 null，调用方回退 multipart。 */
+export async function requestPresign(
+  kind: string,
+  name: string,
+  size: number,
+  contentType: string,
+): Promise<PresignResponse | null> {
+  const token = authTokenProvider()
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  const response = await fetch('/api/upload/presign', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind, name, size, contentType }),
+  })
+  if (!response.ok) return null
+
+  const payload = await response.json().catch(() => null)
+  if (!payload) return null
+  const data = (payload as { data?: unknown }).data ?? payload
+  return data as PresignResponse
+}
+
+/** 把文件直接 PUT 到对象存储，返回是否成功。 */
+export async function putToPresigned(
+  uploadUrl: string,
+  blob: Blob,
+  contentType: string,
+  options: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
+): Promise<boolean> {
+  const response = await uploadWithProgress(uploadUrl, blob, {
+    method: 'PUT',
+    headers: { 'Content-Type': contentType || 'application/octet-stream' },
+    onProgress: options.onProgress,
+    signal: options.signal,
+  })
+  return response.ok
+}
+
+interface Envelope<T> {
+  data?: T
+  message?: string
+  msg?: string
+  code?: number | string
+}
+
+function unwrapEnvelope<T>(text: string): T {
+  if (!text) return undefined as unknown as T
+  let payload: unknown
+  try {
+    payload = JSON.parse(text)
+  } catch {
+    return text as unknown as T
+  }
+  if (payload && typeof payload === 'object') {
+    const envelope = payload as Envelope<T>
+    const looksWrapped = 'data' in envelope && ('code' in envelope || 'message' in envelope || 'msg' in envelope)
+    if (looksWrapped) return envelope.data as T
+  }
+  return payload as T
+}
+
+function errorMessageOf(text: string, status: number): string {
+  if (text) {
+    try {
+      const payload = JSON.parse(text) as Envelope<unknown>
+      const message = payload?.message || payload?.msg
+      if (message) return String(message)
+    } catch {
+      // 非 JSON 错误体，退回状态码文案
+    }
+  }
+  return `上传失败 (${status})`
+}
+
+export interface TrackedUploadInput {
+  /** 后端 multipart 路径，例如 /upload?kind=image（不含 /api 前缀）。 */
+  path: string
+  /** 接口前缀，例如 /api。 */
+  base: string
+  blob: Blob
+  name: string
+  kind: string
+  /** 原 FormData 里除 file 以外的字段，回退 multipart 时要一并带上。 */
+  extra?: Array<[string, string]>
+  contentType?: string
+}
+
+/** 上传主流程：建卡片 → 直传或 multipart → 更新进度 → 返回接口体。 */
+export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
+  const id = nextId()
+  const task: UploadTask = {
+    id,
+    kind: input.kind,
+    name: input.name,
+    size: input.blob.size,
+    loaded: 0,
+    percent: 0,
+    status: 'uploading',
+    error: '',
+  }
+  uploadTasks.push(task)
+
+  const applyProgress = (loaded: number, total: number) => {
+    task.loaded = loaded
+    task.percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100
+  }
+
+  const attempt = async (): Promise<T> => {
+    const controller = new AbortController()
+    const runtime = runtimes.get(id)
+    if (runtime) runtime.abort = () => controller.abort()
+
+    if (input.kind === 'image' || input.kind === 'file') {
+      let presign: PresignResponse | null = null
+      try {
+        presign = await requestPresign(input.kind, input.name, input.blob.size, input.contentType ?? input.blob.type)
+      } catch {
+        presign = null
+      }
+      if (presign?.supported && presign.uploadUrl && presign.publicUrl) {
+        try {
+          const ok = await putToPresigned(presign.uploadUrl, input.blob, presign.contentType ?? input.blob.type, {
+            onProgress: applyProgress,
+            signal: controller.signal,
+          })
+          if (ok) {
+            applyProgress(input.blob.size, input.blob.size)
+            return { url: presign.publicUrl, size: input.blob.size, kind: input.kind } as unknown as T
+          }
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') throw error
+          // 直传失败（签名过期、跨域等）继续走 multipart
+        }
+      }
+    }
+
+    const form = new FormData()
+    for (const [key, value] of input.extra ?? []) form.append(key, value)
+    form.append('file', input.blob, input.name)
+
+    const response = await uploadWithProgress(input.base + input.path, form, {
+      onProgress: applyProgress,
+      signal: controller.signal,
+    })
+    const text = await response.text()
+    if (!response.ok) throw new Error(errorMessageOf(text, response.status))
+    return unwrapEnvelope<T>(text)
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      task.status = 'uploading'
+      attempt()
+        .then(result => {
+          task.status = 'done'
+          task.percent = 100
+          resolve(result)
+          const timer = setTimeout(() => removeTask(id), 2500)
+          const runtime = runtimes.get(id)
+          if (runtime) runtime.timer = timer
+        })
+        .catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            task.status = 'cancelled'
+            reject(error)
+            return
+          }
+          task.status = 'error'
+          task.error = error instanceof Error ? error.message : String(error)
+          reject(error)
+        })
+    }
+
+    runtimes.set(id, {
+      retry: start,
+      abort: () => {
+        const runtime = runtimes.get(id)
+        if (runtime?.abort) runtime.abort()
+      },
+    })
+    start()
+  })
+}

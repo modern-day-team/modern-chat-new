@@ -1,3 +1,4 @@
+import { runTrackedUpload, setAuthTokenProvider } from '../../api/uploadWithProgress'
 /** REST 客户端：统一前缀 /api、Bearer 鉴权、错误归一。 */
 
 const BASE = '/api'
@@ -78,7 +79,6 @@ const CLIENT_HEADERS: Record<string, string> = {
  * finally 能正常收尾。
  */
 const REQUEST_TIMEOUT = 15_000
-const UPLOAD_TIMEOUT = 60_000
 
 export class ApiError extends Error {
   constructor(
@@ -223,39 +223,23 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
  * 而 FormData 必须让浏览器自己补 boundary（手工设会导致后端解析失败）。
  */
 async function upload<T>(path: string, form: FormData): Promise<T> {
-  const token = getToken()
-  const ctrl = new AbortController()
-  const run = async (): Promise<T> => {
-    let res: Response
-    try {
-      res = await fetch(BASE + path, {
-        method: 'POST',
-        headers: { ...CLIENT_HEADERS, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: form,
-        signal: ctrl.signal,
-      })
-    } catch (e) {
-      const aborted = (e as Error)?.name === 'AbortError'
-      throw new ApiError(0, aborted ? '上传超时，请稍后重试' : '网络连接失败，请检查网络后重试')
-    }
-
-    if (res.status === 401) {
-      setToken('')
-      unauthorizedHandler?.()
-      redirectToLogin()
-      throw new ApiError(401, '登录已失效，请重新登录')
-    }
-
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-    if (!res.ok) {
-      throw new ApiError(
-        res.status,
-        typeof data.error === 'string' ? data.error : `上传失败（${res.status}）`,
-      )
-    }
-    return data as T
-  }
-  return withTimeout(run(), UPLOAD_TIMEOUT, '上传超时，请稍后重试', ctrl)
+  const raw = form.get('file')
+  if (!(raw instanceof Blob)) throw new Error('缺少上传文件')
+  const fileName = raw instanceof File && raw.name ? raw.name : 'upload'
+  const kindMatch = /[?&]kind=([a-z]+)/.exec(path)
+  const extra: Array<[string, string]> = []
+  form.forEach((value, key) => {
+    if (key !== 'file' && typeof value === 'string') extra.push([key, value])
+  })
+  return runTrackedUpload<T>({
+    path,
+    base: BASE,
+    blob: raw,
+    name: fileName,
+    kind: kindMatch?.[1] ?? 'file',
+    extra,
+    contentType: raw.type,
+  })
 }
 
 /**
@@ -322,3 +306,6 @@ export const http = {
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
+
+// 让 XHR 上传复用同一套鉴权 token。
+setAuthTokenProvider(getToken)

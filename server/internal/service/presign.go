@@ -1,0 +1,139 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+)
+
+// ErrPresignNotSupported 表示当前存储后端不支持浏览器直传（例如本地磁盘）。
+var ErrPresignNotSupported = errors.New("storage does not support presigned upload")
+
+const (
+	// DefaultPresignTTL 预签名 URL 的有效期。
+	DefaultPresignTTL = 15 * time.Minute
+	// MaxPresignTTL 预签名 URL 允许的最长有效期。
+	MaxPresignTTL = 7 * 24 * time.Hour
+)
+
+// Presigner 让浏览器把文件直传到存储后端，服务端只签发一次性 PUT URL。
+type Presigner interface {
+	// PresignPut 返回一个 HTTP PUT 到 key 的预签名地址。
+	PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error)
+}
+
+// PublicURLer 把存储 key 还原为浏览器可访问的公网地址。
+type PublicURLer interface {
+	PublicURL(key string) string
+}
+
+// extMime 是直传允许的扩展名白名单，避免客户端写入任意后缀。
+var extMime = map[string]string{
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".pdf":  "application/pdf",
+	".zip":  "application/zip",
+	".txt":  "text/plain",
+}
+
+// mimeExt 是 contentType 到扩展名的反向映射，用于客户端只给 contentType 的情况。
+var mimeExt = map[string]string{
+	"image/jpeg":      ".jpg",
+	"image/png":       ".png",
+	"image/webp":      ".webp",
+	"image/gif":       ".gif",
+	"application/pdf": ".pdf",
+	"application/zip": ".zip",
+	"text/plain":      ".txt",
+}
+
+// PresignKey 生成直传使用的存储 key，并返回应当签入预签名 URL 的 Content-Type。
+//
+// key 规则与 Storage.Save 保持一致：年/月/随机串+扩展名。文件名只用于取扩展名，
+// 不会出现在 key 里，因此客户端无法通过文件名注入路径。
+func PresignKey(name, contentType string) (key string, resolvedType string, err error) {
+	cleaned := strings.TrimSpace(name)
+	cleaned = strings.ReplaceAll(cleaned, "\\", "/")
+	cleaned = path.Base(cleaned)
+	if cleaned == "." || cleaned == "/" || cleaned == ".." {
+		cleaned = ""
+	}
+
+	ext := strings.ToLower(path.Ext(cleaned))
+	declared := strings.ToLower(strings.TrimSpace(contentType))
+	if i := strings.IndexByte(declared, ';'); i >= 0 {
+		declared = strings.TrimSpace(declared[:i])
+	}
+
+	if ext == "" {
+		// 客户端没给扩展名时，用 contentType 推断。
+		if guess, ok := mimeExt[declared]; ok {
+			ext = guess
+		}
+	}
+	if ext != "" {
+		mime, ok := extMime[ext]
+		if !ok {
+			return "", "", fmt.Errorf("不支持的文件类型：%s", ext)
+		}
+		resolvedType = mime
+	}
+	if resolvedType == "" {
+		if declared == "" {
+			return "", "", errors.New("缺少文件类型")
+		}
+		resolvedType = declared
+		if guess, ok := mimeExt[declared]; ok && ext == "" {
+			ext = guess
+		}
+	}
+	if ext == "" {
+		return "", "", errors.New("缺少文件扩展名")
+	}
+
+	now := time.Now()
+	key = path.Join(now.Format("2006"), now.Format("01"), randomName()+ext)
+	return key, resolvedType, nil
+}
+
+// clampPresignTTL 把有效期限制在 (0, MaxPresignTTL] 内。
+func clampPresignTTL(ttl time.Duration) time.Duration {
+	if ttl <= 0 {
+		return DefaultPresignTTL
+	}
+	if ttl > MaxPresignTTL {
+		return MaxPresignTTL
+	}
+	return ttl
+}
+
+// PresignPut 为 S3 兼容存储签发 PUT 直传地址。
+func (s *S3Storage) PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
+	ttl = clampPresignTTL(ttl)
+	u, err := s.client.PresignedPutObject(ctx, s.bucket, key, ttl)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
+// PublicURL 返回 S3 对象的公网访问地址。
+func (s *S3Storage) PublicURL(key string) string {
+	return strings.TrimRight(s.publicBase, "/") + "/" + strings.TrimLeft(key, "/")
+}
+
+// PresignPut 对本地存储永远返回 ErrPresignNotSupported。
+func (l *LocalStorage) PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
+	return "", ErrPresignNotSupported
+}
+
+// PublicURL 返回本地存储的访问地址。
+func (l *LocalStorage) PublicURL(key string) string {
+	return strings.TrimRight(l.baseURL, "/") + "/" + strings.TrimLeft(key, "/")
+}

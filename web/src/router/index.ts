@@ -15,6 +15,12 @@ const router = createRouter({
     // 不加 guest：已登录用户点邮件里的 /forgot?token=xxx 必须能完成重置，
     // 否则会被守卫直接送到 /chat、把令牌丢掉
     { path: '/forgot', name: 'forgot', component: () => import('@/views/ForgotView.vue') },
+    // 邮件模板里的重置链接是 /app/reset?token=xxx（模板在腾讯云 SES 审核过后固定，
+    // 不能改），这里给同一页加个别名，免得用户点邮件链接落到 404 再被兜底到 /chat。
+    { path: '/reset', name: 'reset', component: () => import('@/views/ForgotView.vue') },
+    // 公告/通知邮件里的 /app/notice/<片段>：站内公告写进系统会话，没有独立详情页，
+    // 统一回落到聊天首页（保留路径以免出现 404 观感）。
+    { path: '/notice/:pathMatch(.*)*', name: 'notice', redirect: '/chat' },
     // 设置：公开（未登录时仅可改外观）
     {
       path: '/settings',

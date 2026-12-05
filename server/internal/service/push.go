@@ -99,6 +99,8 @@ func PushPreview(content, msgType string) string {
 		return "[视频]"
 	case "chatcard":
 		return "[聊天记录]"
+	case "file":
+		return "[文件]"
 	}
 	if r := []rune(content); len(r) > 60 {
 		return string(r[:60]) + "…"

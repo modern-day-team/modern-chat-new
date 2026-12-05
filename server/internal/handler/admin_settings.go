@@ -32,16 +32,19 @@ type smtpSetting struct {
 	APIKey    string `json:"apiKey,omitempty"`
 	HasAPIKey bool   `json:"hasApiKey"`
 	// 腾讯云 SES：SecretId 回显；SecretKey 只提交不回显。
-	SESSecretID        string `json:"sesSecretId"`
-	SESSecretKey       string `json:"sesSecretKey,omitempty"`
-	HasSESSecretKey    bool   `json:"hasSesSecretKey"`
-	SESRegion          string `json:"sesRegion"`
-	SESTemplateID      string `json:"sesTemplateId"`
-	SESResetTemplateID string `json:"sesResetTemplateId"`
-	Host               string `json:"host"`
-	Port               string `json:"port"`
-	User               string `json:"user"`
-	From               string `json:"from"`
+	SESSecretID           string `json:"sesSecretId"`
+	SESSecretKey          string `json:"sesSecretKey,omitempty"`
+	HasSESSecretKey       bool   `json:"hasSesSecretKey"`
+	SESRegion             string `json:"sesRegion"`
+	SESTemplateID         string `json:"sesTemplateId"`
+	SESResetTemplateID    string `json:"sesResetTemplateId"`
+	SESNoticeTemplateID   string `json:"sesNoticeTemplateId"`
+	SESLoginTemplateID    string `json:"sesLoginTemplateId"`
+	SESAnnounceTemplateID string `json:"sesAnnounceTemplateId"`
+	Host                  string `json:"host"`
+	Port                  string `json:"port"`
+	User                  string `json:"user"`
+	From                  string `json:"from"`
 	// Pass 仅用于提交；读取时为空 → omitempty 不出现在响应里
 	Pass    string `json:"pass,omitempty"`
 	HasPass bool   `json:"hasPass"`
@@ -141,19 +144,22 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	}
 	view := settingsView{
 		SMTP: smtpSetting{
-			Provider:           all[store.KeyMailProvider],
-			APIURL:             all[store.KeyMailAPIURL],
-			HasAPIKey:          all[store.KeyMailAPIKey] != "",
-			SESSecretID:        all[store.KeyMailSESSecretID],
-			HasSESSecretKey:    all[store.KeyMailSESSecretKey] != "",
-			SESRegion:          all[store.KeyMailSESRegion],
-			SESTemplateID:      all[store.KeyMailSESTemplateID],
-			SESResetTemplateID: all[store.KeyMailSESResetTemplateID],
-			Host:               all[store.KeySMTPHost],
-			Port:               all[store.KeySMTPPort],
-			User:               all[store.KeySMTPUser],
-			From:               all[store.KeySMTPFrom],
-			HasPass:            all[store.KeySMTPPass] != "",
+			Provider:              all[store.KeyMailProvider],
+			APIURL:                all[store.KeyMailAPIURL],
+			HasAPIKey:             all[store.KeyMailAPIKey] != "",
+			SESSecretID:           all[store.KeyMailSESSecretID],
+			HasSESSecretKey:       all[store.KeyMailSESSecretKey] != "",
+			SESRegion:             all[store.KeyMailSESRegion],
+			SESTemplateID:         all[store.KeyMailSESTemplateID],
+			SESResetTemplateID:    all[store.KeyMailSESResetTemplateID],
+			SESNoticeTemplateID:   all[store.KeyMailSESNoticeTemplateID],
+			SESLoginTemplateID:    all[store.KeyMailSESLoginTemplateID],
+			SESAnnounceTemplateID: all[store.KeyMailSESAnnounceTemplateID],
+			Host:                  all[store.KeySMTPHost],
+			Port:                  all[store.KeySMTPPort],
+			User:                  all[store.KeySMTPUser],
+			From:                  all[store.KeySMTPFrom],
+			HasPass:               all[store.KeySMTPPass] != "",
 		},
 		Redis: redisSetting{
 			Addr:    all[store.KeyRedisAddr],
@@ -250,8 +256,12 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
 	// 当前 mailer 已启用，或本次提交带齐了对应通道的必填项，都算配好。
 	if req.Site.RequireEmailVerify {
+		// 密钥类字段出于安全不会回显：站长只改其它项时 apiKey/pass 提交为空，
+		// 不能再要求本次请求携带密钥，否则「已保存过密钥」的站点会误判为未配置。
+		// 因此同时参考库里已保存的完整配置。
+		_, savedReady := h.settings.MailConfig(h.cfg.SMTP.LogResetLink)
 		p := strings.TrimSpace(req.SMTP.Provider)
-		ready := h.mailer.Config().Enabled() || strings.TrimSpace(req.SMTP.Host) != "" ||
+		ready := h.mailer.Ready() || savedReady || strings.TrimSpace(req.SMTP.Host) != "" ||
 			(p == "api" && strings.TrimSpace(req.SMTP.APIURL) != "" && strings.TrimSpace(req.SMTP.APIKey) != "") ||
 			(p == "ses" && strings.TrimSpace(req.SMTP.SESSecretID) != "" &&
 				strings.TrimSpace(req.SMTP.SESSecretKey) != "" && strings.TrimSpace(req.SMTP.From) != "")
@@ -311,19 +321,22 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	}
 
 	updates := map[string]string{
-		store.KeyMailProvider:           strings.TrimSpace(req.SMTP.Provider),
-		store.KeyMailAPIURL:             strings.TrimSpace(req.SMTP.APIURL),
-		store.KeyMailAPIKey:             req.SMTP.APIKey,
-		store.KeyMailSESSecretID:        strings.TrimSpace(req.SMTP.SESSecretID),
-		store.KeyMailSESSecretKey:       req.SMTP.SESSecretKey,
-		store.KeyMailSESRegion:          strings.TrimSpace(req.SMTP.SESRegion),
-		store.KeyMailSESTemplateID:      strings.TrimSpace(req.SMTP.SESTemplateID),
-		store.KeyMailSESResetTemplateID: strings.TrimSpace(req.SMTP.SESResetTemplateID),
-		store.KeySMTPHost:               strings.TrimSpace(req.SMTP.Host),
-		store.KeySMTPPort:               strings.TrimSpace(req.SMTP.Port),
-		store.KeySMTPUser:               strings.TrimSpace(req.SMTP.User),
-		store.KeySMTPFrom:               strings.TrimSpace(req.SMTP.From),
-		store.KeySMTPPass:               req.SMTP.Pass,
+		store.KeyMailProvider:              strings.TrimSpace(req.SMTP.Provider),
+		store.KeyMailAPIURL:                strings.TrimSpace(req.SMTP.APIURL),
+		store.KeyMailAPIKey:                req.SMTP.APIKey,
+		store.KeyMailSESSecretID:           strings.TrimSpace(req.SMTP.SESSecretID),
+		store.KeyMailSESSecretKey:          req.SMTP.SESSecretKey,
+		store.KeyMailSESRegion:             strings.TrimSpace(req.SMTP.SESRegion),
+		store.KeyMailSESTemplateID:         strings.TrimSpace(req.SMTP.SESTemplateID),
+		store.KeyMailSESResetTemplateID:    strings.TrimSpace(req.SMTP.SESResetTemplateID),
+		store.KeyMailSESNoticeTemplateID:   strings.TrimSpace(req.SMTP.SESNoticeTemplateID),
+		store.KeyMailSESLoginTemplateID:    strings.TrimSpace(req.SMTP.SESLoginTemplateID),
+		store.KeyMailSESAnnounceTemplateID: strings.TrimSpace(req.SMTP.SESAnnounceTemplateID),
+		store.KeySMTPHost:                  strings.TrimSpace(req.SMTP.Host),
+		store.KeySMTPPort:                  strings.TrimSpace(req.SMTP.Port),
+		store.KeySMTPUser:                  strings.TrimSpace(req.SMTP.User),
+		store.KeySMTPFrom:                  strings.TrimSpace(req.SMTP.From),
+		store.KeySMTPPass:                  req.SMTP.Pass,
 
 		store.KeyRedisAddr: strings.TrimSpace(req.Redis.Addr),
 		store.KeyRedisDB:   strings.TrimSpace(req.Redis.DB),
@@ -481,6 +494,32 @@ func (h *AdminHandler) reloadSMTP() {
 		cfg = h.cfg.SMTP
 	}
 	h.mailer.SetConfig(cfg)
+
+	// 同时把库里的 SES 模板配置套到 Mailer（旧版 SES 配置仍走环境变量）
+	ses := h.cfg.SES
+	if cfg.SESSecretID != "" {
+		ses.SecretID = cfg.SESSecretID
+	}
+	if cfg.SESSecretKey != "" {
+		ses.SecretKey = cfg.SESSecretKey
+	}
+	ses.Region = cfg.SESRegion
+	if cfg.SESTemplateID != "" {
+		ses.TemplateCode = cfg.SESTemplateID
+	}
+	if cfg.SESResetTemplateID != "" {
+		ses.TemplateReset = cfg.SESResetTemplateID
+	}
+	if cfg.SESNoticeTemplateID != "" {
+		ses.TemplateNotice = cfg.SESNoticeTemplateID
+	}
+	if cfg.SESLoginTemplateID != "" {
+		ses.TemplateLogin = cfg.SESLoginTemplateID
+	}
+	if cfg.SESAnnounceTemplateID != "" {
+		ses.TemplateAnnounce = cfg.SESAnnounceTemplateID
+	}
+	h.mailer.SetSESConfig(ses)
 }
 
 func describeSettings(req settingsPayload) string {

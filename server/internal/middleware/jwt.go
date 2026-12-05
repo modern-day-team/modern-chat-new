@@ -261,6 +261,16 @@ func setAuthCookie(c *gin.Context, token string) {
 	SetAuthCookie(c.Writer, c.Request, token)
 }
 
+// CookieDomain 非空时登录 cookie 的作用域放宽到父域（例如 .modern-chat.top）。
+// 同一父域下的管理面板（admin.modern-chat.top）需要在服务端读取当前聊天站登录态，
+// 才能做到「登录过聊天站就自动进入管理面板」；留空则保持 host-only，跨站不可见。
+var CookieDomain string
+
+// ChatBridgeCookieName 是给同父域其它站点（管理面板）识别的会话 cookie。
+// 与 mc_auth 同名会在管理面板自己的同源 cookie 面前产生歧义，故单独一个名字；
+// 值就是同一枚 JWT，管理面板拿它作 Authorization 回调聊天站的 /api/me 换取身份。
+const ChatBridgeCookieName = "mc_chat_sess"
+
 // SetAuthCookie 写入登录 cookie（gin 之外的场景：WS 握手、登录/注册响应）。
 // 每次带 Authorization 的已登录请求也会经 Auth 中间件补发一次，
 // 因此存量用户（localStorage 有 token、浏览器无 cookie）在升级后
@@ -279,6 +289,19 @@ func SetAuthCookie(w http.ResponseWriter, r *http.Request, token string) {
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
+	// 跨子域桥接 cookie：只在配置了父域时下发，方便管理面板自动登录
+	if CookieDomain != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     ChatBridgeCookieName,
+			Value:    token,
+			Path:     "/",
+			Domain:   CookieDomain,
+			MaxAge:   int(TokenTTL.Seconds()),
+			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
 }
 
 // ClearAuthCookie 清除登录 cookie（主动退出登录时调用）。
@@ -287,6 +310,10 @@ func ClearAuthCookie(c *gin.Context) {
 	secure := c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https"
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(AuthCookieName, "", -1, "/", "", secure, true)
+	// 桥接 cookie 有父域作用域，必须带同样的 Domain 才能删掉
+	if CookieDomain != "" {
+		c.SetCookie(ChatBridgeCookieName, "", -1, "/", CookieDomain, secure, true)
+	}
 }
 
 func abort401(c *gin.Context) {

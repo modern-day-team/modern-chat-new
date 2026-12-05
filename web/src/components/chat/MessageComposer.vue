@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -11,6 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useSiteStore } from '@/stores/site'
 import type { ConversationMember } from '@/types/proto'
+import UploadProgressStack from './UploadProgressStack.vue'
 
 const convStore = useConversationsStore()
 /**
@@ -294,9 +295,42 @@ function toggleStickerPanel() {
  * 之前三处各自直接调 sendMedia，导致「先引用再发图」时引用被静默丢掉，
  * 而且引用条还挂在输入框上，用户以为引用发出去了。
  */
+
+// ===== 文件上传 =====
+// 任意文件走 upload(kind=file)，消息类型记作 file；文件名编码在 URL 的 ?name= 上，
+// 这样渲染端不必新增字段也能显示原名（COS 的对象键只保留扩展名）。
+const fileInput = ref<HTMLInputElement | null>(null)
+
+function pickFile() {
+  fileInput.value?.click()
+}
+
+async function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 允许连续选同一个文件
+  const convId = convStore.currentConvId
+  if (!file || !convId) return
+  const maxFile = siteStore.config.maxFileMB || 20
+  if (file.size > maxFile << 20) {
+    void MessagePlugin.warning(t('message.fileTooLargeMB', { mb: maxFile }))
+    return
+  }
+  activeUploads.value += 1
+  try {
+    const r = await mediaApi.upload('file', file, file.name)
+    const sep = r.url.includes('?') ? '&' : '?'
+    sendMediaMsg(convId, 'file', r.url + sep + 'name=' + encodeURIComponent(file.name))
+  } catch {
+    void MessagePlugin.error(t('message.fileUploadFailed'))
+  } finally {
+    activeUploads.value -= 1
+  }
+}
+
 function sendMediaMsg(
   convId: number,
-  msgType: 'image' | 'audio' | 'sticker' | 'video',
+  msgType: 'image' | 'audio' | 'sticker' | 'video' | 'file',
   url: string,
 ) {
   convStore.sendMedia(convId, msgType, url, {
@@ -573,6 +607,7 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <footer class="mc-composer">
+    <UploadProgressStack />
     <div class="mc-composer__box">
       <!-- 禁言提示：到期自动恢复，无需手动操作 -->
       <div v-if="mutedUntil" class="mc-composer__mute">
@@ -683,6 +718,23 @@ function onKeydown(e: KeyboardEvent) {
         <div class="mc-composer__tools">
           <!-- 图片 -->
           <button
+          type="button"
+          class="mc-tool"
+          :disabled="uploading || recording || !!editing || !canSpeak"
+          :title="t('message.uploadFile')"
+          :aria-label="t('message.uploadFile')"
+          @click="pickFile"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M12 5v14M5 12h14"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
             type="button"
             class="mc-tool"
             :disabled="uploading || recording || !!editing || !canSpeak"
@@ -821,6 +873,12 @@ function onKeydown(e: KeyboardEvent) {
           class="mc-composer__file"
           @change="onStickerChange"
         />
+<input
+  ref="fileInput"
+  type="file"
+  class="mc-composer__file"
+  @change="onFileChange"
+/>
 
         <div class="mc-composer__right">
           <span

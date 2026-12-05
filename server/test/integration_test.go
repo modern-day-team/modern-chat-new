@@ -95,7 +95,7 @@ func setup(t *testing.T) *env {
 	r := router.New(router.Deps{
 		Cfg:      config.Config{JWTSecret: jwtSecret, PluginMaxSize: 1 << 20},
 		DB:       db,
-		Mailer:   service.NewMailer(config.SMTPConfig{}),
+		Mailer:   service.NewMailer(config.SMTPConfig{}, config.SESConfig{}),
 		Notifier: hub,
 		WS:       hub,
 		Settings: settingsStore,
@@ -1880,6 +1880,11 @@ func TestAdminActions(t *testing.T) {
 	bobToken, bob := register(t, e, "act-bob")
 	register(t, e, "act-carol")
 
+	// 角色调整只允许站长执行：测试库没有初始化站长，直接把首个账号提升为 owner。
+	if err := e.db.Exec("UPDATE users SET role = 'owner' WHERE id = ?", admin.ID).Error; err != nil {
+		t.Fatalf("set owner: %v", err)
+	}
+
 	call := func(method, path, asToken, body string) (int, map[string]any) {
 		t.Helper()
 		var reader *strings.Reader
@@ -1928,6 +1933,17 @@ func TestAdminActions(t *testing.T) {
 	code, _ = call(http.MethodPost, fmt.Sprintf("/api/admin/users/%d/role", bob.ID), token, `{"role":"root"}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("非法角色应 400，got %d", code)
+	}
+	// 角色变更会让目标账号的旧会话失效（token_version+1），bob 需重新登录
+	code, lr := call(http.MethodPost, "/api/auth/login", "",
+		`{"username":"act-bob","password":"secret123"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bob 重新登录应成功，got %d %v", code, lr)
+	}
+	if s, ok := lr["token"].(string); ok && s != "" {
+		bobToken = s
+	} else {
+		t.Fatalf("bob 重新登录未返回 token：%v", lr)
 	}
 
 	// ===== 2) 全站公告 =====

@@ -412,7 +412,19 @@ func randomPassword(n int) string {
 }
 
 // SetRole 调整用户角色（设 / 取消站长）。禁止把最后一个站长降级。
+// SetRole 调整账号角色：只有站长能改，且只能改成「管理员」或「用户」。
+// 站长自身不能在这里降级（要换站长必须走「转让站长」并由对方确认），
+// 目标若是站长同样拒绝，避免出现两个站长或站点没人能管。
 func (h *AdminHandler) SetRole(c *gin.Context) {
+	me := middleware.UserFrom(c)
+	if me == nil {
+		fail(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+	if !me.IsOwner {
+		fail(c, http.StatusForbidden, store.ErrOwnerOnly.Error())
+		return
+	}
 	id, ok := parseUserID(c)
 	if !ok {
 		return
@@ -420,49 +432,53 @@ func (h *AdminHandler) SetRole(c *gin.Context) {
 	var req struct {
 		Role string `json:"role"`
 	}
-	if !bind(c, &req) {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "请求参数不合法")
 		return
 	}
 	if req.Role != "admin" && req.Role != "user" {
 		fail(c, http.StatusBadRequest, "role 只能是 admin 或 user")
 		return
 	}
-	u, err := h.users.ByID(id)
-	if err != nil {
-		internal(c, err)
+	if id == me.ID {
+		fail(c, http.StatusForbidden, store.ErrSelfRoleChange.Error())
 		return
 	}
-	if u == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
+	raw, err := h.users.RawRole(id)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "读取账号失败")
+		return
+	}
+	if raw == "owner" {
+		fail(c, http.StatusForbidden, store.ErrOwnerImmutable.Error())
+		return
+	}
+	u, err := h.users.ByID(id)
+	if err != nil || u == nil {
+		fail(c, http.StatusNotFound, "账号不存在")
 		return
 	}
 	if u.Role == req.Role {
 		c.JSON(http.StatusOK, gin.H{"ok": true, "changed": false})
 		return
 	}
-	// 降级判断与写入在同一事务内（行锁串行化），避免两个管理员并发降级对方
-	// 都通过「至少还有一名站长」检查，最终一个站长都不剩。
-	changed, err := h.users.SetRole(u.ID, req.Role)
+	changed, err := h.users.SetRole(id, req.Role)
 	if err != nil {
 		if errors.Is(err, store.ErrLastAdmin) {
-			fail(c, http.StatusForbidden, "至少需要保留一个站长")
+			fail(c, http.StatusForbidden, "至少需要保留一名管理员")
 			return
 		}
-		internal(c, err)
+		fail(c, http.StatusInternalServerError, "更新角色失败")
 		return
 	}
-	if !changed {
-		c.JSON(http.StatusOK, gin.H{"ok": true, "changed": false})
-		return
+	// 角色变化后让目标账号的旧会话失效，避免降级后仍带着管理员权限。
+	if err := h.users.BumpTokenVersion(id); err != nil {
+		slog.Warn("bump token version failed", "user", u.Username, "err", err)
 	}
-	// 鉴权中间件每次请求都按 id 查库，角色变更立即生效，无需 token_version+1
 	h.audit(c, "set_role", "user", u.ID, u.Username, "role="+req.Role)
-	slog.Warn("user role changed",
-		"target", u.ID, "username", u.Username, "role", req.Role, "by", middleware.UserFrom(c).ID)
-	c.JSON(http.StatusOK, gin.H{"ok": true, "changed": true})
+	slog.Warn("user role changed", "target", u.Username, "role", req.Role, "by", me.Username)
+	c.JSON(http.StatusOK, gin.H{"ok": true, "changed": changed})
 }
-
-// PurgePlugin 按插件名强制卸载（userId=0 表示所有用户）。
 func (h *AdminHandler) PurgePlugin(c *gin.Context) {
 	var req struct {
 		Name   string `json:"name"`
@@ -540,12 +556,43 @@ func (h *AdminHandler) Announce(c *gin.Context) {
 	h.audit(c, "announce", "system", conv.ID, "系统通知", content)
 	slog.Warn("announce sent",
 		"conv", conv.ID, "msg", msg.ID, "recipients", len(userIDs), "by", admin.ID)
+	// 站内推送之外的邮件副本：异步发，不拖慢接口；失败只记日志（公告本身已经送达）。
+	go h.mailAnnounce(conv.ID, content)
 	c.JSON(http.StatusOK, gin.H{
 		"ok":         true,
 		"convId":     conv.ID,
 		"messageId":  msg.ID,
 		"recipients": len(userIDs),
 	})
+}
+
+// mailAnnounce 把全站公告按腾讯云 SES 公告模板（240872）抄送一份到邮箱。
+//
+// 模板里的链接是 https://<站点>/app/{{noticePath}}，所以 noticePath 给一个能
+// 定位到这次公告的稳定片段；页面侧没有对应路由时前端会回落到聊天首页。
+func (h *AdminHandler) mailAnnounce(convID uint, content string) {
+	if h.mailer == nil || !h.mailer.Ready() {
+		return
+	}
+	recips, err := h.users.AnnounceRecipients()
+	if err != nil {
+		slog.Error("announce mail: list recipients", "err", err.Error())
+		return
+	}
+	if len(recips) == 0 {
+		return
+	}
+	title := "站点公告"
+	path := fmt.Sprintf("system-%d", convID)
+	sent, failed := 0, 0
+	for _, r := range recips {
+		if err := h.mailer.SendAnnounce(r.Email, title, content, path); err != nil {
+			failed++
+			continue
+		}
+		sent++
+	}
+	slog.Info("announce mail done", "conv", convID, "sent", sent, "failed", failed)
 }
 
 // Audits 操作审计列表（最新在前）。

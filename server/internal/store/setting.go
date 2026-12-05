@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -27,12 +28,24 @@ const (
 	// 重置密码单独一个模板：腾讯云要求模板体现具体业务、变量占比不超过 1:5，
 	// 验证码与重置共用一个「全内容」变量会被审核拒绝。
 	KeyMailSESResetTemplateID = "mail.sesResetTemplateId"
+	// 通知/登录通知/公告各自一个模板 ID；留空时该用途回退纯文本。
+	KeyMailSESNoticeTemplateID   = "mail.sesNoticeTemplateId"
+	KeyMailSESLoginTemplateID    = "mail.sesLoginTemplateId"
+	KeyMailSESAnnounceTemplateID = "mail.sesAnnounceTemplateId"
 
 	KeySMTPHost = "smtp.host"
 	KeySMTPPort = "smtp.port"
 	KeySMTPUser = "smtp.user"
 	KeySMTPPass = "smtp.pass" // 加密
 	KeySMTPFrom = "smtp.from"
+
+	// 发信风控（防止邮件接口被当炮台打）：三项都可后台即时调整，0 = 关闭该项。
+	//   mail.noticeDedupMinutes 同一账号的登录类通知在多少分钟内只发一封（默认 5）
+	//   mail.dailyLimit         单一邮箱 24 小时内的发信上限（默认 50）
+	//   mail.intervalSeconds    同一「邮箱 + IP」两次发信的最小间隔（默认 60）
+	KeyMailNoticeDedupMin = "mail.noticeDedupMinutes"
+	KeyMailDailyLimit     = "mail.dailyLimit"
+	KeyMailIntervalSec    = "mail.intervalSeconds"
 
 	KeyRedisAddr = "redis.addr"
 	KeyRedisPass = "redis.pass" // 加密
@@ -86,7 +99,9 @@ var knownKeys = map[string]bool{
 	KeyMailProvider: true, KeyMailAPIURL: true, KeyMailAPIKey: true,
 	KeyMailSESSecretID: true, KeyMailSESSecretKey: true, KeyMailSESRegion: true,
 	KeyMailSESTemplateID: true, KeyMailSESResetTemplateID: true,
+	KeyMailSESNoticeTemplateID: true, KeyMailSESLoginTemplateID: true, KeyMailSESAnnounceTemplateID: true,
 	KeySMTPHost: true, KeySMTPPort: true, KeySMTPUser: true, KeySMTPPass: true, KeySMTPFrom: true,
+	KeyMailNoticeDedupMin: true, KeyMailDailyLimit: true, KeyMailIntervalSec: true,
 	KeyRedisAddr: true, KeyRedisPass: true, KeyRedisDB: true,
 	KeyStorageProvider: true, KeyStorageEndpoint: true, KeyStorageRegion: true, KeyStorageBucket: true,
 	KeyStorageAccessKey: true, KeyStorageSecretKey: true, KeyStoragePublicBase: true,
@@ -266,6 +281,56 @@ type Ops struct {
 	MaxStorageMB     int
 	LoginMaxAttempts int
 	LoginLockMinutes int
+	// MailNoticeDedupMin 同一账号登录类通知的去重窗口（分钟，0=每次都发）
+	MailNoticeDedupMin int
+	// MailDailyLimit 单一邮箱 24 小时内发信上限（0=不限制）
+	MailDailyLimit int
+	// MailIntervalSec 同一「邮箱 + IP」两次发信的最小间隔（秒，0=不限制）
+	MailIntervalSec int
+}
+
+// MailDailyWindow 日限额的统计窗口：固定 24 小时（配置项只调数量，不调窗口）。
+const MailDailyWindow = 24 * time.Hour
+
+// MailRestriction 一次发信被风控拦下的原因与解除时间。
+type MailRestriction struct {
+	// Until 什么时候恢复（提示里给用户看的就是它）
+	Until time.Time
+	// Reason daily = 日限额，interval = 发送间隔
+	Reason string
+}
+
+// Message 用户可见的提示文案（与产品口径一致，不要各写一套）。
+func (r MailRestriction) Message() string {
+	return "您的邮件发送过于频繁，已限制发送邮件到：" + r.Until.Local().Format("2006-01-02 15:04") +
+		"，如有问题联系管理员"
+}
+
+// CheckMailInterval 发送间隔：同一「邮箱 + IP」在 MailIntervalSec 内只放行一次。
+// last 是该组合上一次发信时间（零值表示从未发过）。
+func (o Ops) CheckMailInterval(last, now time.Time) *MailRestriction {
+	if o.MailIntervalSec <= 0 || last.IsZero() {
+		return nil
+	}
+	until := last.Add(time.Duration(o.MailIntervalSec) * time.Second)
+	if now.Before(until) {
+		return &MailRestriction{Until: until, Reason: "interval"}
+	}
+	return nil
+}
+
+// CheckMailDaily 日限额：24 小时内同一邮箱已发 count 封（limit 为上限）。
+// first 是窗口内最早一封的时间——「限制到」= 它 + 24 小时，这样提示的是一个
+// 会自然滚动的窗口，而不是每次尝试都把封锁时间往后推（那样等于永久封禁）。
+func (o Ops) CheckMailDaily(count int64, first, now time.Time) *MailRestriction {
+	if o.MailDailyLimit <= 0 || count < int64(o.MailDailyLimit) {
+		return nil
+	}
+	until := first.Add(MailDailyWindow)
+	if until.Before(now) {
+		until = now.Add(MailDailyWindow)
+	}
+	return &MailRestriction{Until: until, Reason: "daily"}
 }
 
 // DefaultOps 缺省值。后台没配过任何一项时的行为，与改造前完全一致。
@@ -289,6 +354,11 @@ func DefaultOps() Ops {
 		MaxVideoMB:         30,
 		LoginMaxAttempts:   5,
 		LoginLockMinutes:   15,
+		// 发信风控默认值：登录类通知 5 分钟内只发一封、单邮箱每天 50 封、
+		// 同一邮箱+IP 每 60 秒一封。
+		MailNoticeDedupMin: 5,
+		MailDailyLimit:     50,
+		MailIntervalSec:    60,
 	}
 }
 
@@ -375,7 +445,22 @@ func OpsFrom(all map[string]string) Ops {
 		out.LoginMaxAttempts = clampInt(raw, 2, 20, def.LoginMaxAttempts)
 	}
 	out.LoginLockMinutes = clampInt(all[KeySecurityLoginLockMinutes], 1, 1440, def.LoginLockMinutes)
+
+	// 发信风控：0 = 关闭该项（与 LoginMaxAttempts 的 0=关闭 口径一致）
+	out.MailNoticeDedupMin = clampZeroInt(all[KeyMailNoticeDedupMin], 1, 1440, def.MailNoticeDedupMin)
+	out.MailDailyLimit = clampZeroInt(all[KeyMailDailyLimit], 1, 1000, def.MailDailyLimit)
+	out.MailIntervalSec = clampZeroInt(all[KeyMailIntervalSec], 1, 3600, def.MailIntervalSec)
 	return out
+}
+
+// clampZeroInt 与 clampInt 的区别：显式写 "0" 表示「关闭限制」，原样返回 0；
+// 其余值收敛到 [min,max]，空/脏值回落 fallback。
+func clampZeroInt(raw string, min, max, fallback int) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "0" {
+		return 0
+	}
+	return clampInt(raw, min, max, fallback)
 }
 
 // splitBlockedWords 把后台填写的多行敏感词拆成列表：去空行、去首尾空白，
@@ -475,10 +560,13 @@ func (s *SettingStore) MailConfig(logResetLink bool) (config.SMTPConfig, bool) {
 		}
 		return config.SMTPConfig{
 			Provider: "ses", SESSecretID: secretID, SESSecretKey: secretKey, From: from,
-			SESRegion:          strings.TrimSpace(all[KeyMailSESRegion]),
-			SESTemplateID:      strings.TrimSpace(all[KeyMailSESTemplateID]),
-			SESResetTemplateID: strings.TrimSpace(all[KeyMailSESResetTemplateID]),
-			LogResetLink:       logResetLink,
+			SESRegion:             strings.TrimSpace(all[KeyMailSESRegion]),
+			SESTemplateID:         strings.TrimSpace(all[KeyMailSESTemplateID]),
+			SESResetTemplateID:    strings.TrimSpace(all[KeyMailSESResetTemplateID]),
+			SESNoticeTemplateID:   strings.TrimSpace(all[KeyMailSESNoticeTemplateID]),
+			SESLoginTemplateID:    strings.TrimSpace(all[KeyMailSESLoginTemplateID]),
+			SESAnnounceTemplateID: strings.TrimSpace(all[KeyMailSESAnnounceTemplateID]),
+			LogResetLink:          logResetLink,
 		}, true
 	}
 	host := all[KeySMTPHost]

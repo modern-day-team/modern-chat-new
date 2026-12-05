@@ -16,6 +16,8 @@ export interface User {
   avatarThumb?: string
   email?: string | null
   role: 'user' | 'admin'
+  /** 站长标记：只有站长本人为 true（DB 里 role=owner 归一为 admin） */
+  owner?: boolean
   bannedUntil?: string | null
   banReason?: string | null
   /** 仅本人详情（GET /api/me）返回，UserBrief 不含 */
