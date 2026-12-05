@@ -19,20 +19,26 @@ type presignRequest struct {
 }
 
 // presignKindMax 返回某类文件允许的大小上限（字节），ok=false 表示该类型不支持直传。
-func presignKindMax(kind string, imageMax, fileMax int64) (int64, bool) {
+func presignKindMax(kind string, imageMax, audioMax, fileMax, videoMax int64) (int64, bool) {
 	switch kind {
 	case "image":
 		return imageMax, true
+	case "audio":
+		return audioMax, true
+	case "sticker":
+		return service.MaxStickerBytes, true
 	case "file":
 		return fileMax, true
+	case "video":
+		return videoMax, true
 	default:
 		return 0, false
 	}
 }
 
 // validatePresign 校验类型与大小，通过时返回该类型的上限（字节），否则返回给用户看的错误文案。
-func validatePresign(kind string, size int64, imageMax, fileMax int64) (int64, string) {
-	max, ok := presignKindMax(kind, imageMax, fileMax)
+func validatePresign(kind string, size int64, imageMax, audioMax, fileMax, videoMax int64) (int64, string) {
+	max, ok := presignKindMax(kind, imageMax, audioMax, fileMax, videoMax)
 	if !ok {
 		return 0, "不支持的类型"
 	}
@@ -56,8 +62,8 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
-	imageMax, _, fileMax, _ := h.limits()
-	if _, msg := validatePresign(kind, req.Size, imageMax, fileMax); msg != "" {
+	imageMax, audioMax, fileMax, videoMax := h.limits()
+	if _, msg := validatePresign(kind, req.Size, imageMax, audioMax, fileMax, videoMax); msg != "" {
 		fail(c, 400, msg)
 		return
 	}

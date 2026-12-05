@@ -302,13 +302,16 @@ func newS3Storage(cfg StorageConfig) (*S3Storage, error) {
 		return nil, fmt.Errorf("初始化对象存储失败: %w", err)
 	}
 
-	base := strings.TrimSuffix(cfg.PublicBase, "/")
+	base := strings.TrimSuffix(strings.TrimSpace(cfg.PublicBase), "/")
 	if base == "" {
 		scheme := "https"
 		if !secure {
 			scheme = "http"
 		}
 		base = fmt.Sprintf("%s://%s/%s", scheme, endpoint, cfg.Bucket)
+	} else if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		// 后台常把 CDN 域名填成 cdn.example.com；补全协议，避免消息里出现不可点击的相对地址。
+		base = "https://" + base
 	}
 
 	return &S3Storage{client: client, bucket: cfg.Bucket, publicBase: base}, nil

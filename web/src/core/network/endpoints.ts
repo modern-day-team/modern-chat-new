@@ -447,6 +447,9 @@ export const adminApi = {
   users: (page = 1, pageSize = 20, filter?: AdminUserFilter) =>
     http.get<AdminUsersPage>('/admin/users', { page, pageSize, ...filter }),
   userDetail: (id: number) => http.get<AdminUserDetail>(`/admin/users/${id}`),
+  /** 管理员编辑用户资料（昵称 / 邮箱）；角色调整仍走站长专属 setRole */
+  updateUser: (id: number, payload: { nickname?: string; email?: string }) =>
+    http.put<{ user: AdminUserRow }>(`/admin/users/${id}`, payload),
   ban: (id: number, days: number, reason: string) =>
     http.post<{ ok: true }>(`/admin/users/${id}/ban`, { days, reason }),
   unban: (id: number) => http.post<{ ok: true }>(`/admin/users/${id}/unban`),
