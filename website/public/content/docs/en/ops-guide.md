@@ -534,8 +534,8 @@ The repo uses `.github/workflows/ai-review.yml` to run [PR-Agent](https://github
 
 1. **Settings → Secrets and variables → Actions → New repository secret**: create `AI_REVIEW_API_KEY` with your model API key.
 2. Optional **Repository variables**:
-   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://token.sensenova.cn/v1`.
-   - `AI_REVIEW_MODEL`: model name, default `openai/sensenova-6.8-flash-lite` (the `openai/` prefix selects the OpenAI-compatible adapter).
+   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://api.deepseek.com`.
+   - `AI_REVIEW_MODEL`: model name, default `openai/deepseek-flash` (the `openai/` prefix selects the OpenAI-compatible adapter).
 3. The model must support OpenAI Chat Completions. Keep the key in Secrets; never write it into the workflow, `.pr_agent.toml`, or the repo.
 
 ### 9.2 Triggers & behavior
