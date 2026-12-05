@@ -588,7 +588,7 @@ export interface AdminUpdateStatus {
   commit: string
   mode?: string // release = 发行版下载 | source = 源码本地编译
   repo?: string // Release 托管仓库（发行版模式展示用）
-  progress: { percent: number; phase: string; bytes: number; total: number }
+  progress?: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
 }
 
