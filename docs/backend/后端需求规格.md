@@ -122,12 +122,15 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/conversations/:id/messages` | `?beforeId=&afterId=&limit=`（limit 默认 30，≤50；带 `afterId` 时升序增量补齐，limit≤200） | `{messages: Message[]（beforeId=降序 / afterId=升序）, hasMore: bool}` |
 | DELETE `/api/conversations/:id/messages/:messageId` | — | `{ok:true}`；仅自己删除，写 `message_deletions`，对方仍可见 |
 | GET `/api/conversations/:id/members` | — | `ConversationMember[]`（须为成员） |
-| POST `/api/conversations/:id/join` | — | `{ok:true}`（type=2；已在群→409） |
-| POST `/api/conversations/:id/invite` | `{userIds:number[]}` | `{ok:true, added}`；只能邀请自己的好友，最多 50 人；整批超限→422 |
-| POST `/api/conversations/:id/invite-link` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久 |
+| POST `/api/conversations/:id/members` | `{userIds:number[]}` | `{ok:true, added}`；批量拉人；只能邀请自己的好友，最多 50 人；整批超限→422（规范端点） |
+| PUT `/api/conversations/:id/members/:userId` | — | `{ok:true}`；目标自己=入群（type=2；已在群→409）；他人=拉好友（规范端点） |
+| DELETE `/api/conversations/:id/members/:userId` | — | `{ok:true}`；目标自己=退群（群主不可退→422）；他人=踢人（规范端点） |
+| PATCH `/api/conversations/:id/members/:userId` | `{admin?:bool}` 或 `{minutes?:0-43200}` | 改角色（仅群主）/ 禁言（群主/管理员）；一次只能改一种（规范端点） |
+| PUT `/api/conversations/:id/owner` | `{userId}`（须为成员） | `{ok:true}`；双方 role 互换（规范端点） |
+| POST `/api/conversations/:id/invite-links` | `{expiresDays:0-30}` | `{token, path, expiresAt?}`；任意成员可生成，0=永久（规范端点） |
+| POST `/api/conversations/:id/join` / `invite` / `invite-link` / `leave` / `kick` / `admin` / `mute` / `transfer` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/invite/:token` | — | `{convId,name,avatar,memberCount}`；**免登录** |
 | POST `/api/invite/:token/join` | — | `{ok:true, convId, alreadyMember?}` |
-| POST `/api/conversations/:id/leave` | — | `{ok:true}`（群主不可退→422） |
 | DELETE `/api/conversations/:id` | — | `{ok:true}`；只删自己的收件箱行，不退出群、不删消息 |
 | POST `/api/conversations/:id/clear` | `{upToId?}` | `{ok:true, clearedBeforeId}`；清空我的记录（消息本体保留） |
 | POST `/api/conversations/:id/read` | `{upToId}` | `{ok:true}`；清未读与 `mention_unread`、写 last_read_message_id、向在线成员推 `read` 帧 |
@@ -141,11 +144,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | DELETE `/api/stickers/:id` | — | `{ok:true}`；只能删自己的 |
 | PATCH `/api/conversations/:id` | `{name}` | `{ok:true}`（仅群主） |
 | PUT `/api/conversations/:id/avatar` | `{avatar}`（空串=恢复默认） | `{ok:true}`；群主 / 管理员；URL 必须属于本站存储 |
-| POST `/api/conversations/:id/kick` | `{userId}` | `{ok:true}`（群主 / 管理员；不能踢自己 / 群主 / 其他管理员→403/422） |
-| POST `/api/conversations/:id/admin` | `{userId, admin:boolean}` | `{ok:true}`；仅群主，不能调整群主 |
-| POST `/api/conversations/:id/mute` | `{userId, minutes:0-43200}` | `{ok:true, mutedUntil?}`；群主 / 管理员；0=解除；不能禁言群主 / 其他管理员 |
 | POST `/api/conversations/:id/mute-all` | `{muted:boolean}` | `{ok:true}`；群主 / 管理员；全员禁言后群主与管理员仍可发言 |
-| POST `/api/conversations/:id/transfer` | `{userId}`（须为成员） | `{ok:true}`；双方 role 互换 |
 | POST `/api/upload?kind=image\|audio\|sticker\|file\|video` | multipart `file`（图片 ≤8 MB / 语音 ≤5 MB / 表情 ≤2 MB / 群文件 ≤20 MB / **视频 ≤30 MB，均后台可配**） | `{kind, size, url}`；**按文件头判定真实类型**（伪装扩展名 → 400）；**流式处理**（multipart 分段直接交给存储层，文件不整块进内存）；每用户 10 次/分限流。**图片服务端统一转 WebP**：`kind=image\|sticker` 的静态 JPEG/PNG 在落盘前转为 WebP（最长边 1600、质量 82、保留 alpha）；GIF 动画跳过、像素超限拒绝转换、转换失败或变大保留原图，绝不阻断上传；兼容非 Web 来源（移动端/第三方客户端）。**每张图只存一份**：服务端不再生成缩略图，气泡与灯箱同源 |
 | GET `/uploads/<年>/<月>/<文件名>` | — | 静态文件（始终挂载，兼容历史 URL）。**必须登录**：`Authorization: Bearer` 或同源 `mc_auth` cookie（`UploadAuth`）；未登录 401，封禁 403；目录列举 404；`Cache-Control: private, max-age=31536000, immutable`（文件名随机不可变，仅浏览器私有缓存，禁止代理共享）、`ETag`（mtime+size，条件请求 304）、`X-Content-Type-Options: nosniff`；标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`，支撑视频拖动播放与流式传输；gzip 排除该路径避免二次压缩。维护模式下非管理员不可访问。S3 模式的新文件由桶/CDN 提供，不经过此鉴权 |
 | GET `/api/favorites` | `?limit=1..200`（默认 100） | `FavoriteItem[]`（按收藏时间倒序）；**空时返回 `[]` 而非 `null`** |
@@ -196,20 +195,23 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/invites/:id/disable` | `{disabled}` | 旧动作端点（deprecated，保留兼容） |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；用当前通道（SMTP / API / SES）发测试邮件；失败返回 400「发送失败，请检查邮件服务器配置」，具体原因只落服务端日志（不回显凭证）；写审计 `test_smtp` |
 | GET `/api/admin/storage/stats` | — | `{files,bytes,referenced,orphans,orphanBytes}`；仅本地存储 |
-| POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | `{ok:true,dryRun,deleted,freedBytes}`；删除未被消息 / 表情 / 群文件 / 头像引用的文件 |
+| DELETE `/api/admin/storage/orphans` | `?dryRun=true\|false` | `{ok:true,dryRun,deleted,freedBytes}`；删除未被消息 / 表情 / 群文件 / 头像引用的文件（规范端点） |
+| POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`；`BackupFile = {name,size,createdAt}` |
 | POST `/api/admin/backups` | — | `{ok:true,file}`；依赖 `mysqldump`（`MYSQLDUMP_PATH`） |
 | GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,progress?,auto}`；前端轮询；`repo` = Release 托管仓库（发行版模式展示用）；`progress` = 下载进度 `{percent,phase,bytes,total}`；`auto` = 自动更新运行态（见下方实体形状）；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
 | GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
-| POST `/api/admin/update/start` | — | `{started:true}`；仅 systemd 部署；`mode?` = `release` / `source`；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
+| POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
+| POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |
-| POST `/api/admin/update/watch/enable` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码；校验通过后轮询 main 分支，编译完成后才替换并重启 |
-| POST `/api/admin/update/watch/disable` | — | `{enabled:false}`；仅站长可关闭实时源码更新 |
-| POST `/api/admin/update/mode` | `{"mode":"release"\|"source"}` | `{mode:"release"\|"source"}`；仅站长；切换更新方式偏好并落盘，随后让自动更新按新方式重新评估；`mode` 非法返回 400；已开启实时源码更新时返回 409（互斥文案同 `check`）；写审计 `web_update_mode` |
-| POST `/api/admin/update/auto/enable` | `{"password"}` | `{enabled:true}`；仅站长且须校验当前管理员登录密码（失败 403）；`WEB_UPDATE=false` 返回 400；已开启实时源码更新时返回 409；`SetEnabled(true)` 被拒（当前方式不可用）时返回 400 并附原因；写审计 `web_update_auto` |
-| POST `/api/admin/update/auto/disable` | — | `{enabled:false}`；仅站长；降低权限方向无需密码；写审计 `web_update_auto` |
+| PUT `/api/admin/update/watch` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码（规范端点） |
+| DELETE `/api/admin/update/watch` | — | `{enabled:false}`；仅站长可关闭实时源码更新（规范端点） |
+| PATCH `/api/admin/update-settings` | `{"mode":"release"\|"source"}` | `{mode}`；切换更新方式偏好并落盘（规范端点）；非法 400；实时源码更新开启时 409；审计 `web_update_mode` |
+| PUT `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长且须校验当前管理员登录密码（规范端点）；`WEB_UPDATE=false` 400；实时源码更新开启时 409；当前方式不可用 400；审计 `web_update_auto` |
+| DELETE `/api/admin/update/auto` | — | `{enabled:false}`；仅站长；降低权限方向无需密码（规范端点） |
+| POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活） |
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer` | Prometheus 文本格式 |

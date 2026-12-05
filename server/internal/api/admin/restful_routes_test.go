@@ -25,6 +25,13 @@ func TestAdminRESTfulRoutesRegistered(t *testing.T) {
 		`admin.DELETE("/plugins/:name/installations"`,
 		`admin.PATCH("/invites/:id"`,
 		`admin.POST("/announcements"`,
+		`admin.DELETE("/storage/orphans"`,
+		`admin.POST("/update-jobs"`,
+		`admin.PUT("/update/watch"`,
+		`admin.DELETE("/update/watch"`,
+		`admin.PATCH("/update-settings"`,
+		`admin.PUT("/update/auto"`,
+		`admin.DELETE("/update/auto"`,
 	}
 	for _, route := range canonical {
 		if !strings.Contains(src, route) {
@@ -41,6 +48,13 @@ func TestAdminRESTfulRoutesRegistered(t *testing.T) {
 		`admin.POST("/plugins/purge"`,
 		`admin.POST("/invites/:id/disable"`,
 		`admin.POST("/announce"`,
+		`admin.POST("/storage/gc"`,
+		`admin.POST("/update/start"`,
+		`admin.POST("/update/watch/enable"`,
+		`admin.POST("/update/watch/disable"`,
+		`admin.POST("/update/mode"`,
+		`admin.POST("/update/auto/enable"`,
+		`admin.POST("/update/auto/disable"`,
 	}
 	for _, route := range deprecated {
 		if !strings.Contains(src, route) {

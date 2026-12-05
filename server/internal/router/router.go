@@ -356,6 +356,14 @@ func New(d Deps) *gin.Engine {
 		authed.GET("/conversations/:id/messages", convH.Messages)
 		authed.DELETE("/conversations/:id/messages/:messageId", convH.DeleteMessage)
 		authed.GET("/conversations/:id/members", convH.Members)
+		// RESTful 群成员资源：批量拉人 / 单成员增删改 / 群主转让
+		authed.POST("/conversations/:id/members", convH.Invite)
+		authed.PUT("/conversations/:id/members/:userId", convH.AddMember)
+		authed.DELETE("/conversations/:id/members/:userId", convH.RemoveMember)
+		authed.PATCH("/conversations/:id/members/:userId", convH.PatchMember)
+		authed.PUT("/conversations/:id/owner", convH.Transfer)
+		authed.POST("/conversations/:id/invite-links", convH.CreateInviteLink)
+		// 旧动作端点（deprecated，保留兼容）
 		authed.POST("/conversations/:id/join", convH.Join)
 		authed.POST("/conversations/:id/invite", convH.Invite)
 		authed.POST("/conversations/:id/invite-link", convH.CreateInviteLink)
@@ -502,7 +510,8 @@ func New(d Deps) *gin.Engine {
 
 		// 运维：附件统计/孤儿清理、数据库备份
 		admin.GET("/storage/stats", opsH.StorageStats)
-		admin.POST("/storage/gc", opsH.GC)
+		admin.DELETE("/storage/orphans", opsH.GCOrphans)
+		admin.POST("/storage/gc", opsH.GC) // deprecated
 		admin.GET("/backups", opsH.Backups)
 		admin.POST("/backups", opsH.RunBackup)
 
@@ -510,18 +519,24 @@ func New(d Deps) *gin.Engine {
 		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch)
 		admin.GET("/update/status", updateH.Status)
 		admin.GET("/update/check", updateH.Check)
-		admin.POST("/update/start", updateH.Start)
+		admin.POST("/update-jobs", updateH.Start)
+		admin.POST("/update/start", updateH.Start) // deprecated
 		// 更新日志窗口 / 任务历史（持久化，进程重启后可回看）
 		admin.GET("/update/log", updateH.Log)
 		admin.GET("/update/jobs", updateH.Jobs)
 		admin.GET("/update/jobs/:id/log", updateH.JobLog)
 		// 实时源码编译更新（默认关闭；启用需站长密码）
-		admin.POST("/update/watch/enable", updateH.WatchEnable)
-		admin.POST("/update/watch/disable", updateH.WatchDisable)
+		admin.PUT("/update/watch", updateH.WatchEnable)
+		admin.DELETE("/update/watch", updateH.WatchDisable)
+		admin.POST("/update/watch/enable", updateH.WatchEnable)   // deprecated
+		admin.POST("/update/watch/disable", updateH.WatchDisable) // deprecated
 		// 更新方式偏好（二进制 / 源码）与自动更新启停（站长）
-		admin.POST("/update/mode", updateH.SetMode)
-		admin.POST("/update/auto/enable", updateH.AutoEnable)
-		admin.POST("/update/auto/disable", updateH.AutoDisable)
+		admin.PATCH("/update-settings", updateH.SetMode)
+		admin.PUT("/update/auto", updateH.AutoEnable)
+		admin.DELETE("/update/auto", updateH.AutoDisable)
+		admin.POST("/update/mode", updateH.SetMode)             // deprecated
+		admin.POST("/update/auto/enable", updateH.AutoEnable)   // deprecated
+		admin.POST("/update/auto/disable", updateH.AutoDisable) // deprecated
 	}
 
 	// WebSocket（握手自行校验 JWT 与 Origin，不走中间件组）

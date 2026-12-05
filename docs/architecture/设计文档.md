@@ -858,3 +858,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **兼容策略**：旧动作端点全部保留为 deprecated 别名，handler 核心抽成共享函数（`setPluginGlobalDisabled` / `purgePlugin`），新旧端点行为、权限、错误文案与响应字段完全一致。
 - **测试**：新增 `restful_routes_test.go` 静态校验 10 个规范端点 + 8 个旧别名存在，并确认规范端点仍在 Admin 鉴权组内。
 - **后续批次**：群成员、站长转让、运维与在线更新按同一模式迁移，直至客户端 `minVersion` 提升后下线旧端点。
+
+### 13.20 RESTful 第二批：群成员 / 运维 / 在线更新（2026-12-06）
+- **群成员资源化**：`POST /conversations/:id/members`（批量拉人）、`PUT|DELETE|PATCH /conversations/:id/members/:userId`（入群/退群/踢人/角色/禁言，按目标是否本人分流）、`PUT /conversations/:id/owner`、`POST /conversations/:id/invite-links`。Join/Invite/Leave/Kick/SetAdmin/Mute 抽出 `joinCore` / `inviteCore` / `leaveCore` / `kickCore` / `setAdminCore` / `muteCore`，新旧端点共用一套规则、通知与错误映射。
+- **运维资源化**：`DELETE /admin/storage/orphans?dryRun=`；`GC` 抽出 `gcOrphansCore`，旧 `POST /admin/storage/gc` 保留。
+- **在线更新资源化**：`POST /admin/update-jobs`（创建任务）、`PUT|DELETE /admin/update/watch`（实时源码更新开关）、`PUT|DELETE /admin/update/auto`（自动更新开关）、`PATCH /admin/update-settings`（更新方式偏好）。
+- **兼容与测试**：旧动作端点全部保留并标注 deprecated；新增 `api/chat/restful_routes_test.go` 与扩展后的 admin 路由测试，校验规范端点存在、旧别名存在、且规范端点位于已登录 / Admin 鉴权组内。
+- **不变式**：权限、错误文案、状态码与 WS 通知顺序不变；`go test ./...` 覆盖 chat/admin/router 与全部域包。

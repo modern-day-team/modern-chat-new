@@ -82,7 +82,7 @@ func (h *OpsHandler) StorageStats(c *gin.Context) {
 	c.JSON(http.StatusOK, view)
 }
 
-// GC 清理未被引用的本地上传文件。默认 dryRun=false（真正删除）。
+// GC 旧动作端点：body {dryRun}。
 func (h *OpsHandler) GC(c *gin.Context) {
 	var req struct {
 		DryRun bool `json:"dryRun"`
@@ -90,19 +90,29 @@ func (h *OpsHandler) GC(c *gin.Context) {
 	if c.Request.ContentLength > 0 && !httpx.Bind(c, &req) {
 		return
 	}
+	h.gcOrphansCore(c, req.DryRun)
+}
+
+// GCOrphans RESTful 资源端点：DELETE /admin/storage/orphans?dryRun=true|false。
+func (h *OpsHandler) GCOrphans(c *gin.Context) {
+	dryRun := c.Query("dryRun") == "1" || c.Query("dryRun") == "true"
+	h.gcOrphansCore(c, dryRun)
+}
+
+func (h *OpsHandler) gcOrphansCore(c *gin.Context, dryRun bool) {
 	ref, err := h.referencedUploads()
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
 	root := service.UploadsDir(h.cfg.DataDir)
-	deleted, freed, err := gcOrphans(root, ref, orphanMinAge, time.Now(), req.DryRun)
+	deleted, freed, err := gcOrphans(root, ref, orphanMinAge, time.Now(), dryRun)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
-	slog.Info("orphan uploads gc", "dryRun", req.DryRun, "deleted", deleted, "freed", freed)
-	c.JSON(http.StatusOK, gin.H{"ok": true, "dryRun": req.DryRun, "deleted": deleted, "freedBytes": freed})
+	slog.Info("orphan uploads gc", "dryRun", dryRun, "deleted", deleted, "freed", freed)
+	c.JSON(http.StatusOK, gin.H{"ok": true, "dryRun": dryRun, "deleted": deleted, "freedBytes": freed})
 }
 
 // gcOrphans 按引用集合清理孤儿文件，返回删除数量与释放字节数。
