@@ -16,24 +16,36 @@ import (
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // AdminHandler 站长后台。
 type AdminHandler struct {
-	users    *store.UserStore
-	convs    *store.ConversationStore
-	msgs     *store.MessageStore
-	plugins  *store.PluginStore
-	audits   *store.AuditStore
-	settings *store.SettingStore
-	mailer   *service.Mailer
-	cfg      config.Config
+	users     *store.UserStore
+	convs     *store.ConversationStore
+	msgs      *store.MessageStore
+	plugins   *store.PluginStore
+	audits    *store.AuditStore
+	settings  *store.SettingStore
+	mailer    *service.Mailer
+	cfg       config.Config
+	userAdmin UserAdminManager
 }
 
 // adminStartedAt 进程启动时间，用于概览里的运行时长。
 var adminStartedAt = time.Now()
+
+// UserAdminManager 用户治理业务窄接口（由 service.UserAdminService 实现）。
+// 封禁 / 解封 / 重置密码 / 角色调整 / 资料编辑规则归内核，handler 只做传输与通知。
+type UserAdminManager interface {
+	UpdateProfile(id uint, callerIsOwner bool, nickname *string, email *string) (*model.User, error)
+	Ban(id uint, days int, reason string, now time.Time) (*time.Time, error)
+	Unban(id uint) error
+	ResetPassword(id uint, plaintext string, hashFn func(string) (string, error)) error
+	SetRole(callerID uint, callerIsOwner bool, id uint, role string) (bool, error)
+}
 
 func NewAdminHandler(
 	cfg config.Config,
@@ -48,6 +60,7 @@ func NewAdminHandler(
 	return &AdminHandler{
 		users: users, convs: convs, msgs: msgs, plugins: plugins,
 		audits: audits, settings: settings, mailer: mailer, cfg: cfg,
+		userAdmin: service.NewUserAdminService(users),
 	}
 }
 
@@ -204,65 +217,19 @@ func (h *AdminHandler) UpdateUser(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	if req.Nickname == nil && req.Email == nil {
-		fail(c, http.StatusBadRequest, "没有需要修改的字段")
-		return
-	}
-	u, err := h.users.ByID(id)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if u == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
-		return
-	}
 	me := middleware.UserFrom(c)
 	if me == nil {
 		fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
-	if u.Role == "admin" && !me.IsOwner {
-		fail(c, http.StatusForbidden, "只有站长可以编辑管理员资料")
-		return
-	}
-	if req.Nickname != nil {
-		n := strings.TrimSpace(*req.Nickname)
-		if msg := validateNickname(n); msg != "" {
-			fail(c, http.StatusBadRequest, msg)
-			return
-		}
-		req.Nickname = &n
-	}
-	if req.Email != nil {
-		e := service.NormalizeEmail(*req.Email)
-		if msg := validateEmail(e); msg != "" {
-			fail(c, http.StatusBadRequest, msg)
-			return
-		}
-		if e != "" {
-			other, err := h.users.ByEmail(e)
-			if err != nil {
-				internal(c, err)
-				return
-			}
-			if other != nil && other.ID != id {
-				fail(c, http.StatusConflict, "邮箱已被其他账号使用")
-				return
-			}
-		}
-		req.Email = &e
-	}
-	if err := h.users.UpdateProfile(id, req.Nickname, req.Email); err != nil {
-		internal(c, err)
-		return
-	}
-	h.audit(c, "update_user", "user", u.ID, u.Username, "profile")
-	updated, err := h.users.ByID(id)
+	updated, err := h.userAdmin.UpdateProfile(id, me.IsOwner, req.Nickname, req.Email)
 	if err != nil {
-		internal(c, err)
+		if !userAdminFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
+	h.audit(c, "update_user", "user", updated.ID, updated.Username, "profile")
 	c.JSON(http.StatusOK, gin.H{"user": updated})
 }
 
@@ -303,49 +270,19 @@ func (h *AdminHandler) Ban(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
-	if req.Days < 0 || req.Days > 3650 {
-		fail(c, http.StatusBadRequest, "days 取值 0-3650（0 表示永久）")
-		return
-	}
-	u, err := h.users.ByID(id)
+	until, err := h.userAdmin.Ban(id, req.Days, req.Reason, time.Now())
 	if err != nil {
-		internal(c, err)
+		if !userAdminFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
-	if u == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
-		return
-	}
-	if u.Role == "admin" {
-		fail(c, http.StatusForbidden, "不能封禁站长账号")
-		return
-	}
-
-	var until time.Time
-	if req.Days == 0 {
-		until = time.Now().AddDate(100, 0, 0)
-	} else {
-		until = time.Now().AddDate(0, 0, req.Days)
-	}
-	// 重新封禁时若没填原因，清掉上一次的旧原因（否则会显示与本次封禁无关的说明）
-	var reason *string
-	if req.Reason != "" {
-		r := req.Reason
-		reason = &r
-	}
-	if err := h.users.SetBan(u.ID, &until, reason); err != nil {
-		internal(c, err)
-		return
-	}
-	u.TokenVersion++
 	// 修复缺陷：此前只推 kicked 帧，客户端忽略该帧即可继续使用既有连接；
 	// 改为 KickUser —— 先入帧再强制断开，封禁立即生效且不可 bypass。
-	notifyFor(c).KickUser(u.ID, "账号已被封禁")
-	h.audit(c, "ban", "user", u.ID, u.Username,
-		fmt.Sprintf("days=%d until=%s reason=%s", req.Days, until.Format(time.RFC3339), req.Reason))
+	notifyFor(c).KickUser(id, "账号已被封禁")
+	h.audit(c, "ban", "user", id, "", fmt.Sprintf("days=%d until=%s reason=%s", req.Days, until.Format(time.RFC3339), req.Reason))
 	slog.Warn("user banned",
-		"target", u.ID, "username", u.Username,
-		"days", req.Days, "until", until.Format(time.RFC3339), "reason", req.Reason,
+		"target", id, "days", req.Days, "until", until.Format(time.RFC3339), "reason", req.Reason,
 		"by", middleware.UserFrom(c).ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -356,21 +293,14 @@ func (h *AdminHandler) Unban(c *gin.Context) {
 	if !ok {
 		return
 	}
-	u, err := h.users.ByID(id)
-	if err != nil {
-		internal(c, err)
+	if err := h.userAdmin.Unban(id); err != nil {
+		if !userAdminFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
-	if u == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
-		return
-	}
-	if err := h.users.ClearBan(u.ID); err != nil {
-		internal(c, err)
-		return
-	}
-	h.audit(c, "unban", "user", u.ID, u.Username, "")
-	slog.Info("user unbanned", "target", u.ID, "username", u.Username, "by", middleware.UserFrom(c).ID)
+	h.audit(c, "unban", "user", id, "", "")
+	slog.Info("user unbanned", "target", id, "by", middleware.UserFrom(c).ID)
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
@@ -380,31 +310,18 @@ func (h *AdminHandler) ResetPassword(c *gin.Context) {
 	if !ok {
 		return
 	}
-	u, err := h.users.ByID(id)
-	if err != nil {
-		internal(c, err)
-		return
-	}
-	if u == nil {
-		fail(c, http.StatusNotFound, "用户不存在")
-		return
-	}
 	pwd := randomPassword(12)
-	hash, err := hashPassword(pwd)
-	if err != nil {
-		internal(c, err)
+	if err := h.userAdmin.ResetPassword(id, pwd, hashPassword); err != nil {
+		if !userAdminFail(c, err) {
+			internal(c, err)
+		}
 		return
 	}
-	if err := h.users.SetPasswordAndBumpTV(u.ID, hash); err != nil {
-		internal(c, err)
-		return
-	}
-	u.TokenVersion++
 	// 修复缺陷：重置密码使 tv+1，但旧连接不会自动失效；改用 KickUser 强制断开。
-	notifyFor(c).KickUser(u.ID, "密码已被站长重置")
-	h.audit(c, "reset_password", "user", u.ID, u.Username, "")
+	notifyFor(c).KickUser(id, "密码已被站长重置")
+	h.audit(c, "reset_password", "user", id, "", "")
 	slog.Warn("user password reset by admin",
-		"target", u.ID, "username", u.Username, "by", middleware.UserFrom(c).ID)
+		"target", id, "by", middleware.UserFrom(c).ID)
 	c.JSON(http.StatusOK, gin.H{"newPassword": pwd})
 }
 
@@ -492,10 +409,6 @@ func (h *AdminHandler) SetRole(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "未登录")
 		return
 	}
-	if !me.IsOwner {
-		fail(c, http.StatusForbidden, store.ErrOwnerOnly.Error())
-		return
-	}
 	id, ok := parseUserID(c)
 	if !ok {
 		return
@@ -507,48 +420,38 @@ func (h *AdminHandler) SetRole(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "请求参数不合法")
 		return
 	}
-	if req.Role != "admin" && req.Role != "user" {
-		fail(c, http.StatusBadRequest, "role 只能是 admin 或 user")
-		return
-	}
-	if id == me.ID {
-		fail(c, http.StatusForbidden, store.ErrSelfRoleChange.Error())
-		return
-	}
-	raw, err := h.users.RawRole(id)
+	changed, err := h.userAdmin.SetRole(me.ID, me.IsOwner, id, req.Role)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "读取账号失败")
-		return
-	}
-	if raw == "owner" {
-		fail(c, http.StatusForbidden, store.ErrOwnerImmutable.Error())
-		return
-	}
-	u, err := h.users.ByID(id)
-	if err != nil || u == nil {
-		fail(c, http.StatusNotFound, "账号不存在")
-		return
-	}
-	if u.Role == req.Role {
-		c.JSON(http.StatusOK, gin.H{"ok": true, "changed": false})
-		return
-	}
-	changed, err := h.users.SetRole(id, req.Role)
-	if err != nil {
-		if errors.Is(err, store.ErrLastAdmin) {
-			fail(c, http.StatusForbidden, "至少需要保留一名管理员")
-			return
+		if !userAdminFail(c, err) {
+			internal(c, err)
 		}
-		fail(c, http.StatusInternalServerError, "更新角色失败")
 		return
 	}
-	// 角色变化后让目标账号的旧会话失效，避免降级后仍带着管理员权限。
-	if err := h.users.BumpTokenVersion(id); err != nil {
-		slog.Warn("bump token version failed", "user", u.Username, "err", err)
-	}
-	h.audit(c, "set_role", "user", u.ID, u.Username, "role="+req.Role)
-	slog.Warn("user role changed", "target", u.Username, "role", req.Role, "by", me.Username)
+	h.audit(c, "set_role", "user", id, "", "role="+req.Role)
+	slog.Warn("user role changed", "target", id, "role", req.Role, "by", me.Username)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "changed": changed})
+}
+
+// userAdminFail 把用户治理域哨兵错误映射为状态码，返回 false 表示非业务错误（调用方按 500 处理）。
+func userAdminFail(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, service.ErrUserNotFound):
+		fail(c, http.StatusNotFound, err.Error())
+	case errors.Is(err, service.ErrBanOwnerOnly), errors.Is(err, service.ErrAdminProfileOnly),
+		errors.Is(err, service.ErrSelfRoleChange), errors.Is(err, service.ErrOwnerImmutable),
+		errors.Is(err, service.ErrLastStaff):
+		fail(c, http.StatusForbidden, err.Error())
+	case errors.Is(err, service.ErrBanDays), errors.Is(err, service.ErrNicknameInvalid),
+		errors.Is(err, service.ErrEmailInvalid), errors.Is(err, service.ErrRoleInvalid):
+		fail(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, service.ErrEmailTaken):
+		fail(c, http.StatusConflict, err.Error())
+	case errors.Is(err, service.ErrNothingToUpdate):
+		fail(c, http.StatusBadRequest, err.Error())
+	default:
+		return false
+	}
+	return true
 }
 func (h *AdminHandler) PurgePlugin(c *gin.Context) {
 	var req struct {

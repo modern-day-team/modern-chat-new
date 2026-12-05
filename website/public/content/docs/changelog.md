@@ -24,6 +24,7 @@
 
 ### 新功能
 
+- **实时源码编译更新（调试功能，默认关闭，站长密码授权；轮询 main 分支提交，编译完成后才替换并重启）**：新增 `GET /api/admin/update/log`、`GET /api/admin/update/jobs`、`GET /api/admin/update/jobs/:id/log`、`POST /api/admin/update/watch/enable`（body `{"password"}`）、`POST /api/admin/update/watch/disable`；仅站长（IsOwner）校验当前登录密码后可启用，状态随 `/api/admin/update/status` 新增的 `log` 与 `watch` 返回，日志按 30 行窗口分页。
 - **在线更新支持 release / source 双模式与下载进度**：后台「在线更新」可选择下载 GitHub Release 发行包或拉源码本地编译；下载阶段实时展示百分比、已下载 / 总字节，更新检查返回 Release 资产清单（名称 / 大小），供站长确认。`/api/admin/update/status` 新增 `progress`，`/api/admin/update/check` 新增 `assets`，`POST /api/admin/update/start` 接受可选 `mode`。
 - **官网插件市场「一键装进应用」闭环**：市场卡片新增一键安装按钮，经深链 `/app/chat?plugin-install=<插件URL>&plugin-name=<名称>` 打开聊天应用的插件抽屉并自动预填 URL——未登录先跳登录（redirect 回流），回来继续装；**不自动安装**，权限确认框始终是人工闸门。深链只预填不执行，杜绝第三方页面诱导静默装插件。
 - **市场元数据单一真源**：新增 `scripts/sync-plugins.mjs`——从 `plugins/examples/` 源码的 manifest（首个块注释 JSON）校验并生成官网 `content/plugins/index.json`，同时同步源码副本；官网市场卡片的名称 / 版本 / 权限改为运行时以 index.json 为准（缺失文案用 manifest 描述兜底），版本号不再手写。CI 新增 `sync-plugins --check` 步骤，副本或索引与源码漂移直接红。
@@ -94,6 +95,7 @@
 - **好友域业务规则归位内核**：新增 `service/friend.go`（三个消费方窄接口 + `FriendService`），把申请冲突判定（自检 / 拉黑 / 双向查重）、拒绝记录的方向复活（只复活 `UserID==me` 的本方向记录）、同意时的双向收编与并发待申请清理、列表空数组兜底从 `handler/friend.go` 收敛到 service；`FriendHandler` 瘦身为参数解析 + 状态码映射 + 通知副作用（删除从未使用的 `convs` 死字段），哨兵错误统一映射 404/422/403/409，GORM 重复键细节隔离在 service。新增 `service/friend_test.go`（拒绝复活方向、互发申请收编、重复键映射等）。REST 形状、状态码与文案不变。
 - **会话生命周期业务规则归位内核**：新增 `service/conversation.go`（`ConversationService` + 五个消费方窄接口），把单聊准入（自检 / 好友 / 拉黑）、建群群名校验与创建者群主初始化、邀请链接有效性（长度 / 存在 / 过期 / 撤销）、退群群主约束、收件箱初始化（新成员同步最新消息预览与已读游标）从 `handler/conversation.go` 收敛到 service；handler 的 `initInboxes` / `leaveCleanup` / `validInvite` 改为薄包装兼容其余调用点，通知副作用（`InvalidateMembers` / `ToUsers`）留在 handler。新增 `service/conversation_test.go`（单聊四类准入、群名边界、邀请过期、群主退群、收件箱预览）。REST 形状、状态码与文案不变。
 - **群成员治理归位内核**：新增 `service/groupmoderation.go`（`GroupModerationService` + `groupMemberRepo` / `groupInboxRepo` 两个消费方窄接口），把角色层级、踢人、禁言、管理员设置、群主转让、群名 / 公告 / 头像 / 全员禁言配置从 `handler/conversation.go` 收敛到 service；`GroupModerationManager` 窄接口由 handler 定义并在构造器单点注入，哨兵错误由 `groupFail` 统一映射 404 / 403 / 422 / 400，错误文案与状态码不变。头像归属校验以 `owns func(string) bool` 回调注入、禁言时间由 handler 传入，service 不依赖存储实现或真实时钟。新增 `service/groupmoderation_test.go`（角色矩阵、自操作、群主不可变、管理员同级禁止、禁言 / 群名 / 公告边界与头像回调）。
+- **用户治理归位内核**：新增 `service/useradmin.go`（`UserAdminService` + `userAdminRepo` 消费方窄接口），把封禁 / 解封 / 重置密码 / 角色调整 / 资料编辑的业务规则从 `handler/admin.go` 收敛到 service；`UserAdminManager` 窄接口由 handler 定义并在构造器单点注入，哨兵错误由 `userAdminFail` 统一映射 404 / 403 / 409 / 400，错误文案与状态码不变。密码哈希以 `hashFn` 回调注入、封禁时间由 handler 传入，service 不依赖 bcrypt 或真实时钟。新增 `service/useradmin_test.go`（资料编辑全路径、封禁天数 / 站长 / 永久 / 原因、解封、重置密码哈希注入、角色调整六类校验）。
 
 ### 可观测性与健壮性收敛
 
