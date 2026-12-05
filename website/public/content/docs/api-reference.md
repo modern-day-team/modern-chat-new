@@ -67,7 +67,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/auth/sso/status` | — | `{enabled}`；**免鉴权**。统一登录未启用时下列 sso 端点一律 404 |
 | GET `/api/auth/sso/start` | `?redirect=`（站内相对路径） | 302 → 聚合登录中心授权页 |
 | GET `/api/auth/sso/callback` | 中心回跳 `?code&state` | 校验 → 关联/建号 → 302 回 `/sso/callback?ticket&redirect` |
-| POST `/api/auth/sso/exchange` | `{ticket}` | `{token, user}`；**免鉴权**，票据一次性、5 分钟有效 |
+| POST `/api/auth/sso/exchange` | `{ticket}` | `{token, user}`；开启 2FA 时返回 `{twofa:true,ticket,method}`，需继续 `/api/auth/2fa/verify`。**免鉴权**，票据一次性、5 分钟有效 |
 | POST `/api/auth/qr/start` | — | `{token, expiresAt}`；**免鉴权**。桌面端生成扫码会话（5 分钟），前端渲染成指向 `/app/qr/<token>` 的二维码 |
 | POST `/api/auth/qr/status` | `{token}` | `{status, token?, user?}`；**免鉴权**，桌面 2.5s 轮询（限流 60/min）。confirmed 一次性下发桌面 JWT |
 | POST `/api/auth/qr/confirm` | `{token}` | `{ok:true}`；**需手机端 JWT**。授权桌面登录；二维码无效/过期→400 |
@@ -232,11 +232,12 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/admin/stats` | — | `{users, conversations, messages, plugins, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=` | `{users: AdminUserRow[], total, page, pageSize}` |
 | GET `/api/admin/users/:id` | — | `{user, stats:{conversations,messages,plugins}, online}` |
+| PUT `/api/admin/users/:id` | `{nickname?, email?}` | `{user}`；管理员可编辑普通用户，非站长不能编辑管理员 / 站长；邮箱唯一，改后需重新验证 |
 | POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`；仅断线不封禁 |
 | POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`；0=永久；tv+1 并推 `kicked` |
 | POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
 | POST `/api/admin/users/:id/reset-password` | — | `{newPassword}`（随机 12 位；tv+1 强制下线） |
-| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；降级最后一个站长→403；即时生效 |
+| POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；仅站长可调用；降级最后一个管理员→403；即时生效 |
 
 ### 9.2 公告 / 审计 / 设置 / 邀请码
 
@@ -261,9 +262,9 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/admin/settings/storage/test` | 当前存储配置 | `{ok:true}`；`HEAD Bucket` 只读自检，不写对象；失败 400 不外泄密钥 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}` |
 | POST `/api/admin/backups` | — | `{ok:true, file}`；依赖 mysqldump |
-| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, auto}`；`auto` = 自动更新运行态 `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?}`（说明截断 8KB） |
-| POST `/api/admin/update/start` | — | `{started:true}`；仅 systemd 部署；写审计 `web_update` |
+| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, progress?, auto, log, watch}`；`progress` = 下载进度 `{percent, phase, bytes, total}`；`auto` = 自动更新运行态 `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`；`log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
+| GET `/api/admin/update/check` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?, assets?}`（说明截断 8KB；`assets` = `[{name, size, url, sha256?}]`） |
+| POST `/api/admin/update/start` | `{mode?}` | `{started:true}`；`mode?` = `release`（下载发行包）/ `source`（源码编译）；仅 systemd 部署；写审计 `web_update` |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |

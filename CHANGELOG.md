@@ -39,6 +39,12 @@
 
 ### 修复
 
+- **聚合登录强制两步验证**：SSO 交换票据后若账号开启 2FA，不再直接签发 JWT，而是返回 2FA 票据；回跳页继续展示验证器 / 邮箱 / 恢复码校验，通过后才落登录态，堵住绕过 2FA 的后门。
+- **两步验证恢复码与文案**：恢复码展示 / 下载的换行符由错误的两字符 `\\n` 修正为真实换行；补齐设置页缺失的 `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` 中英文案，不再显示变量名。
+- **上传全类型直传对象存储**：预签名从图片 / 文件扩展到语音、表情、视频，支持 mp4 / webm / mov / mp3 / m4a / aac / ogg / opus / wav；直传 PUT 不再携带站点 Cookie，规避对象存储 CORS credentials 预检失败后回退业务服务器；直传失败才回退 multipart。
+- **文件地址走后台 CDN 域名**：`storage.publicBase` 作为消息中的公开地址，未填协议时自动补 `https://`；后台文案改为「CDN 加速域名」，留空才回退 Endpoint/Bucket。
+- **上传进度小窗深浅适配**：容器色、文字色、边框全部走主题令牌并补深色兜底，亮色界面不再出现固定深色卡片。
+- **后台角色边界**：仅站长显示「设为 / 取消管理员」；管理员可以编辑普通用户昵称 / 邮箱，但不能编辑管理员 / 站长资料，也不能调整角色。
 - **迁移不再静默跳过**：版本化 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录；缺失迁移源、dirty 或数据库版本低于代码期望时服务直接拒绝启动。`AutoMigrate` 补齐站长转让表，开发/生产建表口径一致。
 - **消息撤回与未读回退原子化**：两步合并为同一事务，失败不再广播；并发重发命中唯一键时回查原消息并回放，不再误报发送失败。
 - **后台并发写不再整行覆盖**：封禁 / 解封 / 重置密码改字段级更新，`token_version` 用表达式自增；角色变更真实加行锁，防止最后管理员竞态。
@@ -88,6 +94,7 @@
 
 - **好友域业务规则归位内核**：新增 `service/friend.go`（三个消费方窄接口 + `FriendService`），把申请冲突判定（自检 / 拉黑 / 双向查重）、拒绝记录的方向复活（只复活 `UserID==me` 的本方向记录）、同意时的双向收编与并发待申请清理、列表空数组兜底从 `handler/friend.go` 收敛到 service；`FriendHandler` 瘦身为参数解析 + 状态码映射 + 通知副作用（删除从未使用的 `convs` 死字段），哨兵错误统一映射 404/422/403/409，GORM 重复键细节隔离在 service。新增 `service/friend_test.go`（拒绝复活方向、互发申请收编、重复键映射等）。REST 形状、状态码与文案不变。
 - **会话生命周期业务规则归位内核**：新增 `service/conversation.go`（`ConversationService` + 五个消费方窄接口），把单聊准入（自检 / 好友 / 拉黑）、建群群名校验与创建者群主初始化、邀请链接有效性（长度 / 存在 / 过期 / 撤销）、退群群主约束、收件箱初始化（新成员同步最新消息预览与已读游标）从 `handler/conversation.go` 收敛到 service；handler 的 `initInboxes` / `leaveCleanup` / `validInvite` 改为薄包装兼容其余调用点，通知副作用（`InvalidateMembers` / `ToUsers`）留在 handler。新增 `service/conversation_test.go`（单聊四类准入、群名边界、邀请过期、群主退群、收件箱预览）。REST 形状、状态码与文案不变。
+- **群成员治理归位内核**：新增 `service/groupmoderation.go`（`GroupModerationService` + `groupMemberRepo` / `groupInboxRepo` 两个消费方窄接口），把角色层级、踢人、禁言、管理员设置、群主转让、群名 / 公告 / 头像 / 全员禁言配置从 `handler/conversation.go` 收敛到 service；`GroupModerationManager` 窄接口由 handler 定义并在构造器单点注入，哨兵错误由 `groupFail` 统一映射 404 / 403 / 422 / 400，错误文案与状态码不变。头像归属校验以 `owns func(string) bool` 回调注入、禁言时间由 handler 传入，service 不依赖存储实现或真实时钟。新增 `service/groupmoderation_test.go`（角色矩阵、自操作、群主不可变、管理员同级禁止、禁言 / 群名 / 公告边界与头像回调）。
 
 ### 可观测性与健壮性收敛
 

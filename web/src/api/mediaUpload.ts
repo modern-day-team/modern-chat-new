@@ -5,7 +5,7 @@ export { uploadTasks, cancelUpload, retryUpload, dismissUpload, setAuthTokenProv
 /** 媒体上传接口（与 mediaApi.upload 同源，但不依赖网络层，便于单元测试）。 */
 export const MEDIA_UPLOAD_PATH = '/upload'
 
-export type PresignableKind = 'image' | 'file'
+export type PresignableKind = 'image' | 'audio' | 'sticker' | 'file' | 'video'
 
 /**
  * 直传优先的媒体上传入口。

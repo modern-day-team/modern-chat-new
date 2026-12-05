@@ -170,6 +170,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/stats` | — | `{users:{total,today,banned,admins}, conversations:{single,group}, messages:{total,today}, plugins:{installed,enabled,disabled}, online, uptimeSeconds, goVersion}` |
 | GET `/api/admin/users` | `?page=&pageSize=&kw=&role=&status=`（`kw` 匹配用户名/昵称，`role`=user\|admin，`status`=active\|banned） | `{users: AdminUserRow[], total, page, pageSize}`；AdminUserRow = User + `createdAt` |
 | GET `/api/admin/users/:id` | — | `{user: AdminUserRow, stats:{conversations,messages,plugins}, online}` |
+| PUT `/api/admin/users/:id` | `{nickname?, email?}`；昵称 1-20 字，邮箱可留空解绑，非空需合法且唯一 | `{user: AdminUserRow}`；管理员可编辑普通用户资料，非站长不能编辑管理员 / 站长；改邮箱会清空已验证标记 |
 | POST `/api/admin/users/:id/kick` | — | `{ok:true, wasOnline}`；仅断开连接，不封禁（用户可立即重新登录） |
 | POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}`（0=永久） | `{ok:true}`；tv+1 并向其全部连接推 `kicked` |
 | POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
@@ -177,7 +178,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/plugins` | `?page=&pageSize=` | `{plugins: AdminPluginRow[], total, page, pageSize}`；**按 name 聚合**：`{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
 | POST `/api/admin/plugins/global-disable` | `{name, disabled:boolean}` | `{ok:true, affected}`；更新该 name 全部安装记录，立即对所有用户生效 |
 | POST `/api/admin/plugins/purge` | `{name, userId?:0}` | `{ok:true, affected}`；**物理删除**该 name 的安装记录（`userId=0` 表示所有用户）；无记录返回 404 |
-| POST `/api/admin/users/:id/role` | `{role:\"user\"\|\"admin\"}` | `{ok:true, changed}`；降级最后一个站长返回 403；角色变更即时生效（鉴权中间件每次查库） |
+| POST `/api/admin/users/:id/role` | `{role:\"user\"\|\"admin\"}` | `{ok:true, changed}`；**仅站长可调用**；降级最后一个管理员返回 403；角色变更即时生效（鉴权中间件每次查库） |
 | POST `/api/admin/announce` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写入系统会话（`conversations.type=3`）并 WS 推送给全部用户 |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
 | GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值** |
@@ -191,9 +192,9 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | `{ok:true,dryRun,deleted,freedBytes}`；删除未被消息 / 表情 / 群文件 / 头像引用的文件 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`；`BackupFile = {name,size,createdAt}` |
 | POST `/api/admin/backups` | — | `{ok:true,file}`；依赖 `mysqldump`（`MYSQLDUMP_PATH`） |
-| GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,auto}`；前端轮询；`repo` = Release 托管仓库（发行版模式展示用）；`auto` = 自动更新运行态（见下方实体形状）；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?}`；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB） |
-| POST `/api/admin/update/start` | — | `{started:true}`；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
+| GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,progress?,auto,log,watch}`；前端轮询；`repo` = Release 托管仓库（发行版模式展示用）；`progress` = 下载进度 `{percent,phase,bytes,total}`；`auto` = 自动更新运行态（见下方实体形状）；`log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
+| GET `/api/admin/update/check` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]` |
+| POST `/api/admin/update/start` | — | `{started:true}`；仅 systemd 部署；`mode?` = `release` / `source`；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |

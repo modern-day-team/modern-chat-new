@@ -774,3 +774,21 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Literal `|` in i18n copy is escaped, fallback locale is fixed, and login/2FA/SSO redirects use a same-origin allowlist. Token auditing is now a real gate; low-frequency chat panels are async components.
 - `scripts/check-contracts.mjs --check` validates golden-sample fingerprints, versions and WS frames in CI. AI review fails closed without a key, integration tests fail on DB errors in CI, and releases enforce tag/version equality with explicit asset lists.
 - Website i18n checks run in CI; Markdown is precompressed; plugin drift checks detect stale copies; installers enforce sha256 and executable bits and back up nginx config.
+
+### 13.12 Group moderation moved into the kernel (2026-12-05)
+- Added `service/groupmoderation.go` with `GroupModerationService` and two consumer-defined narrow interfaces (`groupMemberRepo` / `groupInboxRepo`). Role hierarchy, kick, mute, admin promotion, owner transfer and group config (name / announcement / avatar / mute-all) moved out of `handler/conversation.go`; the handler declares a `GroupModerationManager` interface and wires the service in its constructor.
+- Service-owned sentinel errors are mapped by `groupFail` to 404 / 403 / 422 / 400 with unchanged messages and status codes. Avatar ownership is injected as an `owns func(string) bool` callback and mute time is passed in by the handler, keeping storage and the clock out of the kernel.
+- WS notification side effects (`InvalidateMembers` / `ToUsers`) remain in the transport layer and keep their original order. Added `service/groupmoderation_test.go` covering the role matrix, self-actions, immutable owner, admin peers, mute/name/announcement bounds and the avatar callback.
+- Not included: join/invite admission (needs the `maxGroupMembers` settings narrow interface), and the remaining direct-store usage in `auth.go` / `admin.go`.
+
+### 13.13 Direct upload, CDN and admin permissions (2026-12-05)
+- Presigned upload now covers `audio` / `sticker` / `video` in addition to `image` / `file`, with per-kind limits and mp4/webm/mov/mp3/m4a/aac/ogg/opus/wav extensions.
+- Presigned PUT no longer sends site cookies (`withCredentials=false`), avoiding object-storage CORS credential preflight failures; multipart keeps auth cookies.
+- `storage.publicBase` is used for public file URLs (CDN domain); a missing scheme gets `https://`, and Endpoint/Bucket is only the fallback. Presigned PUT still targets the storage endpoint because CDNs normally do not accept uploads.
+- Upload progress card uses TDesign theme tokens with a dark-mode fallback instead of a fixed dark surface.
+- The admin role action is shown only to the owner; admins can edit ordinary users' nickname/email via `PUT /api/admin/users/:id`, but cannot edit admins/owner or change roles.
+
+### 13.14 SSO enforces 2FA and recovery-code fixes (2026-12-05)
+- `POST /api/auth/sso/exchange` now checks `u.TwofaEnabled`; enabled accounts receive a short-lived 2FA ticket (`{twofa:true,ticket,method}`) instead of a JWT. The SSO callback page continues with authenticator / email / recovery-code verification; only `/auth/2fa/verify` issues the session.
+- Recovery codes in settings use a real newline (`join('\n')`) for display and download, one code per line.
+- Added the missing `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` Chinese and English copy.

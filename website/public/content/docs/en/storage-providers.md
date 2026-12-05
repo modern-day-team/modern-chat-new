@@ -42,7 +42,7 @@ The admin "System settings → Object storage" page has a Provider dropdown:
 - **Bucket**: required; when empty, uploads go to local disk.
 - **AccessKey / SecretKey**: static credentials. SecretKey is encrypted at rest and
   never echoed; leaving it blank keeps the stored value.
-- **PublicBase**: public URL prefix (CDN). Empty → `scheme://endpoint/bucket`.
+- **PublicBase / CDN domain**: public URL prefix used in messages; recommended to be a CDN domain. A missing scheme is normalized to `https://`; only when blank falls back to `scheme://endpoint/bucket`. Presigned PUT still targets the storage endpoint (CDNs usually do not accept uploads), while reads use this CDN domain.
 
 ### Why addressing style matters
 

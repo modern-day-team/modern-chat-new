@@ -170,6 +170,27 @@ func (s *UserStore) ByEmail(email string) (*model.User, error) {
 	return &u, nil
 }
 
+// UpdateProfile 后台管理员编辑用户资料：只允许昵称与邮箱，避免误改账号/角色。
+// 邮箱变化时强制清掉 verified 标记，避免把管理员手填的地址当成已验证地址。
+func (s *UserStore) UpdateProfile(id uint, nickname *string, email *string) error {
+	updates := map[string]any{}
+	if nickname != nil {
+		updates["nickname"] = *nickname
+	}
+	if email != nil {
+		if *email == "" {
+			updates["email"] = nil
+		} else {
+			updates["email"] = *email
+		}
+		updates["email_verified"] = false
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return s.db.Model(&model.User{}).Where("id = ?", id).Updates(updates).Error
+}
+
 // Search 按用户名或昵称模糊匹配（前缀通配，走不了索引，量级可接受）。
 func (s *UserStore) Search(kw string, limit int) ([]model.UserBrief, error) {
 	var rows []model.UserBrief

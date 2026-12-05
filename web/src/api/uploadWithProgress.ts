@@ -110,6 +110,8 @@ export interface XhrUploadOptions {
   headers?: Record<string, string>
   onProgress?: (loaded: number, total: number) => void
   signal?: AbortSignal
+  /** 预签名直传默认不带 Cookie：对象存储 CORS 通常不允许 credentials。 */
+  withCredentials?: boolean
 }
 
 function parseResponseHeaders(raw: string): Headers {
@@ -135,7 +137,7 @@ export function uploadWithProgress(
   return new Promise<Response>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open(options.method ?? 'POST', url, true)
-    xhr.withCredentials = true
+    xhr.withCredentials = options.withCredentials ?? true
     xhr.responseType = 'text'
 
     for (const [key, value] of Object.entries(options.headers ?? {})) {
@@ -184,6 +186,9 @@ export interface PresignResponse {
   expiresIn?: number
 }
 
+/** 与后端 presignKindMax 对齐：所有上传类型都应优先直传对象存储。 */
+const PRESIGNABLE_KINDS = new Set(['image', 'audio', 'sticker', 'file', 'video'])
+
 /** 服务端不支持的 kd 返回 null，调用方回退 multipart。 */
 export async function requestPresign(
   kind: string,
@@ -222,6 +227,9 @@ export async function putToPresigned(
     headers: { 'Content-Type': contentType || 'application/octet-stream' },
     onProgress: options.onProgress,
     signal: options.signal,
+    // 预签名 URL 本身就是凭据；带 Cookie 会触发对象存储的 CORS credentials 约束，
+    // 常见表现为 PUT 403/预检失败后回退到业务服务器。
+    withCredentials: false,
   })
   return response.ok
 }
@@ -300,7 +308,7 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
     const runtime = runtimes.get(id)
     if (runtime) runtime.abort = () => controller.abort()
 
-    if (input.kind === 'image' || input.kind === 'file') {
+    if (PRESIGNABLE_KINDS.has(input.kind)) {
       let presign: PresignResponse | null = null
       try {
         presign = await requestPresign(input.kind, input.name, input.blob.size, input.contentType ?? input.blob.type)

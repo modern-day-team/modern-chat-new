@@ -951,6 +951,9 @@ const statusFilter = ref<'' | 'active' | 'banned'>('')
 const detailVisible = ref(false)
 const detail = ref<AdminUserDetail | null>(null)
 const detailLoading = ref(false)
+const detailEditing = ref(false)
+const detailSaving = ref(false)
+const detailForm = reactive({ nickname: '', email: '' })
 
 // TDesign 的 TableProps['columns'] 递归类型过深（TS2589），此处放宽为宽松列定义
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1119,14 +1122,54 @@ function resetFilter() {
 async function openDetail(row: AdminUserRow) {
   detailVisible.value = true
   detailLoading.value = true
+  detailEditing.value = false
   detail.value = null
   try {
     detail.value = await adminApi.userDetail(row.id)
+    detailForm.nickname = detail.value.user.nickname
+    detailForm.email = detail.value.user.email ?? ''
   } catch (e) {
     void MessagePlugin.error(te(e))
     detailVisible.value = false
   } finally {
     detailLoading.value = false
+  }
+}
+
+// 非站长管理员只能编辑普通用户；管理员 / 站长资料由站长处理，避免改邮箱接管高权限账号。
+function canEditDetail(row: { role: string; owner?: boolean }) {
+  if (auth.user?.owner) return true
+  return row.role !== 'admin' && !row.owner
+}
+
+function startEditDetail() {
+  if (!detail.value) return
+  detailForm.nickname = detail.value.user.nickname
+  detailForm.email = detail.value.user.email ?? ''
+  detailEditing.value = true
+}
+
+async function saveDetail() {
+  if (!detail.value) return
+  const nickname = detailForm.nickname.trim()
+  if (!nickname) {
+    void MessagePlugin.warning(t('admin.nicknameEmpty'))
+    return
+  }
+  detailSaving.value = true
+  try {
+    const r = await adminApi.updateUser(detail.value.user.id, {
+      nickname,
+      email: detailForm.email.trim(),
+    })
+    detail.value.user = r.user
+    detailEditing.value = false
+    void MessagePlugin.success(t('admin.editUserOk'))
+    void fetchUsers()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    detailSaving.value = false
   }
 }
 
@@ -1196,8 +1239,9 @@ function roleActionLabel(row: { role: string }) {
   return row.role === 'admin' ? t('admin.revokeAdmin') : t('admin.grantAdmin')
 }
 
-// 站长不能被降级（要换站长只能走转让），自己也不能改自己的角色。
+// 只有站长可以调整角色；站长不能被降级（换站长只能走转让），自己也不能改自己。
 function canChangeRole(row: { id: number; owner?: boolean }) {
+  if (!auth.user?.owner) return false
   if (row.owner) return false
   return row.id !== auth.user?.id
 }
@@ -1271,6 +1315,7 @@ function actionLabel(action: string): string {
     kick: t('admin.actKick'),
     reset_password: t('admin.actResetPassword'),
     set_role: t('admin.actSetRole'),
+    update_user: t('admin.editUser'),
     purge_plugin: t('admin.actPurgePlugin'),
     disable_plugin: t('admin.actDisablePlugin'),
     restore_plugin: t('admin.actRestorePlugin'),
@@ -1581,7 +1626,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </UiTag>
           <span v-if="auth.user?.role === 'admin'" class="mc-admin__role-pill">
             <LockOnIcon />
-            {{ t('admin.roleAdmin') }}
+            {{ auth.user?.owner ? t('admin.roleOwner') : t('admin.roleAdmin') }}
           </span>
         </div>
       </div>
@@ -2950,6 +2995,33 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           <UiTag :theme="detail.online ? 'success' : 'default'" variant="light" size="small">
             {{ detail.online ? t('admin.online') : t('admin.offline') }}
           </UiTag>
+          <UiButton
+            v-if="!detailEditing && canEditDetail(detail.user)"
+            variant="text"
+            size="small"
+            @click="startEditDetail"
+          >
+            {{ t('admin.editUser') }}
+          </UiButton>
+        </div>
+
+        <div v-if="detailEditing" class="mc-admin__detail-edit">
+          <label class="mc-admin__detail-field">
+            <span>{{ t('admin.editNickname') }}</span>
+            <UiInput v-model="detailForm.nickname" :maxlength="20" />
+          </label>
+          <label class="mc-admin__detail-field">
+            <span>{{ t('admin.editEmail') }}</span>
+            <UiInput v-model="detailForm.email" :placeholder="t('admin.editEmailHint')" />
+          </label>
+          <div class="mc-admin__detail-actions">
+            <UiButton variant="outline" size="small" :disabled="detailSaving" @click="detailEditing = false">
+              {{ t('common.cancel') }}
+            </UiButton>
+            <UiButton theme="primary" size="small" :loading="detailSaving" @click="saveDetail">
+              {{ t('common.save') }}
+            </UiButton>
+          </div>
         </div>
 
         <dl class="mc-admin__detail-grid">
@@ -3918,6 +3990,26 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 12px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--mc-hairline);
+}
+
+.mc-admin__detail-edit {
+  display: grid;
+  gap: 10px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--mc-hairline);
+}
+
+.mc-admin__detail-field {
+  display: grid;
+  gap: 6px;
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+}
+
+.mc-admin__detail-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .mc-admin__detail-id {

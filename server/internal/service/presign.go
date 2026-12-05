@@ -37,6 +37,16 @@ var extMime = map[string]string{
 	".png":  "image/png",
 	".webp": "image/webp",
 	".gif":  "image/gif",
+	".mp3":  "audio/mpeg",
+	".m4a":  "audio/mp4",
+	".aac":  "audio/aac",
+	".ogg":  "audio/ogg",
+	".opus": "audio/opus",
+	".wav":  "audio/wav",
+	".webm": "video/webm",
+	".mp4":  "video/mp4",
+	".mov":  "video/quicktime",
+	".m4v":  "video/x-m4v",
 	".pdf":  "application/pdf",
 	".zip":  "application/zip",
 	".txt":  "text/plain",
@@ -48,6 +58,17 @@ var mimeExt = map[string]string{
 	"image/png":       ".png",
 	"image/webp":      ".webp",
 	"image/gif":       ".gif",
+	"audio/mpeg":      ".mp3",
+	"audio/mp4":       ".m4a",
+	"audio/aac":       ".aac",
+	"audio/ogg":       ".ogg",
+	"audio/opus":      ".opus",
+	"audio/wav":       ".wav",
+	"audio/webm":      ".webm",
+	"video/webm":      ".webm",
+	"video/mp4":       ".mp4",
+	"video/quicktime": ".mov",
+	"video/x-m4v":     ".m4v",
 	"application/pdf": ".pdf",
 	"application/zip": ".zip",
 	"text/plain":      ".txt",
@@ -81,6 +102,11 @@ func PresignKey(name, contentType string) (key string, resolvedType string, err 
 		mime, ok := extMime[ext]
 		if !ok {
 			return "", "", fmt.Errorf("不支持的文件类型：%s", ext)
+		}
+		// .webm 同时可能是 audio/webm 与 video/webm；客户端声明的 MIME 与扩展名匹配时优先采用，
+		// 避免语音消息被写成 video/webm 的 Content-Type。
+		if declared != "" && mimeExt[declared] == ext {
+			mime = declared
 		}
 		resolvedType = mime
 	}

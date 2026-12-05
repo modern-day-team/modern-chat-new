@@ -190,6 +190,82 @@ func (h *AdminHandler) UserDetail(c *gin.Context) {
 	})
 }
 
+// UpdateUser 管理员编辑用户资料：仅昵称与邮箱；角色调整仍只走 SetRole（站长专属）。
+// 非站长管理员不能修改管理员 / 站长资料，避免通过改邮箱接管高权限账号。
+func (h *AdminHandler) UpdateUser(c *gin.Context) {
+	id, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Nickname *string `json:"nickname"`
+		Email    *string `json:"email"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if req.Nickname == nil && req.Email == nil {
+		fail(c, http.StatusBadRequest, "没有需要修改的字段")
+		return
+	}
+	u, err := h.users.ByID(id)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	if u == nil {
+		fail(c, http.StatusNotFound, "用户不存在")
+		return
+	}
+	me := middleware.UserFrom(c)
+	if me == nil {
+		fail(c, http.StatusUnauthorized, "未登录")
+		return
+	}
+	if u.Role == "admin" && !me.IsOwner {
+		fail(c, http.StatusForbidden, "只有站长可以编辑管理员资料")
+		return
+	}
+	if req.Nickname != nil {
+		n := strings.TrimSpace(*req.Nickname)
+		if msg := validateNickname(n); msg != "" {
+			fail(c, http.StatusBadRequest, msg)
+			return
+		}
+		req.Nickname = &n
+	}
+	if req.Email != nil {
+		e := service.NormalizeEmail(*req.Email)
+		if msg := validateEmail(e); msg != "" {
+			fail(c, http.StatusBadRequest, msg)
+			return
+		}
+		if e != "" {
+			other, err := h.users.ByEmail(e)
+			if err != nil {
+				internal(c, err)
+				return
+			}
+			if other != nil && other.ID != id {
+				fail(c, http.StatusConflict, "邮箱已被其他账号使用")
+				return
+			}
+		}
+		req.Email = &e
+	}
+	if err := h.users.UpdateProfile(id, req.Nickname, req.Email); err != nil {
+		internal(c, err)
+		return
+	}
+	h.audit(c, "update_user", "user", u.ID, u.Username, "profile")
+	updated, err := h.users.ByID(id)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"user": updated})
+}
+
 // Kick 强制下线但不封禁：断开既有连接，用户可立刻重新登录。
 func (h *AdminHandler) Kick(c *gin.Context) {
 	id, ok := parseUserID(c)

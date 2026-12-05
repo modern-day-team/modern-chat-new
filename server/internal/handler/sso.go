@@ -360,6 +360,18 @@ func (h *AuthHandler) SSOExchange(c *gin.Context) {
 		fail(c, http.StatusForbidden, "账号已被封禁")
 		return
 	}
+	// 聚合登录只完成第一因子；开启 2FA 的账号必须再走 /auth/2fa/verify，
+	// 否则 SSO 会成为绕过两步验证的后门。
+	if u.TwofaEnabled {
+		ticket, tErr := twofaIssueTicket(u.ID)
+		if tErr != nil {
+			internal(c, tErr)
+			return
+		}
+		slog.Info("2fa required via sso", "uid", u.ID, "method", u.TwofaMethod)
+		c.JSON(http.StatusOK, gin.H{"twofa": true, "ticket": ticket, "method": u.TwofaMethod})
+		return
+	}
 	token, err := h.issueLoginToken(c, u)
 	if err != nil {
 		internal(c, err)

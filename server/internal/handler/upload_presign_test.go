@@ -7,20 +7,21 @@ import (
 )
 
 func TestPresignKindMax(t *testing.T) {
-	const imageMax, fileMax = 5 << 20, 50 << 20
+	const imageMax, audioMax, fileMax, videoMax = 5 << 20, 3 << 20, 50 << 20, 80 << 20
 	cases := []struct {
 		kind string
 		want int64
 		ok   bool
 	}{
 		{"image", imageMax, true},
+		{"audio", audioMax, true},
+		{"sticker", 2 << 20, true},
 		{"file", fileMax, true},
-		{"video", 0, false},
-		{"audio", 0, false},
+		{"video", videoMax, true},
 		{"", 0, false},
 	}
 	for _, c := range cases {
-		got, ok := presignKindMax(c.kind, imageMax, fileMax)
+		got, ok := presignKindMax(c.kind, imageMax, audioMax, fileMax, videoMax)
 		if ok != c.ok || got != c.want {
 			t.Fatalf("presignKindMax(%q) = (%d, %v), want (%d, %v)", c.kind, got, ok, c.want, c.ok)
 		}
@@ -28,22 +29,25 @@ func TestPresignKindMax(t *testing.T) {
 }
 
 func TestValidatePresignSize(t *testing.T) {
-	const imageMax, fileMax = 5 << 20, 50 << 20
+	const imageMax, audioMax, fileMax, videoMax = 5 << 20, 3 << 20, 50 << 20, 80 << 20
 
-	if _, msg := validatePresign("image", imageMax, imageMax, fileMax); msg != "" {
+	if _, msg := validatePresign("image", imageMax, imageMax, audioMax, fileMax, videoMax); msg != "" {
 		t.Fatalf("exactly at the limit must pass, got %q", msg)
 	}
-	if _, msg := validatePresign("image", imageMax+1, imageMax, fileMax); msg == "" {
+	if _, msg := validatePresign("image", imageMax+1, imageMax, audioMax, fileMax, videoMax); msg == "" {
 		t.Fatal("one byte above the image limit must be rejected")
 	}
-	if _, msg := validatePresign("file", fileMax+1, imageMax, fileMax); msg == "" {
+	if _, msg := validatePresign("file", fileMax+1, imageMax, audioMax, fileMax, videoMax); msg == "" {
 		t.Fatal("one byte above the file limit must be rejected")
 	}
-	if _, msg := validatePresign("image", 0, imageMax, fileMax); msg == "" {
+	if _, msg := validatePresign("image", 0, imageMax, audioMax, fileMax, videoMax); msg == "" {
 		t.Fatal("size 0 must be rejected")
 	}
-	if _, msg := validatePresign("video", 1, imageMax, fileMax); msg == "" {
-		t.Fatal("video must not be accepted for presign")
+	if _, msg := validatePresign("video", videoMax+1, imageMax, audioMax, fileMax, videoMax); msg == "" {
+		t.Fatal("one byte above the video limit must be rejected")
+	}
+	if _, msg := validatePresign("video", videoMax, imageMax, audioMax, fileMax, videoMax); msg != "" {
+		t.Fatalf("exactly at the video limit must pass, got %q", msg)
 	}
 }
 
