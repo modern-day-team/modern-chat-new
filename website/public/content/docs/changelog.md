@@ -37,6 +37,13 @@
 
 ### 修复
 
+- **迁移不再静默跳过**：版本化 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录；缺失迁移源、dirty 或数据库版本低于代码期望时服务直接拒绝启动。`AutoMigrate` 补齐站长转让表，开发/生产建表口径一致。
+- **消息撤回与未读回退原子化**：两步合并为同一事务，失败不再广播；并发重发命中唯一键时回查原消息并回放，不再误报发送失败。
+- **后台并发写不再整行覆盖**：封禁 / 解封 / 重置密码改字段级更新，`token_version` 用表达式自增；角色变更真实加行锁，防止最后管理员竞态。
+- **限流与 WS 握手边界收紧**：内存令牌桶不再每 10 分钟整体清空；WS 握手改用可信代理解析后的 `ClientIP()`，同机反代不再绕过 IP 配额。
+- **WASM 与 AI 超时**：WASM 使用跨 Runtime 编译缓存 + 并发上限，避免公开路由反复编译打满 CPU；AI 代理的管理员配置超时真正生效。
+- **发信风控故障改拒绝**：发信统计查询失败时不再放行注册 / 验证码 / 重置接口；`LOG_RESET_LINK` 只记录链接哈希前缀。
+
 - **通话 ICE 配置从未真正下发**：`CallOverlay` 取 `GET /api/call/config` 时用裸 `fetch` 不带 `Authorization` 头，而该接口在鉴权组（仅认 Bearer），登录用户也恒 401 且被静默吞掉——STUN/TURN 配置从未到达 `RTCPeerConnection`，同网靠 host candidates 能通、跨 NAT 部署打不通。改走统一 REST 客户端（带鉴权 / 超时 / 401 处理）。
 - **网络抖动不再立即挂断**：WebRTC `disconnected` 常是暂态（ICE 换路径、Wi-Fi 抖动），原先与终态 `failed` 同等处理直接结束通话。现在 `disconnected` 给 10s 宽限，恢复 `connected` 即撤销，超时才挂断；`failed` 仍是终态。
 - **信令坏包防护**：SDP / ICE candidate 是对端经服务端**原文转发**的字符串，畸形数据原先在 `handleFrame` 里直接抛未处理异常，会话卡死在「连接中」。坏包解析现在返回 null：candidate 坏包仅丢弃，SDP 坏包结束通话（纯函数 `safeParseJson` 进 `logic.ts` 并补测试）。

@@ -30,6 +30,13 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixes
 
+- **Migrations can no longer be silently skipped**: versioned SQL is embedded with `go:embed`, so startup no longer depends on the working directory or an external `migrations/` folder. A missing source, a dirty schema, or a database version below the code's expected version now fails startup. `AutoMigrate` also includes the ownership-transfer table, aligning dev and prod schemas.
+- **Recall and unread adjustment are atomic**: they now run in one transaction; failures are no longer broadcast. Concurrent resends hitting the unique key replay the stored message instead of reporting a false send failure.
+- **Admin writes no longer clobber concurrent fields**: ban/unban/reset use field-level updates with an expression-incrementing `token_version`; role changes take a real row lock to prevent the last-admin race.
+- **Rate-limit and WS handshake boundaries tightened**: the in-memory limiter no longer clears the whole bucket map every 10 minutes; WS handshakes use gin's proxy-aware `ClientIP()`, so same-host reverse proxies cannot bypass IP quotas.
+- **WASM and AI timeouts**: WASM uses a cross-runtime compilation cache plus a concurrency cap, so public routes cannot recompile the same module repeatedly; the admin-configured AI timeout is now honored.
+- **Mail guard fails closed**: when the send-statistics query fails, registration/code/reset endpoints are rejected instead of running unthrottled; `LOG_RESET_LINK` logs only a hash prefix.
+
 - **Call ICE config was never actually delivered**: `CallOverlay` fetched `GET /api/call/config` with a bare `fetch` and no `Authorization` header, while that endpoint sits behind auth (Bearer only) — so even logged-in users always got a 401 that was silently swallowed. STUN/TURN never reached `RTCPeerConnection`: same-network calls worked via host candidates, cross-NAT deployments could not connect. Now goes through the unified REST client (auth / timeout / 401 handling).
 - **Network blips no longer drop the call**: WebRTC `disconnected` is often transient (ICE path switch, Wi-Fi jitter); it was previously treated the same as the terminal `failed` state and ended the call immediately. `disconnected` now gets a 10s grace period — recovering to `connected` cancels it, timeout still hangs up; `failed` remains terminal.
 - **Malformed signaling guard**: SDP / ICE candidate strings are relayed verbatim through the server from the peer; malformed data used to throw unhandled exceptions inside `handleFrame`, leaving the call stuck on "connecting". Bad packets now parse to null: a bad candidate is dropped, a bad SDP ends the call (pure `safeParseJson` helper in `logic.ts` with tests).

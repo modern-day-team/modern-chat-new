@@ -81,16 +81,18 @@ func (h *AuthHandler) SetSessions(s *store.SessionStore) { h.sessions = s }
 func (h *AuthHandler) SetMailGuard(g *store.MailSendStore) { h.mailSends = g }
 
 // mailGuard 发信前闸门：日限额（单邮箱 24h）与「邮箱+IP」发送间隔。
-// 命中时直接写 429 与产品统一的提示文案并返回 false；
-// 风控自身故障（查库失败）只记日志、放行 —— 不能因为统计表出问题就没人能注册。
+// 命中时直接写 429 与产品统一的提示文案并返回 false。
+// 风控自身故障（查库失败）时 fail-closed：邮件计数表被清空或故障期间，
+// 注册/重置/验证码接口不能被当成无配额的批量发信通道。
 func (h *AuthHandler) mailGuard(c *gin.Context, email, kind string) bool {
 	if h.mailSends == nil || h.settings == nil {
 		return true
 	}
 	restriction, err := h.mailSends.Guard(h.settings.Ops(), email, c.ClientIP(), time.Now())
 	if err != nil {
-		slog.Warn("mail guard unavailable", "err", err, "kind", kind)
-		return true
+		slog.Error("mail guard unavailable, fail closed", "err", err, "kind", kind)
+		fail(c, http.StatusTooManyRequests, "操作过于频繁，请稍后再试")
+		return false
 	}
 	if restriction == nil {
 		return true

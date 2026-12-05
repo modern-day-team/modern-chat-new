@@ -312,6 +312,17 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		CreatedAt:      time.Now(),
 	}
 	if err := h.deps.Messages.CreateWithInbox(msg, memberIDs); err != nil {
+		// 并发重发命中唯一键：回查已落库的那条并回放，避免用户看到假失败。
+		if errors.Is(err, store.ErrDuplicateMessage) {
+			if existing, qErr := h.deps.Messages.ByClientMsg(f.ConvID, f.ClientMsgID); qErr == nil && existing != nil {
+				one := []model.Message{*existing}
+				if aErr := h.deps.Messages.AttachReply(one); aErr == nil {
+					existing.ReplyTo = one[0].ReplyTo
+				}
+				c.trySend(mustJSON(messageFrame(existing, f.ClientMsgID)))
+				return
+			}
+		}
 		slog.Error("ws create message", "err", err.Error(), "uid", c.UserID, "conv", f.ConvID)
 		h.sendError(c, "发送失败，请稍后重试", f.ClientMsgID)
 		return
@@ -478,16 +489,14 @@ func (h *Hub) handleRecall(c *Client, f *clientFrame) {
 		return
 	}
 	// 幂等：已经撤回过的直接返回，既不重复扣未读、也不重复广播
-	changed, recalledAt, err := h.deps.Messages.MarkRecalled(msg.ID)
+	changed, recalledAt, err := h.deps.Messages.RecallWithUnreadAdjust(
+		msg.ID, msg.ConversationID, c.UserID, uint64(msg.ID))
 	if err != nil {
 		slog.Error("ws recall", "err", err.Error())
 		return
 	}
 	if !changed {
 		return
-	}
-	if err := h.deps.Messages.RecallUnreadAdjust(msg.ConversationID, c.UserID, uint64(msg.ID)); err != nil {
-		slog.Error("ws recall unread adjust", "err", err.Error())
 	}
 	slog.Info("message recalled", "msg", msg.ID, "conv", msg.ConversationID, "by", c.UserID)
 	ids, err := h.MemberUserIDsCached(msg.ConversationID)

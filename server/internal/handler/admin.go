@@ -251,19 +251,17 @@ func (h *AdminHandler) Ban(c *gin.Context) {
 	} else {
 		until = time.Now().AddDate(0, 0, req.Days)
 	}
-	u.BannedUntil = &until
 	// 重新封禁时若没填原因，清掉上一次的旧原因（否则会显示与本次封禁无关的说明）
+	var reason *string
 	if req.Reason != "" {
 		r := req.Reason
-		u.BanReason = &r
-	} else {
-		u.BanReason = nil
+		reason = &r
 	}
-	u.TokenVersion++
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.SetBan(u.ID, &until, reason); err != nil {
 		internal(c, err)
 		return
 	}
+	u.TokenVersion++
 	// 修复缺陷：此前只推 kicked 帧，客户端忽略该帧即可继续使用既有连接；
 	// 改为 KickUser —— 先入帧再强制断开，封禁立即生效且不可 bypass。
 	notifyFor(c).KickUser(u.ID, "账号已被封禁")
@@ -291,9 +289,7 @@ func (h *AdminHandler) Unban(c *gin.Context) {
 		fail(c, http.StatusNotFound, "用户不存在")
 		return
 	}
-	u.BannedUntil = nil
-	u.BanReason = nil
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.ClearBan(u.ID); err != nil {
 		internal(c, err)
 		return
 	}
@@ -323,12 +319,11 @@ func (h *AdminHandler) ResetPassword(c *gin.Context) {
 		internal(c, err)
 		return
 	}
-	u.PasswordHash = hash
-	u.TokenVersion++
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.SetPasswordAndBumpTV(u.ID, hash); err != nil {
 		internal(c, err)
 		return
 	}
+	u.TokenVersion++
 	// 修复缺陷：重置密码使 tv+1，但旧连接不会自动失效；改用 KickUser 强制断开。
 	notifyFor(c).KickUser(u.ID, "密码已被站长重置")
 	h.audit(c, "reset_password", "user", u.ID, u.Username, "")
