@@ -444,7 +444,7 @@ export interface AdminUpdateStatus {
   available: boolean
   busy: boolean
   phase: string
-  lines: string[]
+  log: AdminUpdateLogWindow
   error?: string
   version: string
   commit: string
@@ -452,6 +452,45 @@ export interface AdminUpdateStatus {
   repo?: string
   progress?: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
+  watch?: AdminSourceWatchState
+}
+
+export interface AdminUpdateLogWindow {
+  start: number
+  end: number
+  total: number
+  more: boolean
+  lines: string[]
+}
+
+export interface AdminSourceWatchState {
+  enabled: boolean
+  available: boolean
+  /** 本机专属（SOURCE_WATCH_DEFAULT_ON）：false 的机器不显示该区块 */
+  hostScoped: boolean
+  intervalSec: number
+  lastCheck?: string
+  nextCheck?: string
+  localSha?: string
+  remoteSha?: string
+  upToDate: boolean
+  result?: string
+  lastError?: string
+  skipReason?: string
+  triggeredSha?: string
+}
+
+export interface AdminUpdateJob {
+  id: string
+  trigger: 'manual' | 'auto'
+  mode: string
+  startedAt: string
+  endedAt?: string
+  result: string
+  fromSha?: string
+  toSha?: string
+  linesTotal: number
+  logFile: string
 }
 
 export interface AdminAutoUpdateState {

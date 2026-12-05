@@ -261,9 +261,14 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/admin/settings/storage/test` | 当前存储配置 | `{ok:true}`；`HEAD Bucket` 只读自检，不写对象；失败 400 不外泄密钥 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}` |
 | POST `/api/admin/backups` | — | `{ok:true, file}`；依赖 mysqldump |
-| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, auto}`；`auto` = 自动更新运行态 `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}` |
+| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, auto}`；`auto` = 自动更新运行态 `{enabled, available, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
 | GET `/api/admin/update/check` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?}`（说明截断 8KB） |
 | POST `/api/admin/update/start` | — | `{started:true}`；仅 systemd 部署；写审计 `web_update` |
+| GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
+| GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
+| GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |
+| POST `/api/admin/update/watch/enable` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码；校验通过后轮询 main 分支，编译完成后才替换并重启 |
+| POST `/api/admin/update/watch/disable` | — | `{enabled:false}`；仅站长可关闭实时源码更新 |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | 按 name 聚合 `{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
 | POST `/api/admin/plugins/global-disable` | `{name, disabled}` | `{ok:true, affected}`；立即对所有用户生效 |
 | POST `/api/admin/plugins/purge` | `{name, userId?:0}` | `{ok:true, affected}`；物理删除安装记录 |

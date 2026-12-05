@@ -49,6 +49,8 @@ type Deps struct {
 	Updater *service.Updater
 	// AutoUpdater 自动更新调度器（可为 nil：未启用；状态并入 /update/status）
 	AutoUpdater *service.AutoScheduler
+	// SourceWatch 实时源码编译更新轮询器（可为 nil：未装配/非源码部署）
+	SourceWatch *service.SourceWatcher
 	// Push Web Push 服务（可为 nil 或未配置，此时前端显示「未启用」）
 	Push *service.PushService
 	// ServerPlugins 服务端插件运行时（main 构造并启动；测试可为 nil）
@@ -482,10 +484,17 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/backups", opsH.RunBackup)
 
 		// 在线更新（图形化；Docker / 裸机部署自动不可用，WEB_UPDATE=false 可整体关闭）
-		updateH := handler.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater)
+		updateH := handler.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch)
 		admin.GET("/update/status", updateH.Status)
 		admin.GET("/update/check", updateH.Check)
 		admin.POST("/update/start", updateH.Start)
+		// 更新日志窗口 / 任务历史（持久化，进程重启后可回看）
+		admin.GET("/update/log", updateH.Log)
+		admin.GET("/update/jobs", updateH.Jobs)
+		admin.GET("/update/jobs/:id/log", updateH.JobLog)
+		// 实时源码编译更新（默认关闭；启用需站长密码）
+		admin.POST("/update/watch/enable", updateH.WatchEnable)
+		admin.POST("/update/watch/disable", updateH.WatchDisable)
 	}
 
 	// WebSocket（握手自行校验 JWT 与 Origin，不走中间件组）

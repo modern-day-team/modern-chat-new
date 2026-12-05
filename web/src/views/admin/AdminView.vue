@@ -7,7 +7,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
 import UiTag from '@/components/ui/UiTag.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { Table as TTable } from 'tdesign-vue-next'
@@ -41,6 +41,8 @@ import {
   type AdminSettingsPayload,
   type AdminStats,
   type AdminUpdateCheck,
+  type AdminUpdateJob,
+  type AdminUpdateLogWindow,
   type S3ProviderView,
   type AdminUpdateStatus,
   type AdminUserDetail,
@@ -104,8 +106,19 @@ function switchTab(next: AdminTab) {
     void loadStorageProviders()
     void fetchMailTemplates()
   }
-  // 更新页签：进入时拉状态（available/phase 决定界面形态）
-  if (next === 'updates') void fetchUpdateStatus()
+  // 更新页签：进入时拉状态（available/phase 决定界面形态）+ 历史任务
+  if (next === 'updates') {
+    logPinned.value = true
+    selectedJobId.value = ''
+    logNotice.value = ''
+    void fetchUpdateStatus()
+    void fetchUpdateJobs()
+  } else if (next === 'settings') {
+    // 系统设置页也放「实时编译更新」开关：需要 watch 状态，但不需要日志/任务列表
+    void fetchUpdateStatus()
+  } else {
+    stopUpdatePolling()
+  }
 }
 
 const tabItems = computed<Array<{ value: AdminTab; label: string; icon: Component }>>(() => [
@@ -407,6 +420,178 @@ function formatAutoTime(iso?: string): string {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+// ---- 实时源码更新 / 日志窗口 / 任务历史 ----
+/** 日志窗口前端兜底上限：后端已限 30 行，这里再裁一次，避免 DOM 无限累积 */
+const UPDATE_LOG_LIMIT = 30
+const updateLog = ref<AdminUpdateLogWindow | null>(null)
+/** true = 跟随最新窗口（每轮 status 覆盖）；false = 正在看更早的一页 */
+const logPinned = ref(true)
+const logNotice = ref('')
+const logLoading = ref(false)
+const logEl = ref<HTMLElement | null>(null)
+const updateJobs = ref<AdminUpdateJob[]>([])
+const selectedJobId = ref('')
+const jobLog = ref<AdminUpdateLogWindow | null>(null)
+const jobLogNotice = ref('')
+const jobLogLoading = ref(false)
+const watchVisible = ref(false)
+const watchPassword = ref('')
+const watchSubmitting = ref(false)
+
+const watchState = computed(() => updateStatus.value?.watch ?? null)
+
+/** 窗口规范化：只保留最后 30 行；分页游标仍以服务端窗口为准 */
+function useLogWindow(win: AdminUpdateLogWindow): AdminUpdateLogWindow {
+  const lines = (win.lines ?? []).slice(-UPDATE_LOG_LIMIT)
+  return {
+    start: Math.max(0, (win.end ?? lines.length) - lines.length),
+    end: win.end ?? lines.length,
+    total: win.total ?? lines.length,
+    more: win.more === true,
+    lines,
+  }
+}
+
+function scrollLogToBottom() {
+  void nextTick(() => {
+    if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight
+  })
+}
+
+/** status 轮询带来的最新窗口：仅在「跟随最新」且未选中历史任务时覆盖显示 */
+function syncLogFromStatus() {
+  if (!logPinned.value || selectedJobId.value) return
+  const win = updateStatus.value?.log
+  if (!win) return
+  updateLog.value = useLogWindow(win)
+  scrollLogToBottom()
+}
+
+async function fetchUpdateJobs() {
+  try {
+    const res = await adminApi.updateJobs(10)
+    updateJobs.value = (res.jobs ?? []).slice(0, 10)
+  } catch {
+    // 历史列表失败不影响主面板；下一轮轮询/刷新会重试
+  }
+}
+
+/** 加载更早一页：先卸载当前已加载行，再装载上一页窗口（控制内存） */
+async function loadOlderLog() {
+  const cur = updateLog.value
+  if (!cur || !cur.more || logLoading.value) return
+  logLoading.value = true
+  try {
+    const win = await adminApi.updateLog(cur.start, UPDATE_LOG_LIMIT)
+    const unloaded = cur.lines.length
+    updateLog.value = null
+    logPinned.value = false
+    const next = useLogWindow(win)
+    updateLog.value = next
+    logNotice.value = t('admin.updateLogPaged', {
+      unloaded,
+      loaded: next.lines.length,
+      total: next.total,
+    })
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    logLoading.value = false
+  }
+}
+
+async function backToLatestLog() {
+  if (logLoading.value) return
+  logLoading.value = true
+  try {
+    const win = await adminApi.updateLog(0, UPDATE_LOG_LIMIT)
+    updateLog.value = useLogWindow(win)
+    logPinned.value = true
+    logNotice.value = ''
+    scrollLogToBottom()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    logLoading.value = false
+  }
+}
+
+/** 点历史任务：加载该任务的日志窗口（仍只展示 30 行，可继续向前分页） */
+async function selectJob(job: AdminUpdateJob) {
+  selectedJobId.value = job.id
+  jobLogNotice.value = ''
+  try {
+    const win = await adminApi.updateJobLog(job.id, 0, UPDATE_LOG_LIMIT)
+    jobLog.value = useLogWindow(win)
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
+}
+
+async function loadOlderJobLog() {
+  const cur = jobLog.value
+  if (!cur || !cur.more || jobLogLoading.value || !selectedJobId.value) return
+  jobLogLoading.value = true
+  try {
+    const win = await adminApi.updateJobLog(selectedJobId.value, cur.start, UPDATE_LOG_LIMIT)
+    const unloaded = cur.lines.length
+    jobLog.value = null
+    const next = useLogWindow(win)
+    jobLog.value = next
+    jobLogNotice.value = t('admin.updateLogPaged', {
+      unloaded,
+      loaded: next.lines.length,
+      total: next.total,
+    })
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    jobLogLoading.value = false
+  }
+}
+
+function closeJobLog() {
+  selectedJobId.value = ''
+  jobLog.value = null
+  jobLogNotice.value = ''
+}
+
+function openWatchDialog() {
+  watchPassword.value = ''
+  watchVisible.value = true
+}
+
+/** 启用实时源码更新：后端要求站长 + 当前登录密码，这里只负责提交与错误展示 */
+async function submitWatchEnable() {
+  if (watchSubmitting.value) return
+  if (!watchPassword.value) {
+    void MessagePlugin.warning(t('admin.updateWatchPasswordRequired'))
+    return
+  }
+  watchSubmitting.value = true
+  try {
+    await adminApi.updateWatchEnable(watchPassword.value)
+    watchPassword.value = ''
+    watchVisible.value = false
+    void MessagePlugin.success(t('admin.updateWatchEnabled'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    watchSubmitting.value = false
+  }
+}
+
+async function disableWatch() {
+  try {
+    await adminApi.updateWatchDisable()
+    void MessagePlugin.success(t('admin.updateWatchDisabled'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
+}
+
 function stopUpdatePolling() {
   if (updateTimer) {
     clearTimeout(updateTimer)
@@ -414,19 +599,18 @@ function stopUpdatePolling() {
   }
 }
 
-/** 更新进行中每 2 秒轮询状态；空闲时停轮询 */
+/** 只要停留在更新/系统设置页签就每 2 秒轮询（watcher 状态实时刷新）；离开页签立即停 */
 function scheduleUpdatePolling() {
   stopUpdatePolling()
-  if (tab.value !== 'updates' || !updateBusy.value) return
-  updateTimer = setTimeout(async () => {
-    await fetchUpdateStatus()
-    scheduleUpdatePolling()
+  if (tab.value !== 'updates' && tab.value !== 'settings') return
+  updateTimer = setTimeout(() => {
+    void fetchUpdateStatus()
   }, 2000)
 }
 
 async function fetchUpdateStatus() {
+  const prev = updateStatus.value
   try {
-    const prev = updateStatus.value
     updateStatus.value = await adminApi.updateStatus()
     // 首次加载时用服务端检测到的部署方式初始化模式选择
     if (!prev && (updateStatus.value.mode === 'release' || updateStatus.value.mode === 'source')) {
@@ -434,19 +618,28 @@ async function fetchUpdateStatus() {
     }
     updateLoadFailed.value = false
     updateLoadError.value = ''
+    syncLogFromStatus()
+    // 任务从 busy 结束：刷新任务历史，让新任务立即出现在列表里
+    if (prev?.busy === true && !updateStatus.value.busy) void fetchUpdateJobs()
   } catch (e) {
+    // 重启期间后端短暂不可达：静默等待自动重连，不弹错误、不打断轮询
+    if (prev?.phase === 'restarting') {
+      scheduleUpdatePolling()
+      return
+    }
+    const firstFailure = !updateLoadFailed.value
     updateLoadFailed.value = true
     updateLoadError.value = te(e)
     // 404 几乎必然是后端版本过旧（不含 update 接口）：给明确指引而不是笼统错误
     if (e instanceof ApiError && e.status === 404) {
       updateLoadError.value = t('admin.updateBackendOld')
-      void MessagePlugin.warning(updateLoadError.value)
-    } else {
+      if (firstFailure) void MessagePlugin.warning(updateLoadError.value)
+    } else if (firstFailure) {
       void MessagePlugin.error(te(e))
     }
+    scheduleUpdatePolling()
     return
   }
-  // 刚触发过重启：busy 结束且 phase=restarting → 服务已重启，刷新新版本信息
   scheduleUpdatePolling()
 }
 
@@ -1835,6 +2028,70 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </p>
         </section>
 
+        <!-- 实时编译更新（watcher）：开关放在系统设置页；启用必须手动输入管理员密码 -->
+        <section v-if="updateStatus && watchState?.hostScoped" class="mc-settings">
+          <div class="mc-settings__head">
+            <h3 class="mc-settings__title">{{ t('admin.updateWatchTitle') }}</h3>
+            <UiTag
+              :theme="watchState?.enabled ? 'success' : watchState?.available ? 'default' : 'danger'"
+              variant="light"
+            >
+              {{ watchState?.enabled ? t('admin.updateWatchOn') : t('admin.updateWatchOff') }}
+            </UiTag>
+          </div>
+          <p class="mc-settings__desc text-placeholder">{{ t('admin.updateHint') }}</p>
+          <div class="mc-settings__grid">
+            <label class="mc-settings__field">
+              <span>{{ t('admin.updateWatchTitle') }}</span>
+              <div class="mc-settings__switch-row">
+                <UiSwitch
+                  :value="watchState?.enabled === true"
+                  :disabled="!watchState?.available || watchSubmitting"
+                  @change="(v) => (v ? openWatchDialog() : disableWatch())"
+                />
+                <span class="text-placeholder">
+                  {{
+                    watchState?.enabled
+                      ? t('admin.updateWatchOn')
+                      : t('admin.updateWatchEnableHint')
+                  }}
+                </span>
+              </div>
+            </label>
+            <label v-if="watchState?.available" class="mc-settings__field">
+              <span>{{ t('admin.updateWatchInterval') }}</span>
+              <span class="num">{{ watchState?.intervalSec }} {{ t('admin.updateWatchSeconds') }}</span>
+            </label>
+            <label v-if="watchState?.available" class="mc-settings__field">
+              <span>{{ t('admin.updateWatchLastCheck') }}</span>
+              <span class="num">{{ formatAutoTime(watchState?.lastCheck) }}</span>
+            </label>
+            <label v-if="watchState?.localSha" class="mc-settings__field">
+              <span>{{ t('admin.updateWatchLocalCommit') }}</span>
+              <span class="num">{{ watchState?.localSha?.slice(0, 7) }}</span>
+            </label>
+            <label v-if="watchState?.remoteSha" class="mc-settings__field">
+              <span>{{ t('admin.updateWatchRemoteCommit') }}</span>
+              <span class="num">{{ watchState?.remoteSha?.slice(0, 7) }}</span>
+            </label>
+            <label v-if="watchState?.available" class="mc-settings__field">
+              <span>{{ t('admin.updateWatchResult') }}</span>
+              <span class="num">
+                {{
+                  t(`admin.updateWatchResult_${watchState?.result}`, {
+                    defaultValue: watchState?.result,
+                  })
+                }}
+              </span>
+            </label>
+          </div>
+          <p v-if="watchState?.lastError" class="mc-settings__warn">{{ watchState?.lastError }}</p>
+          <p v-else-if="!watchState?.available" class="mc-settings__warn">
+            {{ watchState?.skipReason || t('admin.updateWatchUnavailable') }}
+          </p>
+          <p v-if="updateLoadFailed" class="mc-settings__warn">{{ updateLoadError }}</p>
+        </section>
+
         <!-- 聊天规则：服务端每次请求现读，无需重启 -->
         <section class="mc-settings">
           <div class="mc-settings__head">
@@ -2366,6 +2623,15 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
             </div>
           </div>
 
+          <!-- 编译完成→替换→重启：明确告知短暂断连，页面会自动重连 -->
+          <div v-if="updateStatus.phase === 'restarting'" class="mc-admin__update-restarting">
+            {{ t('admin.updateRestarting') }}
+          </div>
+          <!-- 源码模式编译中：产物全部生成后才原子替换并重启，此时页面仍然可用 -->
+          <div v-else-if="updateStatus.phase === 'building' || updateStatus.phase === 'pulling'" class="mc-admin__hint">
+            {{ t('admin.updateBuildingHint') }}
+          </div>
+
           <!-- 自动更新运行态 -->
           <div class="mc-admin__update-block">
             <div class="mc-admin__update-row">
@@ -2410,6 +2676,73 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
             </template>
             <p v-else-if="updateStatus.auto?.skipReason" class="mc-admin__hint text-placeholder">
               {{ updateStatus.auto.skipReason }}
+            </p>
+          </div>
+
+          <!-- 实时源码编译更新（调试）：默认关闭，启用需站长密码 -->
+          <div v-if="watchState?.hostScoped" class="mc-admin__update-block">
+            <div class="mc-admin__update-row">
+              <span>{{ t('admin.updateWatchTitle') }}</span>
+              <span class="num">
+                <UiTag
+                  :theme="watchState?.enabled ? 'success' : watchState?.available ? 'default' : 'danger'"
+                  variant="light"
+                  size="small"
+                >
+                  {{ watchState?.enabled ? t('admin.updateWatchOn') : t('admin.updateWatchOff') }}
+                </UiTag>
+              </span>
+            </div>
+            <template v-if="watchState?.available">
+              <div class="mc-admin__update-row">
+                <span>{{ t('admin.updateWatchInterval') }}</span>
+                <span class="num">{{ watchState?.intervalSec }} {{ t('admin.updateWatchSeconds') }}</span>
+              </div>
+              <div class="mc-admin__update-row">
+                <span>{{ t('admin.updateWatchLastCheck') }}</span>
+                <span class="num">{{ formatAutoTime(watchState?.lastCheck) }}</span>
+              </div>
+              <div v-if="watchState?.localSha" class="mc-admin__update-row">
+                <span>{{ t('admin.updateWatchLocalCommit') }}</span>
+                <span class="num">{{ watchState?.localSha?.slice(0, 7) }}</span>
+              </div>
+              <div v-if="watchState?.remoteSha" class="mc-admin__update-row">
+                <span>{{ t('admin.updateWatchRemoteCommit') }}</span>
+                <span class="num">{{ watchState?.remoteSha?.slice(0, 7) }}</span>
+              </div>
+              <div class="mc-admin__update-row">
+                <span>{{ t('admin.updateWatchResult') }}</span>
+                <span class="num">
+                  {{ t(`admin.updateWatchResult_${watchState?.result}`, { defaultValue: watchState?.result }) }}
+                </span>
+              </div>
+              <div v-if="watchState?.lastError" class="mc-admin__update-row">
+                <span>{{ t('admin.updateWatchError') }}</span>
+                <span class="mc-admin__audit-detail">{{ watchState?.lastError }}</span>
+              </div>
+              <div class="mc-admin__ops">
+                <UiButton
+                  v-if="!watchState?.enabled"
+                  size="small"
+                  theme="primary"
+                  @click="openWatchDialog"
+                >
+                  {{ t('admin.updateWatchEnable') }}
+                </UiButton>
+                <UiButton
+                  v-else
+                  size="small"
+                  variant="outline"
+                  theme="danger"
+                  :disabled="updateBusy"
+                  @click="disableWatch"
+                >
+                  {{ t('admin.updateWatchDisable') }}
+                </UiButton>
+              </div>
+            </template>
+            <p v-else class="mc-admin__hint text-placeholder">
+              {{ watchState?.skipReason || t('admin.updateWatchUnavailable') }}
             </p>
           </div>
 
@@ -2473,8 +2806,84 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
             </UiButton>
           </div>
 
-          <!-- 更新日志 -->
-          <pre v-if="updateStatus.lines.length" class="mc-admin__update-log">{{ updateStatus.lines.join('\n') }}</pre>
+          <!-- 更新日志窗口（默认只保留 30 行；加载更早前先卸载已加载行） -->
+          <div class="mc-admin__update-block">
+            <div class="mc-admin__update-row">
+              <span>{{ t('admin.updateLogTitle') }}</span>
+              <span v-if="logNotice" class="mc-admin__update-log-notice">{{ logNotice }}</span>
+            </div>
+            <pre
+              v-if="updateLog && updateLog.lines.length"
+              ref="logEl"
+              class="mc-admin__update-log"
+            >{{ updateLog.lines.join('\n') }}</pre>
+            <p v-else class="mc-admin__hint text-placeholder">{{ t('admin.updateLogEmpty') }}</p>
+            <div class="mc-admin__ops">
+              <UiButton
+                size="small"
+                variant="outline"
+                :loading="logLoading"
+                :disabled="!updateLog?.more || logLoading"
+                @click="loadOlderLog"
+              >
+                {{ t('admin.updateLogOlder') }}
+              </UiButton>
+              <UiButton
+                size="small"
+                variant="outline"
+                :disabled="logPinned || logLoading"
+                @click="backToLatestLog"
+              >
+                {{ t('admin.updateLogLatest') }}
+              </UiButton>
+            </div>
+          </div>
+
+          <!-- 任务历史：点击加载该任务的日志窗口（同样 30 行分页） -->
+          <div class="mc-admin__update-block">
+            <div class="mc-admin__update-row">
+              <span>{{ t('admin.updateJobsTitle') }}</span>
+              <span v-if="selectedJobId" class="mc-admin__update-log-notice">#{{ selectedJobId }}</span>
+            </div>
+            <div v-if="updateJobs.length" class="mc-admin__update-jobs">
+              <button
+                v-for="job in updateJobs"
+                :key="job.id"
+                type="button"
+                class="mc-admin__update-job"
+                :class="{ 'is-active': job.id === selectedJobId }"
+                @click="selectJob(job)"
+              >
+                <span class="num">{{ formatAutoTime(job.startedAt) }}</span>
+                <span>{{ job.trigger === 'auto' ? t('admin.updateJobAuto') : t('admin.updateJobManual') }}</span>
+                <span class="num">{{ job.mode }}</span>
+                <UiTag v-if="job.result === 'failed'" theme="danger" variant="light" size="small">
+                  {{ job.result }}
+                </UiTag>
+                <span class="num">{{ job.toSha ? job.toSha.slice(0, 7) : '—' }}</span>
+              </button>
+            </div>
+            <p v-else class="mc-admin__hint text-placeholder">{{ t('admin.updateJobsEmpty') }}</p>
+            <template v-if="selectedJobId && jobLog">
+              <div v-if="jobLogNotice" class="mc-admin__update-log-notice">{{ jobLogNotice }}</div>
+              <pre v-if="jobLog.lines.length" class="mc-admin__update-log">{{ jobLog.lines.join('\n') }}</pre>
+              <p v-else class="mc-admin__hint text-placeholder">{{ t('admin.updateLogEmpty') }}</p>
+              <div class="mc-admin__ops">
+                <UiButton
+                  size="small"
+                  variant="outline"
+                  :loading="jobLogLoading"
+                  :disabled="!jobLog.more || jobLogLoading"
+                  @click="loadOlderJobLog"
+                >
+                  {{ t('admin.updateLogOlder') }}
+                </UiButton>
+                <UiButton size="small" variant="outline" @click="closeJobLog">
+                  {{ t('admin.updateLogLatest') }}
+                </UiButton>
+              </div>
+            </template>
+          </div>
         </template>
 
         <!-- 状态接口失败：显式错误 + 重试（绝不无限转圈） -->
@@ -2488,6 +2897,21 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
         <p v-else class="text-placeholder">{{ t('admin.loading') }}</p>
       </div>
     </div>
+
+    <!-- 实时源码更新：启用需当前登录密码（仅站长） -->
+    <UiDialog
+      v-model:visible="watchVisible"
+      :header="t('admin.updateWatchEnableTitle')"
+      @confirm="submitWatchEnable"
+    >
+      <p class="mc-admin__hint">{{ t('admin.updateWatchEnableHint') }}</p>
+      <UiInput
+        v-model="watchPassword"
+        type="password"
+        :placeholder="t('admin.updateWatchPasswordPlaceholder')"
+        @keyup.enter="submitWatchEnable"
+      />
+    </UiDialog>
 
     <!-- 封禁弹窗 -->
     <UiDialog v-model:visible="banVisible" :header="t('admin.banTitle')" @confirm="doBan">
@@ -3428,6 +3852,42 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   word-break: break-all;
   background: var(--td-bg-color-secondarycontainer);
   border-radius: var(--mc-radius-md);
+}
+.mc-admin__update-restarting {
+  padding: 10px 14px;
+  border-radius: var(--mc-radius-md);
+  background: var(--td-warning-color-1, rgba(255, 184, 0, 0.12));
+  color: var(--td-warning-color, #b7791f);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.mc-admin__update-log-notice {
+  color: var(--td-text-color-placeholder);
+  font-size: 12px;
+}
+.mc-admin__update-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.mc-admin__update-job {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--td-border-level-1-color, var(--td-component-stroke));
+  border-radius: var(--mc-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mc-admin__update-job:hover,
+.mc-admin__update-job.is-active {
+  background: var(--td-bg-color-component);
 }
 .mc-admin__update-notes {
   display: flex;
