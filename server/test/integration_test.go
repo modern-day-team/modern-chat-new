@@ -1934,6 +1934,17 @@ func TestAdminActions(t *testing.T) {
 	if code != http.StatusBadRequest {
 		t.Fatalf("非法角色应 400，got %d", code)
 	}
+	// 角色变更会让目标账号的旧会话失效（token_version+1），bob 需重新登录
+	code, lr := call(http.MethodPost, "/api/auth/login", "",
+		`{"username":"act-bob","password":"secret123"}`)
+	if code != http.StatusOK {
+		t.Fatalf("bob 重新登录应成功，got %d %v", code, lr)
+	}
+	if s, ok := lr["token"].(string); ok && s != "" {
+		bobToken = s
+	} else {
+		t.Fatalf("bob 重新登录未返回 token：%v", lr)
+	}
 
 	// ===== 2) 全站公告 =====
 	code, ann := call(http.MethodPost, "/api/admin/announce", token, `{"content":"今晚 23:00 维护，请提前保存"}`)
