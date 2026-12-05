@@ -53,7 +53,7 @@ curl http://localhost:8080/api/version   # {"version":"dev","commit":"unknown",.
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push（可选），两项密钥都配置才启用 |
 | `WEB_UPDATE` / `RELEASE_API_URL` / `RELEASE_DL_URL` | 站长后台在线更新开关与 GitHub Release 更新源（install.sh 写入）；两者都空时按 `RELEASE_REPO_GITHUB`（或默认官方仓库）派生，安装目录有 `.git` 仍走源码模式 |
 | `RELEASE_REPO_GITHUB` / `GITHUB_TOKEN` | Release 托管仓库（owner/repo）与 GitHub API 令牌（可选，防匿名 60 次/小时限流）；详见 `server/.env.example` |
-| `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | 统一登录（聚合登录中心）；全部配置才启用，见 `handler/sso.go` |
+| `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | 统一登录（聚合登录中心）；全部配置才启用，见 `api/auth/sso.go` |
 
 ## 日志
 
@@ -137,9 +137,10 @@ internal/version          构建版本（ldflags 注入）
 internal/model            GORM 模型 + 响应视图（ConversationView / PluginView 等）
 internal/store            数据访问（user/friend/conversation/message/moderation/plugin/setting/push…）
                           + migrations 执行器（RunMigrations）+ secretbox（AES-GCM）+ Redis
-internal/handler          HTTP（auth/user/friend/conversation/moderation/plugin/admin/
-                          admin_settings/upload/file/sticker/push/ops/site/health/version）
+internal/api/<domain>     HTTP 传输层，按域拆包：
+                          auth / admin / chat / plugin / upload / site / user / migrate
                           —— 领域边界见 internal/README.md
+internal/httpx            共享 HTTP 工具（fail/bind/parse/validate/notifier）
 internal/middleware       logger / jwt / ban / admin / limiter / maintenance / guard
 internal/plugin           manifest 解析校验 + esbuild TS 转译 + URL 拉取（SSRF：逐跳公网 IP 校验）
 internal/ws               hub(64 分片) / serve(握手+读写 pump，上行 64KB) / dispatch(上行帧) / presence

@@ -155,8 +155,8 @@ modernchat-new/
 │       ├── version/                构建版本（ldflags 注入）
 │       ├── model/                  GORM 模型 + 响应视图 + 系统设置
 │       ├── store/                  数据访问 + migrations 执行器 + secretbox（AES-GCM）+ Redis
-│       ├── handler/                auth/user/friend/conversation/moderation/plugin/admin/
-│       │                           admin_settings/upload/file/sticker/push/ops/site/health/version
+│       ├── api/<domain>/           HTTP 传输层：auth/admin/chat/plugin/upload/site/user/migrate
+│       ├── httpx/                  共享 HTTP 工具（fail/bind/parse/validate/notifier）
 │       ├── middleware/             logger/jwt/ban/admin/limiter/maintenance/guard/bodylimit/securityheaders
 │       ├── service/                mailer（热更新）/ storage（本地 + S3）/ push / backup / updater
 │       ├── ws/                     hub(64 分片)/serve(读写 pump)/dispatch/presence
@@ -746,8 +746,8 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 ### 13.6 业务规则归位内核（2026-11-23）
 第一批按「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式收敛三个子系统，handler 只做参数解析与状态码映射：
-- **会话管理**：新增 `service/session.go`（`sessionRepo` 窄接口），把列表的「当前设备」标记、单设备撤销的「查 sid → 原子撤销 → 返回 sid 供踢线」合为内核操作；`handler/session.go` 删除 `store` 直连，改依赖 `SessionManager` 窄接口 + **显式注入** `Notifier`（原来 `_ Notifier` 丢弃参数、从 gin context 用 `notifyFor(c)` 旁路取，类型不符还会 panic）——与 `user.go` 的 `SetSessions` 旁路一并治理。
-- **邀请码**：新增 `service/invite.go`，范围校验、有效期计算、12 字节 CSPRNG 生成与批量创建归内核；`handler/invite.go` 只映射哨兵错误到 400/404。
+- **会话管理**：新增 `service/session.go`（`sessionRepo` 窄接口），把列表的「当前设备」标记、单设备撤销的「查 sid → 原子撤销 → 返回 sid 供踢线」合为内核操作；`api/auth/session.go` 删除 `store` 直连，改依赖 `SessionManager` 窄接口 + **显式注入** `Notifier`（原来 `_ Notifier` 丢弃参数、从 gin context 用 `notifyFor(c)` 旁路取，类型不符还会 panic）——与 `user.go` 的 `SetSessions` 旁路一并治理。
+- **邀请码**：新增 `service/invite.go`，范围校验、有效期计算、12 字节 CSPRNG 生成与批量创建归内核；`api/admin/invite.go` 只映射哨兵错误到 400/404。
 - **退出所有设备**：`SessionService.RevokeAll` 承担会话全量撤销，`UserHandler` 不再直连 `SessionStore`。
 - **验证**：新增 `service/session_test.go`（当前标记 + 撤销三分支），`go build` / `go test ./internal/...` 全绿；REST 响应形状与状态码不变。剩余直连 store 的大户（`conversation.go` ~80 处、`auth.go` ~41、`admin.go` ~28）依赖面广，按后续分项逐步收敛。
 
@@ -763,8 +763,8 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 ### 13.8 代码结构整理（2026-12-01）
 本批为无行为变更的重构，全部经 `go build` / `go vet` / `gofmt` / `go test ./...` 与前端 `type-check` / `oxlint` / `eslint` / `vitest` / `build` 验证，REST 形状、WS 帧、状态码与文案均未改动：
 
-- **handler 公共工具收敛**：`internal(c, err)`（约 250 处调用）与 `randomToken` 原先寄生在 `handler/auth.go`，`parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` 堆在最大的 `handler/conversation.go` 尾部；现全部移入 `handler/common.go`，与 `fail` / `bind` 同处，`auth.go` 与 `conversation.go` 回归各自职责（同包内移动，调用点零改动）。
-- **分页口径单一出口**：新增 `parsePaging(c)`（page/pageSize 解析 + 钳制 [1,100] + 默认 1/20），替换 `handler/admin.go` 用户 / 插件 / 审计三处完全同构的复写。
+- **handler 公共工具收敛**：`internal(c, err)`（约 250 处调用）与 `randomToken` 原先寄生在 `api/auth/auth.go`，`parseConvID` / `parseMessageID` / `parseUint64` / `parseUint64Default` / `without` 堆在最大的 `api/chat/conversation.go` 尾部；现全部移入 `httpx/common.go`，与 `fail` / `bind` 同处，`auth.go` 与 `conversation.go` 回归各自职责（同包内移动，调用点零改动）。
+- **分页口径单一出口**：新增 `parsePaging(c)`（page/pageSize 解析 + 钳制 [1,100] + 默认 1/20），替换 `api/admin/admin.go` 用户 / 插件 / 审计三处完全同构的复写。
 - **文本工具下沉为叶子包**：新增 `internal/textutil`（`TruncateRunes`），取代 `service/migrate.go` 与 `store/audit.go` 各自一份的同名实现——store 与 service 共用同一实现，避免任一方向的反向依赖。
 - **清理冗余**：删除 `service/image_webp.go` 里遮蔽 Go 内置 `max` 的自定义函数（项目为 Go 1.26，内置 `max` 可直接用于 int）。
 - **迁移断号口径已对齐（2026-12-04）**：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`、0031 起；0028–0030 没有文件，历史文档里的「0029 旧站迁移表 / 0030 群聊管理列」是旧站升级脚本写入 `schema_migrations` 的记录，不补占位迁移。`golang-migrate` 按版本号执行、不要求连续，新库以 `server/migrations/` 现有文件为准。`cmd/server/main.go` 的建表双轨（`RunMigrations` 与 `AutoMigrate` 并存）仍按二期边界单独立项，改动前须在生产库核对 `schema_migrations` 实际版本。
@@ -798,7 +798,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **运维脚本**：`update-release.sh` 支持指定 tag 并输出版本对比；`install.sh` 强制校验 sha256 与执行位、备份 nginx 配置；Markdown 纳入预压缩并由 nginx `text/markdown` 提供；插件同步校验能发现残留副本；文档站补齐旧站迁移方案与邮件模板目录镜像。
 
 ### 13.12 群成员治理归位内核（2026-12-05）
-延续 §13.6 / §13.7 / §13.9 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把群成员治理从 `handler/conversation.go` 收敛到 `service/groupmoderation.go`，REST 形状、状态码与文案均未改动：
+延续 §13.6 / §13.7 / §13.9 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把群成员治理从 `api/chat/conversation.go` 收敛到 `service/groupmoderation.go`，REST 形状、状态码与文案均未改动：
 - **新增 `GroupModerationService`**：`groupMemberRepo` / `groupInboxRepo` 两个消费方窄接口（由 `ConversationStore` / `MessageStore` 实现），把角色层级判定、踢人、禁言、管理员设置、群主转让、群名 / 公告 / 头像 / 全员禁言配置统一归内核；`GroupModerationManager` 由 handler 定义窄接口并在 `NewConversationHandler` 单点注入。
 - **哨兵错误隔离存储细节**：`ErrGroupNotFound` / `ErrGroupNotMember` / `ErrGroupOwnerOnly` / `ErrGroupManagerOnly` / `ErrGroupTargetNotMember` / `ErrGroupAdminPeer` 等由 service 定义，`groupFail` 在 handler 统一映射 404 / 403 / 422 / 400，错误文案与迁移前逐字一致。
 - **基础设施依赖以回调注入**：群头像 URL 归属由 handler 传入 `owns func(string) bool`（内部走 `Storage.Owns` 或本地前缀兜底），service 不依赖存储实现；`Mute` 接收 handler 注入的 `now time.Time`，时间边界可稳定单测。
@@ -821,7 +821,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **验证**：`go test ./...`、`vue-tsc`、oxlint / eslint、Vitest 119 用例与 `npm run build` 全绿。
 
 ### 13.15 用户治理归位内核（2026-12-05）
-延续 §13.6 / §13.9 / §13.12 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把用户治理从 `handler/admin.go` 收敛到 `service/useradmin.go`，REST 形状、状态码与文案均未改动：
+延续 §13.6 / §13.9 / §13.12 的「消费方定义窄接口 + 组合根单点装配 + stub 单测」范式，把用户治理从 `api/admin/admin.go` 收敛到 `service/useradmin.go`，REST 形状、状态码与文案均未改动：
 - **新增 `UserAdminService`**：`userAdminRepo` 消费方窄接口（由 `store.UserStore` 实现），把封禁 / 解封 / 重置密码 / 角色调整 / 资料编辑的业务规则统一归内核；`UserAdminManager` 由 handler 定义窄接口并在 `NewAdminHandler` 单点注入。
 - **哨兵错误隔离存储细节**：`ErrUserNotFound` / `ErrBanOwnerOnly` / `ErrBanDays` / `ErrEmailTaken` / `ErrAdminProfileOnly` / `ErrSelfRoleChange` / `ErrOwnerImmutable` / `ErrLastStaff` 等由 service 定义，`userAdminFail` 在 handler 统一映射 404 / 403 / 409 / 400，错误文案与迁移前逐字一致。
 - **基础设施依赖以回调注入**：密码哈希由 handler 传入 `hashFn func(string) (string, error)`，service 不依赖 bcrypt；封禁时间由 handler 传入 `now time.Time`，时间边界可稳定单测。
@@ -837,3 +837,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **示例归位**：`server-examples/` → `plugins/server-examples/`，与用户插件示例同域。
 - **后端边界文档**：`server/internal/README.md` 明确 handler → service → store 单向依赖与七域归属；Phase 2 将按 `internal/api/<domain>` 拆包（`handler` 当前仅被 `router` 引用，具备条件）。
 - **不变式**：本批只改目录、文档与引用，不改 REST/WS 契约与运行时行为；自检以 `go test ./...`、`vue-tsc`、`vitest`、官网 `type-check/build`、契约与文档检查为准。
+
+### 13.17 后端传输层按域拆包（2026-12-06）
+- **`handler` 单包拆为八个域包**：`internal/api/{auth,admin,chat,plugin,upload,site,user,migrate}`。`auth` 含 2FA / SSO / 扫码 / 会话；`admin` 含系统设置 / 更新 / 邀请码；`chat` 含会话 / 消息 / 群治理 / 好友 / 拉黑 / 表情 / 群文件；`site` 含站点配置 / 推送 / AI / 健康检查。
+- **共享工具收口 `internal/httpx`**：`fail` / `internal` / `bind` / `parse*` / `validate*` / `avatar` 校验 / `randomToken` / `hashPassword` / `notifier` 与 `Notifier` 接口集中一处；子包不再互相导入。
+- **零调用点改动的迁移策略**：每个域包带一个 `compat.go`，用同名小写包装转发到 `httpx`，迁出的 40+ 文件只改 `package` 行即可编译；Phase 3 再逐域删除兼容层、把调用点改为 `httpx.Xxx`。
+- **组合根**：`router` 从单包改为逐域导入，构造器与类型加包别名（`authapi` / `adminapi` / `chatapi` / `plugapi` / `uploadapi` / `siteapi` / `userapi` / `migrateapi`），路由注册顺序与中间件不变。
+- **不变式**：REST/WS 契约、状态码、错误文案、审计与通知副作用零变化；`go test ./...` 覆盖八个域包、`httpx` 与 `router` 全绿。

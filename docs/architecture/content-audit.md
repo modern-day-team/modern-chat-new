@@ -2,7 +2,7 @@
 
 > 面向站长：怎么把七牛的内容审核接上，违规图会怎样表现，出问题怎么查。
 > 代码位置：`server/internal/service/audit_callback.go`（报文解析）、
-> `server/internal/handler/audit.go`（回调接口与状态落库）。
+> `server/internal/httpx/audit.go`（回调接口与状态落库）。
 
 ---
 
@@ -165,7 +165,7 @@ http://cdn.example.com/2026/11/xxx.jpg    ← 历史 http 前缀
 当前默认**先放行、事后撤回**。若业务要求先审后发：
 
 把 `server/internal/ws/dispatch.go` 里新消息的 `AuditStatus: "pass"`
-改成 `"pending"`，并在 `handler/common.go` 的 `auditBlocked()` 里把 `pending` 也纳入拦截。
+改成 `"pending"`，并在 `httpx/common.go` 的 `auditBlocked()` 里把 `pending` 也纳入拦截。
 
 代价：**没配审核队列的站点，所有图片都会显示「违规无法展示」**。
 所以这个改动只适合确定会配审核的场景，不适合作为默认值。
@@ -194,8 +194,8 @@ WHERE id = <消息id>;
 | 想做什么 | 改哪里 |
 |---|---|
 | 解析逻辑 / 支持更多云商 | `server/internal/service/audit_callback.go` |
-| 回调接口 / 匹配规则 | `server/internal/handler/audit.go` |
-| 下发拦截 | `handler/common.go` 的 `applyAuditGate`，各出站口调用 |
+| 回调接口 / 匹配规则 | `server/internal/httpx/audit.go` |
+| 下发拦截 | `httpx/common.go` 的 `applyAuditGate`，各出站口调用 |
 | 前端占位文案 | `web/src/i18n/*.ts` 的 `message.imageAuditBlocked` |
 | 前端拦截渲染 | `web/src/components/chat/MessagePane.vue` 的 `isAuditBlocked` |
 

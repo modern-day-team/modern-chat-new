@@ -1,0 +1,556 @@
+package admin
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
+	"github.com/modern-day-team/modern-chat-new/server/internal/service"
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+)
+
+// ===== 系统设置（站长可改，落库覆盖环境变量）=====
+//
+// 设计要点：
+//  1. 敏感字段（SMTP 密码 / Redis 密码 / 对象存储 SecretKey）**从不回显**，
+//     只返回 hasXxx 表示"是否已设置"；提交时留空表示不修改。
+//  2. SMTP 保存后立即热生效（Mailer 支持热更新）；Redis 配置在启动时构造限流器，
+//     改完必须重启，接口会显式提示。
+//  3. 对象存储（S3 兼容）在启动时按库内配置构造，保存后需重启才切换存储实现；
+//     图片 / 语音上传会随新配置写入对象存储。
+
+type smtpSetting struct {
+	// Provider smtp（默认，走 host/port/user/pass）、api（走 apiUrl/apiKey）或 ses（腾讯云 SES）。
+	Provider string `json:"provider"`
+	APIURL   string `json:"apiUrl"`
+	// APIKey 仅用于提交；留空表示不修改
+	APIKey    string `json:"apiKey,omitempty"`
+	HasAPIKey bool   `json:"hasApiKey"`
+	// 腾讯云 SES：SecretId 回显；SecretKey 只提交不回显。
+	SESSecretID           string `json:"sesSecretId"`
+	SESSecretKey          string `json:"sesSecretKey,omitempty"`
+	HasSESSecretKey       bool   `json:"hasSesSecretKey"`
+	SESRegion             string `json:"sesRegion"`
+	SESTemplateID         string `json:"sesTemplateId"`
+	SESResetTemplateID    string `json:"sesResetTemplateId"`
+	SESNoticeTemplateID   string `json:"sesNoticeTemplateId"`
+	SESLoginTemplateID    string `json:"sesLoginTemplateId"`
+	SESAnnounceTemplateID string `json:"sesAnnounceTemplateId"`
+	Host                  string `json:"host"`
+	Port                  string `json:"port"`
+	User                  string `json:"user"`
+	From                  string `json:"from"`
+	// Pass 仅用于提交；读取时为空 → omitempty 不出现在响应里
+	Pass    string `json:"pass,omitempty"`
+	HasPass bool   `json:"hasPass"`
+}
+
+type redisSetting struct {
+	Addr string `json:"addr"`
+	DB   string `json:"db"`
+	Pass string `json:"pass,omitempty"`
+	// HasPass 回显是否已设置密码
+	HasPass bool `json:"hasPass"`
+}
+
+type storageSetting struct {
+	Provider     string `json:"provider"`
+	Endpoint     string `json:"endpoint"`
+	Region       string `json:"region"`
+	Bucket       string `json:"bucket"`
+	AccessKey    string `json:"accessKey"`
+	SecretKey    string `json:"secretKey,omitempty"`
+	HasSecretKey bool   `json:"hasSecretKey"`
+	// PublicBase 对外访问前缀（CDN 域名），留空按 endpoint/bucket 拼
+	PublicBase string `json:"publicBase"`
+}
+
+// siteSetting 站点信息：改了即时生效（前端拉 /api/site 拿）。
+type siteSetting struct {
+	Name               string `json:"name"`
+	AllowRegister      bool   `json:"allowRegister"`
+	MaintenanceMode    bool   `json:"maintenanceMode"`
+	MaintenanceMessage string `json:"maintenanceMessage"`
+	RequireInviteCode  bool   `json:"requireInviteCode"`
+	// RequireEmailVerify 注册需邮箱验证（默认开；开启前必须配好 SMTP）
+	RequireEmailVerify bool `json:"requireEmailVerify"`
+	// CallEnabled 语音/视频通话（默认开；关闭后入口隐藏且 WS 信令拒绝）。
+	// 用指针区分「未传」与「显式 false」：老前端整体 PUT 时不致误关通话。
+	CallEnabled *bool `json:"callEnabled"`
+}
+
+// securitySetting 登录安全策略。
+type securitySetting struct {
+	LoginMaxAttempts int `json:"loginMaxAttempts"`
+	LoginLockMinutes int `json:"loginLockMinutes"`
+}
+
+// chatSetting 聊天规则：服务端每次请求现读，无需重启。
+type chatSetting struct {
+	MaxMessageLength int `json:"maxMessageLength"`
+	RecallMinutes    int `json:"recallMinutes"`
+	MaxGroupMembers  int `json:"maxGroupMembers"`
+	// BlockedWords 敏感词（换行分隔，原样存取）
+	BlockedWords string `json:"blockedWords"`
+}
+
+// uploadSetting 上传体积上限（MB）。
+type uploadSetting struct {
+	MaxImageMB int `json:"maxImageMB"`
+	MaxAudioMB int `json:"maxAudioMB"`
+	MaxFileMB  int `json:"maxFileMB"`
+	MaxVideoMB int `json:"maxVideoMB"`
+	// MaxStorageMB 本地上传目录总配额（0=不限制）
+	MaxStorageMB int `json:"maxStorageMB"`
+}
+
+type settingsPayload struct {
+	SMTP     smtpSetting     `json:"smtp"`
+	Redis    redisSetting    `json:"redis"`
+	Storage  storageSetting  `json:"storage"`
+	Site     siteSetting     `json:"site"`
+	Chat     chatSetting     `json:"chat"`
+	Upload   uploadSetting   `json:"upload"`
+	Security securitySetting `json:"security"`
+}
+
+type settingsView struct {
+	SMTP     smtpSetting     `json:"smtp"`
+	Redis    redisSetting    `json:"redis"`
+	Storage  storageSetting  `json:"storage"`
+	Site     siteSetting     `json:"site"`
+	Chat     chatSetting     `json:"chat"`
+	Upload   uploadSetting   `json:"upload"`
+	Security securitySetting `json:"security"`
+	// 生效状态
+	SMTPEnabled    bool `json:"smtpEnabled"`
+	RedisEnabled   bool `json:"redisEnabled"`
+	StorageApplied bool `json:"storageApplied"`
+	// Redis 限流器在启动时构造，改动需重启
+	RedisNeedsRestart bool `json:"redisNeedsRestart"`
+}
+
+// GetSettings 读取系统设置（敏感项只给 hasXxx）。
+func (h *AdminHandler) GetSettings(c *gin.Context) {
+	all, err := h.settings.All()
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	view := settingsView{
+		SMTP: smtpSetting{
+			Provider:              all[store.KeyMailProvider],
+			APIURL:                all[store.KeyMailAPIURL],
+			HasAPIKey:             all[store.KeyMailAPIKey] != "",
+			SESSecretID:           all[store.KeyMailSESSecretID],
+			HasSESSecretKey:       all[store.KeyMailSESSecretKey] != "",
+			SESRegion:             all[store.KeyMailSESRegion],
+			SESTemplateID:         all[store.KeyMailSESTemplateID],
+			SESResetTemplateID:    all[store.KeyMailSESResetTemplateID],
+			SESNoticeTemplateID:   all[store.KeyMailSESNoticeTemplateID],
+			SESLoginTemplateID:    all[store.KeyMailSESLoginTemplateID],
+			SESAnnounceTemplateID: all[store.KeyMailSESAnnounceTemplateID],
+			Host:                  all[store.KeySMTPHost],
+			Port:                  all[store.KeySMTPPort],
+			User:                  all[store.KeySMTPUser],
+			From:                  all[store.KeySMTPFrom],
+			HasPass:               all[store.KeySMTPPass] != "",
+		},
+		Redis: redisSetting{
+			Addr:    all[store.KeyRedisAddr],
+			DB:      all[store.KeyRedisDB],
+			HasPass: all[store.KeyRedisPass] != "",
+		},
+		Storage: storageSetting{
+			Provider:     all[store.KeyStorageProvider],
+			Endpoint:     all[store.KeyStorageEndpoint],
+			Region:       all[store.KeyStorageRegion],
+			Bucket:       all[store.KeyStorageBucket],
+			AccessKey:    all[store.KeyStorageAccessKey],
+			HasSecretKey: all[store.KeyStorageSecretKey] != "",
+			PublicBase:   all[store.KeyStoragePublicBase],
+		},
+		SMTPEnabled:       h.mailer.Config().Enabled(),
+		RedisEnabled:      all[store.KeyRedisAddr] != "",
+		StorageApplied:    all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "",
+		RedisNeedsRestart: true,
+	}
+
+	// 站点 / 聊天 / 上传：走 Ops() 拿到的是「填过就是填的值，没填就是默认值」，
+	// 所以表单永远显示当前真实生效的数值，而不是空。
+	ops := h.settings.Ops()
+	view.Site = siteSetting{
+		Name:               ops.SiteName,
+		AllowRegister:      ops.AllowRegister,
+		MaintenanceMode:    ops.MaintenanceMode,
+		MaintenanceMessage: ops.MaintenanceMessage,
+		RequireInviteCode:  ops.RequireInviteCode,
+		RequireEmailVerify: ops.RequireEmailVerify,
+		CallEnabled:        &ops.CallEnabled,
+	}
+	view.Security = securitySetting{
+		LoginMaxAttempts: ops.LoginMaxAttempts,
+		LoginLockMinutes: ops.LoginLockMinutes,
+	}
+	view.Chat = chatSetting{
+		MaxMessageLength: ops.MaxMessageLength,
+		RecallMinutes:    ops.RecallMinutes,
+		MaxGroupMembers:  ops.MaxGroupMembers,
+		BlockedWords:     strings.Join(ops.BlockedWords, "\n"),
+	}
+	view.Upload = uploadSetting{
+		MaxImageMB:   ops.MaxImageMB,
+		MaxAudioMB:   ops.MaxAudioMB,
+		MaxFileMB:    ops.MaxFileMB,
+		MaxVideoMB:   ops.MaxVideoMB,
+		MaxStorageMB: ops.MaxStorageMB,
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+// SaveSettings 保存系统设置并让 SMTP 立即生效。
+func (h *AdminHandler) SaveSettings(c *gin.Context) {
+	var req settingsPayload
+	if !bind(c, &req) {
+		return
+	}
+
+	// 校验：端口必须数字；发件人邮箱格式（同时防 SMTP 头注入，见 validateEmail）
+	if p := strings.TrimSpace(req.SMTP.Port); p != "" && !isAllDigits(p) {
+		fail(c, http.StatusBadRequest, "SMTP 端口必须是数字")
+		return
+	}
+	if msg := validateEmail(strings.TrimSpace(req.SMTP.From)); msg != "" {
+		fail(c, http.StatusBadRequest, "发件人"+msg)
+		return
+	}
+	if db := strings.TrimSpace(req.Redis.DB); db != "" && !isAllDigits(db) {
+		fail(c, http.StatusBadRequest, "Redis DB 必须是数字")
+		return
+	}
+
+	// 新增字段的兼容处理：老版本前端/脚本提交的设置里没有 maxVideoMB（零值），
+	// 此时应回落到默认值，而不是被下面的区间校验拒成 400。
+	if req.Upload.MaxVideoMB == 0 {
+		def := store.DefaultOps()
+		req.Upload.MaxVideoMB = def.MaxVideoMB
+	}
+
+	// 站点 / 聊天 / 上传：越界直接拒，而不是静默收敛——
+	// 站长填了 50000 却被悄悄改成 5000，会以为没保存成功。
+	siteName := strings.TrimSpace(req.Site.Name)
+	if n := len([]rune(siteName)); n > 40 {
+		fail(c, http.StatusBadRequest, "站点名称最多 40 个字符")
+		return
+	}
+	maintenanceMsg := strings.TrimSpace(req.Site.MaintenanceMessage)
+	if n := len([]rune(maintenanceMsg)); n > 200 {
+		fail(c, http.StatusBadRequest, "维护提示最多 200 个字符")
+		return
+	}
+	// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
+	// 当前 mailer 已启用，或本次提交带齐了对应通道的必填项，都算配好。
+	if req.Site.RequireEmailVerify {
+		// 密钥类字段出于安全不会回显：站长只改其它项时 apiKey/pass 提交为空，
+		// 不能再要求本次请求携带密钥，否则「已保存过密钥」的站点会误判为未配置。
+		// 因此同时参考库里已保存的完整配置。
+		_, savedReady := h.settings.MailConfig(h.cfg.SMTP.LogResetLink)
+		p := strings.TrimSpace(req.SMTP.Provider)
+		ready := h.mailer.Ready() || savedReady || strings.TrimSpace(req.SMTP.Host) != "" ||
+			(p == "api" && strings.TrimSpace(req.SMTP.APIURL) != "" && strings.TrimSpace(req.SMTP.APIKey) != "") ||
+			(p == "ses" && strings.TrimSpace(req.SMTP.SESSecretID) != "" &&
+				strings.TrimSpace(req.SMTP.SESSecretKey) != "" && strings.TrimSpace(req.SMTP.From) != "")
+		if !ready {
+			fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置邮件服务（SMTP / API / 腾讯云 SES）")
+			return
+		}
+	}
+	if v := req.Security.LoginMaxAttempts; v != 0 && (v < 2 || v > 20) {
+		fail(c, http.StatusBadRequest, "登录失败次数阈值需为 0（关闭）或 2-20")
+		return
+	}
+	if v := req.Security.LoginLockMinutes; v < 1 || v > 1440 {
+		fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
+		return
+	}
+	checks := []struct {
+		label string
+		v     int
+		min   int
+		max   int
+	}{
+		{"单条消息长度", req.Chat.MaxMessageLength, 100, 5000},
+		{"撤回时限（分钟）", req.Chat.RecallMinutes, 0, 60},
+		{"群成员上限", req.Chat.MaxGroupMembers, 2, 2000},
+		{"图片大小上限（MB）", req.Upload.MaxImageMB, 1, 32},
+		{"语音大小上限（MB）", req.Upload.MaxAudioMB, 1, 32},
+		{"群文件大小上限（MB）", req.Upload.MaxFileMB, 1, 200},
+		{"视频大小上限（MB）", req.Upload.MaxVideoMB, 1, 100},
+	}
+	for _, ck := range checks {
+		if ck.v < ck.min || ck.v > ck.max {
+			fail(c, http.StatusBadRequest,
+				fmt.Sprintf("%s需为 %d-%d", ck.label, ck.min, ck.max))
+			return
+		}
+	}
+	// 敏感词按行分隔；限制总长度，避免误粘贴超长文本拖慢每条消息的匹配
+	blockedWords := strings.TrimSpace(req.Chat.BlockedWords)
+	if n := len([]rune(blockedWords)); n > 2000 {
+		fail(c, http.StatusBadRequest, "敏感词总长度最多 2000 个字符")
+		return
+	}
+	if v := req.Upload.MaxStorageMB; v < 0 || v > 102400 {
+		fail(c, http.StatusBadRequest, "存储配额需为 0（不限制）或 1-102400 MB")
+		return
+	}
+	// 邮件 / 存储服务商 ID 白名单：拒绝任意值（避免把错拼的字符串存进去，
+	// 下次启动时静默走错通道）。
+	if p := strings.TrimSpace(req.SMTP.Provider); p != "" && p != "smtp" && p != "api" && p != "ses" {
+		fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp、api 或 ses")
+		return
+	}
+	if p := strings.TrimSpace(req.Storage.Provider); p != "" && !validStorageProvider(p) {
+		fail(c, http.StatusBadRequest, "对象存储服务商不在支持列表中")
+		return
+	}
+
+	updates := map[string]string{
+		store.KeyMailProvider:              strings.TrimSpace(req.SMTP.Provider),
+		store.KeyMailAPIURL:                strings.TrimSpace(req.SMTP.APIURL),
+		store.KeyMailAPIKey:                req.SMTP.APIKey,
+		store.KeyMailSESSecretID:           strings.TrimSpace(req.SMTP.SESSecretID),
+		store.KeyMailSESSecretKey:          req.SMTP.SESSecretKey,
+		store.KeyMailSESRegion:             strings.TrimSpace(req.SMTP.SESRegion),
+		store.KeyMailSESTemplateID:         strings.TrimSpace(req.SMTP.SESTemplateID),
+		store.KeyMailSESResetTemplateID:    strings.TrimSpace(req.SMTP.SESResetTemplateID),
+		store.KeyMailSESNoticeTemplateID:   strings.TrimSpace(req.SMTP.SESNoticeTemplateID),
+		store.KeyMailSESLoginTemplateID:    strings.TrimSpace(req.SMTP.SESLoginTemplateID),
+		store.KeyMailSESAnnounceTemplateID: strings.TrimSpace(req.SMTP.SESAnnounceTemplateID),
+		store.KeySMTPHost:                  strings.TrimSpace(req.SMTP.Host),
+		store.KeySMTPPort:                  strings.TrimSpace(req.SMTP.Port),
+		store.KeySMTPUser:                  strings.TrimSpace(req.SMTP.User),
+		store.KeySMTPFrom:                  strings.TrimSpace(req.SMTP.From),
+		store.KeySMTPPass:                  req.SMTP.Pass,
+
+		store.KeyRedisAddr: strings.TrimSpace(req.Redis.Addr),
+		store.KeyRedisDB:   strings.TrimSpace(req.Redis.DB),
+		store.KeyRedisPass: req.Redis.Pass,
+
+		store.KeyStorageProvider:   strings.TrimSpace(req.Storage.Provider),
+		store.KeyStorageEndpoint:   strings.TrimSpace(req.Storage.Endpoint),
+		store.KeyStorageRegion:     strings.TrimSpace(req.Storage.Region),
+		store.KeyStorageBucket:     strings.TrimSpace(req.Storage.Bucket),
+		store.KeyStorageAccessKey:  strings.TrimSpace(req.Storage.AccessKey),
+		store.KeyStorageSecretKey:  req.Storage.SecretKey,
+		store.KeyStoragePublicBase: strings.TrimSpace(req.Storage.PublicBase),
+
+		store.KeySiteName:               siteName,
+		store.KeySiteAllowRegister:      strconv.FormatBool(req.Site.AllowRegister),
+		store.KeySiteMaintenanceMode:    strconv.FormatBool(req.Site.MaintenanceMode),
+		store.KeySiteMaintenanceMsg:     maintenanceMsg,
+		store.KeySiteRequireInviteCode:  strconv.FormatBool(req.Site.RequireInviteCode),
+		store.KeySiteRequireEmailVerify: strconv.FormatBool(req.Site.RequireEmailVerify),
+
+		store.KeySecurityLoginMaxAttempts: strconv.Itoa(req.Security.LoginMaxAttempts),
+		store.KeySecurityLoginLockMinutes: strconv.Itoa(req.Security.LoginLockMinutes),
+
+		store.KeyChatMaxMessageLen:   strconv.Itoa(req.Chat.MaxMessageLength),
+		store.KeyChatRecallMinutes:   strconv.Itoa(req.Chat.RecallMinutes),
+		store.KeyChatMaxGroupMembers: strconv.Itoa(req.Chat.MaxGroupMembers),
+		store.KeyChatBlockedWords:    blockedWords,
+
+		store.KeyUploadMaxImageMB:   strconv.Itoa(req.Upload.MaxImageMB),
+		store.KeyUploadMaxAudioMB:   strconv.Itoa(req.Upload.MaxAudioMB),
+		store.KeyUploadMaxFileMB:    strconv.Itoa(req.Upload.MaxFileMB),
+		store.KeyUploadMaxVideoMB:   strconv.Itoa(req.Upload.MaxVideoMB),
+		store.KeyUploadMaxStorageMB: strconv.Itoa(req.Upload.MaxStorageMB),
+	}
+
+	// callEnabled 用指针接收：未传（老前端缓存）时保持原值，避免误关通话
+	if req.Site.CallEnabled != nil {
+		updates[store.KeySiteCallEnabled] = strconv.FormatBool(*req.Site.CallEnabled)
+	}
+
+	if err := h.settings.Save(updates, middleware.UserFrom(c).ID); err != nil {
+		internal(c, err)
+		return
+	}
+
+	// SMTP 热生效
+	h.reloadSMTP()
+
+	h.audit(c, "save_settings", "system", 0, "系统设置", describeSettings(req))
+	slog.Warn("system settings saved", "by", middleware.UserFrom(c).ID)
+
+	c.JSON(http.StatusOK, gin.H{
+		"ok":                true,
+		"redisNeedsRestart": strings.TrimSpace(req.Redis.Addr) != "",
+		// 之前这里写死 false，与 GET 的 storageApplied 自相矛盾（保存后前端会把标签改回「未生效」）
+		"storageApplied": strings.TrimSpace(req.Storage.Endpoint) != "" &&
+			strings.TrimSpace(req.Storage.Bucket) != "",
+	})
+}
+
+func validStorageProvider(id string) bool {
+	for _, p := range service.S3Providers {
+		if p.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// StorageProviders 返回 S3 服务商预设（id / label / region / pathStyle）。
+// 前端据此渲染下拉并在选择时自动填 endpoint/region 占位值。
+func (h *AdminHandler) StorageProviders(c *gin.Context) {
+	type providerView struct {
+		ID               string `json:"id"`
+		Label            string `json:"label"`
+		DefaultRegion    string `json:"defaultRegion"`
+		EndpointTemplate string `json:"endpointTemplate"`
+		PathStyle        bool   `json:"pathStyle"`
+	}
+	out := make([]providerView, 0, len(service.S3Providers))
+	for _, p := range service.S3Providers {
+		out = append(out, providerView{
+			ID: p.ID, Label: p.Label, DefaultRegion: p.DefaultRegion,
+			EndpointTemplate: p.EndpointTemplate, PathStyle: p.PathStyle,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"providers": out})
+}
+
+// TestStorage 用当前保存的对象存储配置做只读连通性自检（HEAD Bucket）。
+// 不复用运行中的 Storage 实例：后台可能刚保存了新配置还没重启，这里按
+// 刚保存的值重建客户端探测，让站长在重启前就知道配置对不对。
+func (h *AdminHandler) TestStorage(c *gin.Context) {
+	ss := h.settings.StorageSettings()
+	if !ss.Configured {
+		fail(c, http.StatusBadRequest, "尚未配置对象存储（bucket 为空）")
+		return
+	}
+	cfg := service.StorageConfig{
+		Kind: "s3", Provider: ss.Provider, Endpoint: ss.Endpoint, Region: ss.Region,
+		Bucket: ss.Bucket, AccessKey: ss.AccessKey, SecretKey: ss.SecretKey,
+		PublicBase: ss.PublicBase, PathStyle: service.FindS3Provider(ss.Provider).PathStyle,
+	}
+	s, err := service.NewStorage(cfg)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	probe, ok := s.(interface{ Probe() error })
+	if !ok {
+		fail(c, http.StatusBadRequest, "当前存储不支持连接自检")
+		return
+	}
+	if err := probe.Probe(); err != nil {
+		internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "provider": ss.Provider, "endpoint": service.ResolveEndpoint(ss.Provider, ss.Endpoint, service.ResolveRegion(ss.Provider, ss.Region))})
+}
+
+// TestSMTP 用当前配置发一封测试邮件，返回具体失败原因（配错了要看得到）。
+func (h *AdminHandler) TestSMTP(c *gin.Context) {
+	var req struct {
+		To string `json:"to"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	to := strings.TrimSpace(req.To)
+	if msg := validateEmail(to); msg != "" {
+		fail(c, http.StatusBadRequest, "收件"+msg)
+		return
+	}
+	if to == "" {
+		fail(c, http.StatusBadRequest, "请填写收件邮箱")
+		return
+	}
+
+	h.reloadSMTP() // 确保用最新配置
+	if err := h.mailer.SendTest(to); err != nil {
+		slog.Warn("smtp test failed", "to", to, "err", err.Error())
+		fail(c, http.StatusBadRequest, "发送失败，请检查邮件服务器配置")
+		return
+	}
+	h.audit(c, "test_smtp", "system", 0, "SMTP", "to="+to)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// reloadSMTP 把库里的 SMTP 配置套到 Mailer；库里没配过（含被站长清空）时回落到环境变量。
+// 注意不能直接 return：否则清空 SMTP 后 Mailer 仍保留旧配置，界面显示"已生效"却还在发信。
+func (h *AdminHandler) reloadSMTP() {
+	// 日志脱敏策略沿用启动配置（环境变量）
+	cfg, ok := h.settings.SMTPConfig(h.cfg.SMTP.LogResetLink)
+	if !ok {
+		cfg = h.cfg.SMTP
+	}
+	h.mailer.SetConfig(cfg)
+
+	// 同时把库里的 SES 模板配置套到 Mailer（旧版 SES 配置仍走环境变量）
+	ses := h.cfg.SES
+	if cfg.SESSecretID != "" {
+		ses.SecretID = cfg.SESSecretID
+	}
+	if cfg.SESSecretKey != "" {
+		ses.SecretKey = cfg.SESSecretKey
+	}
+	ses.Region = cfg.SESRegion
+	if cfg.SESTemplateID != "" {
+		ses.TemplateCode = cfg.SESTemplateID
+	}
+	if cfg.SESResetTemplateID != "" {
+		ses.TemplateReset = cfg.SESResetTemplateID
+	}
+	if cfg.SESNoticeTemplateID != "" {
+		ses.TemplateNotice = cfg.SESNoticeTemplateID
+	}
+	if cfg.SESLoginTemplateID != "" {
+		ses.TemplateLogin = cfg.SESLoginTemplateID
+	}
+	if cfg.SESAnnounceTemplateID != "" {
+		ses.TemplateAnnounce = cfg.SESAnnounceTemplateID
+	}
+	h.mailer.SetSESConfig(ses)
+}
+
+func describeSettings(req settingsPayload) string {
+	parts := make([]string, 0, 3)
+	if req.SMTP.Host != "" {
+		parts = append(parts, "smtp="+req.SMTP.Host)
+	}
+	if req.SMTP.Provider == "ses" {
+		// 审计只记通道，不记 SecretId / SecretKey
+		parts = append(parts, "mail=ses")
+	}
+	if req.Redis.Addr != "" {
+		parts = append(parts, "redis="+req.Redis.Addr)
+	}
+	if req.Storage.Endpoint != "" {
+		parts = append(parts, "storage="+req.Storage.Endpoint)
+	}
+	if req.Site.CallEnabled != nil {
+		parts = append(parts, "call="+strconv.FormatBool(*req.Site.CallEnabled))
+	}
+	return strings.Join(parts, " ")
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}

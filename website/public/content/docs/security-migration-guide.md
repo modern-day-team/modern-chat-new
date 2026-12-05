@@ -13,10 +13,10 @@
 | 主题 | 一句话结论 | 代码位置 |
 |---|---|---|
 | `/uploads` 鉴权 | 必须登录；`Authorization` 或同源 `mc_auth` cookie 二选一；目录列举 404；缓存 `private, max-age=3600` | `server/internal/router/router.go` `serveUpload`、`onlyFilesFS`；`server/internal/middleware/jwt.go` `UploadAuth` |
-| 退出登录 | `POST /api/auth/logout` 只清 cookie，不吊销 JWT；“退出所有设备”才 bump `token_version` 并踢 WS | `handler/auth.go` `Logout`；`handler/user.go` `LogoutOthers`；`ws/hub.go` `KickUser` |
+| 退出登录 | `POST /api/auth/logout` 只清 cookie，不吊销 JWT；“退出所有设备”才 bump `token_version` 并踢 WS | `api/auth/auth.go` `Logout`；`api/user/user.go` `LogoutOthers`；`ws/hub.go` `KickUser` |
 | 实时通道 | 握手 `?token=` 保留，缺失时回退 cookie；**每一帧**先复核封禁与 tv，失败 error 帧 + 断开 | `ws/serve.go` `Serve`；`ws/dispatch.go` `Dispatch` / `checkConnState` |
 | 插件隔离 | `sandbox="allow-scripts"`（无 same-origin）、`srcdoc` 启动、CSP 收敛出口；**裸 `fetch` 已失效，必须用 `mc.request`** | `web/src/composables/usePluginHost.ts` `mountRuntime` / `buildSandboxCsp` / `hostAllowed` |
-| 上传链路 | 先嗅探 512 字节并**写回**；限额按后台配置；每张图只存一份主图（不再派生缩略图）；GC 按 `/uploads/` 前缀判定 | `service/storage.go` `SaveStream` / `extFor`；`handler/ops.go` `referencedUploads` |
+| 上传链路 | 先嗅探 512 字节并**写回**；限额按后台配置；每张图只存一份主图（不再派生缩略图）；GC 按 `/uploads/` 前缀判定 | `service/storage.go` `SaveStream` / `extFor`；`api/admin/ops.go` `referencedUploads` |
 | 迁移 | 0023 扩 TEXT、0024 单聊唯一键、0025 好友/验证码唯一索引；升级前必须备份 | `server/migrations/0023..0025` |
 | 部署 | Docker 版本号走 `VERSION`/`COMMIT`/`BUILD_TIME`，镜像源走 `GO_IMAGE`/`RUNTIME_IMAGE`/`GOPROXY`/`APK_MIRROR` | `server/Dockerfile`；`docker-compose.yml` |
 
@@ -47,7 +47,7 @@ Cookie 名 `mc_auth`，与 localStorage 里的 JWT **是同一个字符串**（`
 
 下发时机：
 
-1. 登录 / 注册成功响应（`handler/auth.go`）；
+1. 登录 / 注册成功响应（`api/auth/auth.go`）；
 2. WebSocket 握手成功（`ws/serve.go` `Serve`，升级前 `SetAuthCookie`）；
 3. 任何带 `Authorization` 的已登录 REST 请求（`middleware.Auth` 里 `setAuthCookie`，cookie 相同则跳过）；
 4. 用 `Authorization` 访问 `/uploads` 时（`UploadAuth` 补发）。
@@ -126,9 +126,9 @@ Cookie 名 `mc_auth`，与 localStorage 里的 JWT **是同一个字符串**（`
 - 每次鉴权都查库比较 `u.TokenVersion == cl.TV`，不一致即 401；
 - 触发 bump 的场景：
   - “退出所有设备”（`UserStore.BumpTokenVersion`）；
-  - 邮箱令牌重置密码（`handler/auth.go` `Reset` 在同一事务里 `u.TokenVersion++`）；
-  - 管理员封禁 / 解封与随机重置密码（`handler/admin.go` `TokenVersion++`）；
-- 管理员改角色**不** bump（`handler/admin.go` 注释：鉴权中间件每次查库，角色变更立即生效）；
+  - 邮箱令牌重置密码（`api/auth/auth.go` `Reset` 在同一事务里 `u.TokenVersion++`）；
+  - 管理员封禁 / 解封与随机重置密码（`api/admin/admin.go` `TokenVersion++`）；
+- 管理员改角色**不** bump（`api/admin/admin.go` 注释：鉴权中间件每次查库，角色变更立即生效）；
 - 语义是“全端失效”，没有单会话 ID，无法只踢某一台设备。
 
 ### 2.4 “退出所有设备”为什么要踢 WS
@@ -291,7 +291,7 @@ base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker
 
 | 类型 | 上限 | 来源 |
 |---|---|---|
-| 图片 / 音频 / 群文件 / 视频 | 后台 `MaxImageMB` / `MaxAudioMB` / `MaxFileMB` / `MaxVideoMB` | `handler/upload.go` `limits` |
+| 图片 / 音频 / 群文件 / 视频 | 后台 `MaxImageMB` / `MaxAudioMB` / `MaxFileMB` / `MaxVideoMB` | `api/upload/upload.go` `limits` |
 | 表情 | 2 MB（`MaxStickerBytes`） | `service/storage.go` |
 | 请求体 | `maxBytes + 1 MB`（multipart 边框开销） | `http.MaxBytesReader` |
 
@@ -318,7 +318,7 @@ base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker
 
 ### 5.5 附件 GC 的判定规则
 
-`handler/ops.go`：
+`api/admin/ops.go`：
 
 - `referencedUploads` 收集五类引用：消息 `content LIKE '/uploads/%'`、表情 `url`、群文件 `url`、群头像、用户头像；
 - **不按 `msg_type` 枚举**：任何 content 以上传路径开头的消息都算引用，新增消息类型不会漏；
@@ -435,16 +435,16 @@ base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker
 |---|---|---|
 | `/uploads` 路由、缓存、目录拒绝 | `server/internal/router/router.go` | `serveUpload`、`onlyFilesFS` |
 | cookie 下发/清除、REST/上传鉴权 | `server/internal/middleware/jwt.go` | `AuthCookieName`、`SetAuthCookie`、`ClearAuthCookie`、`Auth`、`UploadAuth` |
-| 登出接口 | `server/internal/handler/auth.go` | `Logout` |
-| 退出所有设备 | `server/internal/handler/user.go` | `LogoutOthers` |
+| 登出接口 | `server/internal/api/auth/auth.go` | `Logout` |
+| 退出所有设备 | `server/internal/api/user/user.go` | `LogoutOthers` |
 | WS 握手与 cookie 回退 | `server/internal/ws/serve.go` | `Serve` |
 | 逐帧复核 | `server/internal/ws/dispatch.go` | `Dispatch`、`checkConnState` |
 | 踢线 | `server/internal/ws/hub.go` | `KickUser` |
 | 插件 manifest / 权限 | `server/internal/plugin/manifest.go` | `Manifest`、`ValidPermissions` |
 | 插件 URL 安装防 SSRF | `server/internal/plugin/fetch.go` | `Fetch` |
 | 插件沙箱 / CSP / 权限过滤 | `web/src/composables/usePluginHost.ts` | `mountRuntime`、`buildSandboxCsp`、`bootHtml`、`API_PERMISSION`、`EVENT_PERMISSION`、`hostAllowed` |
-| 上传限额与流式保存 | `server/internal/handler/upload.go`、`server/internal/service/storage.go` | `Upload`、`SaveStream`、`sniffMime`、`extFor` |
-| 附件 GC | `server/internal/handler/ops.go` | `referencedUploads`、`addUploadRefs`、`gcOrphans` |
+| 上传限额与流式保存 | `server/internal/api/upload/upload.go`、`server/internal/service/storage.go` | `Upload`、`SaveStream`、`sniffMime`、`extFor` |
+| 附件 GC | `server/internal/api/admin/ops.go` | `referencedUploads`、`addUploadRefs`、`gcOrphans` |
 | 迁移执行 | `server/internal/store/migrations.go` | `RunMigrations` |
 | Docker 参数 | `server/Dockerfile`、`docker-compose.yml` | `GO_IMAGE` / `RUNTIME_IMAGE` / `GOPROXY` / `APK_MIRROR` / `VERSION` / `COMMIT` / `BUILD_TIME` |
 

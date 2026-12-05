@@ -1,0 +1,366 @@
+package chat
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+)
+
+// CreateSingle 发起（或复用）单聊：双方须为好友。
+func (h *ConversationHandler) CreateSingle(c *gin.Context) {
+	var req struct {
+		ToUserID uint `json:"toUserId"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	me := middleware.UserFrom(c)
+	conv, created, target, err := h.lifecycle.CreateSingle(me.ID, req.ToUserID)
+	if err != nil {
+		convFail(c, err)
+		return
+	}
+	if created {
+		// 通知对方刷新列表
+		notifyFor(c).ToUsers([]uint{target.ID}, convMetaFrame(conv.ID))
+		slog.Info("conversation created", "type", "single", "conv", conv.ID, "a", me.ID, "b", target.ID)
+	}
+	c.JSON(http.StatusOK, h.buildSingleView(conv, target, me.ID))
+}
+
+// CreateGroup 建群（创建者为群主）。
+func (h *ConversationHandler) CreateGroup(c *gin.Context) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	me := middleware.UserFrom(c)
+	conv, err := h.lifecycle.CreateGroup(me.ID, req.Name)
+	if err != nil {
+		convFail(c, err)
+		return
+	}
+	slog.Info("conversation created", "type", "group", "conv", conv.ID, "owner", me.ID, "name", *conv.Name)
+	c.JSON(http.StatusOK, model.ConversationView{
+		ID: conv.ID, Type: conv.Type, Name: conv.Name, OwnerID: conv.OwnerID, MemberCount: 1,
+	})
+}
+
+// Join 加群。
+func (h *ConversationHandler) Join(c *gin.Context) {
+	convID, ok := parseConvID(c)
+	if !ok {
+		return
+	}
+	me := middleware.UserFrom(c)
+	conv, err := h.convs.ByID(convID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	if conv == nil {
+		fail(c, http.StatusNotFound, "会话不存在")
+		return
+	}
+	if conv.Type != 2 {
+		fail(c, http.StatusUnprocessableEntity, "单聊无需加入")
+		return
+	}
+	if m, err := h.convs.MemberOf(convID, me.ID); err != nil {
+		internal(c, err)
+		return
+	} else if m != nil {
+		fail(c, http.StatusConflict, "你已在群中")
+		return
+	}
+	// 原子入群：容量判断与插入在同一事务内（SELECT ... FOR UPDATE 锁会话行），
+	// 修复并发入群可突破 200 人上限的缺陷。
+	maxMembers := int64(h.maxGroupMembers())
+	if err := h.convs.JoinGroup(convID, me.ID, maxMembers); err != nil {
+		if errors.Is(err, store.ErrGroupFull) {
+			fail(c, http.StatusUnprocessableEntity,
+				fmt.Sprintf("群成员已满（%d 人上限）", maxMembers))
+			return
+		}
+		internal(c, err)
+		return
+	}
+	if err := h.initInboxes(convID, me.ID); err != nil {
+		internal(c, err)
+		return
+	}
+	// WS 控制帧与消息 fan-out 走成员列表短 TTL 缓存；不失效的话新成员
+	// 最长 30 秒内收不到新消息帧，收件箱也不在 fan-out 目标里。
+	notifyFor(c).InvalidateMembers(convID)
+	ids, err := h.convs.MemberUserIDs(convID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	slog.Info("conversation joined", "conv", convID, "uid", me.ID)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// Invite 拉好友入群：任意群成员都可以邀请，但只能邀请自己的好友。
+// 已在群中的人会被忽略（幂等），整批超出人数上限则整体拒绝。
+func (h *ConversationHandler) Invite(c *gin.Context) {
+	convID, ok := parseConvID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		UserIDs []uint `json:"userIds"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	me := middleware.UserFrom(c)
+	if !h.requireMember(c, convID) {
+		return
+	}
+	conv, err := h.convs.ByID(convID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	if conv == nil {
+		fail(c, http.StatusNotFound, "会话不存在")
+		return
+	}
+	if conv.Type != 2 {
+		fail(c, http.StatusUnprocessableEntity, "只有群聊可以拉人")
+		return
+	}
+
+	// 去重并排除自己
+	ids := make([]uint, 0, len(req.UserIDs))
+	seen := make(map[uint]bool, len(req.UserIDs))
+	for _, id := range req.UserIDs {
+		if id == 0 || id == me.ID || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		fail(c, http.StatusBadRequest, "请选择要邀请的好友")
+		return
+	}
+	if len(ids) > 50 {
+		fail(c, http.StatusBadRequest, "一次最多邀请 50 人")
+		return
+	}
+
+	// 只能拉自己的好友：避免任意用户被陌生人强行拉进群
+	friendIDs, err := h.friends.FriendIDs(me.ID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	isFriend := make(map[uint]bool, len(friendIDs))
+	for _, id := range friendIDs {
+		isFriend[id] = true
+	}
+	for _, id := range ids {
+		if !isFriend[id] {
+			fail(c, http.StatusUnprocessableEntity, "只能邀请自己的好友")
+			return
+		}
+	}
+
+	maxMembers := int64(h.maxGroupMembers())
+	added, err := h.convs.InviteMembers(convID, ids, maxMembers)
+	if err != nil {
+		if errors.Is(err, store.ErrGroupFull) {
+			fail(c, http.StatusUnprocessableEntity,
+				fmt.Sprintf("群成员已满（%d 人上限）", maxMembers))
+			return
+		}
+		internal(c, err)
+		return
+	}
+	if len(added) > 0 {
+		if err := h.initInboxes(convID, added...); err != nil {
+			internal(c, err)
+			return
+		}
+	}
+	allIDs, err := h.convs.MemberUserIDs(convID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	slog.Info("members invited", "conv", convID, "by", me.ID, "added", len(added))
+	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
+	notifyFor(c).InvalidateMembers(convID)
+	// 新成员也要收到：他们的会话列表需要立刻出现这个群
+	notifyFor(c).ToUsers(allIDs, convMetaFrame(convID))
+	c.JSON(http.StatusOK, gin.H{"ok": true, "added": len(added)})
+}
+
+// CreateInviteLink 生成群邀请链接（任意群成员可用，与「拉人」的权限一致）。
+func (h *ConversationHandler) CreateInviteLink(c *gin.Context) {
+	convID, ok := parseConvID(c)
+	if !ok {
+		return
+	}
+	if !h.requireMember(c, convID) {
+		return
+	}
+	conv, err := h.convs.ByID(convID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	if conv == nil {
+		fail(c, http.StatusNotFound, "会话不存在")
+		return
+	}
+	if conv.Type != 2 {
+		fail(c, http.StatusUnprocessableEntity, "只有群聊可以生成邀请链接")
+		return
+	}
+	var req struct {
+		// ExpiresDays 有效期（天）；0 表示永久有效
+		ExpiresDays int `json:"expiresDays"`
+	}
+	if c.Request.ContentLength > 0 && !bind(c, &req) {
+		return
+	}
+	if req.ExpiresDays < 0 || req.ExpiresDays > 30 {
+		fail(c, http.StatusBadRequest, "有效期需为 0-30 天")
+		return
+	}
+	var expiresAt *time.Time
+	if req.ExpiresDays > 0 {
+		t := time.Now().Add(time.Duration(req.ExpiresDays) * 24 * time.Hour)
+		expiresAt = &t
+	}
+	inv, err := h.convs.CreateInvite(convID, middleware.UserFrom(c).ID, expiresAt)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	resp := gin.H{"token": inv.Token, "path": "/join/" + inv.Token}
+	if inv.ExpiresAt != nil {
+		resp["expiresAt"] = inv.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// InviteInfo 邀请链接的群信息（免登录可看，便于落地页展示）。
+func (h *ConversationHandler) InviteInfo(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("token"))
+	inv, ok := h.validInvite(c, token)
+	if !ok {
+		return
+	}
+	conv, err := h.convs.ByID(inv.ConversationID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	if conv == nil || conv.Type != 2 {
+		fail(c, http.StatusNotFound, "群聊不存在")
+		return
+	}
+	n, err := h.convs.CountMembers(conv.ID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"convId": conv.ID, "name": conv.Name, "avatar": conv.Avatar, "memberCount": n,
+	})
+}
+
+// JoinByInvite 通过邀请链接加群。
+func (h *ConversationHandler) JoinByInvite(c *gin.Context) {
+	token := strings.TrimSpace(c.Param("token"))
+	inv, ok := h.validInvite(c, token)
+	if !ok {
+		return
+	}
+	me := middleware.UserFrom(c)
+	conv, err := h.convs.ByID(inv.ConversationID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	if conv == nil || conv.Type != 2 {
+		fail(c, http.StatusNotFound, "群聊不存在")
+		return
+	}
+	if m, err := h.convs.MemberOf(conv.ID, me.ID); err != nil {
+		internal(c, err)
+		return
+	} else if m != nil {
+		c.JSON(http.StatusOK, gin.H{"ok": true, "convId": conv.ID, "alreadyMember": true})
+		return
+	}
+	maxMembers := int64(h.maxGroupMembers())
+	if err := h.convs.JoinGroup(conv.ID, me.ID, maxMembers); err != nil {
+		if errors.Is(err, store.ErrGroupFull) {
+			fail(c, http.StatusUnprocessableEntity,
+				fmt.Sprintf("群成员已满（%d 人上限）", maxMembers))
+			return
+		}
+		internal(c, err)
+		return
+	}
+	if err := h.initInboxes(conv.ID, me.ID); err != nil {
+		internal(c, err)
+		return
+	}
+	// 与 Join 同理：成员列表缓存必须失效，否则新成员短 TTL 内收不到消息帧。
+	notifyFor(c).InvalidateMembers(conv.ID)
+	ids, err := h.convs.MemberUserIDs(conv.ID)
+	if err != nil {
+		internal(c, err)
+		return
+	}
+	notifyFor(c).ToUsers(ids, convMetaFrame(conv.ID))
+	slog.Info("conversation joined by invite", "conv", conv.ID, "uid", me.ID)
+	c.JSON(http.StatusOK, gin.H{"ok": true, "convId": conv.ID})
+}
+
+// validInvite 校验 token 长度、存在性、过期与撤销状态；失败时已写响应。
+func (h *ConversationHandler) validInvite(c *gin.Context, token string) (*model.ConversationInvite, bool) {
+	inv, err := h.lifecycle.ValidateInvite(token)
+	if err != nil {
+		convFail(c, err)
+		return nil, false
+	}
+	return inv, true
+}
+
+// Leave 退群（群主须先转让）。
+func (h *ConversationHandler) Leave(c *gin.Context) {
+	convID, ok := parseConvID(c)
+	if !ok {
+		return
+	}
+	me := middleware.UserFrom(c)
+	ids, err := h.lifecycle.Leave(convID, me.ID)
+	if err != nil {
+		convFail(c, err)
+		return
+	}
+	// WS 控制帧与 fan-out 走成员列表短 TTL 缓存，成员增减后立即失效
+	notifyFor(c).InvalidateMembers(convID)
+	notifyFor(c).ToUsers(ids, convMetaFrame(convID))
+	slog.Info("conversation left", "conv", convID, "uid", me.ID)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
