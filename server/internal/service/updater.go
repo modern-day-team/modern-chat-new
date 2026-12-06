@@ -1063,44 +1063,66 @@ func swapDist(webDir string) error {
 	return os.RemoveAll(distOld)
 }
 
-// installSourceArtifacts 源码模式产物替换。只有后端二进制与前端产物都已
-// 构建成功才切换到线上，避免「新二进制 + 旧前端」的半成品状态。
+// installSourceArtifacts 源码模式产物替换。只安装本次实际构建的侧：
+// backend 为 true 时替换 Go 二进制，frontend 为 true 时切换前端目录。
 //
 // 顺序：先备份当前二进制、把 .modernchat-server.new 换成正式名（rename
 // 同分区原子），再 swapDist 切换前端目录；swapDist 失败时回滚二进制，
-// 线上继续用旧版本。
+// 线上继续用旧版本。两侧都未构建时直接返回，不动任何线上产物。
 func installSourceArtifacts(root, webDir string) error {
+	return installSourceArtifactsSelective(root, webDir, true, true)
+}
+
+// installSourceArtifactsSelective 按实际构建侧选择性安装产物：只有构建过的一侧
+// 会被替换，未构建的一侧保持线上原样（仅前端更新时不碰二进制，仅后端更新时
+// 不碰前端目录）。
+func installSourceArtifactsSelective(root, webDir string, backend, frontend bool) error {
+	if !backend && !frontend {
+		return nil
+	}
 	binDir := filepath.Join(root, "bin")
 	binNew := filepath.Join(binDir, ".modernchat-server.new")
 	binCur := filepath.Join(binDir, "modernchat-server")
 	binBak := filepath.Join(binDir, ".modernchat-server.old")
-	if _, err := os.Stat(binNew); err != nil {
-		return fmt.Errorf("后端产物缺失：%s", binNew)
+	if backend {
+		if _, err := os.Stat(binNew); err != nil {
+			return fmt.Errorf("后端产物缺失：%s", binNew)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(webDir, "dist.new")); err != nil {
-		return fmt.Errorf("前端产物缺失：dist.new")
+	if frontend {
+		if _, err := os.Stat(filepath.Join(webDir, "dist.new")); err != nil {
+			return fmt.Errorf("前端产物缺失：dist.new")
+		}
 	}
 	hadCur := false
-	if _, err := os.Stat(binCur); err == nil {
-		if err := os.Rename(binCur, binBak); err != nil {
-			return fmt.Errorf("备份当前二进制失败：%v", err)
+	if backend {
+		if _, err := os.Stat(binCur); err == nil {
+			if err := os.Rename(binCur, binBak); err != nil {
+				return fmt.Errorf("备份当前二进制失败：%v", err)
+			}
+			hadCur = true
 		}
-		hadCur = true
-	}
-	if err := os.Rename(binNew, binCur); err != nil {
-		if hadCur {
-			_ = os.Rename(binBak, binCur)
+		if err := os.Rename(binNew, binCur); err != nil {
+			if hadCur {
+				_ = os.Rename(binBak, binCur)
+			}
+			return fmt.Errorf("后端二进制替换失败：%v", err)
 		}
-		return fmt.Errorf("后端二进制替换失败：%v", err)
 	}
-	if err := swapDist(webDir); err != nil {
-		_ = os.Rename(binCur, binNew)
-		if hadCur {
-			_ = os.Rename(binBak, binCur)
+	if frontend {
+		if err := swapDist(webDir); err != nil {
+			if backend {
+				_ = os.Rename(binCur, binNew)
+				if hadCur {
+					_ = os.Rename(binBak, binCur)
+				}
+			}
+			return err
 		}
-		return err
 	}
-	_ = os.Remove(binBak)
+	if backend {
+		_ = os.Remove(binBak)
+	}
 	return nil
 }
 
@@ -1274,75 +1296,126 @@ func (u *Updater) runSourceUpdate() {
 	}
 	buildEnv := []string{"TMPDIR=" + workTmp, "GOTMPDIR=" + workTmp}
 
+	// 2) 先算本次要编译哪些侧：只改后端就只编后端，只改前端就只编前端，只改
+	//    文档等不参与构建的文件则两侧都不编（详见 selective.go）。
+	fullCommit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
+	fullCommit = strings.TrimSpace(fullCommit)
+	base := strings.TrimSpace(u.BuiltSHA())
+	baseSource := "构建记录 update-built-sha"
+	if base == "" {
+		// 没有构建记录时回退安装目录 HEAD（老部署升级上来时的首帧）。
+		// 安装目录已不再 git pull，其 HEAD 可能落后于线上二进制，仅作兜底；
+		// 该基线来源会写进日志，便于解释为何触发了全量编译。
+		baseSource = "安装目录 git HEAD（回退，可能已过期）"
+		base, _ = u.gitOutput(root, "rev-parse", "HEAD")
+		base = strings.TrimSpace(base)
+	}
+	if base == "" {
+		baseSource = "无（首次更新，全量编译）"
+	}
+	scope := u.decideBuildScope(srcRoot, base, fullCommit)
+	scope.BaseSource = baseSource
+	u.logBuildScope(scope)
+
+	// 没有任何一侧需要编译：只推进已构建 commit 记录（避免实时监控反复触发），
+	// 不替换任何线上产物、不重启进程。
+	if !scope.Backend && !scope.Frontend {
+		if fullCommit != "" {
+			u.markBuiltSHA(fullCommit)
+		}
+		u.cleanupSourceWorkspace(work)
+		cleaned = true
+		u.log("%s", "==> 本次无需要编译的变更，更新结束（未重启服务）")
+		return
+	}
+
 	u.mu.Lock()
 	u.phase = "building"
 	u.mu.Unlock()
 
-	// 2) 后端：构建到临时名再 mv 原子替换（老进程继续用老 inode）
-	ver, _ := u.gitOutput(srcRoot, "describe", "--tags", "--always")
-	commit, _ := u.gitOutput(srcRoot, "rev-parse", "--short", "HEAD")
-	fullCommit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
-	ver = strings.TrimSpace(ver)
-	commit = strings.TrimSpace(commit)
-	if ver == "" {
-		ver = commit
-	}
-	u.log("%s", "==> 构建后端 "+ver)
-	if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
-		u.fail("创建 bin 目录失败：%v", err)
-		return
-	}
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Minute)
-	build := fmt.Sprintf(
-		"-s -w -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.BuildTime=%s",
-		ver, commit, time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-	)
-	out, err := u.runIn(ctx2, serverDir, buildEnv, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
-	cancel2()
-	if err != nil {
-		u.fail("go build 失败：%s", tail(out, err))
-		return
-	}
-	// 注意：这里只产出 bin/.modernchat-server.new，不立即替换运行中的二进制；
-	// 前端产物也构建成功后才统一原子替换，避免「新后端 + 旧前端」的半成品。
+	// ver 供最终日志展示；后端未重编时保持旧值语义，这里默认按目标 commit 展示。
+	ver := fullCommit
+	commit := short(fullCommit)
 
-	// 3) 前端：在克隆出的源码树里构建，再把产物搬到安装目录的 dist.new
-	u.log("==> 构建前端（npm ci + vite build，约 1-3 分钟）")
-	ctx3, cancel3 := context.WithTimeout(context.Background(), 20*time.Minute)
-	out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npm", "ci", "--no-audit", "--no-fund")
-	if err == nil {
-		out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
+	// 3) 后端（仅在有后端变更时）：构建到临时名再 mv 原子替换（老进程继续用老 inode）
+	if scope.Backend {
+		if described, _ := u.gitOutput(srcRoot, "describe", "--tags", "--always"); strings.TrimSpace(described) != "" {
+			ver = strings.TrimSpace(described)
+		}
+		if ver == "" {
+			ver = commit
+		}
+		u.log("%s", "==> 构建后端 "+ver)
+		if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
+			u.fail("创建 bin 目录失败：%v", err)
+			return
+		}
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Minute)
+		build := fmt.Sprintf(
+			"-s -w -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.BuildTime=%s",
+			ver, commit, time.Now().UTC().Format("2006-01-02T15:04:05Z"),
+		)
+		out, err := u.runIn(ctx2, serverDir, buildEnv, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
+		cancel2()
+		if err != nil {
+			u.fail("go build 失败：%s", tail(out, err))
+			return
+		}
+		// 注意：这里只产出 bin/.modernchat-server.new，不立即替换运行中的二进制；
+		// 前端（若有变更）也构建成功后才统一原子替换，避免半成品。
+	} else {
+		u.log("%s", "==> 未检测到后端变更，跳过 go build（节省编译时间）")
 	}
-	if err == nil {
-		out, err = u.runIn(ctx3, webSrcDir, buildEnv, "node", "scripts/precompress.mjs", "dist")
+
+	// 4) 前端（仅在有前端变更时）：在克隆出的源码树里构建，再把产物搬到 dist.new
+	if scope.Frontend {
+		u.log("==> 构建前端（npm ci + vite build，约 1-3 分钟）")
+		ctx3, cancel3 := context.WithTimeout(context.Background(), 20*time.Minute)
+		out, err := u.runIn(ctx3, webSrcDir, buildEnv, "npm", "ci", "--no-audit", "--no-fund")
+		if err == nil {
+			out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
+		}
+		if err == nil {
+			out, err = u.runIn(ctx3, webSrcDir, buildEnv, "node", "scripts/precompress.mjs", "dist")
+		}
+		cancel3()
+		if err != nil {
+			u.fail("前端构建失败：%s", tail(out, err))
+			return
+		}
+		// 产物搬到安装目录（同一分区，rename 原子），随后统一原子替换
+		if err := os.RemoveAll(filepath.Join(webDir, "dist.new")); err != nil {
+			u.fail("清理旧 dist.new 失败：%v", err)
+			return
+		}
+		if err := os.Rename(filepath.Join(webSrcDir, "dist"), filepath.Join(webDir, "dist.new")); err != nil {
+			u.fail("前端产物搬运失败：%v", err)
+			return
+		}
+	} else {
+		u.log("%s", "==> 未检测到前端变更，跳过 npm ci + vite build（节省构建时间）")
 	}
-	cancel3()
-	if err != nil {
-		u.fail("前端构建失败：%s", tail(out, err))
-		return
-	}
-	// 产物搬到安装目录（同一分区，rename 原子），随后统一原子替换
-	if err := os.RemoveAll(filepath.Join(webDir, "dist.new")); err != nil {
-		u.fail("清理旧 dist.new 失败：%v", err)
-		return
-	}
-	if err := os.Rename(filepath.Join(webSrcDir, "dist"), filepath.Join(webDir, "dist.new")); err != nil {
-		u.fail("前端产物搬运失败：%v", err)
-		return
-	}
+
 	u.mu.Lock()
 	u.phase = "swapping"
 	u.mu.Unlock()
-	u.log("%s", "==> 编译完成（后端二进制与前端产物均已生成）；即将原子替换并重启实例（页面会短暂断开并自动重连）")
-	if err := installSourceArtifacts(root, webDir); err != nil {
+	switch {
+	case scope.Backend && scope.Frontend:
+		u.log("%s", "==> 编译完成（后端二进制与前端产物均已生成）；即将原子替换并重启实例（页面会短暂断开并自动重连）")
+	case scope.Backend:
+		u.log("%s", "==> 编译完成（仅后端）；即将原子替换并重启实例（页面会短暂断开并自动重连）")
+	default:
+		u.log("%s", "==> 编译完成（仅前端）；即将原子替换静态资源（无需重启后端进程）")
+	}
+	if err := installSourceArtifactsSelective(root, webDir, scope.Backend, scope.Frontend); err != nil {
 		u.fail("产物替换失败：%v", err)
 		return
 	}
 
 	// 记录本次已部署的 commit：安装目录不再 git pull，其 HEAD 不再代表线上版本，
 	// 检查更新与实时监控都以此文件为准（缺失时才回退 git HEAD）。
-	if strings.TrimSpace(fullCommit) != "" {
-		u.markBuiltSHA(strings.TrimSpace(fullCommit))
+	if fullCommit != "" {
+		u.markBuiltSHA(fullCommit)
 	}
 
 	// 清理一次性工作区（克隆的仓库副本 + node_modules + 构建产物）。
@@ -1351,7 +1424,14 @@ func (u *Updater) runSourceUpdate() {
 	u.cleanupSourceWorkspace(work)
 	cleaned = true
 
-	// 4) 自重启：优先 systemd restart；不可用时由进程自退，让 systemd 拉起新二进制。
+	// 5) 只有后端变更才需要重启：Go 进程不托管前端，nginx 直接读取 web/dist，
+	//    仅前端变更切换静态资源即可，无需打断在线会话。
+	if !scope.Backend {
+		u.log("%s", "==> 仅前端变更，静态资源已切换，无需重启后端进程")
+		return
+	}
+
+	// 6) 自重启：优先 systemd restart；不可用时由进程自退，让 systemd 拉起新二进制。
 	u.mu.Lock()
 	u.phase = "restarting"
 	u.mu.Unlock()
