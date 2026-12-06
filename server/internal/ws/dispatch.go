@@ -239,6 +239,11 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	}
 	// 由存储实现自己判断 URL 归属（本地是 /uploads/，S3 是配置的对外域名），
 	// 这样换存储不用改校验逻辑。测试里未注入 Storage 时退回本地前缀判断。
+	// 归一化对象存储直连地址（历史客户端把预签名直传地址去参后写进了正文）：
+	// 必须放在归属校验之前，否则归一化后的地址会被 Owns 判成外链，整条消息被拒。
+	if n, ok := h.deps.Storage.(service.URLNormalizer); ok && n != nil {
+		content = []rune(n.NormalizeURL(string(content)))
+	}
 	ownsMedia := func(s string) bool {
 		if h.deps.Storage != nil {
 			return h.deps.Storage.Owns(s)

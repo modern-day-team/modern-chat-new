@@ -204,6 +204,11 @@ func (h *ConversationHandler) Messages(c *gin.Context) {
 	if rows == nil {
 		rows = []model.Message{}
 	}
+	// 历史消息里可能残留对象存储直连地址（桶私有时必然 403）：配置了对外域名后，
+	// 读取时统一改写成对外地址，老消息才能重新打开；写路径同样做一次归一化。
+	for i := range rows {
+		rows[i].Content = service.NormalizeStorageURL(h.storage, rows[i].Content)
+	}
 	// 表情回应是聚合数据，随历史分页一并下发，避免前端逐条请求
 	if err := h.msgs.AttachReactions(rows, middleware.UserFrom(c).ID); err != nil {
 		httpx.Internal(c, err)

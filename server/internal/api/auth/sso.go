@@ -457,23 +457,38 @@ func ssoProfileSub(p *ssoProfile) string {
 	}
 }
 
-// ssoLinkUser 把聚合账号关联到本站账号：
-// 先按用户名，再按邮箱；都对不上时为该用户建一个本站账号。
+// ssoLinkUser 把聚合账号关联到本站账号。
+// 查找顺序：已绑定的聚合标识（sub）→ 用户名（要求邮箱一致）→ 邮箱 → 建号。
+// 用 sub 优先是为了两件事：聚合侧改名后仍认得同一个本站账号；
+// 同名但不同人（聚合中心邮箱可选）不会被顶替。本站角色（含站长）以本地为准，
+// 这里只补写聚合标识，绝不覆盖 role。
 func (h *AuthHandler) ssoLinkUser(p *ssoProfile) (*model.User, error) {
 	username := strings.TrimSpace(p.Username)
 	email := strings.ToLower(strings.TrimSpace(p.Email))
+	sub := ssoProfileSub(p)
+
+	// 已绑定：直接命中，并且顺手补齐聚合侧新增的邮箱/昵称（只补空值）。
+	if u, err := h.users.BySSOSub(sub); err == nil && u != nil {
+		h.bindSSOSub(u, sub)
+		return u, nil
+	} else if err != nil {
+		slog.Warn("sso lookup sub failed", "err", err.Error())
+	}
+
 	if u, err := h.users.ByUsername(username); err == nil && u != nil {
 		// 命中用户名：必须邮箱一致才允许绑定（聚合中心邮箱可选，
 		// 无邮箱时无法证明同一身份，拒绝以免顶替他人账号）。
 		if email == "" || u.Email == nil || strings.ToLower(strings.TrimSpace(*u.Email)) != email {
 			return nil, fmt.Errorf("该用户名已被其它账号占用，请使用原账号登录或联系管理员")
 		}
+		h.bindSSOSub(u, sub)
 		return u, nil
 	} else if err != nil {
 		slog.Warn("sso lookup username failed", "err", err.Error())
 	}
 	if email != "" {
 		if u, err := h.users.ByEmail(email); err == nil && u != nil {
+			h.bindSSOSub(u, sub)
 			return u, nil
 		}
 	}
@@ -496,6 +511,10 @@ func (h *AuthHandler) ssoLinkUser(p *ssoProfile) (*model.User, error) {
 		Nickname:     nickname,
 		TokenVersion: 1,
 	}
+	// 建号时就把聚合标识写进去：否则下一次登录又要靠用户名/邮箱重新配对。
+	if sub != "" {
+		u.SSOSub = &sub
+	}
 	if email != "" {
 		u.Email = &email
 	}
@@ -505,6 +524,22 @@ func (h *AuthHandler) ssoLinkUser(p *ssoProfile) (*model.User, error) {
 	h.joinDefaultGroup(u.ID)
 	slog.Info("sso account created", "uid", u.ID, "username", u.Username)
 	return u, nil
+}
+
+// bindSSOSub 把聚合标识补写进本站账号：已绑定且一致时不动库，写失败只记日志——
+// 绑定失败不该挡住本次登录（下次登录还会重试）。
+func (h *AuthHandler) bindSSOSub(u *model.User, sub string) {
+	if u == nil || sub == "" {
+		return
+	}
+	if u.SSOSub != nil && *u.SSOSub == sub {
+		return
+	}
+	if err := h.users.SetSSOSub(u.ID, sub); err != nil {
+		slog.Warn("sso bind sub failed", "uid", u.ID, "err", err.Error())
+		return
+	}
+	u.SSOSub = &sub
 }
 
 // ssoSafeUsername 把聚合账号用户名收敛成本站可用格式（3-20 位字母数字下划线连字符）。

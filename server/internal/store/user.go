@@ -172,6 +172,33 @@ func (s *UserStore) ByEmail(email string) (*model.User, error) {
 	return &u, nil
 }
 
+// BySSOSub 按聚合登录标识（userinfo 的 sub）查本站镜像账号；未绑定时返回 (nil, nil)。
+// 空 sub 直接返回未命中：库里未绑定账号存 NULL，用空串查会撞上哨兵值。
+func (s *UserStore) BySSOSub(sub string) (*model.User, error) {
+	if sub == "" {
+		return nil, nil
+	}
+	var u model.User
+	err := s.db.Where("sso_sub = ?", sub).First(&u).Error
+	if err == gorm.ErrRecordNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// SetSSOSub 绑定聚合登录标识；sub 传空串表示解绑（写 NULL，避免唯一索引互相冲突）。
+// 用字段级 Update 而不是整行 Save：不会触发 BeforeSave，也就绝不会碰到 role。
+func (s *UserStore) SetSSOSub(id uint, sub string) error {
+	var val any
+	if sub != "" {
+		val = sub
+	}
+	return s.db.Model(&model.User{}).Where("id = ?", id).Update("sso_sub", val).Error
+}
+
 // UpdateProfile 后台管理员编辑用户资料：只允许昵称与邮箱，避免误改账号/角色。
 // 邮箱变化时强制清掉 verified 标记，避免把管理员手填的地址当成已验证地址。
 func (s *UserStore) UpdateProfile(id uint, nickname *string, email *string) error {
