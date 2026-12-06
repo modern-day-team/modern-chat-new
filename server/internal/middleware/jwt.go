@@ -157,13 +157,17 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 			// lazy 登记：签发时只把 sid 写进 JWT，首次认证请求才落库。
 			// 必须先 Touch 再查 ActiveBySID，否则新登录的第一个请求会被误判为
 			// "该设备已退出登录"（2026-11-24 集成测试发现的真实缺陷）。
-			if _, err := sessionStore.Touch(u.ID, cl.SID,
-				ClientPlatform(c.GetHeader("X-Client-Platform")),
-				SanitizeHeader(c.GetHeader("X-Client-Type")),
-				SanitizeHeader(c.GetHeader("X-Client-Version")),
-				c.ClientIP()); err != nil {
-				// 会话登记失败不阻断业务（老部署未跑新迁移时表不存在也能继续登录）
-				slog.Warn("auth touch session failed", "err", err.Error())
+			// 会话活跃时间按 SID 节流写库，避免每请求一次 UPSERT；撤销仍由
+			// ActiveBySID 的 revoked_at IS NULL 逐请求校验。
+			if authTouch.shouldTouch(cl.SID, time.Now()) {
+				if _, err := sessionStore.Touch(u.ID, cl.SID,
+					ClientPlatform(c.GetHeader("X-Client-Platform")),
+					SanitizeHeader(c.GetHeader("X-Client-Type")),
+					SanitizeHeader(c.GetHeader("X-Client-Version")),
+					c.ClientIP()); err != nil {
+					// 会话登记失败不阻断业务（老部署未跑新迁移时表不存在也能继续登录）
+					slog.Warn("auth touch session failed", "err", err.Error())
+				}
 			}
 			sess, err := sessionStore.ActiveBySID(cl.SID)
 			if err != nil {

@@ -12,6 +12,7 @@
 
 - **鉴权热路径跳过用户大字段**：`UserStore.ByIDBasic` 在 `password_hash` 之外再跳过 `avatar`（MEDIUMTEXT）与 `avatar_thumb`（TEXT）；`Auth` 中间件改用该查询。每个已登录 REST 请求少读约 256KB 头像 + 16KB 缩略图 + 60B 哈希。需要整行写回的 2FA 开启/关闭/密钥生成改为先 `ByID` 重载完整行再 `Save`，密码再认证也从重载行取 `PasswordHash`。
 - **插件列表不再读 WASM 大字段**：`ServerPluginStore.All` 只选择列表视图需要的元数据列，跳过 `wasm_data`（LONGBLOB，单插件可达 8MB）；依赖查询新增 `AllBrief`，只取 `name/version/enabled`。站长插件列表与依赖解析从「读 N×8MB」降到 KB 级。
+- **会话活跃时间写库节流**：`Auth` 中间件对同一 SID 每进程 60 秒最多 `Touch` 一次，避免每个已登录请求一次 UPSERT；撤销仍由 `ActiveBySID` 的 `revoked_at IS NULL` 逐请求校验，安全性不变。Worst case 每个 SID 每分钟 N 次写（N=实例数），并带 SID 数量上限的机会式清理。
 - **不变式**：REST/WS 响应、权限、错误文案与 2FA 行为不变；`go test ./...` 覆盖 auth/middleware/store/plugin/serverplugin 全绿。
 
 ## [0.13.1] — 2026-12-06
