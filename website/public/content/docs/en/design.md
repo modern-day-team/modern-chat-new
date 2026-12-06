@@ -846,3 +846,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Idempotent favorite**: `PUT /messages/:messageId/favorite` pairs with `DELETE`; old `POST` remains a deprecated alias. Favoriting still requires membership in the message's conversation.
 - **Tests**: chat route tests cover the invite revocation endpoint, favorite PUT and the old POST; `go test ./...` is green.
 - Invariant: error copy, permissions, status codes and notification side effects are unchanged.
+
+### 13.23 Performance: light auth row and plugin list without blobs (2026-12-06)
+- **Auth hot path**: `UserStore.ByIDBasic` now omits `avatar` (MEDIUMTEXT) and `avatar_thumb` (TEXT) in addition to `password_hash`; `Auth` uses this query. Each authenticated REST request reads ~256KB less avatar + 16KB thumbnail + 60B hash. `UploadAuth` already used it and benefits automatically.
+- **Safe full-row writes**: the three 2FA `Save(me)` sites (TOTP secret, TOTP enable, email enable) reload via `ByID` first; `TwofaDisable` also takes `PasswordHash` from the reloaded row, so the light row cannot make password verification always fail.
+- **Plugin list**: `ServerPluginStore.All` selects list-view metadata only and skips `wasm_data` (LONGBLOB, up to 8MB); new `AllBrief` (`name/version/enabled`) serves dependency lookup. Admin list and dependency resolution drop from N×8MB to KB scale.
+- Contracts unchanged: response fields, permissions, error copy and 2FA behavior stay the same; `go test ./...` covers auth/middleware/store/plugin/serverplugin.

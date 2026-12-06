@@ -154,7 +154,7 @@ func (h *ServerPluginHandler) UploadWASM(c *gin.Context) {
 // depLookup 服务端插件之间的依赖查询（同名 → 版本 + 是否启用）。
 // 排除自身：清单已拒自依赖，这里再兜一层，避免升级时把自己当依赖。
 func (h *ServerPluginHandler) depLookup(self string) func(string) plugin.DepState {
-	rows, err := h.store.All()
+	rows, err := h.store.AllBrief()
 	if err != nil {
 		slog.Warn("server plugin deps lookup failed", "err", err.Error())
 		return func(string) plugin.DepState { return plugin.DepState{} }

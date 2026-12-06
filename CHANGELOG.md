@@ -6,6 +6,14 @@
 
 ---
 
+## [未发布]
+
+### 性能优化
+
+- **鉴权热路径跳过用户大字段**：`UserStore.ByIDBasic` 在 `password_hash` 之外再跳过 `avatar`（MEDIUMTEXT）与 `avatar_thumb`（TEXT）；`Auth` 中间件改用该查询。每个已登录 REST 请求少读约 256KB 头像 + 16KB 缩略图 + 60B 哈希。需要整行写回的 2FA 开启/关闭/密钥生成改为先 `ByID` 重载完整行再 `Save`，密码再认证也从重载行取 `PasswordHash`。
+- **插件列表不再读 WASM 大字段**：`ServerPluginStore.All` 只选择列表视图需要的元数据列，跳过 `wasm_data`（LONGBLOB，单插件可达 8MB）；依赖查询新增 `AllBrief`，只取 `name/version/enabled`。站长插件列表与依赖解析从「读 N×8MB」降到 KB 级。
+- **不变式**：REST/WS 响应、权限、错误文案与 2FA 行为不变；`go test ./...` 覆盖 auth/middleware/store/plugin/serverplugin 全绿。
+
 ## [0.13.1] — 2026-12-06
 
 ### 项目结构治理

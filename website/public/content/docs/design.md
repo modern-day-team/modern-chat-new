@@ -878,3 +878,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **收藏幂等**：`PUT /messages/:messageId/favorite` 与 `DELETE` 成对；旧 `POST` 保留为 deprecated 别名。收藏仍要求调用者是消息所在会话成员。
 - **测试**：chat 路由测试补充邀请撤销规范端点与收藏 PUT / 旧 POST；`go test ./...` 全绿。
 - **不变式**：错误文案、权限、状态码与通知副作用不变。
+
+### 13.23 性能优化：鉴权轻量行与插件列表去 blob（2026-12-06）
+- **鉴权热路径**：`UserStore.ByIDBasic` 在原 `password_hash` 之外再 `Omit` 掉 `avatar`（MEDIUMTEXT）与 `avatar_thumb`（TEXT）；`Auth` 中间件改用该查询。每个已登录 REST 请求少读约 256KB 头像 + 16KB 缩略图 + 60B 哈希。`UploadAuth` 本就用该查询，自动受益。
+- **整行写回安全**：2FA 的 TOTP 密钥生成、TOTP 开启、邮箱开启三处 `Save(me)` 改为先 `ByID` 重载完整行再保存；`TwofaDisable` 的密码再认证也改为从重载行取 `PasswordHash`，避免轻量行空哈希导致永远验证失败。
+- **插件列表**：`ServerPluginStore.All` 改为 `Select` 列表视图所需元数据列，跳过 `wasm_data`（LONGBLOB，单插件可达 8MB）；新增 `AllBrief`（仅 `name/version/enabled`）供依赖解析使用。站长列表与依赖查询从「读 N×8MB」降到 KB 级。
+- **不改契约**：响应字段、权限、错误文案、2FA 行为均不变；`go test ./...` 覆盖 auth/middleware/store/plugin/serverplugin 全绿。
