@@ -120,11 +120,24 @@ func (u *Updater) loadJobs() {
 		}
 		jobs = append(jobs, j)
 	}
+	settled := false
+	for i := range jobs {
+		if jobs[i].Result == "restarting" {
+			// 进程自重启后服务已重新拉起并加载了索引，说明重启已完成；
+			// 否则该任务会永远停在「重启中」。
+			jobs[i].Result = "success"
+			settled = true
+		}
+	}
 	if len(jobs) > maxUpdateJobs {
 		jobs = jobs[len(jobs)-maxUpdateJobs:]
 	}
 	u.jobsMu.Lock()
 	u.jobs = jobs
+	if settled {
+		// 把结算结果写回索引，避免下次启动重复处理。
+		u.persistJobsLocked()
+	}
 	u.jobsMu.Unlock()
 }
 
@@ -150,8 +163,15 @@ func (u *Updater) beginJob(trigger, mode string) {
 	}
 	from := ""
 	if mode == "source" {
-		from, _ = u.gitOutput(u.rootDir, "rev-parse", "HEAD")
-		from = strings.TrimSpace(from)
+		// 源码更新改为一次性工作区后安装目录不再 git pull，其 HEAD 会长期停在
+		// 旧位置；基线必须优先取「已构建 commit」记录，否则任务列表每次都会
+		// 显示同一个过期编号。
+		if sha := strings.TrimSpace(u.BuiltSHA()); sha != "" {
+			from = sha
+		} else {
+			from, _ = u.gitOutput(u.rootDir, "rev-parse", "HEAD")
+			from = strings.TrimSpace(from)
+		}
 	}
 	u.jobsMu.Lock()
 	defer u.jobsMu.Unlock()
@@ -184,6 +204,28 @@ func (u *Updater) beginJob(trigger, mode string) {
 	}
 }
 
+// setJobTarget 记录本次源码更新任务的目标 commit，供任务结束时写入 toSha。
+// 一次性工作区方案下安装目录 HEAD 不再前进，任务历史必须显式记录目标版本，
+// 否则列表里会一直显示同一个过期编号。
+func (u *Updater) setJobTarget(sha string) {
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return
+	}
+	u.jobsMu.Lock()
+	defer u.jobsMu.Unlock()
+	if u.jobID == "" {
+		return
+	}
+	for i := range u.jobs {
+		if u.jobs[i].ID == u.jobID {
+			u.jobs[i].ToSHA = sha
+			break
+		}
+	}
+	u.persistJobsLocked()
+}
+
 // finishJob 在任务结束时落定结果。phase 来自 Updater（先读取再拿 jobsMu，
 // 保持与 log() 一致的加锁顺序 u.mu → jobsMu）。
 func (u *Updater) finishJob() {
@@ -209,9 +251,15 @@ func (u *Updater) finishJob() {
 		default:
 			u.jobs[i].Result = "success"
 		}
-		if u.jobs[i].Mode == "source" {
-			to, _ := u.gitOutput(u.rootDir, "rev-parse", "HEAD")
-			u.jobs[i].ToSHA = strings.TrimSpace(to)
+		if u.jobs[i].Mode == "source" && u.jobs[i].ToSHA == "" {
+			// 优先用本次任务实际构建的 commit（setJobTarget 记录，或构建记录文件）；
+			// 安装目录 HEAD 在一次性工作区方案下不再前进，只能作最后兜底。
+			if sha := strings.TrimSpace(u.BuiltSHA()); sha != "" {
+				u.jobs[i].ToSHA = sha
+			} else {
+				to, _ := u.gitOutput(u.rootDir, "rev-parse", "HEAD")
+				u.jobs[i].ToSHA = strings.TrimSpace(to)
+			}
 		}
 		break
 	}
