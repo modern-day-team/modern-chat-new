@@ -214,7 +214,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
 | POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
-| GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
+| GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50；源码模式下 `fromSha` 取「已构建 commit 记录」（`DATA_DIR/logs/update-built-sha`），`toSha` 记录本次实际构建出的目标 commit（源码更新改为一次性工作区后安装目录不再 `git pull`，其 HEAD 长期停在旧位置，故不以安装目录 HEAD 作为版本依据）；进程自重启后加载索引时把遗留的 `restarting` 结算为 `success`，避免任务永远停在「重启中」 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |
 | PUT `/api/admin/update/watch` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码（规范端点） |
 | DELETE `/api/admin/update/watch` | — | `{enabled:false}`；仅站长可关闭实时源码更新（规范端点） |

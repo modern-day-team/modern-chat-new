@@ -1300,6 +1300,8 @@ func (u *Updater) runSourceUpdate() {
 	//    文档等不参与构建的文件则两侧都不编（详见 selective.go）。
 	fullCommit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
 	fullCommit = strings.TrimSpace(fullCommit)
+	// 记录本次任务的目标 commit，任务历史列表据此显示真实版本号。
+	u.setJobTarget(fullCommit)
 	base := strings.TrimSpace(u.BuiltSHA())
 	baseSource := "构建记录 update-built-sha"
 	if base == "" {
