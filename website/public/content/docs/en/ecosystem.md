@@ -8,7 +8,7 @@ Modernchat-new is the project group's core (web chat platform); the other four r
 
 | Repo | GitHub | Stack | Positioning | Dev default ports (web / backend / DB) | Latest release |
 |---|---|---|---|---|---|
-| **Modernchat-new (core)** | modern-chat-new | Go 1.26 + Vue 3 monorepo | The chat platform itself: REST / WS / plugins / website / admin console | 5173, website 5174 / 8080 / 3306 | 0.13.0 |
+| **Modernchat-new (core)** | modern-chat-new | Go 1.26 + Vue 3 monorepo | The chat platform itself: REST / WS / plugins / website / admin console | 5173, website 5174 / 8080 / 3306 | 0.13.1 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | Unified management panel: service registry & probing, update orchestration, unified admin backend, **OAuth Provider (unified login center)** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | Standalone SSO identity service: register/login, email codes, admin user management; can serve as the main repo's identity source without Hub | 5175 / 8090 / 3307 | 0.1.0 |
 | Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | Desktop client (QR login + minimal chat loop, tokens in OS keychain) | 1420 / — / — | 0.1.0 |

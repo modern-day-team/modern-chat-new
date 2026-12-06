@@ -4,7 +4,7 @@
 
 > 状态：前端（`web/`）与后端（`server/`）均已实现并通过测试，可直接运行。
 
-> 当前发行版：**v0.13.0** · [下载 linux-amd64 / linux-arm64 发行包](https://github.com/modern-day-team/modern-chat-new/releases/tag/v0.13.0) · [更新日志](CHANGELOG.md)
+> 当前发行版：**v0.13.1** · [下载 linux-amd64 / linux-arm64 发行包](https://github.com/modern-day-team/modern-chat-new/releases/tag/v0.13.1) · [更新日志](CHANGELOG.md)
 
 ---
 

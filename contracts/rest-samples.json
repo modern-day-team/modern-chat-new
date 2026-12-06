@@ -12,7 +12,7 @@
   },
   "endpoints": {
     "GET /api/client/version": {
-      "version": "0.13.0",
+      "version": "0.13.1",
       "minVersion": "0.10.0",
       "upgradeRequired": false
     },
