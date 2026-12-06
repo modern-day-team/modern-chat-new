@@ -103,18 +103,76 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
-          set -e
-          gh pr merge "$PR_NUMBER" --auto --squash --repo "$GITHUB_REPOSITORY"
-          # 等待 auto-merge 真正完成，避免提前删分支导致合并失败。
-          for i in $(seq 1 60); do
-            state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
-            [ "$state" = "MERGED" ] && break
-            sleep 10
-          done
-          state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
-          if [ "$state" != "MERGED" ]; then
-            echo "::warning::PR 未在 10 分钟内完成合并，跳过分支删除"
+          set -uo pipefail
+          repo="$GITHUB_REPOSITORY"
+          pr="$PR_NUMBER"
+          log() { echo "[auto-merge] $*"; }
+
+          # push 之后 GitHub 会异步计算可合并性，这段时间 mergeable=UNKNOWN；
+          # 此时直接调用 merge 会返回 GraphQL 错误 "Pull Request is not mergeable"。
+          pr_info() {
+            local q
+            q=$(gh pr view "$pr" --repo "$repo" --json state,mergeable,mergeStateStatus \
+                  --jq '"\(.state) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || q=""
+            [ -z "$q" ] && q="UNKNOWN UNKNOWN UNKNOWN"
+            echo "$q"
+          }
+          pr_state() { echo "$(pr_info)" | cut -d' ' -f1; }
+
+          if [ "$(pr_state)" = "MERGED" ]; then
+            log "PR 已合并，跳过"
             exit 0
           fi
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
-            && echo "deleted ${HEAD_REF}" || echo "branch already deleted"
+
+          # 1) 先等可合并性算完（最多 60 秒）
+          for i in $(seq 1 12); do
+            info=$(pr_info)
+            [ "$(echo "$info" | cut -d' ' -f1)" = "MERGED" ] && break
+            [ "$(echo "$info" | cut -d' ' -f2)" != "UNKNOWN" ] && break
+            log "可合并性计算中（第 ${i} 次），5 秒后重试"
+            sleep 5
+          done
+
+          # 2) 开启自动合并：同一 PR 可能触发多次本工作流，重复调用报错一律重试，不让 job 失败
+          auto_ok=0
+          for attempt in $(seq 1 6); do
+            if out=$(gh pr merge "$pr" --auto --squash --repo "$repo" 2>&1); then
+              log "已开启自动合并（第 ${attempt} 次尝试）"
+              auto_ok=1
+              break
+            fi
+            log "开启自动合并失败（第 ${attempt} 次）：$(echo "$out" | tr '\n' ' ')"
+            [ "$(pr_state)" = "MERGED" ] && exit 0
+            case "$out" in
+              *"not allowed"*) log "仓库不允许自动合并，改走直接合并兜底"; break ;;
+            esac
+            sleep 15
+          done
+
+          # 3) 等待合并真正完成（最多约 15 分钟）
+          merged=0
+          for i in $(seq 1 90); do
+            if [ "$(pr_state)" = "MERGED" ]; then merged=1; break; fi
+            sleep 10
+          done
+
+          # 4) 兜底：检查已通过且可合并时直接 squash 合并，不依赖 auto-merge
+          if [ "$merged" != "1" ]; then
+            info=$(pr_info)
+            set -- $info
+            log "仍未合并：state=${1:-UNKNOWN} mergeable=${2:-UNKNOWN} mergeState=${3:-UNKNOWN}"
+            if [ "${2:-UNKNOWN}" = "MERGEABLE" ] && { [ "${3:-UNKNOWN}" = "CLEAN" ] || [ "${3:-UNKNOWN}" = "UNSTABLE" ] || [ "${3:-UNKNOWN}" = "HAS_HOOKS" ]; }; then
+              if out=$(gh pr merge "$pr" --squash --repo "$repo" 2>&1); then
+                log "已直接 squash 合并"
+              else
+                log "直接合并失败：$(echo "$out" | tr '\n' ' ')"
+              fi
+            fi
+          fi
+
+          if [ "$(pr_state)" != "MERGED" ]; then
+            echo "::warning::PR 未在时限内完成合并，跳过分支删除"
+            exit 0
+          fi
+          gh api -X DELETE "repos/${repo}/git/refs/heads/${HEAD_REF}" >/dev/null 2>&1 \
+            && log "deleted ${HEAD_REF}" || log "branch already deleted"
