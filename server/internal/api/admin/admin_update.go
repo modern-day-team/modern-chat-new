@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
@@ -22,10 +23,11 @@ type AdminUpdateHandler struct {
 	audits  *store.AuditStore
 	auto    *service.AutoScheduler
 	watch   *service.SourceWatcher
+	users   *store.UserStore
 }
 
-func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher) *AdminUpdateHandler {
-	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch}
+func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher, users *store.UserStore) *AdminUpdateHandler {
+	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch, users: users}
 }
 
 // audit 记录更新操作（写失败不影响主流程）。
@@ -194,6 +196,20 @@ func (h *AdminUpdateHandler) JobLog(c *gin.Context) {
 	c.JSON(http.StatusOK, window)
 }
 
+// checkPassword 校验站长当前登录密码。
+// 注意：鉴权中间件用 store.ByIDBasic 装载用户，密码列被 Omit（上下文里的
+// PasswordHash 恒为空串），直接比对会永远失败，因此必须按 id 重新读完整用户。
+func (h *AdminUpdateHandler) checkPassword(admin *model.User, password string) bool {
+	if admin == nil || h.users == nil {
+		return false
+	}
+	u, err := h.users.ByID(admin.ID)
+	if err != nil || u == nil || u.PasswordHash == "" {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+}
+
 // requireOwner 在线更新相关设置（更新方式、自动更新、实时源码更新）仅站长可操作。
 func (h *AdminUpdateHandler) requireOwner(c *gin.Context) bool {
 	admin := middleware.UserFrom(c)
@@ -225,7 +241,7 @@ func (h *AdminUpdateHandler) WatchEnable(c *gin.Context) {
 		return
 	}
 	admin := middleware.UserFrom(c)
-	if admin == nil || bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)) != nil {
+	if !h.checkPassword(admin, req.Password) {
 		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
 		return
 	}
@@ -303,7 +319,7 @@ func (h *AdminUpdateHandler) AutoEnable(c *gin.Context) {
 		return
 	}
 	admin := middleware.UserFrom(c)
-	if admin == nil || bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(req.Password)) != nil {
+	if !h.checkPassword(admin, req.Password) {
 		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
 		return
 	}
