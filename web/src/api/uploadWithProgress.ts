@@ -280,7 +280,10 @@ export interface TrackedUploadInput {
 /** 上传主流程：建卡片 → 直传或 multipart → 更新进度 → 返回接口体。 */
 export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
   const id = nextId()
-  const task: UploadTask = {
+  // 注意：必须用 reactive 包一层再 push。直接 push 裸对象时，组件读到的是
+  // 数组代理里惰性包装出的 reactive 代理，而 upload 主流程持有的是裸对象，
+  // 对裸对象的赋值不会触发依赖，进度卡片会永远停在 0%。
+  const task = reactive<UploadTask>({
     id,
     kind: input.kind,
     name: input.name,
@@ -289,7 +292,7 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
     percent: 0,
     status: 'uploading',
     error: '',
-  }
+  })
   uploadTasks.push(task)
 
   const applyProgress = (loaded: number, total: number) => {
