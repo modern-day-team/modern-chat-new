@@ -852,3 +852,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Safe full-row writes**: the three 2FA `Save(me)` sites (TOTP secret, TOTP enable, email enable) reload via `ByID` first; `TwofaDisable` also takes `PasswordHash` from the reloaded row, so the light row cannot make password verification always fail.
 - **Plugin list**: `ServerPluginStore.All` selects list-view metadata only and skips `wasm_data` (LONGBLOB, up to 8MB); new `AllBrief` (`name/version/enabled`) serves dependency lookup. Admin list and dependency resolution drop from N×8MB to KB scale.
 - Contracts unchanged: response fields, permissions, error copy and 2FA behavior stay the same; `go test ./...` covers auth/middleware/store/plugin/serverplugin.
+
+### 13.24 Session last-seen write throttling (2026-12-06)
+- Every authenticated request previously ran one `SessionStore.Touch` UPSERT; busy users amplified writes.
+- Added `middleware/session_touch.go` with a `touchThrottler` that writes at most once per SID per process every 60 seconds; `Auth` only calls `Touch` outside that window. Login already creates the row via `Activate`, so first-request behavior is unchanged, and every request still validates `ActiveBySID` (`revoked_at IS NULL`), so revocation semantics are unchanged.
+- The throttle map evicts SIDs idle for 5× the interval when it exceeds 4096 entries, bounding memory.
+- `session_touch_test.go` covers the 59s/60s boundary, per-SID independence, empty SID and eviction.
