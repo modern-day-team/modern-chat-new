@@ -146,9 +146,11 @@ func (s *UserStore) SetPasswordAndBumpTV(id uint, hash string) error {
 // /uploads 媒体鉴权与 WS 连接状态复核这类高频路径只需要 id / 封禁态 /
 // token_version，全行拉取等于把 DB 读放大固定在请求速率上。返回值不可用于
 // Save（半缺字段会写回零值）或密码校验；这类场景用 ByID。
+// ByIDBasic 鉴权热路径专用：跳过 password_hash / avatar / avatar_thumb 大字段。
+// 需要整行写回的 handler（如 2FA）必须自行 ByID 重载，禁止直接 Save 本结果。
 func (s *UserStore) ByIDBasic(id uint) (*model.User, error) {
 	var u model.User
-	err := s.db.Omit("password_hash", "avatar").First(&u, id).Error
+	err := s.db.Omit("password_hash", "avatar", "avatar_thumb").First(&u, id).Error
 	if err == gorm.ErrRecordNotFound {
 		return nil, nil
 	}

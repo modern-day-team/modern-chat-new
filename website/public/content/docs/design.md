@@ -878,3 +878,21 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **收藏幂等**：`PUT /messages/:messageId/favorite` 与 `DELETE` 成对；旧 `POST` 保留为 deprecated 别名。收藏仍要求调用者是消息所在会话成员。
 - **测试**：chat 路由测试补充邀请撤销规范端点与收藏 PUT / 旧 POST；`go test ./...` 全绿。
 - **不变式**：错误文案、权限、状态码与通知副作用不变。
+
+### 13.23 性能优化：鉴权轻量行与插件列表去 blob（2026-12-06）
+- **鉴权热路径**：`UserStore.ByIDBasic` 在原 `password_hash` 之外再 `Omit` 掉 `avatar`（MEDIUMTEXT）与 `avatar_thumb`（TEXT）；`Auth` 中间件改用该查询。每个已登录 REST 请求少读约 256KB 头像 + 16KB 缩略图 + 60B 哈希。`UploadAuth` 本就用该查询，自动受益。
+- **整行写回安全**：2FA 的 TOTP 密钥生成、TOTP 开启、邮箱开启三处 `Save(me)` 改为先 `ByID` 重载完整行再保存；`TwofaDisable` 的密码再认证也改为从重载行取 `PasswordHash`，避免轻量行空哈希导致永远验证失败。
+- **插件列表**：`ServerPluginStore.All` 改为 `Select` 列表视图所需元数据列，跳过 `wasm_data`（LONGBLOB，单插件可达 8MB）；新增 `AllBrief`（仅 `name/version/enabled`）供依赖解析使用。站长列表与依赖查询从「读 N×8MB」降到 KB 级。
+- **不改契约**：响应字段、权限、错误文案、2FA 行为均不变；`go test ./...` 覆盖 auth/middleware/store/plugin/serverplugin 全绿。
+
+### 13.24 会话活跃时间写库节流（2026-12-06）
+- **问题**：`Auth` 中间件每个已登录请求执行一次 `SessionStore.Touch` UPSERT，活跃用户多时写放大明显。
+- **方案**：新增 `middleware/session_touch.go` 的 `touchThrottler`，按 SID 每进程 60 秒最多写一次；`Auth` 仅在该窗口外调用 `Touch`。登录时 `Activate` 已创建会话行，节流不影响首次请求；撤销仍由每请求的 `ActiveBySID`（`revoked_at IS NULL`）判定，不降低安全性。
+- **资源上界**：节流表超过 4096 项时机会式清理 5×interval 未活跃的 SID，避免随历史登录无限增长。
+- **单测**：`session_touch_test.go` 覆盖 59s/60s 边界、不同 SID 独立、空 SID 与清理逻辑。
+
+### 13.25 后台概览计数短 TTL 单飞缓存（2026-12-06）
+- **问题**：`GET /api/admin/stats` 每次刷新触发 8 个 `COUNT` 查询（用户总数/今日/封禁/管理员、会话单双、消息总数/今日）加插件三态统计；管理员频繁刷新时重复打库。
+- **方案**：`AdminHandler.statsSnapshot` 用 `sync.Mutex` 做单飞加载，命中 15 秒窗口直接返回快照；并发请求在锁内只跑一轮查询；任何一步失败都不写缓存，下次请求重试。
+- **实时字段**：在线数与运行时长不进缓存，仍每请求从 WS Hub / 进程启动时间读取。
+- **取舍**：概览允许最长 15 秒延迟，换来刷新风暴下的查询收敛；后台其他列表/详情接口不受影响。

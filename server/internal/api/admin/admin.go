@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -31,6 +32,11 @@ type AdminHandler struct {
 	cfg       config.Config
 	userAdmin UserAdminManager
 	announce  AnnounceManager
+
+	// 概览计数短 TTL 缓存（见 statsSnapshot）。
+	statsMu   sync.Mutex
+	statsAt   time.Time
+	statsSnap adminStatsSnapshot
 }
 
 // adminStartedAt 进程启动时间，用于概览里的运行时长。
@@ -109,58 +115,72 @@ func (h *AdminHandler) Users(c *gin.Context) {
 	})
 }
 
+// adminStatsTTL 后台概览 DB 计数的缓存窗口：概览允许十几秒延迟，
+// 但 8 个 COUNT 不应被反复刷新页面的管理员反复触发。
+const adminStatsTTL = 15 * time.Second
+
+type adminStatsSnapshot struct {
+	usersTotal, usersToday, usersBanned, admins int64
+	single, group, msgsTotal, msgsToday         int64
+	installed, enabled, disabled                int64
+}
+
+// statsSnapshot 单飞加载计数：并发请求在锁内只跑一轮查询，失败不写缓存。
+func (h *AdminHandler) statsSnapshot() (adminStatsSnapshot, error) {
+	h.statsMu.Lock()
+	defer h.statsMu.Unlock()
+	if !h.statsAt.IsZero() && time.Since(h.statsAt) < adminStatsTTL {
+		return h.statsSnap, nil
+	}
+	var s adminStatsSnapshot
+	var err error
+	if s.usersTotal, err = h.users.Count(); err != nil {
+		return s, err
+	}
+	if s.usersToday, err = h.users.CountToday(); err != nil {
+		return s, err
+	}
+	if s.usersBanned, err = h.users.CountBanned(); err != nil {
+		return s, err
+	}
+	if s.admins, err = h.users.CountByRole("admin"); err != nil {
+		return s, err
+	}
+	if s.single, s.group, err = h.convs.CountByType(); err != nil {
+		return s, err
+	}
+	if s.msgsTotal, err = h.msgs.Count(); err != nil {
+		return s, err
+	}
+	if s.msgsToday, err = h.msgs.CountToday(); err != nil {
+		return s, err
+	}
+	if s.installed, s.enabled, s.disabled, err = h.plugins.AdminStats(); err != nil {
+		return s, err
+	}
+	h.statsSnap = s
+	h.statsAt = time.Now()
+	return s, nil
+}
+
 // Stats 后台概览：用户 / 会话 / 消息 / 插件 / 在线数 / 运行时长。
+// DB 计数走 15 秒缓存；在线数与运行时长每次实时计算。
 func (h *AdminHandler) Stats(c *gin.Context) {
-	usersTotal, err := h.users.Count()
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	usersToday, err := h.users.CountToday()
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	usersBanned, err := h.users.CountBanned()
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	admins, err := h.users.CountByRole("admin")
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	single, group, err := h.convs.CountByType()
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	msgsTotal, err := h.msgs.Count()
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	msgsToday, err := h.msgs.CountToday()
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
-	installed, enabled, disabled, err := h.plugins.AdminStats()
+	s, err := h.statsSnapshot()
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"users": gin.H{
-			"total":  usersTotal,
-			"today":  usersToday,
-			"banned": usersBanned,
-			"admins": admins,
+			"total":  s.usersTotal,
+			"today":  s.usersToday,
+			"banned": s.usersBanned,
+			"admins": s.admins,
 		},
-		"conversations": gin.H{"single": single, "group": group},
-		"messages":      gin.H{"total": msgsTotal, "today": msgsToday},
-		"plugins":       gin.H{"installed": installed, "enabled": enabled, "disabled": disabled},
+		"conversations": gin.H{"single": s.single, "group": s.group},
+		"messages":      gin.H{"total": s.msgsTotal, "today": s.msgsToday},
+		"plugins":       gin.H{"installed": s.installed, "enabled": s.enabled, "disabled": s.disabled},
 		"online":        httpx.NotifyFor(c).OnlineCount(),
 		"uptimeSeconds": int64(time.Since(adminStartedAt).Seconds()),
 		"goVersion":     runtime.Version(),

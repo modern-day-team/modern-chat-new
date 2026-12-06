@@ -8,6 +8,14 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Performance
+
+- **Auth hot path skips heavy user columns**: `UserStore.ByIDBasic` now omits `avatar` (MEDIUMTEXT) and `avatar_thumb` (TEXT) in addition to `password_hash`; the `Auth` middleware uses it. Every authenticated REST request reads ~256KB less avatar + 16KB thumbnail + 60B hash. The three 2FA writes and password re-auth now reload the full row via `ByID` before `Save`/hash comparison.
+- **Plugin list stops reading WASM blobs**: `ServerPluginStore.All` selects only list-view metadata, skipping `wasm_data` (LONGBLOB, up to 8MB per plugin); dependency lookup uses `AllBrief` (`name/version/enabled`). Admin list and dependency resolution drop from N×8MB to KB scale.
+- **Session last-seen write throttling**: the `Auth` middleware now calls `SessionStore.Touch` at most once per SID per process every 60 seconds, avoiding one UPSERT per authenticated request. Revocation is still checked on every request through `ActiveBySID` (`revoked_at IS NULL`), so security is unchanged. Worst case is N writes per SID per minute (N = instance count), with opportunistic cleanup when the SID map grows past 4096 entries.
+- **Admin overview count cache**: the eight DB counts behind `GET /admin/stats` (users total/today/banned/admins, single/group conversations, messages total/today, plugin tri-state) now use a 15-second single-flight cache; concurrent refreshes run one query round under the lock, and failures are not cached. Online count and uptime stay real-time per request.
+- Invariant: REST/WS responses, permissions, error copy and 2FA behavior are unchanged; `go test ./...` covers auth/middleware/store/plugin/serverplugin.
+
 ### Project structure
 
 - **Docs split by domain**: `docs/` moved from 17 flat monolithic files into `architecture/` `backend/` `frontend/` `ops/` `collaboration/` `plugins/`; `docs/README.md` is now a role-based index with the authoritative scope of each document.

@@ -133,10 +133,9 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 			abort401(c)
 			return
 		}
-		// 必须加载完整行：2FA 的 Save(me) 会写回所有列，半缺字段会把头像 /
-		// password_hash 写成空值。头像已改为存 Storage URL（短字符串），
-		// 不再有此前 256KB data URL 的读放大问题。
-		u, err := users.ByID(cl.UID)
+		// 鉴权热路径只取必要列，跳过 password_hash / avatar / avatar_thumb。
+		// 需要整行写回的 handler（2FA）必须自行 ByID 重载，不能直接 Save 本结果。
+		u, err := users.ByIDBasic(cl.UID)
 		if err != nil {
 			slog.Error("auth load user", "err", err)
 			abort401(c)
@@ -158,13 +157,17 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 			// lazy 登记：签发时只把 sid 写进 JWT，首次认证请求才落库。
 			// 必须先 Touch 再查 ActiveBySID，否则新登录的第一个请求会被误判为
 			// "该设备已退出登录"（2026-11-24 集成测试发现的真实缺陷）。
-			if _, err := sessionStore.Touch(u.ID, cl.SID,
-				ClientPlatform(c.GetHeader("X-Client-Platform")),
-				SanitizeHeader(c.GetHeader("X-Client-Type")),
-				SanitizeHeader(c.GetHeader("X-Client-Version")),
-				c.ClientIP()); err != nil {
-				// 会话登记失败不阻断业务（老部署未跑新迁移时表不存在也能继续登录）
-				slog.Warn("auth touch session failed", "err", err.Error())
+			// 会话活跃时间按 SID 节流写库，避免每请求一次 UPSERT；撤销仍由
+			// ActiveBySID 的 revoked_at IS NULL 逐请求校验。
+			if authTouch.shouldTouch(cl.SID, time.Now()) {
+				if _, err := sessionStore.Touch(u.ID, cl.SID,
+					ClientPlatform(c.GetHeader("X-Client-Platform")),
+					SanitizeHeader(c.GetHeader("X-Client-Type")),
+					SanitizeHeader(c.GetHeader("X-Client-Version")),
+					c.ClientIP()); err != nil {
+					// 会话登记失败不阻断业务（老部署未跑新迁移时表不存在也能继续登录）
+					slog.Warn("auth touch session failed", "err", err.Error())
+				}
 			}
 			sess, err := sessionStore.ActiveBySID(cl.SID)
 			if err != nil {
