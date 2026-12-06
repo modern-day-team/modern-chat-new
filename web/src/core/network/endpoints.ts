@@ -8,6 +8,7 @@ import type {
   ConversationMember,
   FavoriteItem,
   FriendItem,
+  FriendOutgoingItem,
   FriendRequestItem,
   LoginResult,
   Message,
@@ -140,8 +141,10 @@ export const userApi = {
 export const friendApi = {
   list: () => http.get<FriendItem[]>('/friends'),
   requests: () => http.get<FriendRequestItem[]>('/friends/requests'),
+  outgoing: () => http.get<FriendOutgoingItem[]>('/friends/outgoing'),
   apply: (toUsername: string) => http.post<{ ok: true }>('/friends/apply', { toUsername }),
   handle: (requestId: number, accept: boolean) => http.post<{ ok: true }>('/friends/handle', { requestId, accept }),
+  withdraw: (requestId: number) => http.post<{ ok: true }>('/friends/withdraw', { requestId }),
   remove: (friendId: number) => http.delete<{ ok: true }>(`/friends/${friendId}`),
 }
 

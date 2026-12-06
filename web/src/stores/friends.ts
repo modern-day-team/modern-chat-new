@@ -2,11 +2,12 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { friendApi } from '@/core/network/endpoints'
-import type { FriendItem, FriendRequestItem } from '@/types/proto'
+import type { FriendItem, FriendOutgoingItem, FriendRequestItem } from '@/types/proto'
 
 export const useFriendsStore = defineStore('friends', () => {
   const friends = ref<FriendItem[]>([])
   const requests = ref<FriendRequestItem[]>([])
+  const outgoing = ref<FriendOutgoingItem[]>([])
 
   /** 我的好友：按对方 id 去重（后端已去重，这里兜底防脏数据导致同一人出现两次） */
   const accepted = computed(() => {
@@ -37,16 +38,42 @@ export const useFriendsStore = defineStore('friends', () => {
     return out
   })
 
+  /**
+   * 我发出的待处理申请：排除已经是好友的人，并按收件人去重。
+   * 让「添加好友」弹窗在申请已发出时显示「已申请」，而不是再次显示「添加」。
+   */
+  const pendingOutgoing = computed(() => {
+    const friendIds = new Set(accepted.value.map((f) => f.friend.id))
+    const seen = new Set<number>()
+    const out: FriendOutgoingItem[] = []
+    for (const r of outgoing.value) {
+      if (friendIds.has(r.to.id) || seen.has(r.to.id)) continue
+      seen.add(r.to.id)
+      out.push(r)
+    }
+    return out
+  })
+
   const requestCount = computed(() => pendingRequests.value.length)
 
   async function loadAll() {
-    const [f, r] = await Promise.all([friendApi.list(), friendApi.requests()])
+    const [f, r, o] = await Promise.all([
+      friendApi.list(),
+      friendApi.requests(),
+      // 兼容旧后端：/friends/outgoing 尚未上线时返回 404，不应拖垮好友列表
+      friendApi.outgoing().catch(() => [] as FriendOutgoingItem[]),
+    ])
     friends.value = Array.isArray(f) ? f : []
     requests.value = Array.isArray(r) ? r : []
+    outgoing.value = Array.isArray(o) ? o : []
   }
 
   async function loadRequests() {
     requests.value = (await friendApi.requests()) ?? []
+  }
+
+  async function loadOutgoing() {
+    outgoing.value = (await friendApi.outgoing()) ?? []
   }
 
   async function apply(toUsername: string) {
@@ -57,6 +84,11 @@ export const useFriendsStore = defineStore('friends', () => {
   async function handle(requestId: number, accept: boolean) {
     await friendApi.handle(requestId, accept)
     await loadAll()
+  }
+
+  async function withdraw(requestId: number) {
+    await friendApi.withdraw(requestId)
+    await loadOutgoing()
   }
 
   async function remove(friendId: number) {
@@ -76,22 +108,32 @@ export const useFriendsStore = defineStore('friends', () => {
         r.from = { ...r.from, nickname: u.nickname, avatar: u.avatar, avatarColor: u.avatarColor }
       }
     }
+    for (const r of outgoing.value) {
+      if (r.to.id === u.userId) {
+        r.to = { ...r.to, nickname: u.nickname, avatar: u.avatar, avatarColor: u.avatarColor }
+      }
+    }
   }
 
   function reset() {
     friends.value = []
     requests.value = []
+    outgoing.value = []
   }
 
   return {
     requests,
+    outgoing,
     accepted,
     pendingRequests,
+    pendingOutgoing,
     requestCount,
     loadAll,
     loadRequests,
+    loadOutgoing,
     apply,
     handle,
+    withdraw,
     remove,
     applyUserProfile,
     reset,

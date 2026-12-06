@@ -52,6 +52,7 @@ watch(visible, (open) => {
     reset()
     return
   }
+  void friendsStore.loadOutgoing()
   void nextTick(() => inputRef.value?.focus())
 })
 
@@ -79,6 +80,21 @@ function isFriend(u: User): boolean {
 
 function incomingRequest(u: User) {
   return friendsStore.requests.find((r) => r.from.id === u.id)
+}
+
+function outgoingRequest(u: User) {
+  return friendsStore.pendingOutgoing.find((r) => r.to.id === u.id)
+}
+
+async function withdraw(u: User) {
+  const req = outgoingRequest(u)
+  if (!req) return
+  try {
+    await friendsStore.withdraw(req.id)
+    void MessagePlugin.success(t('friends.withdrawOk'))
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
 }
 
 async function add(u: User) {
@@ -152,6 +168,12 @@ onBeforeUnmount(() => {
           >
             {{ t('friends.accept') }}
           </UiButton>
+          <span v-else-if="outgoingRequest(u)" class="add-friend__tag add-friend__tag--action">
+            {{ t('friends.sent') }}
+            <button type="button" class="add-friend__withdraw" @click="withdraw(u)">
+              {{ t('friends.withdraw') }}
+            </button>
+          </span>
           <span v-else-if="sentIds.has(u.id)" class="add-friend__tag">{{ t('friends.sent') }}</span>
           <UiButton v-else size="small" theme="primary" @click="add(u)">
             {{ t('friends.addAction') }}
@@ -243,5 +265,23 @@ onBeforeUnmount(() => {
   font-size: var(--mc-fs-sm);
   line-height: 1.6;
   animation: mc-fade-in var(--mc-dur-base) var(--mc-ease-out);
+}
+.add-friend__tag--action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.add-friend__withdraw {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--mc-accent, #4d6bfe);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.add-friend__withdraw:hover {
+  text-decoration: underline;
 }
 </style>

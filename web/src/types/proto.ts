@@ -217,6 +217,13 @@ export interface FriendRequestItem {
   createdAt: string
 }
 
+/** 我发出的、待处理的好友申请 */
+export interface FriendOutgoingItem {
+  id: number
+  to: Pick<User, 'id' | 'username' | 'nickname' | 'avatarColor' | 'avatarThumb' | 'avatar'>
+  createdAt: string
+}
+
 // ===== 插件 =====
 
 export interface Plugin {

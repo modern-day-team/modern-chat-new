@@ -301,9 +301,15 @@ func TestFullChatFlow(t *testing.T) {
 	if code, _ := apiJSON(t, e, "POST", "/api/friends/apply", tokenA, fmt.Sprintf(`{"toUsername":%q}`, userB.Username)); code != 200 {
 		t.Fatalf("apply 应 200，got %d", code)
 	}
-	// 重复申请
-	if code, _ := apiJSON(t, e, "POST", "/api/friends/apply", tokenA, fmt.Sprintf(`{"toUsername":%q}`, userB.Username)); code != 409 {
-		t.Fatalf("重复申请应 409，got %d", code)
+	// 重复申请（同方向已有待处理）应幂等返回 200，不新增申请
+	if code, _ := apiJSON(t, e, "POST", "/api/friends/apply", tokenA, fmt.Sprintf(`{"toUsername":%q}`, userB.Username)); code != 200 {
+		t.Fatalf("重复申请应幂等 200，got %d", code)
+	}
+	// A 的已发出申请应可见
+	if code, outAny := apiAny(t, e, "GET", "/api/friends/outgoing", tokenA, ""); code != 200 {
+		t.Fatalf("outgoing 应 200，got %d", code)
+	} else if list, _ := outAny.([]any); len(list) != 1 {
+		t.Fatalf("A 应看到 1 条已发出申请，got %v", outAny)
 	}
 	code, reqsAny := apiAny(t, e, "GET", "/api/friends/requests", tokenB, "")
 	reqs, _ := reqsAny.([]any)

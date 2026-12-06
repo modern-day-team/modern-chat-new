@@ -100,6 +100,14 @@ type FriendRequestView struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// FriendOutgoingView 我发出的待处理申请行（GET /api/friends/outgoing）。
+// 与 FriendRequestView 分开：From 语义是申请人，而这里 To 才是收件人。
+type FriendOutgoingView struct {
+	ID        uint      `json:"id"` // 申请记录 id
+	To        UserBrief `json:"to"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // MemberView 会话成员行（GET /api/conversations/:id/members）。
 type MemberView struct {
 	UserID     uint       `json:"userId"`

@@ -345,6 +345,8 @@ func New(d Deps) *gin.Engine {
 
 		authed.GET("/friends", friendH.List)
 		authed.GET("/friends/requests", friendH.Requests)
+		authed.GET("/friends/outgoing", friendH.Outgoing)
+		authed.POST("/friends/withdraw", friendH.Withdraw)
 		authed.POST("/friends/apply", friendH.Apply)
 		authed.POST("/friends/handle", friendH.Handle)
 		authed.DELETE("/friends/:friendId", friendH.Remove)

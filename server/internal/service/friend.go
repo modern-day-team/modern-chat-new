@@ -29,6 +29,7 @@ var (
 type friendRepo interface {
 	AcceptedByUser(userID uint) ([]model.FriendItemView, error)
 	PendingToUser(userID uint) ([]model.FriendRequestView, error)
+	PendingFromUser(userID uint) ([]model.FriendOutgoingView, error)
 	PendingBetween(a, b uint, status int8) ([]model.Friend, error)
 	ByID(id uint) (*model.Friend, error)
 	Create(f *model.Friend) error
@@ -83,6 +84,32 @@ func (s *FriendService) Requests(meID uint) ([]model.FriendRequestView, error) {
 	return rows, nil
 }
 
+// Outgoing 我发出的、待处理的好友申请，结果保证非 nil。
+func (s *FriendService) Outgoing(meID uint) ([]model.FriendOutgoingView, error) {
+	rows, err := s.friends.PendingFromUser(meID)
+	if err != nil {
+		return nil, err
+	}
+	if rows == nil {
+		rows = []model.FriendOutgoingView{}
+	}
+	return rows, nil
+}
+
+// Withdraw 撤回我发出的待处理申请：本记录 0→2（已拒绝）。
+// 之后可再次 Apply（会复活本方向 status=2 的记录）。非本人或已处理 → 哨兵。
+func (s *FriendService) Withdraw(meID, requestID uint) error {
+	f, err := s.friends.ByID(requestID)
+	if err != nil {
+		return err
+	}
+	if f == nil || f.UserID != meID || f.Status != 0 {
+		return ErrFriendRequestGone
+	}
+	f.Status = 2
+	return s.friends.Save(f)
+}
+
 // Apply 发好友申请；拒绝后可重新申请（复活本方向原记录）。
 // 返回目标用户 ID 供 handler 记日志。
 func (s *FriendService) Apply(meID uint, toUsername string) (uint, error) {
@@ -107,14 +134,24 @@ func (s *FriendService) Apply(meID uint, toUsername string) (uint, error) {
 	}
 
 	// 已有待申请 / 已通过：拒绝重复（两个方向都查）。
+	// 本方向已存在待处理申请时幂等成功（重复点击/重试不报 409）；
+	// 反方向待处理（对方申请我，应去「同意」）与已是好友仍按冲突返回。
 	for _, status := range []int8{0, 1} {
 		rows, err := s.friends.PendingBetween(meID, target.ID, status)
 		if err != nil {
 			return 0, err
 		}
-		if len(rows) > 0 {
-			return 0, ErrFriendConflict
+		if len(rows) == 0 {
+			continue
 		}
+		if status == 0 {
+			for i := range rows {
+				if rows[i].UserID == meID {
+					return target.ID, nil
+				}
+			}
+		}
+		return 0, ErrFriendConflict
 	}
 
 	// 曾被拒绝：只复活 UserID==me 的那条（「我→对方」方向）。

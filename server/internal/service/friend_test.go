@@ -15,6 +15,7 @@ import (
 type fakeFriendRepo struct {
 	accepted  []model.FriendItemView
 	requests  []model.FriendRequestView
+	outgoing  []model.FriendOutgoingView
 	byID      map[uint]*model.Friend
 	pending   map[int8][]model.Friend
 	created   []*model.Friend
@@ -32,6 +33,9 @@ func newFakeFriendRepo() *fakeFriendRepo {
 }
 
 func (f *fakeFriendRepo) AcceptedByUser(uint) ([]model.FriendItemView, error) { return f.accepted, nil }
+func (f *fakeFriendRepo) PendingFromUser(uint) ([]model.FriendOutgoingView, error) {
+	return f.outgoing, nil
+}
 func (f *fakeFriendRepo) PendingToUser(uint) ([]model.FriendRequestView, error) {
 	return f.requests, nil
 }
@@ -152,6 +156,54 @@ func TestFriendApplyConflictAndRevive(t *testing.T) {
 	}
 	if len(repo.created) != 0 {
 		t.Fatalf("revived row should not create a duplicate: %#v", repo.created)
+	}
+}
+
+// 本方向已有待处理申请时，重复 Apply 幂等成功且不新建记录。
+func TestFriendApplyIdempotent(t *testing.T) {
+	users := &fakeFriendUsers{byName: map[string]*model.User{"target": {ID: 2}}}
+	repo := newFakeFriendRepo()
+	svc := NewFriendService(repo, users, nil)
+
+	repo.pending[0] = []model.Friend{{ID: 10, UserID: 1, FriendID: 2}}
+	if _, err := svc.Apply(1, "target"); err != nil {
+		t.Fatalf("own pending should be idempotent success, got %v", err)
+	}
+	if len(repo.created) != 0 {
+		t.Fatalf("idempotent apply must not create a new row: %#v", repo.created)
+	}
+}
+
+// Outgoing 透出我发出的待处理申请；Withdraw 置为已拒绝，非本人/已处理返回哨兵。
+func TestFriendOutgoingAndWithdraw(t *testing.T) {
+	repo := newFakeFriendRepo()
+	repo.outgoing = []model.FriendOutgoingView{{ID: 5, To: model.UserBrief{ID: 2}}}
+	repo.byID[5] = &model.Friend{ID: 5, UserID: 1, FriendID: 2, Status: 0}
+	svc := NewFriendService(repo, &fakeFriendUsers{byName: map[string]*model.User{}}, nil)
+
+	out, err := svc.Outgoing(1)
+	if err != nil {
+		t.Fatalf("outgoing err: %v", err)
+	}
+	if len(out) != 1 || out[0].ID != 5 || out[0].To.ID != 2 {
+		t.Fatalf("unexpected outgoing: %#v", out)
+	}
+
+	if err := svc.Withdraw(1, 5); err != nil {
+		t.Fatalf("withdraw own pending: %v", err)
+	}
+	if len(repo.saved) != 1 || repo.saved[0].Status != 2 {
+		t.Fatalf("withdraw should set status 2: %#v", repo.saved)
+	}
+
+	// 已处理（status=2）后再撤回应为哨兵
+	if err := svc.Withdraw(1, 5); !errors.Is(err, ErrFriendRequestGone) {
+		t.Fatalf("withdraw handled request: %v", err)
+	}
+	// 非本人撤回应为哨兵
+	repo.byID[6] = &model.Friend{ID: 6, UserID: 1, FriendID: 3, Status: 0}
+	if err := svc.Withdraw(2, 6); !errors.Is(err, ErrFriendRequestGone) {
+		t.Fatalf("withdraw by non-owner: %v", err)
 	}
 }
 
