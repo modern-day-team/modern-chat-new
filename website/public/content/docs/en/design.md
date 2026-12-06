@@ -858,3 +858,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Added `middleware/session_touch.go` with a `touchThrottler` that writes at most once per SID per process every 60 seconds; `Auth` only calls `Touch` outside that window. Login already creates the row via `Activate`, so first-request behavior is unchanged, and every request still validates `ActiveBySID` (`revoked_at IS NULL`), so revocation semantics are unchanged.
 - The throttle map evicts SIDs idle for 5× the interval when it exceeds 4096 entries, bounding memory.
 - `session_touch_test.go` covers the 59s/60s boundary, per-SID independence, empty SID and eviction.
+
+### 13.25 Admin overview count cache (2026-12-06)
+- `GET /api/admin/stats` previously ran eight `COUNT` queries plus plugin tri-state stats on every refresh; frequent admin refreshes amplified DB load.
+- `AdminHandler.statsSnapshot` now uses `sync.Mutex` single-flight loading with a 15-second window; concurrent requests run one query round under the lock, and any failure is not cached so the next request retries.
+- Online count and uptime are not cached and remain per-request values from the WS hub / process start time.
+- Trade-off: the overview may be up to 15 seconds stale, while refresh storms collapse into one query round; other admin list/detail endpoints are unaffected.
