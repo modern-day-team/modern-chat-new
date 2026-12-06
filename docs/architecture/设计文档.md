@@ -890,3 +890,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **方案**：新增 `middleware/session_touch.go` 的 `touchThrottler`，按 SID 每进程 60 秒最多写一次；`Auth` 仅在该窗口外调用 `Touch`。登录时 `Activate` 已创建会话行，节流不影响首次请求；撤销仍由每请求的 `ActiveBySID`（`revoked_at IS NULL`）判定，不降低安全性。
 - **资源上界**：节流表超过 4096 项时机会式清理 5×interval 未活跃的 SID，避免随历史登录无限增长。
 - **单测**：`session_touch_test.go` 覆盖 59s/60s 边界、不同 SID 独立、空 SID 与清理逻辑。
+
+### 13.25 后台概览计数短 TTL 单飞缓存（2026-12-06）
+- **问题**：`GET /api/admin/stats` 每次刷新触发 8 个 `COUNT` 查询（用户总数/今日/封禁/管理员、会话单双、消息总数/今日）加插件三态统计；管理员频繁刷新时重复打库。
+- **方案**：`AdminHandler.statsSnapshot` 用 `sync.Mutex` 做单飞加载，命中 15 秒窗口直接返回快照；并发请求在锁内只跑一轮查询；任何一步失败都不写缓存，下次请求重试。
+- **实时字段**：在线数与运行时长不进缓存，仍每请求从 WS Hub / 进程启动时间读取。
+- **取舍**：概览允许最长 15 秒延迟，换来刷新风暴下的查询收敛；后台其他列表/详情接口不受影响。
