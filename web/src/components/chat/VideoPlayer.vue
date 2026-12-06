@@ -122,7 +122,11 @@ function onFullscreenChange() {
   isFullscreen.value = document.fullscreenElement === wrapEl.value
 }
 
-/** 下载：走 fetch 取 blob，跨域对象存储下 <a download> 无效（同图片保存逻辑） */
+/**
+ * 下载：优先 fetch 取 blob（同图片保存逻辑）。
+ * 跨域对象存储未开放 CORS 时 fetch 必然失败，此时回退到原生链接下载/新窗口打开，
+ * 不能因为拿不到 blob 就让「下载」按钮彻底不可用。
+ */
 async function download() {
   if (downloading.value) return
   downloading.value = true
@@ -141,7 +145,17 @@ async function download() {
     URL.revokeObjectURL(url)
     void MessagePlugin.success(t('message.videoSaved'))
   } catch (e) {
-    void MessagePlugin.error(`${t('message.videoSaveFailed')}：${String(e)}`)
+    // 细节只进控制台，界面只给本地化文案，不回显底层英文异常
+    console.error('video download failed', e)
+    const a = document.createElement('a')
+    a.href = props.src
+    a.download = ''
+    a.target = '_blank'
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    void MessagePlugin.error(t('message.videoSaveFailed'))
   } finally {
     downloading.value = false
   }
@@ -466,7 +480,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   /* 视频流未就绪时的播放底：灯箱底档（不随主题反转） */
   background: var(--mc-overlay-deep, rgba(24, 24, 26, 0.94));
-  color: #fff;
+  color: var(--mc-video-fg);
   line-height: 0;
   outline: none;
   user-select: none;
@@ -494,7 +508,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   border: none;
   background: transparent;
-  color: #fff;
+  color: var(--mc-video-fg);
   cursor: pointer;
   padding: 0;
 }
@@ -505,10 +519,10 @@ onBeforeUnmount(() => {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: var(--mc-video-veil-soft);
+  border: 1px solid var(--mc-video-line);
   backdrop-filter: blur(8px);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.38);
+  box-shadow: var(--mc-video-shadow-sm);
   transition:
     transform var(--mc-dur-base, 200ms) var(--mc-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
     background var(--mc-dur-instant, 120ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
@@ -516,7 +530,7 @@ onBeforeUnmount(() => {
 
 .mc-video__cover:hover .mc-video__cover-play {
   transform: scale(1.08);
-  background: rgba(255, 255, 255, 0.26);
+  background: var(--mc-video-veil-strong);
 }
 
 .mc-video__cover-hint {
@@ -537,11 +551,11 @@ onBeforeUnmount(() => {
   height: 56px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--mc-video-line-soft);
+  background: var(--mc-video-backdrop);
   backdrop-filter: blur(6px);
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42);
-  color: #fff;
+  box-shadow: var(--mc-video-shadow);
+  color: var(--mc-video-fg);
   cursor: pointer;
   transition:
     transform var(--mc-dur-base, 200ms) var(--mc-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
@@ -550,7 +564,7 @@ onBeforeUnmount(() => {
 
 .mc-video__center:hover {
   transform: translate(-50%, -50%) scale(1.06);
-  background: rgba(0, 0, 0, 0.58);
+  background: var(--mc-video-backdrop-strong);
 }
 
 /* ===== 缓冲 / 失败 ===== */
@@ -562,8 +576,8 @@ onBeforeUnmount(() => {
   height: 34px;
   margin: -17px 0 0 -17px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.25);
-  border-top-color: #fff;
+  border: 2px solid var(--mc-video-ring);
+  border-top-color: var(--mc-video-fg);
   animation: mc-video-spin 0.9s linear infinite;
 }
 
@@ -586,9 +600,9 @@ onBeforeUnmount(() => {
 }
 
 .mc-video__retry {
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  border: 1px solid var(--mc-video-line-strong);
+  background: var(--mc-video-veil-faint);
+  color: var(--mc-video-fg);
   border-radius: var(--mc-radius-pill, 999px);
   padding: 4px 16px;
   font-size: var(--mc-fs-sm, 12px);
@@ -598,7 +612,7 @@ onBeforeUnmount(() => {
 }
 
 .mc-video__retry:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--mc-video-veil-mid);
 }
 
 /* ===== 控制条 ===== */
@@ -611,7 +625,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 22px 8px 6px;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
+  background: var(--mc-video-scrim);
   opacity: 1;
   transition: opacity var(--mc-dur-base, 200ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
@@ -632,13 +646,13 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: #fff;
+  color: var(--mc-video-fg);
   cursor: pointer;
   transition: background var(--mc-dur-instant, 120ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .mc-video__btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--mc-video-veil);
 }
 
 .mc-video__btn:disabled {
@@ -681,11 +695,11 @@ onBeforeUnmount(() => {
 }
 
 .mc-video__track-bg {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--mc-video-veil-track);
 }
 
 .mc-video__track-buffer {
-  background: rgba(255, 255, 255, 0.45);
+  background: var(--mc-video-veil-buffer);
 }
 
 .mc-video__track-play {
@@ -698,7 +712,7 @@ onBeforeUnmount(() => {
   height: 100vh;
   aspect-ratio: auto;
   border-radius: 0;
-  background: #000;
+  background: var(--mc-video-stage);
 }
 
 @media (prefers-reduced-motion: reduce) {
