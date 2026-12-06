@@ -23,6 +23,10 @@ type User struct {
 	AvatarThumb   string  `gorm:"type:text" json:"avatarThumb,omitempty"`
 	Email         *string `gorm:"size:254;uniqueIndex" json:"email,omitempty"`
 	EmailVerified bool    `json:"-"`
+	// SSOSub 聚合登录中心的账号标识（userinfo 的 sub，当前就是聚合侧用户名）。
+	// 用可空指针 + 唯一索引：MySQL 唯一索引允许多个 NULL，本站自建账号保持 NULL，
+	// 不会被写成空串互相冲突；登录命中时写入，之后优先按它定位本站账号。
+	SSOSub *string `gorm:"size:64;uniqueIndex" json:"-"`
 	// 两步验证（默认关闭，用户在设置页自行开启）：method 为空串 = 未启用。
 	// Secret 为 TOTP 密钥（base32），验证器应用方式落库，邮箱方式不需要。
 	// 三个字段都不进 JSON——2FA 状态只经 /api/me/2fa 暴露给本人。
@@ -50,6 +54,18 @@ func (u *User) AfterFind(*gorm.DB) error {
 	if u.Role == "owner" {
 		u.IsOwner = true
 		u.Role = "admin"
+	}
+	return nil
+}
+
+// BeforeSave 兜住「站长被整行 Save 降级」：AfterFind 会把 role 归一成 admin，
+// 若随后有代码对该实体调用 Save（如资料/头像同步），就会把 role='admin' 写回库，
+// 悄悄丢掉站长身份。凡是 IsOwner 的实体，写库前一律还原成 owner。
+// 真正的站长转让走 store/ownership.go 的字段级 Update("role","admin")，不经过 Save，
+// 因此不会被这里拦住。
+func (u *User) BeforeSave(*gorm.DB) error {
+	if u.IsOwner {
+		u.Role = "owner"
 	}
 	return nil
 }

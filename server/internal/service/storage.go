@@ -334,6 +334,51 @@ func (s *S3Storage) Probe() error {
 	return nil
 }
 
+// URLNormalizer 可选能力：把历史消息里残留的「对象存储直连地址」改写成对外地址。
+// 不做成 Storage 的必需方法——本地存储与测试 fake 都不该被迫实现它，
+// 调用方一律经 NormalizeStorageURL 做类型断言。
+type URLNormalizer interface {
+	NormalizeURL(raw string) string
+}
+
+// NormalizeStorageURL 归一化一段可能内嵌了 URL 的文本；st 未实现该能力（或为 nil）时原样返回。
+func NormalizeStorageURL(st Storage, raw string) string {
+	if st == nil || raw == "" {
+		return raw
+	}
+	n, ok := st.(URLNormalizer)
+	if !ok || n == nil {
+		return raw
+	}
+	return n.NormalizeURL(raw)
+}
+
+// NormalizeURL 把桶直连地址改写为对外访问地址（CDN / 自定义域名）。
+// 历史客户端把预签名直传地址去掉查询参数后直接写进了消息正文，桶私有时
+// 这些直连地址永远 403；读消息时统一改写，才能让老消息重新可用。
+// 纯字符串替换，因此对 JSON 内嵌 URL 的文本同样有效。
+func (s *S3Storage) NormalizeURL(raw string) string {
+	if raw == "" || s.publicBase == "" || s.bucket == "" || s.client == nil {
+		return raw
+	}
+	host := s.client.EndpointURL().Host
+	if host == "" {
+		return raw
+	}
+	publicBase := strings.TrimRight(s.publicBase, "/") + "/"
+	out := raw
+	// 两种寻址风格都要覆盖：虚拟主机风格 bucket.host/key、路径风格 host/bucket/key。
+	for _, p := range []string{
+		"https://" + s.bucket + "." + host + "/",
+		"http://" + s.bucket + "." + host + "/",
+		"https://" + host + "/" + s.bucket + "/",
+		"http://" + host + "/" + s.bucket + "/",
+	} {
+		out = strings.ReplaceAll(out, p, publicBase)
+	}
+	return out
+}
+
 func (s *S3Storage) Owns(url string) bool {
 	if strings.Contains(url, "..") {
 		return false

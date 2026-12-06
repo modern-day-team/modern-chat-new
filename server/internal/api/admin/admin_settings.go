@@ -110,14 +110,16 @@ type uploadSetting struct {
 	MaxStorageMB int `json:"maxStorageMB"`
 }
 
+// settingsPayload 与 settingsView 的区别是：各分区用指针表达「请求里是否出现」。
+// 解码时缺失的分区为 nil，保存时就被跳过，不会把库里的旧值写成零值。
 type settingsPayload struct {
-	SMTP     smtpSetting     `json:"smtp"`
-	Redis    redisSetting    `json:"redis"`
-	Storage  storageSetting  `json:"storage"`
-	Site     siteSetting     `json:"site"`
-	Chat     chatSetting     `json:"chat"`
-	Upload   uploadSetting   `json:"upload"`
-	Security securitySetting `json:"security"`
+	SMTP     *smtpSetting     `json:"smtp"`
+	Redis    *redisSetting    `json:"redis"`
+	Storage  *storageSetting  `json:"storage"`
+	Site     *siteSetting     `json:"site"`
+	Chat     *chatSetting     `json:"chat"`
+	Upload   *uploadSetting   `json:"upload"`
+	Security *securitySetting `json:"security"`
 }
 
 type settingsView struct {
@@ -215,169 +217,143 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 }
 
 // SaveSettings 保存系统设置并让 SMTP 立即生效。
+//
+// settingsPayload 的各分区是指针：只有请求体里实际出现的分区才会被写入。
+// 这样老前端、脚本或只改某一分区的请求不会把其它分区写成零值
+// （历史事故：只保存站点设置时把 storage.publicBase 等旧值清空）。
 func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	var req settingsPayload
 	if !httpx.Bind(c, &req) {
 		return
 	}
 
-	// 校验：端口必须数字；发件人邮箱格式（同时防 SMTP 头注入，见 validateEmail）
-	if p := strings.TrimSpace(req.SMTP.Port); p != "" && !isAllDigits(p) {
-		httpx.Fail(c, http.StatusBadRequest, "SMTP 端口必须是数字")
-		return
-	}
-	if msg := httpx.ValidateEmail(strings.TrimSpace(req.SMTP.From)); msg != "" {
-		httpx.Fail(c, http.StatusBadRequest, "发件人"+msg)
-		return
-	}
-	if db := strings.TrimSpace(req.Redis.DB); db != "" && !isAllDigits(db) {
-		httpx.Fail(c, http.StatusBadRequest, "Redis DB 必须是数字")
-		return
-	}
-
-	// 新增字段的兼容处理：老版本前端/脚本提交的设置里没有 maxVideoMB（零值），
-	// 此时应回落到默认值，而不是被下面的区间校验拒成 400。
-	if req.Upload.MaxVideoMB == 0 {
-		def := store.DefaultOps()
-		req.Upload.MaxVideoMB = def.MaxVideoMB
-	}
-
-	// 站点 / 聊天 / 上传：越界直接拒，而不是静默收敛——
-	// 站长填了 50000 却被悄悄改成 5000，会以为没保存成功。
-	siteName := strings.TrimSpace(req.Site.Name)
-	if n := len([]rune(siteName)); n > 40 {
-		httpx.Fail(c, http.StatusBadRequest, "站点名称最多 40 个字符")
-		return
-	}
-	maintenanceMsg := strings.TrimSpace(req.Site.MaintenanceMessage)
-	if n := len([]rune(maintenanceMsg)); n > 200 {
-		httpx.Fail(c, http.StatusBadRequest, "维护提示最多 200 个字符")
-		return
-	}
-	// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
-	// 当前 mailer 已启用，或本次提交带齐了对应通道的必填项，都算配好。
-	if req.Site.RequireEmailVerify {
-		// 密钥类字段出于安全不会回显：站长只改其它项时 apiKey/pass 提交为空，
-		// 不能再要求本次请求携带密钥，否则「已保存过密钥」的站点会误判为未配置。
-		// 因此同时参考库里已保存的完整配置。
-		_, savedReady := h.settings.MailConfig(h.cfg.SMTP.LogResetLink)
-		p := strings.TrimSpace(req.SMTP.Provider)
-		ready := h.mailer.Ready() || savedReady || strings.TrimSpace(req.SMTP.Host) != "" ||
-			(p == "api" && strings.TrimSpace(req.SMTP.APIURL) != "" && strings.TrimSpace(req.SMTP.APIKey) != "") ||
-			(p == "ses" && strings.TrimSpace(req.SMTP.SESSecretID) != "" &&
-				strings.TrimSpace(req.SMTP.SESSecretKey) != "" && strings.TrimSpace(req.SMTP.From) != "")
-		if !ready {
-			httpx.Fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置邮件服务（SMTP / API / 腾讯云 SES）")
+	// 校验：只在分区出现时进行；缺失分区表示「不修改」。
+	if req.SMTP != nil {
+		if p := strings.TrimSpace(req.SMTP.Port); p != "" && !isAllDigits(p) {
+			httpx.Fail(c, http.StatusBadRequest, "SMTP 端口必须是数字")
+			return
+		}
+		if msg := httpx.ValidateEmail(strings.TrimSpace(req.SMTP.From)); msg != "" {
+			httpx.Fail(c, http.StatusBadRequest, "发件人"+msg)
+			return
+		}
+		if p := strings.TrimSpace(req.SMTP.Provider); p != "" && p != "smtp" && p != "api" && p != "ses" {
+			httpx.Fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp、api 或 ses")
 			return
 		}
 	}
-	if v := req.Security.LoginMaxAttempts; v != 0 && (v < 2 || v > 20) {
-		httpx.Fail(c, http.StatusBadRequest, "登录失败次数阈值需为 0（关闭）或 2-20")
-		return
-	}
-	if v := req.Security.LoginLockMinutes; v < 1 || v > 1440 {
-		httpx.Fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
-		return
-	}
-	checks := []struct {
-		label string
-		v     int
-		min   int
-		max   int
-	}{
-		{"单条消息长度", req.Chat.MaxMessageLength, 100, 5000},
-		{"撤回时限（分钟）", req.Chat.RecallMinutes, 0, 60},
-		{"群成员上限", req.Chat.MaxGroupMembers, 2, 2000},
-		{"图片大小上限（MB）", req.Upload.MaxImageMB, 1, 32},
-		{"语音大小上限（MB）", req.Upload.MaxAudioMB, 1, 32},
-		{"群文件大小上限（MB）", req.Upload.MaxFileMB, 1, 200},
-		{"视频大小上限（MB）", req.Upload.MaxVideoMB, 1, 100},
-	}
-	for _, ck := range checks {
-		if ck.v < ck.min || ck.v > ck.max {
-			httpx.Fail(c, http.StatusBadRequest,
-				fmt.Sprintf("%s需为 %d-%d", ck.label, ck.min, ck.max))
+	if req.Redis != nil {
+		if db := strings.TrimSpace(req.Redis.DB); db != "" && !isAllDigits(db) {
+			httpx.Fail(c, http.StatusBadRequest, "Redis DB 必须是数字")
 			return
 		}
 	}
-	// 敏感词按行分隔；限制总长度，避免误粘贴超长文本拖慢每条消息的匹配
-	blockedWords := strings.TrimSpace(req.Chat.BlockedWords)
-	if n := len([]rune(blockedWords)); n > 2000 {
-		httpx.Fail(c, http.StatusBadRequest, "敏感词总长度最多 2000 个字符")
-		return
-	}
-	if v := req.Upload.MaxStorageMB; v < 0 || v > 102400 {
-		httpx.Fail(c, http.StatusBadRequest, "存储配额需为 0（不限制）或 1-102400 MB")
-		return
-	}
-	// 邮件 / 存储服务商 ID 白名单：拒绝任意值（避免把错拼的字符串存进去，
-	// 下次启动时静默走错通道）。
-	if p := strings.TrimSpace(req.SMTP.Provider); p != "" && p != "smtp" && p != "api" && p != "ses" {
-		httpx.Fail(c, http.StatusBadRequest, "邮件服务商仅支持 smtp、api 或 ses")
-		return
-	}
-	if p := strings.TrimSpace(req.Storage.Provider); p != "" && !validStorageProvider(p) {
-		httpx.Fail(c, http.StatusBadRequest, "对象存储服务商不在支持列表中")
-		return
+	// 新增字段兼容：老版本前端/脚本不带 maxVideoMB（零值）时回落默认值，
+	// 而不是被区间校验拒成 400。仅在本分区出现时处理。
+	if req.Upload != nil && req.Upload.MaxVideoMB == 0 {
+		req.Upload.MaxVideoMB = store.DefaultOps().MaxVideoMB
 	}
 
-	updates := map[string]string{
-		store.KeyMailProvider:              strings.TrimSpace(req.SMTP.Provider),
-		store.KeyMailAPIURL:                strings.TrimSpace(req.SMTP.APIURL),
-		store.KeyMailAPIKey:                req.SMTP.APIKey,
-		store.KeyMailSESSecretID:           strings.TrimSpace(req.SMTP.SESSecretID),
-		store.KeyMailSESSecretKey:          req.SMTP.SESSecretKey,
-		store.KeyMailSESRegion:             strings.TrimSpace(req.SMTP.SESRegion),
-		store.KeyMailSESTemplateID:         strings.TrimSpace(req.SMTP.SESTemplateID),
-		store.KeyMailSESResetTemplateID:    strings.TrimSpace(req.SMTP.SESResetTemplateID),
-		store.KeyMailSESNoticeTemplateID:   strings.TrimSpace(req.SMTP.SESNoticeTemplateID),
-		store.KeyMailSESLoginTemplateID:    strings.TrimSpace(req.SMTP.SESLoginTemplateID),
-		store.KeyMailSESAnnounceTemplateID: strings.TrimSpace(req.SMTP.SESAnnounceTemplateID),
-		store.KeySMTPHost:                  strings.TrimSpace(req.SMTP.Host),
-		store.KeySMTPPort:                  strings.TrimSpace(req.SMTP.Port),
-		store.KeySMTPUser:                  strings.TrimSpace(req.SMTP.User),
-		store.KeySMTPFrom:                  strings.TrimSpace(req.SMTP.From),
-		store.KeySMTPPass:                  req.SMTP.Pass,
-
-		store.KeyRedisAddr: strings.TrimSpace(req.Redis.Addr),
-		store.KeyRedisDB:   strings.TrimSpace(req.Redis.DB),
-		store.KeyRedisPass: req.Redis.Pass,
-
-		store.KeyStorageProvider:   strings.TrimSpace(req.Storage.Provider),
-		store.KeyStorageEndpoint:   strings.TrimSpace(req.Storage.Endpoint),
-		store.KeyStorageRegion:     strings.TrimSpace(req.Storage.Region),
-		store.KeyStorageBucket:     strings.TrimSpace(req.Storage.Bucket),
-		store.KeyStorageAccessKey:  strings.TrimSpace(req.Storage.AccessKey),
-		store.KeyStorageSecretKey:  req.Storage.SecretKey,
-		store.KeyStoragePublicBase: strings.TrimSpace(req.Storage.PublicBase),
-
-		store.KeySiteName:               siteName,
-		store.KeySiteAllowRegister:      strconv.FormatBool(req.Site.AllowRegister),
-		store.KeySiteMaintenanceMode:    strconv.FormatBool(req.Site.MaintenanceMode),
-		store.KeySiteMaintenanceMsg:     maintenanceMsg,
-		store.KeySiteRequireInviteCode:  strconv.FormatBool(req.Site.RequireInviteCode),
-		store.KeySiteRequireEmailVerify: strconv.FormatBool(req.Site.RequireEmailVerify),
-
-		store.KeySecurityLoginMaxAttempts: strconv.Itoa(req.Security.LoginMaxAttempts),
-		store.KeySecurityLoginLockMinutes: strconv.Itoa(req.Security.LoginLockMinutes),
-
-		store.KeyChatMaxMessageLen:   strconv.Itoa(req.Chat.MaxMessageLength),
-		store.KeyChatRecallMinutes:   strconv.Itoa(req.Chat.RecallMinutes),
-		store.KeyChatMaxGroupMembers: strconv.Itoa(req.Chat.MaxGroupMembers),
-		store.KeyChatBlockedWords:    blockedWords,
-
-		store.KeyUploadMaxImageMB:   strconv.Itoa(req.Upload.MaxImageMB),
-		store.KeyUploadMaxAudioMB:   strconv.Itoa(req.Upload.MaxAudioMB),
-		store.KeyUploadMaxFileMB:    strconv.Itoa(req.Upload.MaxFileMB),
-		store.KeyUploadMaxVideoMB:   strconv.Itoa(req.Upload.MaxVideoMB),
-		store.KeyUploadMaxStorageMB: strconv.Itoa(req.Upload.MaxStorageMB),
+	// 站点 / 聊天 / 上传：越界直接拒，而不是静默收敛。
+	if req.Site != nil {
+		if n := len([]rune(strings.TrimSpace(req.Site.Name))); n > 40 {
+			httpx.Fail(c, http.StatusBadRequest, "站点名称最多 40 个字符")
+			return
+		}
+		if n := len([]rune(strings.TrimSpace(req.Site.MaintenanceMessage))); n > 200 {
+			httpx.Fail(c, http.StatusBadRequest, "维护提示最多 200 个字符")
+			return
+		}
+		// 邮箱验证依赖邮件服务：没配好就开启，注册页会卡在「收不到验证码」。
+		if req.Site.RequireEmailVerify {
+			// 密钥类字段不回显：站长只改其它项时密钥提交为空，需同时参考库里已保存的配置。
+			_, savedReady := h.settings.MailConfig(h.cfg.SMTP.LogResetLink)
+			var provider, host, apiURL, apiKey, sesID, sesKey, from string
+			if req.SMTP != nil {
+				provider = strings.TrimSpace(req.SMTP.Provider)
+				host = strings.TrimSpace(req.SMTP.Host)
+				apiURL = strings.TrimSpace(req.SMTP.APIURL)
+				apiKey = strings.TrimSpace(req.SMTP.APIKey)
+				sesID = strings.TrimSpace(req.SMTP.SESSecretID)
+				sesKey = strings.TrimSpace(req.SMTP.SESSecretKey)
+				from = strings.TrimSpace(req.SMTP.From)
+			}
+			ready := h.mailer.Ready() || savedReady || host != "" ||
+				(provider == "api" && apiURL != "" && apiKey != "") ||
+				(provider == "ses" && sesID != "" && sesKey != "" && from != "")
+			if !ready {
+				httpx.Fail(c, http.StatusBadRequest, "开启注册邮箱验证前请先配置邮件服务（SMTP / API / 腾讯云 SES）")
+				return
+			}
+		}
+	}
+	if req.Security != nil {
+		if v := req.Security.LoginMaxAttempts; v != 0 && (v < 2 || v > 20) {
+			httpx.Fail(c, http.StatusBadRequest, "登录失败次数阈值需为 0（关闭）或 2-20")
+			return
+		}
+		if v := req.Security.LoginLockMinutes; v < 1 || v > 1440 {
+			httpx.Fail(c, http.StatusBadRequest, "锁定时长需为 1-1440 分钟")
+			return
+		}
+	}
+	if req.Chat != nil {
+		// 敏感词按行分隔；限制总长度，避免误粘贴超长文本拖慢每条消息的匹配。
+		if n := len([]rune(strings.TrimSpace(req.Chat.BlockedWords))); n > 2000 {
+			httpx.Fail(c, http.StatusBadRequest, "敏感词总长度最多 2000 个字符")
+			return
+		}
+		checks := []struct {
+			label string
+			v     int
+			min   int
+			max   int
+		}{
+			{"单条消息长度", req.Chat.MaxMessageLength, 100, 5000},
+			{"撤回时限（分钟）", req.Chat.RecallMinutes, 0, 60},
+			{"群成员上限", req.Chat.MaxGroupMembers, 2, 2000},
+		}
+		for _, ck := range checks {
+			if ck.v < ck.min || ck.v > ck.max {
+				httpx.Fail(c, http.StatusBadRequest,
+					fmt.Sprintf("%s需为 %d-%d", ck.label, ck.min, ck.max))
+				return
+			}
+		}
+	}
+	if req.Upload != nil {
+		checks := []struct {
+			label string
+			v     int
+			min   int
+			max   int
+		}{
+			{"图片大小上限（MB）", req.Upload.MaxImageMB, 1, 32},
+			{"语音大小上限（MB）", req.Upload.MaxAudioMB, 1, 32},
+			{"群文件大小上限（MB）", req.Upload.MaxFileMB, 1, 200},
+			{"视频大小上限（MB）", req.Upload.MaxVideoMB, 1, 100},
+		}
+		for _, ck := range checks {
+			if ck.v < ck.min || ck.v > ck.max {
+				httpx.Fail(c, http.StatusBadRequest,
+					fmt.Sprintf("%s需为 %d-%d", ck.label, ck.min, ck.max))
+				return
+			}
+		}
+		if v := req.Upload.MaxStorageMB; v < 0 || v > 102400 {
+			httpx.Fail(c, http.StatusBadRequest, "存储配额需为 0（不限制）或 1-102400 MB")
+			return
+		}
+	}
+	// 存储服务商 ID 白名单：拒绝任意值（避免把错拼的字符串存进去，下次启动静默走错通道）。
+	if req.Storage != nil {
+		if p := strings.TrimSpace(req.Storage.Provider); p != "" && !validStorageProvider(p) {
+			httpx.Fail(c, http.StatusBadRequest, "对象存储服务商不在支持列表中")
+			return
+		}
 	}
 
-	// callEnabled 用指针接收：未传（老前端缓存）时保持原值，避免误关通话
-	if req.Site.CallEnabled != nil {
-		updates[store.KeySiteCallEnabled] = strconv.FormatBool(*req.Site.CallEnabled)
-	}
-
+	updates := collectSettingsUpdates(req)
 	if err := h.settings.Save(updates, middleware.UserFrom(c).ID); err != nil {
 		httpx.Internal(c, err)
 		return
@@ -387,15 +363,86 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	h.reloadSMTP()
 
 	h.audit(c, "save_settings", "system", 0, "系统设置", describeSettings(req))
-	slog.Warn("system settings saved", "by", middleware.UserFrom(c).ID)
+	slog.Warn("system settings saved", "by", middleware.UserFrom(c).ID, "sections", len(updates))
 
+	redisNeedsRestart := req.Redis != nil && strings.TrimSpace(req.Redis.Addr) != ""
+	storageApplied := req.Storage != nil && strings.TrimSpace(req.Storage.Endpoint) != "" &&
+		strings.TrimSpace(req.Storage.Bucket) != ""
 	c.JSON(http.StatusOK, gin.H{
 		"ok":                true,
-		"redisNeedsRestart": strings.TrimSpace(req.Redis.Addr) != "",
-		// 之前这里写死 false，与 GET 的 storageApplied 自相矛盾（保存后前端会把标签改回「未生效」）
-		"storageApplied": strings.TrimSpace(req.Storage.Endpoint) != "" &&
-			strings.TrimSpace(req.Storage.Bucket) != "",
+		"redisNeedsRestart": redisNeedsRestart,
+		"storageApplied":    storageApplied,
 	})
+}
+
+// collectSettingsUpdates 把请求中出现的分区转成待写库的键值对。
+// 只包含实际出现的分区，缺失的分区不产生任何键，因此不会覆盖旧配置。
+// 显式提交空字符串仍会写入（允许清空 CDN 前缀等非敏感项）；
+// 敏感字段的空串由 SettingStore.Save 统一跳过。
+func collectSettingsUpdates(req settingsPayload) map[string]string {
+	updates := make(map[string]string, 48)
+	if s := req.SMTP; s != nil {
+		updates[store.KeyMailProvider] = strings.TrimSpace(s.Provider)
+		updates[store.KeyMailAPIURL] = strings.TrimSpace(s.APIURL)
+		updates[store.KeyMailAPIKey] = s.APIKey
+		updates[store.KeyMailSESSecretID] = strings.TrimSpace(s.SESSecretID)
+		updates[store.KeyMailSESSecretKey] = s.SESSecretKey
+		updates[store.KeyMailSESRegion] = strings.TrimSpace(s.SESRegion)
+		updates[store.KeyMailSESTemplateID] = strings.TrimSpace(s.SESTemplateID)
+		updates[store.KeyMailSESResetTemplateID] = strings.TrimSpace(s.SESResetTemplateID)
+		updates[store.KeyMailSESNoticeTemplateID] = strings.TrimSpace(s.SESNoticeTemplateID)
+		updates[store.KeyMailSESLoginTemplateID] = strings.TrimSpace(s.SESLoginTemplateID)
+		updates[store.KeyMailSESAnnounceTemplateID] = strings.TrimSpace(s.SESAnnounceTemplateID)
+		updates[store.KeySMTPHost] = strings.TrimSpace(s.Host)
+		updates[store.KeySMTPPort] = strings.TrimSpace(s.Port)
+		updates[store.KeySMTPUser] = strings.TrimSpace(s.User)
+		updates[store.KeySMTPFrom] = strings.TrimSpace(s.From)
+		updates[store.KeySMTPPass] = s.Pass
+	}
+	if s := req.Redis; s != nil {
+		updates[store.KeyRedisAddr] = strings.TrimSpace(s.Addr)
+		updates[store.KeyRedisDB] = strings.TrimSpace(s.DB)
+		updates[store.KeyRedisPass] = s.Pass
+	}
+	if s := req.Storage; s != nil {
+		updates[store.KeyStorageProvider] = strings.TrimSpace(s.Provider)
+		updates[store.KeyStorageEndpoint] = strings.TrimSpace(s.Endpoint)
+		updates[store.KeyStorageRegion] = strings.TrimSpace(s.Region)
+		updates[store.KeyStorageBucket] = strings.TrimSpace(s.Bucket)
+		updates[store.KeyStorageAccessKey] = strings.TrimSpace(s.AccessKey)
+		updates[store.KeyStorageSecretKey] = s.SecretKey
+		updates[store.KeyStoragePublicBase] = strings.TrimSpace(s.PublicBase)
+	}
+	if s := req.Site; s != nil {
+		updates[store.KeySiteName] = strings.TrimSpace(s.Name)
+		updates[store.KeySiteAllowRegister] = strconv.FormatBool(s.AllowRegister)
+		updates[store.KeySiteMaintenanceMode] = strconv.FormatBool(s.MaintenanceMode)
+		updates[store.KeySiteMaintenanceMsg] = strings.TrimSpace(s.MaintenanceMessage)
+		updates[store.KeySiteRequireInviteCode] = strconv.FormatBool(s.RequireInviteCode)
+		updates[store.KeySiteRequireEmailVerify] = strconv.FormatBool(s.RequireEmailVerify)
+		// callEnabled 用指针接收：未传时保持原值，避免老前端整体 PUT 时误关通话。
+		if s.CallEnabled != nil {
+			updates[store.KeySiteCallEnabled] = strconv.FormatBool(*s.CallEnabled)
+		}
+	}
+	if s := req.Security; s != nil {
+		updates[store.KeySecurityLoginMaxAttempts] = strconv.Itoa(s.LoginMaxAttempts)
+		updates[store.KeySecurityLoginLockMinutes] = strconv.Itoa(s.LoginLockMinutes)
+	}
+	if s := req.Chat; s != nil {
+		updates[store.KeyChatMaxMessageLen] = strconv.Itoa(s.MaxMessageLength)
+		updates[store.KeyChatRecallMinutes] = strconv.Itoa(s.RecallMinutes)
+		updates[store.KeyChatMaxGroupMembers] = strconv.Itoa(s.MaxGroupMembers)
+		updates[store.KeyChatBlockedWords] = strings.TrimSpace(s.BlockedWords)
+	}
+	if s := req.Upload; s != nil {
+		updates[store.KeyUploadMaxImageMB] = strconv.Itoa(s.MaxImageMB)
+		updates[store.KeyUploadMaxAudioMB] = strconv.Itoa(s.MaxAudioMB)
+		updates[store.KeyUploadMaxFileMB] = strconv.Itoa(s.MaxFileMB)
+		updates[store.KeyUploadMaxVideoMB] = strconv.Itoa(s.MaxVideoMB)
+		updates[store.KeyUploadMaxStorageMB] = strconv.Itoa(s.MaxStorageMB)
+	}
+	return updates
 }
 
 func validStorageProvider(id string) bool {
@@ -525,20 +572,22 @@ func (h *AdminHandler) reloadSMTP() {
 
 func describeSettings(req settingsPayload) string {
 	parts := make([]string, 0, 3)
-	if req.SMTP.Host != "" {
-		parts = append(parts, "smtp="+req.SMTP.Host)
+	if req.SMTP != nil {
+		if req.SMTP.Host != "" {
+			parts = append(parts, "smtp="+req.SMTP.Host)
+		}
+		if req.SMTP.Provider == "ses" {
+			// 审计只记通道，不记 SecretId / SecretKey
+			parts = append(parts, "mail=ses")
+		}
 	}
-	if req.SMTP.Provider == "ses" {
-		// 审计只记通道，不记 SecretId / SecretKey
-		parts = append(parts, "mail=ses")
-	}
-	if req.Redis.Addr != "" {
+	if req.Redis != nil && req.Redis.Addr != "" {
 		parts = append(parts, "redis="+req.Redis.Addr)
 	}
-	if req.Storage.Endpoint != "" {
+	if req.Storage != nil && req.Storage.Endpoint != "" {
 		parts = append(parts, "storage="+req.Storage.Endpoint)
 	}
-	if req.Site.CallEnabled != nil {
+	if req.Site != nil && req.Site.CallEnabled != nil {
 		parts = append(parts, "call="+strconv.FormatBool(*req.Site.CallEnabled))
 	}
 	return strings.Join(parts, " ")
