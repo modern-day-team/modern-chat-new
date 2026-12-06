@@ -29,6 +29,9 @@ type BuildScope struct {
 	Files    []string // 变更文件（仓库相对路径）
 	Source   string   // 变更文件来源：github-compare / git-diff / unknown
 	Reason   string   // 判定说明（写入任务日志）
+	// BaseSource 记录基线 commit 的来源（构建记录 / 安装目录回退 / 无），
+	// 用于解释为何触发全量编译——安装目录 HEAD 可能已过期，不是可信基线。
+	BaseSource string
 }
 
 // classifyChangedFiles 纯函数：按变更文件路径判断需要编译哪些侧。
@@ -213,6 +216,9 @@ func (u *Updater) logBuildScope(scope BuildScope) {
 		base = "无记录"
 	}
 	u.log("==> 变更分析：%s → %s（来源 %s，%d 个文件）", base, short(scope.Head), scope.Source, len(scope.Files))
+	if scope.BaseSource != "" {
+		u.log("==> 基线来源：%s", scope.BaseSource)
+	}
 	for i, f := range scope.Files {
 		if i >= 10 {
 			u.log("    …其余 %d 个变更文件省略", len(scope.Files)-10)

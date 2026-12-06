@@ -1069,7 +1069,14 @@ func swapDist(webDir string) error {
 // 顺序：先备份当前二进制、把 .modernchat-server.new 换成正式名（rename
 // 同分区原子），再 swapDist 切换前端目录；swapDist 失败时回滚二进制，
 // 线上继续用旧版本。两侧都未构建时直接返回，不动任何线上产物。
-func installSourceArtifacts(root, webDir string, backend, frontend bool) error {
+func installSourceArtifacts(root, webDir string) error {
+	return installSourceArtifactsSelective(root, webDir, true, true)
+}
+
+// installSourceArtifactsSelective 按实际构建侧选择性安装产物：只有构建过的一侧
+// 会被替换，未构建的一侧保持线上原样（仅前端更新时不碰二进制，仅后端更新时
+// 不碰前端目录）。
+func installSourceArtifactsSelective(root, webDir string, backend, frontend bool) error {
 	if !backend && !frontend {
 		return nil
 	}
@@ -1294,12 +1301,20 @@ func (u *Updater) runSourceUpdate() {
 	fullCommit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
 	fullCommit = strings.TrimSpace(fullCommit)
 	base := strings.TrimSpace(u.BuiltSHA())
+	baseSource := "构建记录 update-built-sha"
 	if base == "" {
 		// 没有构建记录时回退安装目录 HEAD（老部署升级上来时的首帧）。
+		// 安装目录已不再 git pull，其 HEAD 可能落后于线上二进制，仅作兜底；
+		// 该基线来源会写进日志，便于解释为何触发了全量编译。
+		baseSource = "安装目录 git HEAD（回退，可能已过期）"
 		base, _ = u.gitOutput(root, "rev-parse", "HEAD")
 		base = strings.TrimSpace(base)
 	}
+	if base == "" {
+		baseSource = "无（首次更新，全量编译）"
+	}
 	scope := u.decideBuildScope(srcRoot, base, fullCommit)
+	scope.BaseSource = baseSource
 	u.logBuildScope(scope)
 
 	// 没有任何一侧需要编译：只推进已构建 commit 记录（避免实时监控反复触发），
@@ -1392,7 +1407,7 @@ func (u *Updater) runSourceUpdate() {
 	default:
 		u.log("%s", "==> 编译完成（仅前端）；即将原子替换静态资源（无需重启后端进程）")
 	}
-	if err := installSourceArtifacts(root, webDir, scope.Backend, scope.Frontend); err != nil {
+	if err := installSourceArtifactsSelective(root, webDir, scope.Backend, scope.Frontend); err != nil {
 		u.fail("产物替换失败：%v", err)
 		return
 	}
