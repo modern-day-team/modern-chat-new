@@ -93,10 +93,8 @@ function switchTab(next: AdminTab) {
   // 审计记录会随操作持续增长，进入页签时重新拉取，避免显示旧数据
   if (next === 'audits') void fetchAudits()
   if (next === 'invites') void fetchInvites()
-  // 设置只加载一次：反复拉取会把用户尚未保存的修改覆盖掉
-  if (next === 'settings') {
-    void settingsPanelRef.value?.fetchSettings()
-  }
+  // 设置面板在挂载时自行拉取一次配置（见 AdminSettingsPanel 的 onMounted），
+  // 这里不再按页签重复拉取，避免覆盖用户尚未保存的修改
   // 更新页签：进入时拉状态（available/phase 决定界面形态）+ 历史任务
   if (next === 'updates') {
     logPinned.value = true
@@ -1743,7 +1741,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
       <div v-if="tab === 'settings'" class="mc-admin__panel" role="tabpanel">
         <AdminSettingsPanel
-          v-if="settingsPanelRef"
           ref="settingsPanelRef"
           :update-status="updateStatus"
           :watch-available="watchState?.available === true && !!watchState?.hostScoped"

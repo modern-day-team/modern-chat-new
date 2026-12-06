@@ -5,7 +5,7 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
 import UiTag from '@/components/ui/UiTag.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { adminApi } from '@/core/network/endpoints'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -294,6 +294,11 @@ function storageProviderOptions() {
     ...storageProviders.value.map((p) => ({ label: p.label, value: p.id })),
   ]
 }
+
+// 面板按页签 v-if 挂载，切回设置页会重新挂载，因此在挂载时自行拉取一次配置
+onMounted(() => {
+  void fetchSettings()
+})
 
 defineExpose({ fetchSettings, settingsLoaded, settingsLoading })
 onBeforeUnmount(() => {})
