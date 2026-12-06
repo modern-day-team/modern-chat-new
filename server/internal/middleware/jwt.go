@@ -133,10 +133,9 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 			abort401(c)
 			return
 		}
-		// 必须加载完整行：2FA 的 Save(me) 会写回所有列，半缺字段会把头像 /
-		// password_hash 写成空值。头像已改为存 Storage URL（短字符串），
-		// 不再有此前 256KB data URL 的读放大问题。
-		u, err := users.ByID(cl.UID)
+		// 鉴权热路径只取必要列，跳过 password_hash / avatar / avatar_thumb。
+		// 需要整行写回的 handler（2FA）必须自行 ByID 重载，不能直接 Save 本结果。
+		u, err := users.ByIDBasic(cl.UID)
 		if err != nil {
 			slog.Error("auth load user", "err", err)
 			abort401(c)

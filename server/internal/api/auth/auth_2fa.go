@@ -129,14 +129,20 @@ func (h *AuthHandler) TwofaTotpSetup(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	me.TwofaSecret = secret
-	if err := h.users.Save(me); err != nil {
+	// 中间件只装载鉴权轻量行，整行 Save 会把头像/密码等写成空值：先重载完整行。
+	u, err := h.users.ByID(me.ID)
+	if err != nil || u == nil {
+		httpx.Internal(c, err)
+		return
+	}
+	u.TwofaSecret = secret
+	if err := h.users.Save(u); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"secret":     secret,
-		"otpauthUrl": service.TwofaOtpauthURL(secret, me.Username),
+		"otpauthUrl": service.TwofaOtpauthURL(secret, u.Username),
 	})
 }
 
@@ -163,9 +169,14 @@ func (h *AuthHandler) TwofaTotpEnable(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	me.TwofaEnabled = true
-	me.TwofaMethod = "app"
-	if err := h.users.Save(me); err != nil {
+	u, err := h.users.ByID(me.ID)
+	if err != nil || u == nil {
+		httpx.Internal(c, err)
+		return
+	}
+	u.TwofaEnabled = true
+	u.TwofaMethod = "app"
+	if err := h.users.Save(u); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
@@ -234,9 +245,14 @@ func (h *AuthHandler) TwofaEmailEnable(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	me.TwofaEnabled = true
-	me.TwofaMethod = "email"
-	if err := h.users.Save(me); err != nil {
+	u, err := h.users.ByID(me.ID)
+	if err != nil || u == nil {
+		httpx.Internal(c, err)
+		return
+	}
+	u.TwofaEnabled = true
+	u.TwofaMethod = "email"
+	if err := h.users.Save(u); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
@@ -258,14 +274,23 @@ func (h *AuthHandler) TwofaDisable(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(me.PasswordHash), []byte(req.Password)) != nil {
+	// 中间件只装载鉴权轻量行（不含 password_hash），密码再认证必须重载完整行。
+	u, err := h.users.ByID(me.ID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if u == nil {
+		httpx.Fail(c, http.StatusUnauthorized, "用户不存在")
+		return
+	}
+	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
 		httpx.Fail(c, http.StatusBadRequest, "密码不正确")
 		return
 	}
-	// bcrypt 要几十到上百毫秒，期间管理员可能已封禁/重置密码。重新读整行再
-	// 落库，避免把 context 里这份旧行的 banned_until / token_version /
-	// password_hash 覆盖回去（整行 Save 会写所有列）。
-	u, err := h.users.ByID(me.ID)
+	// bcrypt 要几十到上百毫秒，期间管理员可能已封禁/重置密码。再次读整行再
+	// 落库，避免把旧行的 banned_until / token_version / password_hash 覆盖回去。
+	u, err = h.users.ByID(me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return

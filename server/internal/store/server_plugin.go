@@ -11,10 +11,20 @@ type ServerPluginStore struct{ db *gorm.DB }
 
 func NewServerPluginStore(db *gorm.DB) *ServerPluginStore { return &ServerPluginStore{db: db} }
 
-// All 全部（站长列表）。
+// All 全部（站长列表）：只取列表视图需要的列，跳过 wasm_data 大字段。
 func (s *ServerPluginStore) All() ([]model.ServerPlugin, error) {
 	var rows []model.ServerPlugin
-	err := s.db.Order("created_at DESC").Find(&rows).Error
+	err := s.db.
+		Select("id", "name", "version", "description", "manifest_json", "wasm_hash", "enabled", "installed_by", "created_at", "updated_at").
+		Order("created_at DESC").Find(&rows).Error
+	return rows, err
+}
+
+// AllBrief 依赖查询专用：连 manifest 也不需要，只取 name/version/enabled。
+func (s *ServerPluginStore) AllBrief() ([]model.ServerPlugin, error) {
+	var rows []model.ServerPlugin
+	err := s.db.Select("id", "name", "version", "enabled").
+		Order("created_at DESC").Find(&rows).Error
 	return rows, err
 }
 

@@ -8,6 +8,12 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Performance
+
+- **Auth hot path skips heavy user columns**: `UserStore.ByIDBasic` now omits `avatar` (MEDIUMTEXT) and `avatar_thumb` (TEXT) in addition to `password_hash`; the `Auth` middleware uses it. Every authenticated REST request reads ~256KB less avatar + 16KB thumbnail + 60B hash. The three 2FA writes and password re-auth now reload the full row via `ByID` before `Save`/hash comparison.
+- **Plugin list stops reading WASM blobs**: `ServerPluginStore.All` selects only list-view metadata, skipping `wasm_data` (LONGBLOB, up to 8MB per plugin); dependency lookup uses `AllBrief` (`name/version/enabled`). Admin list and dependency resolution drop from N×8MB to KB scale.
+- Invariant: REST/WS responses, permissions, error copy and 2FA behavior are unchanged; `go test ./...` covers auth/middleware/store/plugin/serverplugin.
+
 ### Project structure
 
 - **Docs split by domain**: `docs/` moved from 17 flat monolithic files into `architecture/` `backend/` `frontend/` `ops/` `collaboration/` `plugins/`; `docs/README.md` is now a role-based index with the authoritative scope of each document.
