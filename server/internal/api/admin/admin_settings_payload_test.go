@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
@@ -51,5 +52,49 @@ func TestCollectSettingsUpdatesPresence(t *testing.T) {
 	siteOff := collectSettingsUpdates(settingsPayload{Site: &siteSetting{Name: "x", CallEnabled: &f}})
 	if v, ok := siteOff[store.KeySiteCallEnabled]; !ok || v != "false" {
 		t.Fatalf("explicit callEnabled=false should be written, got %q ok=%v", v, ok)
+	}
+}
+
+// TestCollectSettingsUpdatesFieldPresence 锁定「字段级」存在性：
+// 分区出现但只提交部分字段时，未提交的字段不得被写成零值。
+// 这是 PR #40 评审指出的残留缺陷：只做到分区级仍会清空 SES 模板 ID 等可选字段。
+func TestCollectSettingsUpdatesFieldPresence(t *testing.T) {
+	var req settingsPayload
+	body := []byte(`{"smtp":{"host":"smtp.example.com","port":"465"},"storage":{"bucket":"b"}}`)
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := collectSettingsUpdates(req)
+	if len(got) != 3 {
+		t.Fatalf("partial submit should write exactly 3 keys, got %d: %v", len(got), got)
+	}
+	if got[store.KeySMTPHost] != "smtp.example.com" || got[store.KeySMTPPort] != "465" || got[store.KeyStorageBucket] != "b" {
+		t.Fatalf("submitted fields missing: %v", got)
+	}
+	for _, k := range []string{
+		store.KeyMailProvider, store.KeyMailAPIURL, store.KeyMailSESRegion,
+		store.KeyMailSESTemplateID, store.KeyMailSESResetTemplateID,
+		store.KeyMailSESNoticeTemplateID, store.KeyMailSESLoginTemplateID,
+		store.KeyMailSESAnnounceTemplateID,
+		store.KeySMTPUser, store.KeySMTPFrom, store.KeySMTPPass,
+		store.KeyStorageProvider, store.KeyStorageEndpoint, store.KeyStoragePublicBase,
+		store.KeyStorageSecretKey,
+	} {
+		if _, ok := got[k]; ok {
+			t.Fatalf("absent field %q must not be written (it would clobber the stored value)", k)
+		}
+	}
+
+	// 显式空字符串仍然清空：字段「出现」即可写
+	var req2 settingsPayload
+	if err := json.Unmarshal([]byte(`{"storage":{"publicBase":""}}`), &req2); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got2 := collectSettingsUpdates(req2)
+	if v, ok := got2[store.KeyStoragePublicBase]; !ok || v != "" {
+		t.Fatalf("explicit empty publicBase should still clear, got %q ok=%v", v, ok)
+	}
+	if len(got2) != 1 {
+		t.Fatalf("only publicBase should be written, got %d: %v", len(got2), got2)
 	}
 }

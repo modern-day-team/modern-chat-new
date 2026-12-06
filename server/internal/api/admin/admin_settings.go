@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
@@ -25,7 +26,29 @@ import (
 //  3. 对象存储（S3 兼容）在启动时按库内配置构造，保存后需重启才切换存储实现；
 //     图片 / 语音上传会随新配置写入对象存储。
 
+// sectionFields 记录请求 JSON 里实际出现的字段名，用于「字段级存在性感知」：
+// 分区出现只代表「要改这一块」，客户端没提交的字段同样不能被清空成零值。
+// nil 表示结构体是用字面量构造的（回显、内部调用、老测试），按「整块提交」处理。
+type sectionFields map[string]bool
+
+func (f sectionFields) has(key string) bool { return f == nil || f[key] }
+
+// captureFields 解析出 JSON 对象的顶层键集合；对象本身非法时报错。
+func captureFields(b []byte) (sectionFields, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	f := make(sectionFields, len(m))
+	for k := range m {
+		f[k] = true
+	}
+	return f, nil
+}
+
 type smtpSetting struct {
+	// present 记录本次请求实际提交了哪些字段（json:"-" 不参与序列化）
+	present sectionFields `json:"-"`
 	// Provider smtp（默认，走 host/port/user/pass）、api（走 apiUrl/apiKey）或 ses（腾讯云 SES）。
 	Provider string `json:"provider"`
 	APIURL   string `json:"apiUrl"`
@@ -51,6 +74,23 @@ type smtpSetting struct {
 	HasPass bool   `json:"hasPass"`
 }
 
+// UnmarshalJSON 在正常解析的同时记下请求里出现了哪些字段，
+// 使未提交的可选字段（如 SES 模板 ID）不会被当成「清空」写回库。
+func (s *smtpSetting) UnmarshalJSON(b []byte) error {
+	type alias smtpSetting
+	var v alias
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	f, err := captureFields(b)
+	if err != nil {
+		return err
+	}
+	*s = smtpSetting(v)
+	s.present = f
+	return nil
+}
+
 type redisSetting struct {
 	Addr string `json:"addr"`
 	DB   string `json:"db"`
@@ -60,15 +100,33 @@ type redisSetting struct {
 }
 
 type storageSetting struct {
-	Provider     string `json:"provider"`
-	Endpoint     string `json:"endpoint"`
-	Region       string `json:"region"`
-	Bucket       string `json:"bucket"`
-	AccessKey    string `json:"accessKey"`
-	SecretKey    string `json:"secretKey,omitempty"`
-	HasSecretKey bool   `json:"hasSecretKey"`
+	// present 记录本次请求实际提交了哪些字段
+	present      sectionFields `json:"-"`
+	Provider     string        `json:"provider"`
+	Endpoint     string        `json:"endpoint"`
+	Region       string        `json:"region"`
+	Bucket       string        `json:"bucket"`
+	AccessKey    string        `json:"accessKey"`
+	SecretKey    string        `json:"secretKey,omitempty"`
+	HasSecretKey bool          `json:"hasSecretKey"`
 	// PublicBase 对外访问前缀（CDN 域名），留空按 endpoint/bucket 拼
 	PublicBase string `json:"publicBase"`
+}
+
+// UnmarshalJSON 同 smtpSetting：记录字段级存在性，避免未提交字段被清空。
+func (s *storageSetting) UnmarshalJSON(b []byte) error {
+	type alias storageSetting
+	var v alias
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	f, err := captureFields(b)
+	if err != nil {
+		return err
+	}
+	*s = storageSetting(v)
+	s.present = f
+	return nil
 }
 
 // siteSetting 站点信息：改了即时生效（前端拉 /api/site 拿）。
@@ -377,27 +435,61 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 
 // collectSettingsUpdates 把请求中出现的分区转成待写库的键值对。
 // 只包含实际出现的分区，缺失的分区不产生任何键，因此不会覆盖旧配置。
+// SMTP / 对象存储两块进一步做字段级存在性判断：分区里没提交的字段也不写，
+// 避免「只渲染了 SMTP 的表单顺手把 SES 模板 ID 清空」这类更深一层的数据丢失。
 // 显式提交空字符串仍会写入（允许清空 CDN 前缀等非敏感项）；
 // 敏感字段的空串由 SettingStore.Save 统一跳过。
 func collectSettingsUpdates(req settingsPayload) map[string]string {
 	updates := make(map[string]string, 48)
 	if s := req.SMTP; s != nil {
-		updates[store.KeyMailProvider] = strings.TrimSpace(s.Provider)
-		updates[store.KeyMailAPIURL] = strings.TrimSpace(s.APIURL)
-		updates[store.KeyMailAPIKey] = s.APIKey
-		updates[store.KeyMailSESSecretID] = strings.TrimSpace(s.SESSecretID)
-		updates[store.KeyMailSESSecretKey] = s.SESSecretKey
-		updates[store.KeyMailSESRegion] = strings.TrimSpace(s.SESRegion)
-		updates[store.KeyMailSESTemplateID] = strings.TrimSpace(s.SESTemplateID)
-		updates[store.KeyMailSESResetTemplateID] = strings.TrimSpace(s.SESResetTemplateID)
-		updates[store.KeyMailSESNoticeTemplateID] = strings.TrimSpace(s.SESNoticeTemplateID)
-		updates[store.KeyMailSESLoginTemplateID] = strings.TrimSpace(s.SESLoginTemplateID)
-		updates[store.KeyMailSESAnnounceTemplateID] = strings.TrimSpace(s.SESAnnounceTemplateID)
-		updates[store.KeySMTPHost] = strings.TrimSpace(s.Host)
-		updates[store.KeySMTPPort] = strings.TrimSpace(s.Port)
-		updates[store.KeySMTPUser] = strings.TrimSpace(s.User)
-		updates[store.KeySMTPFrom] = strings.TrimSpace(s.From)
-		updates[store.KeySMTPPass] = s.Pass
+		if s.present.has("provider") {
+			updates[store.KeyMailProvider] = strings.TrimSpace(s.Provider)
+		}
+		if s.present.has("apiUrl") {
+			updates[store.KeyMailAPIURL] = strings.TrimSpace(s.APIURL)
+		}
+		if s.present.has("apiKey") {
+			updates[store.KeyMailAPIKey] = s.APIKey
+		}
+		if s.present.has("sesSecretId") {
+			updates[store.KeyMailSESSecretID] = strings.TrimSpace(s.SESSecretID)
+		}
+		if s.present.has("sesSecretKey") {
+			updates[store.KeyMailSESSecretKey] = s.SESSecretKey
+		}
+		if s.present.has("sesRegion") {
+			updates[store.KeyMailSESRegion] = strings.TrimSpace(s.SESRegion)
+		}
+		if s.present.has("sesTemplateId") {
+			updates[store.KeyMailSESTemplateID] = strings.TrimSpace(s.SESTemplateID)
+		}
+		if s.present.has("sesResetTemplateId") {
+			updates[store.KeyMailSESResetTemplateID] = strings.TrimSpace(s.SESResetTemplateID)
+		}
+		if s.present.has("sesNoticeTemplateId") {
+			updates[store.KeyMailSESNoticeTemplateID] = strings.TrimSpace(s.SESNoticeTemplateID)
+		}
+		if s.present.has("sesLoginTemplateId") {
+			updates[store.KeyMailSESLoginTemplateID] = strings.TrimSpace(s.SESLoginTemplateID)
+		}
+		if s.present.has("sesAnnounceTemplateId") {
+			updates[store.KeyMailSESAnnounceTemplateID] = strings.TrimSpace(s.SESAnnounceTemplateID)
+		}
+		if s.present.has("host") {
+			updates[store.KeySMTPHost] = strings.TrimSpace(s.Host)
+		}
+		if s.present.has("port") {
+			updates[store.KeySMTPPort] = strings.TrimSpace(s.Port)
+		}
+		if s.present.has("user") {
+			updates[store.KeySMTPUser] = strings.TrimSpace(s.User)
+		}
+		if s.present.has("from") {
+			updates[store.KeySMTPFrom] = strings.TrimSpace(s.From)
+		}
+		if s.present.has("pass") {
+			updates[store.KeySMTPPass] = s.Pass
+		}
 	}
 	if s := req.Redis; s != nil {
 		updates[store.KeyRedisAddr] = strings.TrimSpace(s.Addr)
@@ -405,13 +497,27 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		updates[store.KeyRedisPass] = s.Pass
 	}
 	if s := req.Storage; s != nil {
-		updates[store.KeyStorageProvider] = strings.TrimSpace(s.Provider)
-		updates[store.KeyStorageEndpoint] = strings.TrimSpace(s.Endpoint)
-		updates[store.KeyStorageRegion] = strings.TrimSpace(s.Region)
-		updates[store.KeyStorageBucket] = strings.TrimSpace(s.Bucket)
-		updates[store.KeyStorageAccessKey] = strings.TrimSpace(s.AccessKey)
-		updates[store.KeyStorageSecretKey] = s.SecretKey
-		updates[store.KeyStoragePublicBase] = strings.TrimSpace(s.PublicBase)
+		if s.present.has("provider") {
+			updates[store.KeyStorageProvider] = strings.TrimSpace(s.Provider)
+		}
+		if s.present.has("endpoint") {
+			updates[store.KeyStorageEndpoint] = strings.TrimSpace(s.Endpoint)
+		}
+		if s.present.has("region") {
+			updates[store.KeyStorageRegion] = strings.TrimSpace(s.Region)
+		}
+		if s.present.has("bucket") {
+			updates[store.KeyStorageBucket] = strings.TrimSpace(s.Bucket)
+		}
+		if s.present.has("accessKey") {
+			updates[store.KeyStorageAccessKey] = strings.TrimSpace(s.AccessKey)
+		}
+		if s.present.has("secretKey") {
+			updates[store.KeyStorageSecretKey] = s.SecretKey
+		}
+		if s.present.has("publicBase") {
+			updates[store.KeyStoragePublicBase] = strings.TrimSpace(s.PublicBase)
+		}
 	}
 	if s := req.Site; s != nil {
 		updates[store.KeySiteName] = strings.TrimSpace(s.Name)
