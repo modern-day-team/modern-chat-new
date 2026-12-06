@@ -527,7 +527,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/backups", opsH.RunBackup)
 
 		// 在线更新（图形化；Docker / 裸机部署自动不可用，WEB_UPDATE=false 可整体关闭）
-		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch)
+		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users)
 		admin.GET("/update/status", updateH.Status)
 		admin.GET("/update/check", updateH.Check)
 		admin.POST("/update-jobs", updateH.Start)
