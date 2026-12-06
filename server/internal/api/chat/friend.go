@@ -61,6 +61,33 @@ func (h *FriendHandler) Requests(c *gin.Context) {
 	c.JSON(http.StatusOK, rows)
 }
 
+// Outgoing 我发出的好友申请（待处理）。
+func (h *FriendHandler) Outgoing(c *gin.Context) {
+	rows, err := h.svc.Outgoing(middleware.UserFrom(c).ID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, rows)
+}
+
+// Withdraw 撤回我发出的好友申请；被撤回后可重新申请。
+func (h *FriendHandler) Withdraw(c *gin.Context) {
+	var req struct {
+		RequestID uint `json:"requestId"`
+	}
+	if !httpx.Bind(c, &req) {
+		return
+	}
+	me := middleware.UserFrom(c)
+	if err := h.svc.Withdraw(me.ID, req.RequestID); err != nil {
+		friendFail(c, err)
+		return
+	}
+	slog.Info("friend request withdrawn", "user", me.ID, "request", req.RequestID)
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
 // Apply 发好友申请；拒绝后可重新申请（复活原记录）。
 func (h *FriendHandler) Apply(c *gin.Context) {
 	var req struct {

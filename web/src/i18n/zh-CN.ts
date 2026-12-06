@@ -220,6 +220,8 @@ export default {
     sent: '已申请',
     alreadyFriend: '已是好友',
     applyOk: '申请已发送',
+    withdraw: '撤回',
+    withdrawOk: '已撤回申请',
     requests: '收到的好友申请',
     accept: '同意',
     reject: '拒绝',

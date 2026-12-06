@@ -128,6 +128,56 @@ func (s *FriendStore) PendingToUser(userID uint) ([]model.FriendRequestView, err
 	return out, nil
 }
 
+// PendingFromUser 我发出的、待处理的申请（status=0 且 user_id=me，other=收件人）。
+//
+// 与 PendingToUser 对称：排除「已经是好友」的对，按收件人去重（保留最早一条），
+// 供前端在一个人的好友申请已发出时渲染「已申请」而非再次显示「添加」。
+func (s *FriendStore) PendingFromUser(userID uint) ([]model.FriendOutgoingView, error) {
+	var rows []model.Friend
+	err := s.db.Raw(`
+		SELECT f.* FROM friends f
+		WHERE f.status = 0 AND f.user_id = ?
+		  AND NOT EXISTS (
+		    SELECT 1 FROM friends g
+		    WHERE g.status = 1
+		      AND ((g.user_id = f.user_id AND g.friend_id = f.friend_id)
+		        OR (g.user_id = f.friend_id AND g.friend_id = f.user_id))
+		  )
+		ORDER BY f.id ASC`, userID).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	// 同一收件人可能残留多条待处理记录，按收件人去重（保留最早一条）
+	seen := make(map[uint]struct{}, len(rows))
+	deduped := make([]model.Friend, 0, len(rows))
+	for _, f := range rows {
+		if _, ok := seen[f.FriendID]; ok {
+			continue
+		}
+		seen[f.FriendID] = struct{}{}
+		deduped = append(deduped, f)
+	}
+
+	otherIDs := make([]uint, 0, len(deduped))
+	for _, f := range deduped {
+		otherIDs = append(otherIDs, f.FriendID)
+	}
+	users, err := s.briefs(otherIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.FriendOutgoingView, 0, len(deduped))
+	for _, f := range deduped {
+		out = append(out, model.FriendOutgoingView{
+			ID:        f.ID,
+			To:        users[f.FriendID],
+			CreatedAt: f.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
 // list 按 status 查我的关系（双向），other=对端用户。
 func (s *FriendStore) list(userID uint, status int8, _ bool) ([]model.FriendItemView, error) {
 	var rows []model.Friend

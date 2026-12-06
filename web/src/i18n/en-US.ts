@@ -220,6 +220,8 @@ export default {
     sent: 'Requested',
     alreadyFriend: 'Already friends',
     applyOk: 'Request sent',
+    withdraw: 'Withdraw',
+    withdrawOk: 'Request withdrawn',
     requests: 'Friend requests',
     accept: 'Accept',
     reject: 'Decline',
