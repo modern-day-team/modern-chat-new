@@ -16,6 +16,13 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Admin overview count cache**: the eight DB counts behind `GET /admin/stats` (users total/today/banned/admins, single/group conversations, messages total/today, plugin tri-state) now use a 15-second single-flight cache; concurrent refreshes run one query round under the lock, and failures are not cached. Online count and uptime stay real-time per request.
 - Invariant: REST/WS responses, permissions, error copy and 2FA behavior are unchanged; `go test ./...` covers auth/middleware/store/plugin/serverplugin.
 
+### Fixed
+
+- **Settings saving is now field-level presence aware**: saving admin settings no longer overwrites a whole section just because the request mentions it. Sections absent from the request are not written at all and keep their stored values, and the `smtp` (mail transport / SES) and `storage` (object storage / CDN) sections are additionally checked per field, so fields that were not submitted are not written either — previously a form that only rendered the SMTP panel wiped the configured SES template IDs and `storage.publicBase` (the "my settings disappeared" report). An explicitly submitted empty string is still written, so non-sensitive values can be cleared on purpose; an empty secret still means "leave unchanged".
+- **Owner role is no longer downgraded**: since the `role='owner'` semantic was introduced, an ordinary profile save wrote the owner account's `role` back to `admin`. A pre-save hook restores `owner`, so owner-only features no longer stop working at random.
+- **Legacy object storage URLs are normalized**: old clients stored the pre-signed direct upload URL in the message body, which leaked the Tencent COS host and made the "must be an upload URL of this site" check reject those messages. Upload URLs are normalized to the current CDN public prefix on both the read and write paths, so historical messages display again.
+- **Aggregated login accounts bind by `sub`**: the users table gains `sso_sub` (migration 0040); the SSO callback matches an existing account by `sub` first and falls back to "username (email must match) / email", and writes the binding back on a match, so renaming the aggregated account no longer loses the link. Existing production accounts were backfilled by username.
+
 ### Project structure
 
 - **Docs split by domain**: `docs/` moved from 17 flat monolithic files into `architecture/` `backend/` `frontend/` `ops/` `collaboration/` `plugins/`; `docs/README.md` is now a role-based index with the authoritative scope of each document.
