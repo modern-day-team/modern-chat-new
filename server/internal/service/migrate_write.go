@@ -108,7 +108,7 @@ func (s *MigrateService) ensureLegacyUser(legacyID int32, row *legacyUserRow) (u
 	email := s.pickLegacyEmail(row.Email)
 	password := legacyPasswordHash(row.Password)
 	nickname := legacyNickname(row.Username, legacyID)
-	avatar := legacyAvatarURL(row.Avatar)
+	avatar := legacyAvatarURL(s.cfg.LegacyUploadBase, row.Avatar)
 	legacyCreatedAt := parseLegacyTime(row.CreatedAtS)
 
 	emailCleared := false

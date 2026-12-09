@@ -72,6 +72,8 @@ desktop.ini
 
 # ===== 工具工作区（本地技能 / 设计检查产物）=====
 .dsh/
+# GitHub Wiki 草稿：含部署信息，只留在本地，勿入库 / 勿推到公开 wiki
+.wiki/
 .taste-skill/
 .agent/
 .zcode/

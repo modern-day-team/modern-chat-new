@@ -24,7 +24,7 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
 
-// ---- 统一登录（聚合登录中心 login.modern-chat.top）----
+// ---- 统一登录（聚合登录中心 login.example.com）----
 //
 // 登录态由聚合登录中心签发，本站只做「一次性票据」中转：
 //

@@ -124,20 +124,28 @@ func TestCandidateLegacyUsername(t *testing.T) {
 
 // TestLegacyAvatarURL 头像相对路径改写规则（契约 §5）。
 func TestLegacyAvatarURL(t *testing.T) {
+	// 显式传入测试前缀，避免夹具依赖任何真实站点地址。
+	const testUploadBase = "https://legacy.example.com/chat/"
 	cases := []struct {
+		base string
 		raw  *string
 		want string
 	}{
-		{nil, ""},
-		{ptrLegacy("default_avatar.png"), ""},
-		{ptrLegacy("avatars/x.png"), "https://chat.modern-chat.top/chat/avatars/x.png"},
-		{ptrLegacy("/11111.png"), "https://chat.modern-chat.top/chat/11111.png"},
-		{ptrLegacy("https://cdn.example.com/a.png"), "https://cdn.example.com/a.png"},
-		{ptrLegacy("http://cdn.example.com/a.png"), "http://cdn.example.com/a.png"},
+		{testUploadBase, nil, ""},
+		{testUploadBase, ptrLegacy("default_avatar.png"), ""},
+		{testUploadBase, ptrLegacy("avatars/x.png"), "https://legacy.example.com/chat/avatars/x.png"},
+		{testUploadBase, ptrLegacy("/11111.png"), "https://legacy.example.com/chat/11111.png"},
+		{testUploadBase, ptrLegacy("https://cdn.example.com/a.png"), "https://cdn.example.com/a.png"},
+		{testUploadBase, ptrLegacy("http://cdn.example.com/a.png"), "http://cdn.example.com/a.png"},
+		// 前缀带不带尾斜杠结果一致
+		{"https://legacy.example.com/chat", ptrLegacy("avatars/x.png"), "https://legacy.example.com/chat/avatars/x.png"},
+		// base 未配置：相对路径拼不出可访问地址，返回空；绝对地址不受影响
+		{"", ptrLegacy("avatars/x.png"), ""},
+		{"", ptrLegacy("https://cdn.example.com/a.png"), "https://cdn.example.com/a.png"},
 	}
 	for _, c := range cases {
-		if got := legacyAvatarURL(c.raw); got != c.want {
-			t.Errorf("legacyAvatarURL(%v) = %q, want %q", c.raw, got, c.want)
+		if got := legacyAvatarURL(c.base, c.raw); got != c.want {
+			t.Errorf("legacyAvatarURL(%q, %v) = %q, want %q", c.base, c.raw, got, c.want)
 		}
 	}
 }

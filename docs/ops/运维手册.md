@@ -88,6 +88,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `METRICS_TOKEN` | 空 | 否 | 非空时 `GET /api/metrics` 需 `Authorization: Bearer <token>`；留空则同站可匿名抓取，公网部署建议设置 |
 | `LEGACY_API_SECRET` | 空 | 否 | 旧站迁移密钥（≥32 字节），必须与旧站 `chat/migrate_config.php` 的 `MC_MIGRATE_SECRET` 完全一致。留空则 `/api/migrate/*` 全部返回「迁移未启用」 |
 | `LEGACY_DB_DSN` | 空 | 否 | 旧站库（**只读账号**）连接串，迁移程序只读不写。生产示例：`legacy_ro:<密码>@tcp(127.0.0.1:3306)/chat?charset=utf8mb4&parseTime=True&loc=Local` |
+| `LEGACY_UPLOAD_BASE` | 空 | 否 | 旧站上传目录的公网前缀（如 `https://legacy.example.com/chat/`），用于把旧站头像的相对路径改写成可访问地址。为空时相对路径头像按未设置处理（返回空）；已是 `http(s)://` 的绝对地址原样保留 |
 | `BACKUP_DIR` | `<DATA_DIR>/backups` | 否 | 数据库备份输出目录 |
 | `BACKUP_INTERVAL_HOURS` | `0` | 否 | 自动备份间隔小时数，`0` = 只保留后台手动「立即备份」 |
 | `BACKUP_RETAIN` | `7` | 否 | 自动备份保留份数（超出后删最旧） |

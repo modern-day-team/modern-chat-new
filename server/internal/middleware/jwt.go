@@ -264,8 +264,8 @@ func setAuthCookie(c *gin.Context, token string) {
 	SetAuthCookie(c.Writer, c.Request, token)
 }
 
-// CookieDomain 非空时登录 cookie 的作用域放宽到父域（例如 .modern-chat.top）。
-// 同一父域下的管理面板（admin.modern-chat.top）需要在服务端读取当前聊天站登录态，
+// CookieDomain 非空时登录 cookie 的作用域放宽到父域（例如 .example.com）。
+// 同一父域下的管理面板（admin.example.com）需要在服务端读取当前聊天站登录态，
 // 才能做到「登录过聊天站就自动进入管理面板」；留空则保持 host-only，跨站不可见。
 var CookieDomain string
 

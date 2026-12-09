@@ -7,12 +7,14 @@ import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { ArrowLeftIcon, ChatIcon } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
+import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import MessageComposer from './MessageComposer.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { usePluginHost } from '@/composables/usePluginHost'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatDateLabel, formatHm } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
+import { downloadFile } from '@/composables/download'
 import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR, UNKNOWN_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, moderationApi } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -674,24 +676,13 @@ function openImageMenu(e: MouseEvent, m: Message) {
 }
 
 async function saveImage(m: Message) {
-  try {
-    // 走 fetch 取 blob 再下载：<a download> 对跨域（对象存储）不生效
-    const res = await fetch(m.content)
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const blob = await res.blob()
-    const ext = /\.(\w{2,5})(?:\?|$)/.exec(m.content)?.[1] ?? 'png'
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `image-${m.id}.${ext}`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-    void MessagePlugin.success(t('message.saveImageOk'))
-  } catch (e) {
-    void MessagePlugin.error(`${t('message.saveImageFailed')}：${String(e)}`)
-  }
+  // 原始文件名由图片消息的 URL 决定，这里给一个带扩展名的默认名
+  const ext = /\.(\w{2,5})(?:\?|$)/.exec(m.content)?.[1] ?? 'png'
+  const outcome = await downloadFile(m.content, { fileName: `image-${m.id}.${ext}` })
+  if (outcome === 'ok') void MessagePlugin.success(t('message.saveImageOk'))
+  else if (outcome === 'fallback') void MessagePlugin.warning(t('message.downloadFallback'))
+  else if (outcome === 'failed') void MessagePlugin.error(t('message.saveImageFailed'))
+  // busy：同一张图正在下载，忽略这次点击
 }
 
 /**
@@ -1208,12 +1199,11 @@ provide(messageRowKey, {
       <MessageComposer v-if="conv" />
     </div>
 
-    <!-- 图片放大：挂在虚拟列表之外（放在列表插槽里会按可见项渲染多份） -->
+    <!-- 图片放大：挂在虚拟列表之外（放在列表插槽里会按可见项渲染多份）。
+         缩放 / 拖动 / 双击 1:1 全在灯箱组件内，这里只管开关与 Esc。 -->
     <Teleport to="body">
       <Transition name="mc-lb">
-        <div v-if="previewSrc" class="mc-lightbox" @click="previewSrc = ''">
-          <img :src="previewSrc" alt="" />
-        </div>
+        <ImageLightbox v-if="previewSrc" :src="previewSrc" @close="previewSrc = ''" />
       </Transition>
     </Teleport>
 
@@ -1479,34 +1469,8 @@ provide(messageRowKey, {
   }
 }
 
-.mc-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 3000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px;
-  background: var(--mc-overlay-deep);
-  cursor: zoom-out;
-}
-
-.mc-lightbox img {
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: var(--mc-radius-lg);
-  box-shadow: var(--mc-elev-3);
-}
-
-.mc-lb-enter-active,
-.mc-lb-leave-active {
-  transition: opacity var(--mc-dur-base) var(--mc-ease-out);
-}
-
-.mc-lb-enter-from,
-.mc-lb-leave-to {
-  opacity: 0;
-}
+/* 灯箱本体（.mc-lightbox 及 mc-lb 过渡）在 ImageLightbox 组件内，
+   父组件的 scoped 样式作用不到它的内部节点。 */
 
 /* ===== 多选 / 合并转发 ===== */
 .mc-selectbar {

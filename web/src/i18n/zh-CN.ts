@@ -249,6 +249,9 @@ export default {
     fileUploadFailed: '文件上传失败',
     fileDownload: '点击下载',
     fileFallbackName: '文件',
+    downloading: '下载中…',
+    downloadFailed: '下载失败，请稍后重试',
+    downloadFallback: '浏览器拒绝直接下载，已在新窗口打开，请手动保存',
     quoteFile: '[文件]',
     uploading: '上传中…',
     // 视频播放器
@@ -300,6 +303,7 @@ export default {
     saveImage: '保存图片',
     saveImageOk: '图片已保存',
     saveImageFailed: '保存失败',
+    imageZoomHint: '滚轮缩放 · 双击 1:1 · 拖动平移',
     quoteMe: '我',
     quoteRecalled: '原消息已撤回',
     quoteImage: '[图片]',
