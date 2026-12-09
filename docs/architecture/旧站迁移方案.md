@@ -34,6 +34,8 @@
 LEGACY_API_SECRET=<openssl rand -hex 32>
 # 旧站库（只读）。迁移程序只读该库，不写。
 LEGACY_DB_DSN=<只读账号>:<密码>@tcp(127.0.0.1:3306)/chat?charset=utf8mb4&parseTime=True&loc=Local
+# 旧站上传目录公网前缀；留空时相对路径头像返回空
+LEGACY_UPLOAD_BASE=https://legacy.example.com/chat/
 ```
 
 生产已配置为只读账号 `legacy_ro`（`GRANT SELECT ON chat.*`），不使用 root：
@@ -83,7 +85,7 @@ define('MC_POSTPONE_SECONDS', 3600); // 管理员在向导页点「暂不迁移�
 
 - 旧密码 bcrypt `$2y$` 原样复制到 `users.password_hash`（Go 的 `x/crypto/bcrypt` 可直接校验 `$2y$`）。
 - username 清洗/截断到 20 字符，重名追加 `_<legacyId>`；email 冲突时留空；`email_verified=1`。
-- 头像相对路径改写为 `https://chat.modern-chat.top/chat/<path>`，外链保留，`default_avatar.png` 置空。
+- 头像相对路径改写为 `<LEGACY_UPLOAD_BASE>/<path>`（由环境变量注入），外链保留，`default_avatar.png` 置空。
 - 文件类消息转占位文本 `【文件未迁移】<file_name>`；`is_deleted=1` → `is_recalled=1`；
   保留 `created_at`；`client_msg_id = legacy-<旧id>`。
 

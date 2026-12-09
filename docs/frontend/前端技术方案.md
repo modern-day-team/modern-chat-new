@@ -264,9 +264,9 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 - **发送链路**：`mediaApi.upload()`（multipart，**不能复用 `http.request`**——那里写死 `Content-Type: application/json`，FormData 必须让浏览器补 boundary）→ 拿到 URL → `convStore.sendMedia(convId, 'image'|'audio'|'sticker'|'video', url)` → WS `chat` 帧只带 URL。
 - **图片**：选图后先 canvas 压缩（最大边 1600、webp q0.82），小于 300 KB 不压、压完更大则用原图、失败回退原图。点击弹出灯箱，`Esc` 关闭。
 - **语音**：`MediaRecorder` 录制，**点击开始 / 再点结束**（按住模式在移动端与滚动冲突），60 秒上限、<1 秒丢弃。气泡宽度随时长变化、进度条用 `scaleX`（不触发布局）、同一时刻只播一条；webm 的 `duration=Infinity` 用 seek 逼出真实值。
-- **视频**：输入区「视频」按钮选本地文件（`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`），前端按 `site.maxVideoMB` 先拦体积，再 `upload(kind=video)`；**不做前端转码**（浏览器转码要 WASM + 长时间占主线程，收益远低于图片压缩）。气泡用原生 `<video controls playsinline preload="metadata">`，容器固定 `16:9`（`object-fit: contain`，竖屏留黑边）——`DynamicScroller` 依赖测量高度，等元数据到达再撑开会让列表跳动。
+- **视频**：输入区「视频」按钮选本地文件（`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`），前端按 `site.maxVideoMB` 先拦体积，再 `upload(kind=video)`；**不做前端转码**（浏览器转码要 WASM + 长时间占主线程，收益远低于图片压缩）。气泡用 `LazyVideo` 自研播放器，**不使用原生 `<video controls>`**（原生控制条样式不可控，Chrome 还会在上面叠「下载此媒体」按钮）：未点击前不绑定 `src`（零预请求，只渲染占位播放键），点击后才加载并自动播放；控制条为播放/暂停、可拖动进度条、当前时间/总时长、静音、全屏，悬停才显示、播放中自动淡出，支持空格/←→/↑↓/m/f 快捷键，播放时自动暂停其它音视频。容器固定 `16:9`（`object-fit: contain`，竖屏留黑边）——`DynamicScroller` 依赖测量高度，等元数据到达再撑开会让列表跳动。
 - **上传链路**：`image` / `audio` / `sticker` / `file` / `video` 都先请求 `/api/upload/presign`，成功后由浏览器直接 PUT 到对象存储（`withCredentials=false`，避免 CORS credentials 预检失败），消息里使用响应中的 `publicUrl`（即后台配置的 CDN 域名）；仅在存储不支持、预签名失败或直传失败时回退 multipart。上传卡片通过 XHR `upload.onprogress` 实时显示已传字节与百分比。
-- **渲染**：`MessageRow` 按 `msgType` 分支（`image` → 图片 + 灯箱；`audio` → `VoiceMessage`；`video` → 原生播放器；`sticker` → 贴纸；`chatcard` → 摘要卡片 + 详情抽屉）。视频右键走通用消息菜单（无「查看大图 / 保存图片」专属项）。
+- **渲染**：`MessageRow` 按 `msgType` 分支（`image` → 图片 + 灯箱；`audio` → `VoiceMessage`；`video` → `LazyVideo` 自研播放器；`sticker` → 贴纸；`chatcard` → 摘要卡片 + 详情抽屉）。视频右键走通用消息菜单（无「查看大图 / 保存图片」专属项）。
 - **图片**：气泡直接使用 `content`（即主图）。前端上传前已压到最大边 1600 / webp q0.82，服务端不再派生 `_t.jpg` 缩略图，因此气泡、灯箱、保存、下载全部同源，无需 404 回退逻辑。表情贴图同样不走缩略图。
 - **占位文案**：引用块、会话列表预览、通知、收藏、搜索结果统一按类型给 `[图片]/[语音]/[表情]/[视频]/[聊天记录]`，不能把 `/uploads/...` 地址直接显示出来。合并转发卡片的摘要行按条目类型显示同样占位；卡片快照的正文/URL 只在详情抽屉里展示。
 - **坑**：图片**不能加 `loading="lazy"`**——`DynamicScroller` 依赖测量 item 高度，图片未加载时高度为 0 → 永远进不了视口 → 永远不加载（死循环）。虚拟滚动本身已保证只渲染视口附近。
