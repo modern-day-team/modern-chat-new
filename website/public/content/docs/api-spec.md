@@ -210,8 +210,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`；`BackupFile = {name,size,createdAt}` |
 | POST `/api/admin/backups` | — | `{ok:true,file}`；依赖 `mysqldump`（`MYSQLDUMP_PATH`） |
 | GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,progress?,auto}`；前端轮询；`repo` = Release 托管仓库（发行版模式展示用）；`progress` = 下载进度 `{percent,phase,bytes,total}`；`auto` = 自动更新运行态（见下方实体形状）；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
-| POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
+| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；**仅站长可调用**；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
+| POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；**仅站长可调用**；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
 | POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50；源码模式下 `fromSha` 取「已构建 commit 记录」（`DATA_DIR/logs/update-built-sha`），`toSha` 记录本次实际构建出的目标 commit（源码更新改为一次性工作区后安装目录不再 `git pull`，其 HEAD 长期停在旧位置，故不以安装目录 HEAD 作为版本依据）；进程自重启后加载索引时把遗留的 `restarting` 结算为 `success`，避免任务永远停在「重启中」 |
@@ -224,7 +224,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活） |
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
-| GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer` | Prometheus 文本格式 |
+| GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
 ### 3.3 WebSocket（`/ws`）
 
@@ -360,7 +360,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - 慢查询：GORM `SlowThreshold=200ms` 记 warning
 - panic：Recover 中间件 → 500 + error 级含堆栈
 - 健康检查 `GET /api/health` 免鉴权
-- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`
+- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。
 
 ## 9. 配置与部署
 

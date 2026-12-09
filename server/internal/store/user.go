@@ -226,7 +226,7 @@ func (s *UserStore) Search(kw string, limit int) ([]model.UserBrief, error) {
 	pat := "%" + likeEscape(kw) + "%"
 	err := s.db.Model(&model.User{}).
 		Select("id, username, nickname, avatar_color, avatar_thumb, avatar").
-		Where("username LIKE ? OR nickname LIKE ?", pat, pat).
+		Where("username LIKE ? ESCAPE '\\' OR nickname LIKE ? ESCAPE '\\'", pat, pat).
 		Order("id ASC").
 		Limit(limit).
 		Scan(&rows).Error
@@ -272,7 +272,7 @@ func (s *UserStore) ListFiltered(f AdminUserFilter, page, pageSize int) ([]model
 	q := s.db.Model(&model.User{})
 	if f.Keyword != "" {
 		pat := "%" + likeEscape(f.Keyword) + "%"
-		q = q.Where("username LIKE ? OR nickname LIKE ?", pat, pat)
+		q = q.Where("username LIKE ? ESCAPE '\\' OR nickname LIKE ? ESCAPE '\\'", pat, pat)
 	}
 	if f.Role == "user" || f.Role == "admin" {
 		q = q.Where("role = ?", f.Role)

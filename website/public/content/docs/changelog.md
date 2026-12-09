@@ -8,36 +8,38 @@
 
 ## [未发布]
 
-### 项目结构
+### 新增
 
-- **`api/admin` 按职责拆包**：原 615 行的 `admin.go` 收敛为 89 行（仅保留类型、构造与审计 helper），21 个 handler 拆入 `admin_stats.go`、`admin_users.go`、`admin_plugins.go`、`admin_announce.go`、`admin_audits.go`；`server/internal/README.md` 领域入口表同步。纯文件拆分，REST/WS 契约与行为不变。
+- **视频消息自绘播放器**：`VideoPlayer` 取代原生 `<video controls>` 与旧 `LazyVideo`——点击才加载、固定 16:9 占位；自绘播放/暂停、可拖动进度、时间、静音、全屏与下载，支持 Space/K、M、F、方向键 ±5s、双击全屏和 `prefers-reduced-motion`。下载走 blob，避免浏览器叠加「下载此媒体」按钮。
+- **图片预览可缩放**：`ImageLightbox` 支持滚轮以光标为中心缩放（1x–8x）、放大后拖拽平移、双击在「适应窗口 / 1:1」间切换、移动端双指捏合；缩放数学抽到 `lightboxMath.ts`，有 15 个单测。
+- **好友申请幂等与撤回**：同向重复申请返回成功而非 409；新增 `GET /friends/outgoing` 与 `POST /friends/withdraw`，对话框显示「已申请 + 撤回」且状态不再丢失。
+- **聚合登录按 `sub` 绑定**：迁移 0040 新增 `sso_sub`；回调优先按 `sub` 匹配，再按用户名 / 邮箱，聚合中心改名不丢号，存量账号已回填。
 
-### 新功能
+### 变更
 
-- **视频消息改用自绘现代播放器**：替换原先的原生 `<video>` 占位渲染，新增 `VideoPlayer` 组件——点击前不发起任何请求（按需加载），固定 16:9 占位避免消息列表跳动；自绘播放/暂停、缓冲与播放进度（可拖拽定位）、时间、静音、下载（跨域对象存储用 `fetch → blob` 保存）、全屏控件，支持 Space/K 播放暂停、M 静音、F 全屏、方向键 ±5 秒快进快退与双击全屏，并尊重 `prefers-reduced-motion`。移除已无引用的 `LazyVideo.vue`。
-
-### 性能优化
-
-- **鉴权热路径跳过用户大字段**：`UserStore.ByIDBasic` 在 `password_hash` 之外再跳过 `avatar`（MEDIUMTEXT）与 `avatar_thumb`（TEXT）；`Auth` 中间件改用该查询。每个已登录 REST 请求少读约 256KB 头像 + 16KB 缩略图 + 60B 哈希。需要整行写回的 2FA 开启/关闭/密钥生成改为先 `ByID` 重载完整行再 `Save`，密码再认证也从重载行取 `PasswordHash`。
-- **插件列表不再读 WASM 大字段**：`ServerPluginStore.All` 只选择列表视图需要的元数据列，跳过 `wasm_data`（LONGBLOB，单插件可达 8MB）；依赖查询新增 `AllBrief`，只取 `name/version/enabled`。站长插件列表与依赖解析从「读 N×8MB」降到 KB 级。
-- **会话活跃时间写库节流**：`Auth` 中间件对同一 SID 每进程 60 秒最多 `Touch` 一次，避免每个已登录请求一次 UPSERT；撤销仍由 `ActiveBySID` 的 `revoked_at IS NULL` 逐请求校验，安全性不变。Worst case 每个 SID 每分钟 N 次写（N=实例数），并带 SID 数量上限的机会式清理。
-- **后台概览计数缓存**：`GET /admin/stats` 的 8 个 DB 计数（用户总数/今日/封禁/管理员、会话单聊/群聊、消息总数/今日、插件三态）改为 15 秒单飞缓存；并发刷新在锁内只跑一轮查询，失败不写缓存。在线数与运行时长仍每请求实时计算。
-- **不变式**：REST/WS 响应、权限、错误文案与 2FA 行为不变；`go test ./...` 覆盖 auth/middleware/store/plugin/serverplugin 全绿。
+- **`api/admin` 按职责拆包**：`admin.go` 从 615 行收敛到 89 行，仅保留类型、构造与审计 helper；21 个 handler 移入 `admin_stats.go`、`admin_users.go`、`admin_plugins.go`、`admin_announce.go`、`admin_audits.go`。纯文件移动，REST/WS 契约与行为不变。
+- **鉴权热路径跳过用户大字段**：`UserStore.ByIDBasic` 再跳过 `avatar` / `avatar_thumb`；`Auth` 中间件改用轻量行，单个已登录请求少读约 272KB。2FA 写回与密码再认证改为先 `ByID` 重载完整行，避免空字段覆盖或校验失败。
+- **插件列表不再读 WASM 大字段**：`ServerPluginStore.All` 只取列表元数据，跳过 `wasm_data`；依赖解析用 `AllBrief`（仅 name/version/enabled），从 N×8MB 降到 KB 级。
+- **会话活跃时间写库节流**：`Auth` 对同一 SID 每进程 60 秒最多 `Touch` 一次；撤销仍由 `ActiveBySID` 的 `revoked_at IS NULL` 逐请求校验，最坏情况每分钟 N 次写（N=实例数）。
+- **后台概览计数缓存**：`GET /admin/stats` 的 8 个 DB 计数与插件三态改为 15 秒单飞缓存；并发刷新只跑一轮查询，失败不写缓存。在线数与运行时长仍实时计算。
 
 ### 修复
 
-- **设置保存改为字段级存在性感知**：后台保存设置不再「本次请求带了这个分区就整块覆盖」。请求里没出现的分区不写库，旧值保留；`smtp`（邮件通道 / SES）与 `storage`（对象存储 / CDN）两个分区再做字段级判断——分区内没提交的字段同样不写库。此前只渲染 SMTP 表单就会把已配置的 SES 模板 ID、`storage.publicBase` 等旧值清零（用户反馈的「设置被吞」）。显式提交空串仍会写入，可用于主动清空非敏感项；密钥字段留空依旧是「不修改」。
-- **站长角色不再被降级**：引入 `role='owner'` 语义后，普通资料保存会把站长账号的 `role` 写回 `admin`。`model.User` 增加写库前钩子把 `owner` 还原，站长专属功能不再随机失效。
-- **历史对象存储直连地址归一化**：旧客户端曾把预签名直传地址写进消息正文，导致媒体消息出现腾讯云 COS 直连域名，并被「必须是本站上传地址」校验拦截。上传地址在读写两侧统一按当前 CDN 公共前缀归一化，历史消息也能正常展示。
-- **聚合登录账号按 `sub` 绑定**：用户表新增 `sso_sub`（迁移 0040），聚合中心回调优先按 `sub` 匹配已有账号，其次才是「用户名（需邮箱一致）/邮箱」；匹配成功后回写绑定，聚合中心改名也不丢号。生产存量账号已按用户名回填。
-- **更新任务历史不再重复显示同一个版本号**：源码更新改为一次性工作区后，安装目录不再 `git pull`，其 Git HEAD 长期停在旧位置，而任务索引的 `fromSha` / `toSha` 一直取这个过期 HEAD，后台「更新任务」列表每次都显示同一个编号。任务开始时基线改取「已构建 commit 记录」（`update-built-sha`），本次构建出的目标 commit 显式写入任务条目并即时落盘，结束落定时不再被旧 HEAD 覆盖；进程自重启后加载索引时把遗留的 `restarting` 结算为 `success`，避免任务永远停在「重启中」。
-- **视频消息改自研播放 UI**：去掉原生 `<video controls>`（浏览器会在控制条上叠「下载此媒体」按钮，样式也与自研语音气泡不搭）。新增占位层自定义播放键、播放/暂停、可拖动进度条（拖动只改 UI，松手才 seek）、时间轴、静音、全屏与空格/方向键操作；控制条悬停显示、播放中自动淡出；仍保持「点击才绑定 src」的零请求占位与固定 16:9，虚拟列表高度不变。
-- **图片灯箱支持缩放与平移**：滚轮以光标为中心缩放（1x–8x）、放大后拖动平移、双击在「适应窗口 / 1:1」间切换、移动端双指捏合、缩放比例角标与操作提示；拖动/缩放期间不选中文字，变换只走 `transform`。
-- **文件消息恢复为真正下载**：`<a href download>` 对跨域对象存储地址无效（`download` 被忽略），txt 等文本被浏览器当网页预览。新增统一下载工具 `web/src/composables/download.ts`（fetch → blob → `<a download="原始文件名">`，失败回退新窗口并提示），文件消息、群文件、图片另存三处共用；下载中按钮显示「下载中…」并按地址去重，防连点。
-- **旧站头像前缀改为环境变量注入**：旧站迁移不再写死站点地址，头像相对路径改由 `LEGACY_UPLOAD_BASE` 拼接；未配置时相对路径头像返回空（不产出无法访问的链接），已是 `http(s)://` 的绝对地址原样保留、不受影响。
+- **设置保存不再吞配置**：改为字段级存在性感知——未提交的分区 / 字段不写库，显式空串才清空；修复只保存 SMTP 就把 SES 模板 ID、`storage.publicBase` 等旧值清零的问题。密钥留空依旧表示不修改。
+- **站长角色不再被降级**：`model.User` 写库前钩子还原 `role='owner'`，普通资料保存不再把站长写成管理员。
+- **历史对象存储直连地址归一化**：读写两侧按当前 CDN 公共前缀归一化，旧预签名地址导致的媒体消息「非本站上传地址」拦截消失。
+- **更新任务历史不再重复旧版本号**：基线改取 `update-built-sha`，目标 commit 显式落盘；遗留 `restarting` 任务加载时结算为 `success`。
+- **文件消息恢复为真正下载**：统一走 `fetch → blob → <a download="原始文件名">`，跨域直链上的 txt 等文本不再被当网页预览；失败时回退新窗口并提示。
+- **旧站头像前缀改为环境变量注入**：`LEGACY_UPLOAD_BASE` 拼接相对路径，未配置时留空；已是 `http(s)://` 的地址原样保留。
+- **上传进度与文案**：上传任务先 `reactive()` 包装再入数组，进度卡片不再停在 0%；补齐中英 `message.uploading`，不再渲染原始键名。
 
-- **重复添加好友不再报 409、已发送的申请可撤回**：此前只要存在一条历史待处理申请（同向或反向），再点「添加」一律返回 409「对方已是好友或申请中」，而界面没有任何「已申请」状态或撤回入口，用户会永久卡死。现在：同一方向已有待处理申请时 `Apply` 幂等返回成功；新增 `GET /friends/outgoing`（我发出的待处理申请）与 `POST /friends/withdraw`（撤回，置为已拒绝、之后可重新申请）；搜索对话框对已发出申请显示「已申请 + 撤回」，重开对话框状态不再丢失。
-- **聊天界面文案与上传进度修复**：`message.uploading` 在中英两个语言包里都缺失（中文仅在 `profile` 分区下有一份同名键），输入框上方直接渲染出原始键名 `message.uploading`，现补齐两种语言的 `message.uploading`；文件上传进度卡片一直停在「0% · 0 B / 总大小」不动，根因是上传任务用裸对象 push 进 `reactive` 数组，组件读到的是数组代理惰性包装出的响应式代理，而上传主流程继续修改裸对象，赋值不触发依赖；现改为先用 `reactive()` 包装任务对象再 push，进度与状态实时刷新。
+### 安全加固
+
+- **在线更新仅站长可执行**：`Check` 与 `Start` 增加 `requireOwner`，阻止普通管理员触发远端检查或拉取代码 / 重启服务；日志与任务索引仍对所有管理员只读可见。
+- **全文搜索收敛 BOOLEAN 操作符**：`fulltextPhrase` 剔除 `+ - > < ( ) ~ * @` 等操作符，清洗后为空则回退 LIKE，避免搜索语义被用户输入改变或触发前缀扫描。
+- **LIKE 转义显式化**：用户与消息 LIKE 条件追加 `ESCAPE '\'`，不再依赖 `sql_mode` 是否开启 `NO_BACKSLASH_ESCAPES`。
+- **迁移密钥比较无固定长度侧信道**：先验 SHA-256 再 `ConstantTimeCompare` 固定长度摘要。
+- **生产指标端点默认关闭匿名访问**：`GIN_MODE=release` 且 `METRICS_TOKEN` 为空时 `/api/metrics` 直接 401；仅开发环境允许匿名抓取。
 
 ## [0.13.1] — 2026-12-06
 
@@ -67,13 +69,6 @@
 - **邮件模板本地化与云端同步**：新增 `docs/backend/email-templates/README.md` 说明「API 发信需在厂商控制台上传模板；SMTP 发信优先使用本地 HTML 模板，缺失时从 GitHub raw 下载并落盘」；后台新增「同步邮件模板」按钮，可查看 5 类模板（验证码 / 重置密码 / 账号登录通知 / 通知 / 公告）的本地存在状态并逐类下载，进度实时回显。
 - **SES 模板 ID 后台可视化编辑**：邮件服务设置新增验证码 / 重置密码 / 登录通知 / 公告模板 ID 输入项，保存后热生效，不再只能改环境变量；后台同步展示「模板 ↔ 用途」对应关系。
 
-### 修复
-
-- **注册页验证码按钮溢出卡片**：窄容器下验证码输入行改为可换行，按钮不再被挤出卡片右边界。
-- **启用聚合登录时隐藏本机注册入口**：SSO 开启后注册统一走聚合中心，避免两套注册并存造成账号来源混乱。
-
-### 新功能
-
 - **实时源码编译更新（调试功能，默认关闭，站长密码授权；轮询 main 分支提交，编译完成后才替换并重启）**：新增 `GET /api/admin/update/log`、`GET /api/admin/update/jobs`、`GET /api/admin/update/jobs/:id/log`、`POST /api/admin/update/watch/enable`（body `{"password"}`）、`POST /api/admin/update/watch/disable`；仅站长（IsOwner）校验当前登录密码后可启用，状态随 `/api/admin/update/status` 新增的 `log` 与 `watch` 返回，日志按 30 行窗口分页。
 - **在线更新支持 release / source 双模式与下载进度**：后台「在线更新」可选择下载 GitHub Release 发行包或拉源码本地编译；下载阶段实时展示百分比、已下载 / 总字节，更新检查返回 Release 资产清单（名称 / 大小），供站长确认。`/api/admin/update/status` 新增 `progress`，`/api/admin/update/check` 新增 `assets`，`POST /api/admin/update/start` 接受可选 `mode`。
 - **源码更新改用一次性工作区，不再污染安装目录**：`source` 模式改为在安装目录下 `.cache/update-src-*`（即 `<ROOT_DIR>/.cache`，与安装目录同分区，产物才能 rename 原子切换）建临时工作区——克隆 main → 在克隆里编译后端（产物直接落 `bin/.modernchat-server.new`）→ 前端构建后把 `dist` 原子搬到 `web/dist.new` → 前后端齐备才统一安装并重启；**无论成功失败都删除整个工作区**（仓库副本、`node_modules`、`dist` 一并清除），安装目录不再执行 `git pull`、不再留下构建产物。已部署 commit 记入 `DATA_DIR/logs/update-built-sha`，实时源码更新与「检查更新」的本地 SHA 改读该记录（缺失才回退 `git rev-parse HEAD`），避免安装树 HEAD 不再前进导致每 2 分钟重复整轮编译。同时修复以 `www` 身份 `git pull` 因 `.git/objects` 存在 root 属主对象而报 `insufficient permission for adding an object to repository database` 的故障——该路径已不存在。
@@ -90,6 +85,8 @@
 
 ### 修复
 
+- **注册页验证码按钮溢出卡片**：窄容器下验证码输入行改为可换行，按钮不再被挤出卡片右边界。
+- **启用聚合登录时隐藏本机注册入口**：SSO 开启后注册统一走聚合中心，避免两套注册并存造成账号来源混乱。
 - **全部登录路径强制两步验证**：聚合登录（SSO）、旧站迁移、扫码登录在签发 JWT 前都检查 `TwofaEnabled`，已开启账号一律先返回 2FA 票据，必须通过 `/api/auth/2fa/verify` 才能拿到登录态；前端登录页与 SSO 回跳页都会继续展示第二因子表单。至此密码、SSO、迁移、扫码四条登录路径口径一致，无绕过。
 - **两步验证恢复码与文案**：恢复码展示 / 下载的换行符由错误的两字符 `\\n` 修正为真实换行；补齐设置页缺失的 `settings.twofaDisableLabel` / `twofaDisableHint` / `twofaDisableBtn` 中英文案，不再显示变量名。
 - **上传全类型直传对象存储**：预签名从图片 / 文件扩展到语音、表情、视频，支持 mp4 / webm / mov / mp3 / m4a / aac / ogg / opus / wav；直传 PUT 不再携带站点 Cookie，规避对象存储 CORS credentials 预检失败后回退业务服务器；直传失败才回退 multipart。

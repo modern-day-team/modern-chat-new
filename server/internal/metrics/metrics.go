@@ -106,9 +106,14 @@ func Middleware() gin.HandlerFunc {
 	}
 }
 
-// Handler 指标导出端点。token 非空时要求 Authorization: Bearer <token>。
-func Handler(token string) gin.HandlerFunc {
+// Handler 指标导出端点。token 非空时要求 Authorization: Bearer <token>；
+// token 为空时仅 allowEmpty 为真（开发环境）才放行，生产不得裸暴露运营指标。
+func Handler(token string, allowEmpty bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if token == "" && !allowEmpty {
+			c.String(http.StatusUnauthorized, "unauthorized")
+			return
+		}
 		if token != "" && c.GetHeader("Authorization") != "Bearer "+token {
 			c.String(http.StatusUnauthorized, "unauthorized")
 			return

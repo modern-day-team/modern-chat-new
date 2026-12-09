@@ -9,6 +9,7 @@ package migrate
 // 404 用户或任务不存在、409 已迁移/未完成）。
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
@@ -23,13 +24,19 @@ import (
 
 // MigrateHandler 旧站迁移接口。
 type MigrateHandler struct {
-	cfg config.Config
-	svc *service.MigrateService
+	cfg        config.Config
+	svc        *service.MigrateService
+	secretHash [sha256.Size]byte
 }
 
 // NewMigrateHandler 构造迁移接口处理器；svc 在迁移功能关闭时也不会连接旧库。
+// 预先哈希密钥：比较时两侧都是固定长度，避免 length mismatch 提前返回泄露长度。
 func NewMigrateHandler(cfg config.Config, svc *service.MigrateService) *MigrateHandler {
-	return &MigrateHandler{cfg: cfg, svc: svc}
+	return &MigrateHandler{
+		cfg:        cfg,
+		svc:        svc,
+		secretHash: sha256.Sum256([]byte(cfg.LegacyAPISecret)),
+	}
 }
 
 // guard 统一校验「功能已启用 + X-Migrate-Secret 正确」。
@@ -39,8 +46,8 @@ func (h *MigrateHandler) guard(c *gin.Context) bool {
 		httpx.Fail(c, http.StatusServiceUnavailable, "迁移功能未启用")
 		return false
 	}
-	got := c.GetHeader("X-Migrate-Secret")
-	if subtle.ConstantTimeCompare([]byte(got), []byte(h.cfg.LegacyAPISecret)) != 1 {
+	gotHash := sha256.Sum256([]byte(c.GetHeader("X-Migrate-Secret")))
+	if subtle.ConstantTimeCompare(gotHash[:], h.secretHash[:]) != 1 {
 		// 密钥试错是安全信号（迁移接口能拖全站用户数据），必须留痕
 		slog.Warn("migrate secret rejected", "remote", c.ClientIP(), "path", c.Request.URL.Path)
 		httpx.Fail(c, http.StatusUnauthorized, "无效的迁移密钥")

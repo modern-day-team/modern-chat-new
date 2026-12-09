@@ -870,3 +870,11 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Kept `admin.go` at 89 lines (types, constructor, shared audit helper and stats-cache fields) and moved 21 handlers into `admin_stats.go` (76), `admin_users.go` (282), `admin_plugins.go` (135), `admin_announce.go` (105) and `admin_audits.go` (23). Same package move: no new interfaces, no route changes, no request/response changes.
 - `server/internal/README.md` entry table now lists the new files and the actual `api/chat` files (`conversation_create.go`, `conversation_prefs.go`, `members.go`).
 - Invariant: REST/WS contracts, auth, status codes, error copy and all business behavior are unchanged; `go test ./internal/api/admin ./internal/router` passes.
+
+### 13.27 Security hardening after review (2026-12-06)
+- **Permission consistency**: online update `Check` and `Start` now require `requireOwner`, matching update settings / auto update / live source update. Ordinary admins can still read `Log` / `Jobs` / `JobLog` but cannot trigger a remote check or pull code and restart the service.
+- **Search robustness**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before constructing a BOOLEAN MODE phrase, falling back to LIKE when the result is empty. LIKE conditions now use an explicit `ESCAPE '\\'`; see `store/search_helpers_test.go`.
+- **Migration secret side channel**: `MigrateHandler` pre-hashes `LegacyAPISecret` with SHA-256 and compares fixed-length digests, removing the early return on length mismatch.
+- **Metrics endpoint**: `metrics.Handler(token, allowEmpty)` returns 401 in production (`GIN_MODE=release`) when the token is empty; development keeps anonymous scraping. `metrics/handler_test.go` covers five auth combinations.
+- **Deferred**: presigned PUT does not bind content length; a client could declare a small file and upload a large object. Moving to a POST policy with `content-length-range` or verifying with `HeadObject` after upload is a separate change.
+- Invariant: REST response shapes, error copy and published contracts are unchanged; only permissions and boundary checks were tightened.

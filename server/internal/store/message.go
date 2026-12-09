@@ -487,11 +487,14 @@ func (s *MessageStore) searchOnce(userID, convID uint, kw string, limit int, ful
 	var args []any
 	// 合并转发卡片的 content 是 JSON 快照：不排除的话 key 名（v/title/items…）
 	// 会污染全文索引，搜「title」「image」能搜出一堆无关卡片。
-	if fulltext && len([]rune(kw)) >= 2 {
+	// 全文索引只接受纯短语：先剔除 BOOLEAN MODE 操作符，避免 +foo / a* 改变
+	// 搜索语义或触发低效的前缀扫描；清洗后为空则回退 LIKE。
+	phrase := fulltextPhrase(kw)
+	if fulltext && phrase != "" {
 		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND MATCH(m.content) AGAINST(? IN BOOLEAN MODE)"
-		args = []any{false, fulltextPhrase(kw)}
+		args = []any{false, phrase}
 	} else {
-		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content LIKE ?"
+		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content LIKE ? ESCAPE '\\'"
 		args = []any{false, "%" + likeEscape(kw) + "%"}
 	}
 	q := s.db.Table("messages m").
@@ -514,10 +517,24 @@ func (s *MessageStore) searchOnce(userID, convID uint, kw string, limit int, ful
 	return rows, err
 }
 
-// fulltextPhrase 把关键词包装成 BOOLEAN MODE 短语：引号内是连续短语，近似
-// LIKE 的子串语义；去掉关键词里的引号，避免提前闭合短语。
+// fulltextPhrase 把关键词包装成 BOOLEAN MODE 短语：剔除操作符与引号，
+// 近似 LIKE 的子串语义，避免搜 "+foo" / "a*" 改变语义或触发前缀扫描。
+// 关键词不足 2 字或清洗后为空时返回空串，调用方回退 LIKE。
 func fulltextPhrase(kw string) string {
-	return `"` + strings.ReplaceAll(kw, `"`, "") + `"`
+	if len([]rune(strings.TrimSpace(kw))) < 2 {
+		return ""
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`+-><()~*@"`, r) {
+			return -1
+		}
+		return r
+	}, kw)
+	cleaned = strings.TrimSpace(cleaned)
+	if cleaned == "" {
+		return ""
+	}
+	return `"` + cleaned + `"`
 }
 
 // UpdateContent 编辑消息正文并记录编辑时间。调用方先校验发送者、类型与时限。

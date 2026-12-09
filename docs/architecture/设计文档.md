@@ -902,3 +902,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **拆分**：保留 `admin.go` 89 行，只放类型定义、构造器、共享审计 helper 与统计缓存字段；21 个 handler 按职责搬入 `admin_stats.go`（76）、`admin_users.go`（282）、`admin_plugins.go`（135）、`admin_announce.go`（105）、`admin_audits.go`（23）。同包内移动，不新增接口、不改路由、不改请求/响应。
 - **文档**：`server/internal/README.md` 传输层入口表同步列出新文件与 `api/chat` 实际的 `conversation_create.go` / `conversation_prefs.go` / `members.go`。
 - **不变式**：REST/WS 契约、鉴权、状态码、错误文案与各业务行为不变；`go test ./internal/api/admin ./internal/router` 通过。
+
+### 13.27 审查后安全加固（2026-12-06）
+- **权限一致性**：在线更新 `Check` 与 `Start` 增加 `requireOwner`，与更新设置 / 自动更新 / 实时源码更新口径对齐；普通管理员仍可读取 `Log` / `Jobs` / `JobLog`，但不能触发远端检查或拉代码重启。
+- **搜索健壮性**：`fulltextPhrase` 在构造 BOOLEAN MODE 短语前剔除 `+ - > < ( ) ~ * @` 与引号，清洗后为空则回退 LIKE；`LIKE` 条件统一显式 `ESCAPE '\'`，不再依赖 `sql_mode`。新增 `store/search_helpers_test.go`。
+- **迁移密钥侧信道**：构造 `MigrateHandler` 时预计算 `sha256(LegacyAPISecret)`，校验时对输入做同样哈希后比较固定长度摘要，避免长度不等时 `ConstantTimeCompare` 提前返回。
+- **指标端点**：`metrics.Handler(token, allowEmpty)` 在生产（`GIN_MODE=release`）且 token 为空时直接 401，开发环境保留匿名抓取；新增 `metrics/handler_test.go` 覆盖五种鉴权组合。
+- **未处理项**：预签名 PUT 直传不绑定长度，客户端可声明小文件后上传大对象；改用带 `content-length-range` 的 POST policy 或上传后 `HeadObject` 复核，属于独立改造，留待专门分项。
+- **不变式**：REST 响应形状、错误文案与已发布契约不变；仅收紧权限与边界校验。
