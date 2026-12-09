@@ -57,6 +57,28 @@ a {
   --mc-overlay-deep: rgba(0, 0, 0, 0.82);
   /* 通话视频区底色：视频流未就绪时的固定深底，不随主题反转 */
   --mc-call-bg: #101216;
+  /* 视频浮层前景：自绘播放器叠在深色视频画面上的前景色（白系，亮暗共用） */
+  --mc-video-fg: #fff;
+  /* 视频浮层描边：从前景色派生，避免组件里散落色值 */
+  --mc-video-line: color-mix(in srgb, var(--mc-video-fg) 30%, transparent);
+  --mc-video-line-soft: color-mix(in srgb, var(--mc-video-fg) 24%, transparent);
+  --mc-video-line-strong: color-mix(in srgb, var(--mc-video-fg) 35%, transparent);
+  --mc-video-ring: color-mix(in srgb, var(--mc-video-fg) 25%, transparent);
+  /* 视频浮层半透明底：同样从前景色派生 */
+  --mc-video-veil-faint: color-mix(in srgb, var(--mc-video-fg) 12%, transparent);
+  --mc-video-veil-soft: color-mix(in srgb, var(--mc-video-fg) 16%, transparent);
+  --mc-video-veil: color-mix(in srgb, var(--mc-video-fg) 18%, transparent);
+  --mc-video-veil-mid: color-mix(in srgb, var(--mc-video-fg) 22%, transparent);
+  --mc-video-veil-strong: color-mix(in srgb, var(--mc-video-fg) 26%, transparent);
+  --mc-video-veil-track: color-mix(in srgb, var(--mc-video-fg) 28%, transparent);
+  --mc-video-veil-buffer: color-mix(in srgb, var(--mc-video-fg) 45%, transparent);
+  /* 视频浮层阴影 / 压底 / 全屏底：黑系，亮暗共用 */
+  --mc-video-shadow-sm: 0 6px 22px rgba(0, 0, 0, 0.38);
+  --mc-video-shadow: 0 8px 26px rgba(0, 0, 0, 0.42);
+  --mc-video-backdrop: rgba(0, 0, 0, 0.45);
+  --mc-video-backdrop-strong: rgba(0, 0, 0, 0.58);
+  --mc-video-scrim: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
+  --mc-video-stage: #000;
   /* 等宽字体：日志、ID、代码类文案统一从这里取值 */
   --mc-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 

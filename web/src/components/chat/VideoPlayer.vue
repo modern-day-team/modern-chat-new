@@ -1,0 +1,728 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+
+import { MessagePlugin } from '@/components/ui/feedback'
+import { useAppI18n } from '@/composables/useAppI18n'
+
+/**
+ * 现代视频播放器。
+ *
+ * 与原生 <video controls> 的区别：
+ * - 自绘控制条（播放/暂停、进度与缓冲、时长、静音、下载、全屏），与站内 UI 同一套设计语言；
+ * - 去掉浏览器原生控制条后，截图里压在视频上的「下载此媒体」浮层随之消失，
+ *   下载改由控制条上的站内按钮完成（fetch → blob → a[download]，跨域对象存储同样可用）；
+ * - 仍然按需加载：未点击前不绑定 src（零请求），16:9 占位不随列表跳动；
+ * - 播放中无操作 2.6s 自动隐藏控制条，鼠标移动 / 键盘操作重新唤出。
+ */
+const props = defineProps<{ src: string }>()
+const { t } = useAppI18n()
+
+const wrapEl = ref<HTMLElement | null>(null)
+const videoEl = ref<HTMLVideoElement | null>(null)
+const trackEl = ref<HTMLElement | null>(null)
+
+/** 是否已绑定 src（未激活时整个组件零网络请求） */
+const activated = ref(false)
+const failed = ref(false)
+const playing = ref(false)
+/** 正在缓冲（等待下一帧数据） */
+const waiting = ref(false)
+const current = ref(0)
+const duration = ref(0)
+/** 已缓冲到的位置（秒） */
+const bufferedEnd = ref(0)
+const muted = ref(false)
+const controlsVisible = ref(true)
+const scrubbing = ref(false)
+const isFullscreen = ref(false)
+const downloading = ref(false)
+
+/** 控制条自动隐藏的延时 */
+const HIDE_DELAY = 2600
+let hideTimer: ReturnType<typeof setTimeout> | undefined
+
+const progress = computed(() => (duration.value > 0 ? current.value / duration.value : 0))
+const bufferedProgress = computed(() => (duration.value > 0 ? bufferedEnd.value / duration.value : 0))
+
+function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00'
+  const s = Math.floor(sec % 60)
+  const m = Math.floor(sec / 60) % 60
+  const h = Math.floor(sec / 3600)
+  const ss = String(s).padStart(2, '0')
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`
+  return `${m}:${ss}`
+}
+
+/** 显示控制条并重置自动隐藏计时 */
+function showControls() {
+  controlsVisible.value = true
+  if (hideTimer) clearTimeout(hideTimer)
+  if (playing.value && !scrubbing.value) {
+    hideTimer = setTimeout(() => {
+      controlsVisible.value = false
+    }, HIDE_DELAY)
+  }
+}
+
+function hideControlsNow() {
+  if (hideTimer) clearTimeout(hideTimer)
+  if (playing.value) controlsVisible.value = false
+}
+
+/** 首次交互：绑定 src 并自动播放 */
+function activate() {
+  if (activated.value) return
+  activated.value = true
+  failed.value = false
+  // 下一帧再 play：等 src 绑定完成
+  requestAnimationFrame(() => {
+    void videoEl.value?.play().catch(() => undefined)
+  })
+}
+
+function toggle() {
+  const v = videoEl.value
+  if (!v) return
+  if (!activated.value) {
+    activate()
+    return
+  }
+  if (v.paused) void v.play().catch(() => undefined)
+  else v.pause()
+}
+
+function retry() {
+  failed.value = false
+  activated.value = false
+  current.value = 0
+  duration.value = 0
+  requestAnimationFrame(() => activate())
+}
+
+function toggleMute() {
+  const v = videoEl.value
+  if (!v) return
+  muted.value = !muted.value
+  v.muted = muted.value
+}
+
+async function toggleFullscreen() {
+  const el = wrapEl.value
+  if (!el) return
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await el.requestFullscreen()
+  } catch {
+    // 部分环境（移动端 WebView / 无用户手势）不允许全屏，忽略即可
+  }
+}
+
+function onFullscreenChange() {
+  isFullscreen.value = document.fullscreenElement === wrapEl.value
+}
+
+/**
+ * 下载：优先 fetch 取 blob（同图片保存逻辑）。
+ * 跨域对象存储未开放 CORS 时 fetch 必然失败，此时回退到原生链接下载/新窗口打开，
+ * 不能因为拿不到 blob 就让「下载」按钮彻底不可用。
+ */
+async function download() {
+  if (downloading.value) return
+  downloading.value = true
+  try {
+    const res = await fetch(props.src)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const blob = await res.blob()
+    const ext = /\.(\w{2,5})(?:\?|$)/.exec(props.src)?.[1] ?? 'mp4'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `video.${ext}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    void MessagePlugin.success(t('message.videoSaved'))
+  } catch (e) {
+    // 细节只进控制台，界面只给本地化文案，不回显底层英文异常
+    console.error('video download failed', e)
+    const a = document.createElement('a')
+    a.href = props.src
+    a.download = ''
+    a.target = '_blank'
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    void MessagePlugin.error(t('message.videoSaveFailed'))
+  } finally {
+    downloading.value = false
+  }
+}
+
+function ratioFromEvent(e: PointerEvent): number {
+  const track = trackEl.value
+  if (!track) return 0
+  const rect = track.getBoundingClientRect()
+  if (rect.width <= 0) return 0
+  return Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+}
+
+function onScrubStart(e: PointerEvent) {
+  const v = videoEl.value
+  if (!v || duration.value <= 0) return
+  scrubbing.value = true
+  try {
+    trackEl.value?.setPointerCapture(e.pointerId)
+  } catch {
+    // 某些浏览器在指针已释放时会抛错，忽略
+  }
+  current.value = ratioFromEvent(e) * duration.value
+  showControls()
+}
+
+function onScrubMove(e: PointerEvent) {
+  if (!scrubbing.value || duration.value <= 0) return
+  current.value = ratioFromEvent(e) * duration.value
+}
+
+function onScrubEnd(e: PointerEvent) {
+  if (!scrubbing.value) return
+  scrubbing.value = false
+  const v = videoEl.value
+  if (v && duration.value > 0) v.currentTime = current.value
+  try {
+    trackEl.value?.releasePointerCapture(e.pointerId)
+  } catch {
+    // 同上
+  }
+  showControls()
+}
+
+function seekBy(delta: number) {
+  const v = videoEl.value
+  if (!v || duration.value <= 0) return
+  v.currentTime = Math.min(duration.value, Math.max(0, v.currentTime + delta))
+  current.value = v.currentTime
+}
+
+function onKeydown(e: KeyboardEvent) {
+  switch (e.key) {
+    case ' ':
+    case 'k':
+    case 'K':
+      e.preventDefault()
+      toggle()
+      break
+    case 'm':
+    case 'M':
+      e.preventDefault()
+      toggleMute()
+      break
+    case 'f':
+    case 'F':
+      e.preventDefault()
+      void toggleFullscreen()
+      break
+    case 'ArrowRight':
+      e.preventDefault()
+      seekBy(5)
+      break
+    case 'ArrowLeft':
+      e.preventDefault()
+      seekBy(-5)
+      break
+    default:
+      return
+  }
+  showControls()
+}
+
+function onLoadedMeta() {
+  const v = videoEl.value
+  if (!v) return
+  duration.value = Number.isFinite(v.duration) ? v.duration : 0
+}
+
+function onTimeUpdate() {
+  const v = videoEl.value
+  if (!v || scrubbing.value) return
+  current.value = v.currentTime
+}
+
+function onProgress() {
+  const v = videoEl.value
+  if (!v || !v.buffered.length) return
+  bufferedEnd.value = v.buffered.end(v.buffered.length - 1)
+}
+
+function onPlay() {
+  playing.value = true
+  waiting.value = false
+  showControls()
+}
+
+function onPause() {
+  playing.value = false
+  if (hideTimer) clearTimeout(hideTimer)
+  controlsVisible.value = true
+}
+
+function onEnded() {
+  playing.value = false
+  current.value = duration.value
+  controlsVisible.value = true
+}
+
+onMounted(() => {
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  if (hideTimer) clearTimeout(hideTimer)
+})
+</script>
+
+<template>
+  <div
+    ref="wrapEl"
+    class="mc-video"
+    :class="{ 'is-playing': playing, 'is-controls-hidden': !controlsVisible }"
+    tabindex="0"
+    role="group"
+    @keydown="onKeydown"
+    @pointermove="showControls"
+    @pointerleave="hideControlsNow"
+    @click="toggle"
+    @dblclick.stop="toggleFullscreen"
+  >
+    <video
+      ref="videoEl"
+      class="mc-video__media"
+      :src="activated ? props.src : undefined"
+      playsinline
+      preload="none"
+      @loadedmetadata="onLoadedMeta"
+      @timeupdate="onTimeUpdate"
+      @progress="onProgress"
+      @play="onPlay"
+      @pause="onPause"
+      @ended="onEnded"
+      @waiting="waiting = true"
+      @playing="waiting = false"
+      @canplay="waiting = false"
+      @error="failed = true"
+    />
+
+    <!-- 未激活：封面 + 播放按钮（点击后才发请求） -->
+    <button
+      v-if="!activated && !failed"
+      type="button"
+      class="mc-video__cover"
+      :aria-label="t('message.videoPlay')"
+      @click.stop="activate"
+    >
+      <span class="mc-video__cover-play" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24">
+          <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+        </svg>
+      </span>
+      <span class="mc-video__cover-hint">{{ t('message.videoLoadHint') }}</span>
+    </button>
+
+    <!-- 缓冲中 -->
+    <span v-else-if="waiting && !failed" class="mc-video__spinner" aria-hidden="true" />
+
+    <!-- 播放失败 -->
+    <div v-if="failed" class="mc-video__error">
+      <span>{{ t('message.videoLoadFailed') }}</span>
+      <button type="button" class="mc-video__retry" @click.stop="retry">
+        {{ t('message.videoRetry') }}
+      </button>
+    </div>
+
+    <!-- 暂停时的中央播放键 -->
+    <button
+      v-else-if="activated && !playing"
+      type="button"
+      class="mc-video__center"
+      :aria-label="t('message.videoPlay')"
+      @click.stop="toggle"
+    >
+      <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+      </svg>
+    </button>
+
+    <!-- 控制条 -->
+    <div v-if="activated && !failed" class="mc-video__controls" @click.stop>
+      <button
+        type="button"
+        class="mc-video__btn"
+        :aria-label="playing ? t('message.videoPause') : t('message.videoPlay')"
+        @click="toggle"
+      >
+        <svg v-if="!playing" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+        </svg>
+        <svg v-else width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="7" y="5.5" width="3.6" height="13" rx="1.2" fill="currentColor" />
+          <rect x="13.4" y="5.5" width="3.6" height="13" rx="1.2" fill="currentColor" />
+        </svg>
+      </button>
+
+      <span class="mc-video__time num">{{ formatTime(current) }} / {{ formatTime(duration) }}</span>
+
+      <div
+        ref="trackEl"
+        class="mc-video__track"
+        role="slider"
+        :aria-valuenow="Math.round(progress * 100)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        @pointerdown="onScrubStart"
+        @pointermove="onScrubMove"
+        @pointerup="onScrubEnd"
+        @pointercancel="onScrubEnd"
+      >
+        <span class="mc-video__track-bg" />
+        <span class="mc-video__track-buffer" :style="{ transform: `scaleX(${bufferedProgress})` }" />
+        <span class="mc-video__track-play" :style="{ transform: `scaleX(${progress})` }" />
+      </div>
+
+      <button
+        type="button"
+        class="mc-video__btn"
+        :aria-label="muted ? t('message.videoUnmute') : t('message.videoMute')"
+        @click="toggleMute"
+      >
+        <svg v-if="!muted" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9.5h3.2L12 5.4v13.2L7.2 14.5H4z" fill="currentColor" />
+          <path
+            d="M15.2 9.1a4 4 0 0 1 0 5.8M17.6 6.8a7.3 7.3 0 0 1 0 10.4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </svg>
+        <svg v-else width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9.5h3.2L12 5.4v13.2L7.2 14.5H4z" fill="currentColor" />
+          <path
+            d="M15.4 9.6l5 4.8M20.4 9.6l-5 4.8"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="mc-video__btn"
+        :aria-label="t('message.videoDownload')"
+        :disabled="downloading"
+        @click="download"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 4v9.5M12 13.5L8.4 9.9M12 13.5l3.6-3.6M5 17.5v1a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-1"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="mc-video__btn"
+        :aria-label="isFullscreen ? t('message.videoExitFullscreen') : t('message.videoFullscreen')"
+        @click="toggleFullscreen"
+      >
+        <svg v-if="!isFullscreen" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <svg v-else width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M9 4.5V9H4.5M19.5 9H15V4.5M15 19.5V15h4.5M4.5 15H9v4.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.mc-video {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--mc-radius-lg);
+  overflow: hidden;
+  /* 视频流未就绪时的播放底：灯箱底档（不随主题反转） */
+  background: var(--mc-overlay-deep, rgba(24, 24, 26, 0.94));
+  color: var(--mc-video-fg);
+  line-height: 0;
+  outline: none;
+  user-select: none;
+}
+
+.mc-video:focus-visible {
+  box-shadow: 0 0 0 2px var(--td-brand-color, #0052d9);
+}
+
+.mc-video__media {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ===== 封面（未加载） ===== */
+.mc-video__cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  color: var(--mc-video-fg);
+  cursor: pointer;
+  padding: 0;
+}
+
+.mc-video__cover-play {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--mc-video-veil-soft);
+  border: 1px solid var(--mc-video-line);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--mc-video-shadow-sm);
+  transition:
+    transform var(--mc-dur-base, 200ms) var(--mc-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+    background var(--mc-dur-instant, 120ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.mc-video__cover:hover .mc-video__cover-play {
+  transform: scale(1.08);
+  background: var(--mc-video-veil-strong);
+}
+
+.mc-video__cover-hint {
+  font-size: var(--mc-fs-sm, 12px);
+  line-height: 1.4;
+  opacity: 0.82;
+}
+
+/* ===== 中央播放键（已加载但暂停） ===== */
+.mc-video__center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--mc-video-line-soft);
+  background: var(--mc-video-backdrop);
+  backdrop-filter: blur(6px);
+  box-shadow: var(--mc-video-shadow);
+  color: var(--mc-video-fg);
+  cursor: pointer;
+  transition:
+    transform var(--mc-dur-base, 200ms) var(--mc-ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1)),
+    background var(--mc-dur-instant, 120ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.mc-video__center:hover {
+  transform: translate(-50%, -50%) scale(1.06);
+  background: var(--mc-video-backdrop-strong);
+}
+
+/* ===== 缓冲 / 失败 ===== */
+.mc-video__spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border-radius: 50%;
+  border: 2px solid var(--mc-video-ring);
+  border-top-color: var(--mc-video-fg);
+  animation: mc-video-spin 0.9s linear infinite;
+}
+
+@keyframes mc-video-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mc-video__error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: var(--mc-fs-sm, 12px);
+  line-height: 1.4;
+}
+
+.mc-video__retry {
+  border: 1px solid var(--mc-video-line-strong);
+  background: var(--mc-video-veil-faint);
+  color: var(--mc-video-fg);
+  border-radius: var(--mc-radius-pill, 999px);
+  padding: 4px 16px;
+  font-size: var(--mc-fs-sm, 12px);
+  line-height: 1.6;
+  cursor: pointer;
+  transition: background var(--mc-dur-instant, 120ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.mc-video__retry:hover {
+  background: var(--mc-video-veil-mid);
+}
+
+/* ===== 控制条 ===== */
+.mc-video__controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 22px 8px 6px;
+  background: var(--mc-video-scrim);
+  opacity: 1;
+  transition: opacity var(--mc-dur-base, 200ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.mc-video.is-controls-hidden .mc-video__controls {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mc-video__btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--mc-video-fg);
+  cursor: pointer;
+  transition: background var(--mc-dur-instant, 120ms) var(--mc-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.mc-video__btn:hover:not(:disabled) {
+  background: var(--mc-video-veil);
+}
+
+.mc-video__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mc-video__time {
+  flex-shrink: 0;
+  font-size: var(--mc-fs-caption, 11px);
+  line-height: 1.4;
+  opacity: 0.9;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 进度条：命中区比视觉条高，方便拖拽 */
+.mc-video__track {
+  position: relative;
+  flex: 1;
+  min-width: 32px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.mc-video__track-bg,
+.mc-video__track-buffer,
+.mc-video__track-play {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 2px;
+  transform-origin: left center;
+}
+
+.mc-video__track-bg {
+  background: var(--mc-video-veil-track);
+}
+
+.mc-video__track-buffer {
+  background: var(--mc-video-veil-buffer);
+}
+
+.mc-video__track-play {
+  background: var(--td-brand-color, #0052d9);
+}
+
+/* ===== 全屏 ===== */
+.mc-video:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: var(--mc-video-stage);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-video__spinner {
+    animation: none;
+  }
+
+  .mc-video__cover-play,
+  .mc-video__center {
+    transition: none;
+  }
+}
+</style>

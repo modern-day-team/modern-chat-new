@@ -13,7 +13,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
-import LazyVideo from './LazyVideo.vue'
+import VideoPlayer from './VideoPlayer.vue'
 import VoiceMessage from './VoiceMessage.vue'
 import MergeForwardCard from './MergeForwardCard.vue'
 import DeclarativeNodes from '@/components/declarative'
@@ -332,9 +332,9 @@ onBeforeUnmount(clearPressTimer)
         :mine="mine"
       />
 
-      <!-- 视频：按需加载（点击才发请求），固定 16:9 占位避免列表跳动 -->
+      <!-- 视频：自绘现代播放器（按需加载，固定 16:9 占位避免列表跳动） -->
       <div v-else-if="msg.msgType === 'video'" class="mc-msg__video" @contextmenu.prevent.stop="ctx!.openMenu($event, msg)">
-        <LazyVideo :src="msg.content" />
+        <VideoPlayer :src="msg.content" />
       </div>
 
       <!-- 表情：透明底、无气泡（和图片区分：表情是"贴"在对话里的） -->
@@ -622,12 +622,8 @@ onBeforeUnmount(clearPressTimer)
   line-height: 0;
 }
 
-.mc-msg__video video {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
+/* 视频尺寸由子组件 VideoPlayer 自绘（16:9 占位 + object-fit: contain），
+   这里只负责外框，不再直接命中子组件内部的 <video>。 */
 
 /* 手机：竖屏视频按视口宽度走，别在窄屏里只占 62%。
    这条规则必须留在行组件内：父组件 MessagePane 的 scoped 样式
