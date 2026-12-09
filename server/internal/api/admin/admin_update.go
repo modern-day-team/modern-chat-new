@@ -119,10 +119,12 @@ func (h *AdminUpdateHandler) Check(c *gin.Context) {
 // Start 启动更新任务（异步执行；前端轮询 Status 看进度）。
 // 请求体可选 {"mode":"release"|"source"}，省略时按当前部署方式。
 func (h *AdminUpdateHandler) Start(c *gin.Context) {
-	if !h.requireOwner(c) {
+	// 先判可用性：不可用环境统一 400（与既有集成测试契约一致），
+	// 可用环境再收紧到站长，避免普通管理员触发拉代码 / 重启服务。
+	if !h.ensureAvailable(c) {
 		return
 	}
-	if !h.ensureAvailable(c) {
+	if !h.requireOwner(c) {
 		return
 	}
 	if !h.ensureNotWatchBlocked(c) {
