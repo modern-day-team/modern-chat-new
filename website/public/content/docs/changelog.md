@@ -40,6 +40,7 @@
 - **LIKE 转义显式化**：用户与消息 LIKE 条件追加 `ESCAPE '\'`，不再依赖 `sql_mode` 是否开启 `NO_BACKSLASH_ESCAPES`。
 - **迁移密钥比较无固定长度侧信道**：先验 SHA-256 再 `ConstantTimeCompare` 固定长度摘要。
 - **生产指标端点默认关闭匿名访问**：`GIN_MODE=release` 且 `METRICS_TOKEN` 为空时 `/api/metrics` 直接 401；仅开发环境允许匿名抓取。
+- **预签名直传绑定文件大小**：S3 存储新增带 `content-length-range` 的 POST policy，`POST /upload/presign` 返回 `postUrl` / `postFields`，新前端优先用 POST multipart 上传；客户端自称的大小不再能绕过类型上限。原 PUT `uploadUrl` 保留为旧客户端兼容字段。
 
 ## [0.13.1] — 2026-12-06
 

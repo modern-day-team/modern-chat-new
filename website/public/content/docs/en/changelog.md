@@ -14,6 +14,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Full-text search operators sanitized**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before building a BOOLEAN MODE phrase, falling back to LIKE when nothing remains. LIKE conditions now use an explicit `ESCAPE '\'`.
 - **Migration secret comparison has no length side channel**: the handler pre-hashes `LegacyAPISecret` with SHA-256 and compares fixed-length digests.
 - **Metrics endpoint closed by default in production**: `/api/metrics` returns 401 when `GIN_MODE=release` and `METRICS_TOKEN` is empty; anonymous scraping remains available only in development.
+- **Presigned uploads now bound to file size**: S3 storage signs a POST policy with `content-length-range`; `/upload/presign` returns `postUrl` / `postFields` and the new frontend uploads via POST multipart. A client can no longer declare a small file and upload a large object; the old PUT `uploadUrl` remains for legacy clients only.
 
 
 ### Project structure

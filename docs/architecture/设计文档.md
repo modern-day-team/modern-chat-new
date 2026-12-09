@@ -908,5 +908,5 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **搜索健壮性**：`fulltextPhrase` 在构造 BOOLEAN MODE 短语前剔除 `+ - > < ( ) ~ * @` 与引号，清洗后为空则回退 LIKE；`LIKE` 条件统一显式 `ESCAPE '\'`，不再依赖 `sql_mode`。新增 `store/search_helpers_test.go`。
 - **迁移密钥侧信道**：构造 `MigrateHandler` 时预计算 `sha256(LegacyAPISecret)`，校验时对输入做同样哈希后比较固定长度摘要，避免长度不等时 `ConstantTimeCompare` 提前返回。
 - **指标端点**：`metrics.Handler(token, allowEmpty)` 在生产（`GIN_MODE=release`）且 token 为空时直接 401，开发环境保留匿名抓取；新增 `metrics/handler_test.go` 覆盖五种鉴权组合。
-- **未处理项**：预签名 PUT 直传不绑定长度，客户端可声明小文件后上传大对象；改用带 `content-length-range` 的 POST policy 或上传后 `HeadObject` 复核，属于独立改造，留待专门分项。
+- **预签名直传限长**：`Presigner` 新增 `PresignPost`，用 minio `PostPolicy.SetContentLengthRange(1, 类型上限)` 签 POST 表单；handler 在保留旧 PUT `uploadUrl` 的同时返回 `postUrl` / `postFields`，前端优先 POST multipart，签名失败则回退 multipart，不再回退无长度约束的 PUT。旧客户端仍走 PUT，但新前端与服务端同发时已闭合该风险。
 - **不变式**：REST 响应形状、错误文案与已发布契约不变；仅收紧权限与边界校验。
