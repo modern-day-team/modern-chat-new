@@ -494,7 +494,7 @@ func (s *MessageStore) searchOnce(userID, convID uint, kw string, limit int, ful
 		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND MATCH(m.content) AGAINST(? IN BOOLEAN MODE)"
 		args = []any{false, phrase}
 	} else {
-		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content LIKE ? ESCAPE '\\'"
+		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content LIKE ? ESCAPE '!'"
 		args = []any{false, "%" + likeEscape(kw) + "%"}
 	}
 	q := s.db.Table("messages m").

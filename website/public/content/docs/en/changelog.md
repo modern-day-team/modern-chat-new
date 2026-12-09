@@ -10,8 +10,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Security hardening
 
-- **Online update is owner-only**: `Check` and `Start` now require `requireOwner`, matching update settings / auto update / live source update. Ordinary admins can still read `Log` / `Jobs` / `JobLog` but cannot trigger a remote check or pull code and restart the service.
-- **Full-text search operators sanitized**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before building a BOOLEAN MODE phrase, falling back to LIKE when nothing remains. LIKE conditions now use an explicit `ESCAPE '\'`.
+- **Online update execution is owner-only**: `Start` now requires `requireOwner`, matching update settings / auto update / live source update. `Check` / `Log` / `Jobs` / `JobLog` stay read-only diagnostics available to all admins.
+- **Full-text search operators sanitized**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before building a BOOLEAN MODE phrase, falling back to LIKE when nothing remains. LIKE conditions now use `ESCAPE '!'`, with `likeEscape` escaping `!`, `%` and `_`.
 - **Migration secret comparison has no length side channel**: the handler pre-hashes `LegacyAPISecret` with SHA-256 and compares fixed-length digests.
 - **Metrics endpoint closed by default in production**: `/api/metrics` returns 401 when `GIN_MODE=release` and `METRICS_TOKEN` is empty; anonymous scraping remains available only in development.
 - **Presigned uploads now bound to file size**: S3 storage signs a POST policy with `content-length-range`; `/upload/presign` returns `postUrl` / `postFields` and the new frontend uploads via POST multipart. A client can no longer declare a small file and upload a large object; the old PUT `uploadUrl` remains for legacy clients only.

@@ -213,7 +213,7 @@ export async function requestPresign(
   return data as PresignResponse
 }
 
-/** 把文件直接 PUT 到对象存储，返回是否成功。 */
+/** 旧客户端 PUT 直传保留函数；新前端已改用 postToPresigned，不主动走这条无长度约束的路径。 */
 export async function putToPresigned(
   uploadUrl: string,
   blob: Blob,
@@ -338,19 +338,14 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
       } catch {
         presign = null
       }
-      if (presign?.supported && presign.publicUrl) {
+      if (presign?.supported && presign.publicUrl && presign.postUrl && presign.postFields) {
+        // 没有 postFields（旧服务端或 POST policy 签名失败）时绝不退回无长度约束的 PUT，
+        // 直接落到下面的 multipart 上传。
         try {
-          const ok = presign.postUrl && presign.postFields
-            ? await postToPresigned(presign.postUrl, presign.postFields, input.blob, input.name, {
-                onProgress: applyProgress,
-                signal: controller.signal,
-              })
-            : presign.uploadUrl
-              ? await putToPresigned(presign.uploadUrl, input.blob, presign.contentType ?? input.blob.type, {
-                  onProgress: applyProgress,
-                  signal: controller.signal,
-                })
-              : false
+          const ok = await postToPresigned(presign.postUrl, presign.postFields, input.blob, input.name, {
+            onProgress: applyProgress,
+            signal: controller.signal,
+          })
           if (ok) {
             applyProgress(input.blob.size, input.blob.size)
             return { url: presign.publicUrl, size: input.blob.size, kind: input.kind } as unknown as T

@@ -226,7 +226,7 @@ func (s *UserStore) Search(kw string, limit int) ([]model.UserBrief, error) {
 	pat := "%" + likeEscape(kw) + "%"
 	err := s.db.Model(&model.User{}).
 		Select("id, username, nickname, avatar_color, avatar_thumb, avatar").
-		Where("username LIKE ? ESCAPE '\\' OR nickname LIKE ? ESCAPE '\\'", pat, pat).
+		Where("username LIKE ? ESCAPE '!' OR nickname LIKE ? ESCAPE '!'", pat, pat).
 		Order("id ASC").
 		Limit(limit).
 		Scan(&rows).Error
@@ -246,13 +246,14 @@ func (s *UserStore) BumpTokenVersion(id uint) error {
 		UpdateColumn("token_version", gorm.Expr("token_version + 1")).Error
 }
 
-// likeEscape 转义 LIKE 通配符。
+// likeEscape 转义 LIKE 通配符。统一用 ! 作 escape 字符，
+// 避开 MySQL 反斜杠转义与 sql_mode=NO_BACKSLASH_ESCAPES 的差异。
 func likeEscape(s string) string {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '\\', '%', '_':
-			out = append(out, '\\', s[i])
+		case '!', '%', '_':
+			out = append(out, '!', s[i])
 		default:
 			out = append(out, s[i])
 		}
@@ -272,7 +273,7 @@ func (s *UserStore) ListFiltered(f AdminUserFilter, page, pageSize int) ([]model
 	q := s.db.Model(&model.User{})
 	if f.Keyword != "" {
 		pat := "%" + likeEscape(f.Keyword) + "%"
-		q = q.Where("username LIKE ? ESCAPE '\\' OR nickname LIKE ? ESCAPE '\\'", pat, pat)
+		q = q.Where("username LIKE ? ESCAPE '!' OR nickname LIKE ? ESCAPE '!'", pat, pat)
 	}
 	if f.Role == "user" || f.Role == "admin" {
 		q = q.Where("role = ?", f.Role)

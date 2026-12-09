@@ -35,9 +35,9 @@
 
 ### 安全加固
 
-- **在线更新仅站长可执行**：`Check` 与 `Start` 增加 `requireOwner`，阻止普通管理员触发远端检查或拉取代码 / 重启服务；日志与任务索引仍对所有管理员只读可见。
+- **在线更新执行仅站长可执行**：`Start` 增加 `requireOwner`，普通管理员不能再拉取代码 / 重启服务；`Check` / `Log` / `Jobs` / `JobLog` 保持只读诊断端点，对所有管理员开放。
 - **全文搜索收敛 BOOLEAN 操作符**：`fulltextPhrase` 剔除 `+ - > < ( ) ~ * @` 等操作符，清洗后为空则回退 LIKE，避免搜索语义被用户输入改变或触发前缀扫描。
-- **LIKE 转义显式化**：用户与消息 LIKE 条件追加 `ESCAPE '\'`，不再依赖 `sql_mode` 是否开启 `NO_BACKSLASH_ESCAPES`。
+- **LIKE 转义显式化**：用户与消息 LIKE 条件统一用 `ESCAPE '!'`，`likeEscape` 同步转义 `!` `%` `_`，不再依赖 `sql_mode` 是否开启 `NO_BACKSLASH_ESCAPES`。
 - **迁移密钥比较无固定长度侧信道**：先验 SHA-256 再 `ConstantTimeCompare` 固定长度摘要。
 - **生产指标端点默认关闭匿名访问**：`GIN_MODE=release` 且 `METRICS_TOKEN` 为空时 `/api/metrics` 直接 401；仅开发环境允许匿名抓取。
 - **预签名直传绑定文件大小**：S3 存储新增带 `content-length-range` 的 POST policy，`POST /upload/presign` 返回 `postUrl` / `postFields`，新前端优先用 POST multipart 上传；客户端自称的大小不再能绕过类型上限。原 PUT `uploadUrl` 保留为旧客户端兼容字段。

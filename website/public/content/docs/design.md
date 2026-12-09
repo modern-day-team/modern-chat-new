@@ -904,8 +904,8 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **不变式**：REST/WS 契约、鉴权、状态码、错误文案与各业务行为不变；`go test ./internal/api/admin ./internal/router` 通过。
 
 ### 13.27 审查后安全加固（2026-12-06）
-- **权限一致性**：在线更新 `Check` 与 `Start` 增加 `requireOwner`，与更新设置 / 自动更新 / 实时源码更新口径对齐；普通管理员仍可读取 `Log` / `Jobs` / `JobLog`，但不能触发远端检查或拉代码重启。
-- **搜索健壮性**：`fulltextPhrase` 在构造 BOOLEAN MODE 短语前剔除 `+ - > < ( ) ~ * @` 与引号，清洗后为空则回退 LIKE；`LIKE` 条件统一显式 `ESCAPE '\'`，不再依赖 `sql_mode`。新增 `store/search_helpers_test.go`。
+- **权限一致性**：在线更新执行端点 `Start` 增加 `requireOwner`，与更新设置 / 自动更新 / 实时源码更新口径对齐；`Check` / `Log` / `Jobs` / `JobLog` 为只读诊断端点，普通管理员仍可访问。
+- **搜索健壮性**：`fulltextPhrase` 在构造 BOOLEAN MODE 短语前剔除 `+ - > < ( ) ~ * @` 与引号，清洗后为空则回退 LIKE；`LIKE` 条件统一用 `ESCAPE '!'`，`likeEscape` 同步转义 `!` `%` `_`，不再依赖 `sql_mode`。新增 `store/search_helpers_test.go`。
 - **迁移密钥侧信道**：构造 `MigrateHandler` 时预计算 `sha256(LegacyAPISecret)`，校验时对输入做同样哈希后比较固定长度摘要，避免长度不等时 `ConstantTimeCompare` 提前返回。
 - **指标端点**：`metrics.Handler(token, allowEmpty)` 在生产（`GIN_MODE=release`）且 token 为空时直接 401，开发环境保留匿名抓取；新增 `metrics/handler_test.go` 覆盖五种鉴权组合。
 - **预签名直传限长**：`Presigner` 新增 `PresignPost`，用 minio `PostPolicy.SetContentLengthRange(1, 类型上限)` 签 POST 表单；handler 在保留旧 PUT `uploadUrl` 的同时返回 `postUrl` / `postFields`，前端优先 POST multipart，签名失败则回退 multipart，不再回退无长度约束的 PUT。旧客户端仍走 PUT，但新前端与服务端同发时已闭合该风险。

@@ -872,8 +872,8 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Invariant: REST/WS contracts, auth, status codes, error copy and all business behavior are unchanged; `go test ./internal/api/admin ./internal/router` passes.
 
 ### 13.27 Security hardening after review (2026-12-06)
-- **Permission consistency**: online update `Check` and `Start` now require `requireOwner`, matching update settings / auto update / live source update. Ordinary admins can still read `Log` / `Jobs` / `JobLog` but cannot trigger a remote check or pull code and restart the service.
-- **Search robustness**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before constructing a BOOLEAN MODE phrase, falling back to LIKE when the result is empty. LIKE conditions now use an explicit `ESCAPE '\\'`; see `store/search_helpers_test.go`.
+- **Permission consistency**: online update execution `Start` now requires `requireOwner`, matching update settings / auto update / live source update. `Check` / `Log` / `Jobs` / `JobLog` remain read-only diagnostics for all admins.
+- **Search robustness**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before constructing a BOOLEAN MODE phrase, falling back to LIKE when the result is empty. LIKE conditions now use `ESCAPE '!'` with `!` escaping `!`, `%` and `_`; see `store/search_helpers_test.go`.
 - **Migration secret side channel**: `MigrateHandler` pre-hashes `LegacyAPISecret` with SHA-256 and compares fixed-length digests, removing the early return on length mismatch.
 - **Metrics endpoint**: `metrics.Handler(token, allowEmpty)` returns 401 in production (`GIN_MODE=release`) when the token is empty; development keeps anonymous scraping. `metrics/handler_test.go` covers five auth combinations.
 - **Presigned upload length**: `Presigner` gained `PresignPost`, which signs a MinIO `PostPolicy` with `SetContentLengthRange(1, kind limit)`. The handler keeps the legacy PUT `uploadUrl` and additionally returns `postUrl` / `postFields`; the frontend prefers POST multipart and falls back to multipart (not unbounded PUT) if signing fails. Legacy clients still use PUT, but new frontend + server close the issue.
