@@ -13,6 +13,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
+import { MessagePlugin } from '@/components/ui/feedback'
 import VideoPlayer from './VideoPlayer.vue'
 import VoiceMessage from './VoiceMessage.vue'
 import MergeForwardCard from './MergeForwardCard.vue'
@@ -20,6 +21,7 @@ import DeclarativeNodes from '@/components/declarative'
 import { FEATURES } from '@/config/features'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatHm } from '@/composables/format'
+import { downloadFile } from '@/composables/download'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { useConversationsStore } from '@/stores/conversations'
@@ -93,12 +95,7 @@ function canRecall(m: Message): boolean {
   return canRecallMessage(m, auth.user?.id, siteStore.config.recallMinutes)
 }
 
-/** 引用块里显示的文本：媒体与已撤回要给占位，不能直接甩 URL */
-function fileHref(content: string): string {
-  const i = content.indexOf('?name=')
-  return i >= 0 ? content.slice(0, i) : content
-}
-
+/** 文件消息显示的原始文件名：上传时塞在 content 的 ?name= 里（URL 编码） */
 function fileName(content: string): string {
   const i = content.indexOf('?name=')
   if (i >= 0) {
@@ -110,6 +107,25 @@ function fileName(content: string): string {
   }
   const base = (content.split('?')[0] ?? '').split('/').pop() || ''
   return base || t('message.fileFallbackName')
+}
+
+/** 下载中：按钮转「下载中…」，同时挡住重复点击（工具层也有一道按 URL 的去重） */
+const downloading = ref(false)
+
+async function downloadFileMsg(m: Message) {
+  // 多选模式下点击=勾选（交给行容器的 click），不在这里下载
+  if (props.selectMode) return
+  if (downloading.value) return
+  downloading.value = true
+  try {
+    // 统一走 fetch → blob → <a download>：跨域直链上 <a download> 是无效的，
+    // 以前直接给 href，txt 会被浏览器当网页预览，用户拿不到文件
+    const outcome = await downloadFile(m.content, { fileName: fileName(m.content) })
+    if (outcome === 'fallback') void MessagePlugin.warning(t('message.downloadFallback'))
+    else if (outcome === 'failed') void MessagePlugin.error(t('message.downloadFailed'))
+  } finally {
+    downloading.value = false
+  }
 }
 
 function quoteText(r: ReplyBrief): string {
@@ -185,9 +201,11 @@ function onPointerDown(e: PointerEvent) {
   if (props.selectMode || e.pointerType === 'mouse') return
   const m = props.msg
   if (m.isRecalled || m.id <= 0) return
-  // 长按在行内按钮上时不弹菜单，交给按钮自己的行为
+  // 长按在行内交互控件上时不弹菜单，交给控件自己的行为。
+  // [role="slider"]：视频进度条 / 音量条——触摸设备长按 500ms 会被这里误判成
+  // 消息长按，弹出右键菜单并把拖动打断。
   const target = e.target as HTMLElement | null
-  if (target?.closest('button, a, input, textarea, select, [role="button"]')) return
+  if (target?.closest('button, a, input, textarea, select, [role="button"], [role="slider"]')) return
   pressX = e.clientX
   pressY = e.clientY
   clearPressTimer()
@@ -355,38 +373,38 @@ onBeforeUnmount(clearPressTimer)
         </span>
       </div>
 
-      <!-- 合并转发卡片：固定高度摘要，详情走抽屉 -->
+      <!-- 文件：统一下载入口（fetch→blob→a[download]），不用 <a href download>：
+           跨域直链上 download 属性无效，txt 会被当网页打开 -->
       <div v-else-if="msg.msgType === 'file'" class="mc-msg__file">
-              <a
-                :href="fileHref(msg.content)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="mc-msg__file-link"
-                download
-              >
-                <span class="mc-msg__file-icon" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <path
-                      d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    />
-                    <path
-                      d="M14 3v5h5"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linejoin="round"
-                    />
-                  </svg>
-                </span>
-                <span class="mc-msg__file-meta">
-                  <span class="mc-msg__file-name">{{ fileName(msg.content) }}</span>
-                  <span class="mc-msg__file-hint text-placeholder">{{ t('message.fileDownload') }}</span>
-                </span>
-              </a>
-            </div>
-            <MergeForwardCard v-else-if="msg.msgType === 'chatcard'" :msg="msg" />
+        <button
+          type="button"
+          class="mc-msg__file-link"
+          :class="{ 'is-busy': downloading }"
+          :aria-busy="downloading"
+          :title="fileName(msg.content)"
+          @click="downloadFileMsg(msg)"
+        >
+          <span class="mc-msg__file-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path d="M14 3v5h5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="mc-msg__file-meta">
+            <span class="mc-msg__file-name">{{ fileName(msg.content) }}</span>
+            <span class="mc-msg__file-hint text-placeholder">
+              {{ downloading ? t('message.downloading') : t('message.fileDownload') }}
+            </span>
+          </span>
+        </button>
+      </div>
+      <!-- 合并转发卡片：固定高度摘要，详情走抽屉 -->
+      <MergeForwardCard v-else-if="msg.msgType === 'chatcard'" :msg="msg" />
 
       <!-- 自定义类型：插件白名单渲染 -->
       <div v-else-if="msg.msgType !== 'text'" class="mc-msg__bubble custom">
@@ -611,7 +629,8 @@ onBeforeUnmount(clearPressTimer)
   position: relative;
 }
 
-/* 视频：固定 16:9 占位，竖屏视频以黑边居中（object-fit: contain） */
+/* 视频容器只负责固定 16:9 与圆角；video 元素本身由 VideoPlayer 的 scoped
+   样式负责（父组件的 scoped 选择器进不到子组件内部，写在这里是死代码）。 */
 .mc-msg__video {
   width: min(260px, 62vw);
   aspect-ratio: 16 / 9;
@@ -624,7 +643,6 @@ onBeforeUnmount(clearPressTimer)
 
 /* 视频尺寸由子组件 VideoPlayer 自绘（16:9 占位 + object-fit: contain），
    这里只负责外框，不再直接命中子组件内部的 <video>。 */
-
 /* 手机：竖屏视频按视口宽度走，别在窄屏里只占 62%。
    这条规则必须留在行组件内：父组件 MessagePane 的 scoped 样式
    只会命中本组件根节点，作用不到这里的后代元素。 */
@@ -952,13 +970,23 @@ onBeforeUnmount(clearPressTimer)
   border: 1px solid var(--mc-hairline);
   background: var(--td-bg-color-page);
   color: inherit;
+  /* 从 <a> 换成 <button>：按钮默认样式要清掉，否则字体/对齐/宽度都不对 */
+  font: inherit;
+  text-align: left;
   text-decoration: none;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+  transition: border-color var(--mc-dur-instant) var(--mc-ease-out), background-color var(--mc-dur-instant) var(--mc-ease-out);
 }
 
 .mc-msg__file-link:hover {
   border-color: var(--td-brand-color);
   background: var(--td-brand-color-light);
+}
+
+/* 下载中：降到半透明表示在跑，避免用户以为没反应连点 */
+.mc-msg__file-link.is-busy {
+  opacity: 0.65;
+  cursor: progress;
 }
 
 .mc-msg__file-icon {

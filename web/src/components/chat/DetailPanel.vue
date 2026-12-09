@@ -14,6 +14,7 @@ import PluginPanel from '@/components/declarative/PluginPanel.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatMonthDayHm } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
+import { downloadFile } from '@/composables/download'
 import { GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, mediaApi, searchApi, userApi, type ConversationFile } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -298,6 +299,22 @@ function fmtSize(n: number): string {
 
 function canDeleteFile(f: ConversationFile): boolean {
   return f.uploaderId === auth.user?.id || isOwner.value
+}
+
+/** 正在下载的文件 id（0 = 空闲）：既做「下载中」提示，也挡住重复点击 */
+const downloadingFileId = ref(0)
+
+async function downloadGroupFile(f: ConversationFile) {
+  if (downloadingFileId.value) return
+  downloadingFileId.value = f.id
+  try {
+    // 群文件与文件消息共用下载工具：跨域直链上 <a download> 无效，必须走 blob
+    const outcome = await downloadFile(f.url, { fileName: f.name })
+    if (outcome === 'fallback') void MessagePlugin.warning(t('message.downloadFallback'))
+    else if (outcome === 'failed') void MessagePlugin.error(t('message.downloadFailed'))
+  } finally {
+    downloadingFileId.value = 0
+  }
 }
 
 async function onFileChange(e: Event) {
@@ -929,11 +946,22 @@ async function leave() {
 
         <div v-if="files.length" class="mc-detail__files">
           <div v-for="f in files" :key="f.id" class="mc-detail__file">
-            <a class="mc-detail__file-name" :href="f.url" :download="f.name" :title="f.name">
+            <button
+              type="button"
+              class="mc-detail__file-name"
+              :class="{ 'is-busy': downloadingFileId === f.id }"
+              :title="f.name"
+              :aria-busy="downloadingFileId === f.id"
+              @click="downloadGroupFile(f)"
+            >
               {{ f.name }}
-            </a>
+            </button>
             <span class="mc-detail__file-meta text-placeholder">
-              {{ fmtSize(f.size) }} | {{ f.uploaderName }}
+              {{
+                downloadingFileId === f.id
+                  ? t('message.downloading')
+                  : `${fmtSize(f.size)} | ${f.uploaderName}`
+              }}
             </span>
             <button
               v-if="canDeleteFile(f)"
@@ -1319,16 +1347,28 @@ async function leave() {
 .mc-detail__file-name {
   flex: 1;
   min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  /* 从 <a> 换成 <button>：清掉按钮默认样式，保持原有链接观感 */
+  font: inherit;
   font-size: var(--mc-fs-body);
+  text-align: left;
   color: var(--td-brand-color);
   text-decoration: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
 }
 
 .mc-detail__file-name:hover {
   text-decoration: underline;
+}
+
+.mc-detail__file-name.is-busy {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .mc-detail__file-meta {
