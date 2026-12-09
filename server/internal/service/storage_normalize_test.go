@@ -16,7 +16,7 @@ func newTestS3Storage(t *testing.T) *S3Storage {
 	if err != nil {
 		t.Fatalf("minio.New: %v", err)
 	}
-	return &S3Storage{client: c, bucket: "modern-chat-1437544649", publicBase: "https://modern-chat.chenfei.tech"}
+	return &S3Storage{client: c, bucket: "example-bucket", publicBase: "https://cdn.example.com"}
 }
 
 func TestS3NormalizeURL(t *testing.T) {
@@ -24,18 +24,18 @@ func TestS3NormalizeURL(t *testing.T) {
 	cases := []struct{ name, raw, want string }{
 		{
 			name: "virtual-host style",
-			raw:  "https://modern-chat-1437544649.cos.ap-chengdu.myqcloud.com/2026/12/a.webm",
-			want: "https://modern-chat.chenfei.tech/2026/12/a.webm",
+			raw:  "https://example-bucket.cos.ap-chengdu.myqcloud.com/2026/12/a.webm",
+			want: "https://cdn.example.com/2026/12/a.webm",
 		},
 		{
 			name: "path style with http",
-			raw:  "http://cos.ap-chengdu.myqcloud.com/modern-chat-1437544649/2026/12/a.webm",
-			want: "https://modern-chat.chenfei.tech/2026/12/a.webm",
+			raw:  "http://cos.ap-chengdu.myqcloud.com/example-bucket/2026/12/a.webm",
+			want: "https://cdn.example.com/2026/12/a.webm",
 		},
 		{
 			name: "already public",
-			raw:  "https://modern-chat.chenfei.tech/2026/12/a.webm",
-			want: "https://modern-chat.chenfei.tech/2026/12/a.webm",
+			raw:  "https://cdn.example.com/2026/12/a.webm",
+			want: "https://cdn.example.com/2026/12/a.webm",
 		},
 		{
 			name: "unrelated host untouched",
@@ -44,8 +44,8 @@ func TestS3NormalizeURL(t *testing.T) {
 		},
 		{
 			name: "json embedded urls",
-			raw:  `{"url":"https://modern-chat-1437544649.cos.ap-chengdu.myqcloud.com/2026/12/b.png","thumb":"http://cos.ap-chengdu.myqcloud.com/modern-chat-1437544649/2026/12/c.png"}`,
-			want: `{"url":"https://modern-chat.chenfei.tech/2026/12/b.png","thumb":"https://modern-chat.chenfei.tech/2026/12/c.png"}`,
+			raw:  `{"url":"https://example-bucket.cos.ap-chengdu.myqcloud.com/2026/12/b.png","thumb":"http://cos.ap-chengdu.myqcloud.com/example-bucket/2026/12/c.png"}`,
+			want: `{"url":"https://cdn.example.com/2026/12/b.png","thumb":"https://cdn.example.com/2026/12/c.png"}`,
 		},
 		{name: "empty", raw: "", want: ""},
 	}
@@ -65,7 +65,7 @@ func (plainStorage) Owns(string) bool                           { return false }
 func (plainStorage) Kind() string                               { return "plain" }
 
 func TestNormalizeStorageURLPassthrough(t *testing.T) {
-	const raw = "https://modern-chat-1437544649.cos.ap-chengdu.myqcloud.com/2026/12/a.webm"
+	const raw = "https://example-bucket.cos.ap-chengdu.myqcloud.com/2026/12/a.webm"
 	if got := NormalizeStorageURL(nil, raw); got != raw {
 		t.Errorf("nil storage changed text: %q", got)
 	}
