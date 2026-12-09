@@ -8,6 +8,10 @@
 
 ## [未发布]
 
+### 项目结构
+
+- **`api/admin` 按职责拆包**：原 615 行的 `admin.go` 收敛为 89 行（仅保留类型、构造与审计 helper），21 个 handler 拆入 `admin_stats.go`、`admin_users.go`、`admin_plugins.go`、`admin_announce.go`、`admin_audits.go`；`server/internal/README.md` 领域入口表同步。纯文件拆分，REST/WS 契约与行为不变。
+
 ### 新功能
 
 - **视频消息改用自绘现代播放器**：替换原先的原生 `<video>` 占位渲染，新增 `VideoPlayer` 组件——点击前不发起任何请求（按需加载），固定 16:9 占位避免消息列表跳动；自绘播放/暂停、缓冲与播放进度（可拖拽定位）、时间、静音、下载（跨域对象存储用 `fetch → blob` 保存）、全屏控件，支持 Space/K 播放暂停、M 静音、F 全屏、方向键 ±5 秒快进快退与双击全屏，并尊重 `prefers-reduced-motion`。移除已无引用的 `LazyVideo.vue`。
