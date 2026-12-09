@@ -23,8 +23,8 @@
 |---|---|---|
 | 认证 / 2FA / SSO / 扫码 / 会话 | `api/auth` | `auth.go` `auth_2fa.go` `sso.go` `session.go` |
 | 用户资料 | `api/user` | `user.go` |
-| 好友 / 会话 / 消息 / 群治理 / 拉黑 / 表情 / 群文件 | `api/chat` | `conversation.go` `friend.go` `moderation.go` |
-| 后台 / 运维 / 更新 / 邀请码 | `api/admin` | `admin.go` `admin_settings.go` `ops.go` `invite.go` |
+| 好友 / 会话 / 消息 / 群治理 / 拉黑 / 表情 / 群文件 | `api/chat` | `conversation.go` `conversation_create.go` `conversation_prefs.go` `members.go` `friend.go` `moderation.go` |
+| 后台 / 运维 / 更新 / 邀请码 | `api/admin` | `admin.go`（类型/构造/审计）`admin_stats.go` `admin_users.go` `admin_plugins.go` `admin_announce.go` `admin_audits.go` `admin_settings.go` `admin_update.go` `admin_ownership.go` `ops.go` `invite.go` `admin_mail_template.go` |
 | 插件 | `api/plugin` | `plugin.go` `server_plugin.go` |
 | 上传 / 预签名 | `api/upload` | `upload.go` `upload_presign.go` |
 | 站点 / 推送 / AI / 健康检查 | `api/site` | `site.go` `push.go` `ai.go` `health.go` |

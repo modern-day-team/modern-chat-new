@@ -864,3 +864,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - `AdminHandler.statsSnapshot` now uses `sync.Mutex` single-flight loading with a 15-second window; concurrent requests run one query round under the lock, and any failure is not cached so the next request retries.
 - Online count and uptime are not cached and remain per-request values from the WS hub / process start time.
 - Trade-off: the overview may be up to 15 seconds stale, while refresh storms collapse into one query round; other admin list/detail endpoints are unaffected.
+
+### 13.26 Admin handler split by responsibility (2026-12-06)
+- `api/admin/admin.go` had grown to 615 lines with user governance, plugin management, announcements, audits and stats mixed together, making navigation and maintenance costly.
+- Kept `admin.go` at 89 lines (types, constructor, shared audit helper and stats-cache fields) and moved 21 handlers into `admin_stats.go` (76), `admin_users.go` (282), `admin_plugins.go` (135), `admin_announce.go` (105) and `admin_audits.go` (23). Same package move: no new interfaces, no route changes, no request/response changes.
+- `server/internal/README.md` entry table now lists the new files and the actual `api/chat` files (`conversation_create.go`, `conversation_prefs.go`, `members.go`).
+- Invariant: REST/WS contracts, auth, status codes, error copy and all business behavior are unchanged; `go test ./internal/api/admin ./internal/router` passes.

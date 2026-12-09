@@ -8,6 +8,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Project structure
+
+- **`api/admin` split by responsibility**: the 615-line `admin.go` is now 89 lines (types, constructor and the shared audit helper only), with 21 handlers moved into `admin_stats.go`, `admin_users.go`, `admin_plugins.go`, `admin_announce.go` and `admin_audits.go`. `server/internal/README.md` entry table updated. Pure file move: REST/WS contracts and behavior are unchanged.
+
 ### Performance
 
 - **Auth hot path skips heavy user columns**: `UserStore.ByIDBasic` now omits `avatar` (MEDIUMTEXT) and `avatar_thumb` (TEXT) in addition to `password_hash`; the `Auth` middleware uses it. Every authenticated REST request reads ~256KB less avatar + 16KB thumbnail + 60B hash. The three 2FA writes and password re-auth now reload the full row via `ByID` before `Save`/hash comparison.

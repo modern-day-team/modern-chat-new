@@ -896,3 +896,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **方案**：`AdminHandler.statsSnapshot` 用 `sync.Mutex` 做单飞加载，命中 15 秒窗口直接返回快照；并发请求在锁内只跑一轮查询；任何一步失败都不写缓存，下次请求重试。
 - **实时字段**：在线数与运行时长不进缓存，仍每请求从 WS Hub / 进程启动时间读取。
 - **取舍**：概览允许最长 15 秒延迟，换来刷新风暴下的查询收敛；后台其他列表/详情接口不受影响。
+
+### 13.26 admin handler 按职责拆包（2026-12-06）
+- **问题**：`api/admin/admin.go` 累积到 615 行，用户治理、插件管理、公告、审计、统计五类 handler 混在一个文件，定位与维护成本高。
+- **拆分**：保留 `admin.go` 89 行，只放类型定义、构造器、共享审计 helper 与统计缓存字段；21 个 handler 按职责搬入 `admin_stats.go`（76）、`admin_users.go`（282）、`admin_plugins.go`（135）、`admin_announce.go`（105）、`admin_audits.go`（23）。同包内移动，不新增接口、不改路由、不改请求/响应。
+- **文档**：`server/internal/README.md` 传输层入口表同步列出新文件与 `api/chat` 实际的 `conversation_create.go` / `conversation_prefs.go` / `members.go`。
+- **不变式**：REST/WS 契约、鉴权、状态码、错误文案与各业务行为不变；`go test ./internal/api/admin ./internal/router` 通过。
