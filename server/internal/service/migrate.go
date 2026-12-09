@@ -190,7 +190,7 @@ func (s *MigrateService) Preview(legacyID int32) (*PreviewResult, error) {
 			Username:        u.Username,
 			Nickname:        legacyNickname(u.Username, u.ID),
 			Email:           legacyStr(u.Email),
-			AvatarURL:       legacyAvatarURL(u.Avatar),
+			AvatarURL:       legacyAvatarURL(s.cfg.LegacyUploadBase, u.Avatar),
 			CreatedAt:       formatLegacyTime(parseLegacyTime(u.CreatedAtS)),
 			AlreadyMigrated: migrated,
 		},
@@ -759,8 +759,9 @@ func legacyNickname(raw string, legacyID int32) string {
 
 // legacyAvatarURL 旧站头像地址改写（契约 §5）：
 // 已是 http(s):// 的原样保留；default_avatar.png 视为未设置；
-// 其余相对路径拼上旧站上传目录前缀。
-func legacyAvatarURL(raw *string) string {
+// 其余相对路径拼上旧站上传目录前缀 base（LEGACY_UPLOAD_BASE）。
+// base 未配置时相对路径返回空——不产出无法访问的链接，也不猜站点地址。
+func legacyAvatarURL(base string, raw *string) string {
 	s := strings.TrimSpace(legacyStr(raw))
 	if s == "" || strings.EqualFold(s, "default_avatar.png") {
 		return ""
@@ -769,11 +770,12 @@ func legacyAvatarURL(raw *string) string {
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		return s
 	}
-	return legacyUploadBase + strings.TrimLeft(s, "/")
+	prefix := strings.TrimRight(strings.TrimSpace(base), "/")
+	if prefix == "" {
+		return ""
+	}
+	return prefix + "/" + strings.TrimLeft(s, "/")
 }
-
-// legacyUploadBase 旧站上传文件公网前缀（契约 §5 指定的改写目标）。
-const legacyUploadBase = "https://chat.modern-chat.top/chat/"
 
 // isLegacyFileMessage 判断旧站消息是否为文件/图片（转文本占位）。
 func isLegacyFileMessage(r legacyMessageRow) bool {

@@ -20,10 +20,14 @@ type Config struct {
 	LegacyAPISecret string
 	// LegacyDBDSN 旧站 MySQL 只读 DSN（LEGACY_DB_DSN）。
 	// 为空 = 迁移功能整体关闭；服务只读旧库，绝不写入。
-	LegacyDBDSN   string
-	Migrate       bool
-	PluginMaxSize int64
-	FrontendURLs  []string // 允许的前端来源（WS Origin + CORS 白名单 + 找回密码链接）
+	LegacyDBDSN string
+	// LegacyUploadBase 旧站上传目录公网前缀（LEGACY_UPLOAD_BASE），如
+	// https://legacy.example.com/chat/，用于把旧站头像的相对路径改写成可访问地址。
+	// 留空 = 不改写相对路径（头像留空），迁移其余部分照常进行。
+	LegacyUploadBase string
+	Migrate          bool
+	PluginMaxSize    int64
+	FrontendURLs     []string // 允许的前端来源（WS Origin + CORS 白名单 + 找回密码链接）
 	// MinClientVersion 最低客户端版本（如 0.2.0）；空表示不限制。
 	// 仅作提示：各端通过 /api/client/version 探测，不阻断旧端登录。
 	MinClientVersion string
@@ -260,6 +264,7 @@ func Load() (Config, error) {
 		LogLevel:            getv("LOG_LEVEL", "info"),
 		LegacyAPISecret:     getv("LEGACY_API_SECRET", ""),
 		LegacyDBDSN:         getv("LEGACY_DB_DSN", ""),
+		LegacyUploadBase:    getv("LEGACY_UPLOAD_BASE", ""),
 		Migrate:             getv("MIGRATE", "false") == "true",
 		PluginMaxSize:       geti("PLUGIN_MAX_SIZE", 1<<20),
 		MinClientVersion:    strings.TrimSpace(os.Getenv("MIN_CLIENT_VERSION")),
