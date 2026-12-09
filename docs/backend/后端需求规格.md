@@ -149,6 +149,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | PUT `/api/conversations/:id/avatar` | `{avatar}`（空串=恢复默认） | `{ok:true}`；群主 / 管理员；URL 必须属于本站存储 |
 | PUT `/api/conversations/:id/mute-all` | `{muted:boolean}` | `{ok:true}`；群主 / 管理员；全员禁言后群主与管理员仍可发言（规范端点） |
 | POST `/api/conversations/:id/mute-all` | 同上 | 旧动作端点（deprecated） |
+| POST `/api/upload/presign` | `{kind,name,size,contentType}` | 对象存储直传凭据；本地存储返回 `{supported:false}`。S3 兼容存储返回 `{supported:true,key,publicUrl,contentType,expiresIn,uploadUrl,postUrl?,postFields?,preferredMethod?}`。**新客户端必须优先用 `postUrl` + `postFields` 发 multipart POST**（policy 已签 `content-length-range=[1,类型上限]`，`file` 字段最后），`uploadUrl` 为无长度约束的 PUT 兼容字段，仅供旧客户端使用；签名失败时新字段缺失，前端回退 multipart 上传 |
 | POST `/api/upload?kind=image\|audio\|sticker\|file\|video` | multipart `file`（图片 ≤8 MB / 语音 ≤5 MB / 表情 ≤2 MB / 群文件 ≤20 MB / **视频 ≤30 MB，均后台可配**） | `{kind, size, url}`；**按文件头判定真实类型**（伪装扩展名 → 400）；**流式处理**（multipart 分段直接交给存储层，文件不整块进内存）；每用户 10 次/分限流。**图片服务端统一转 WebP**：`kind=image\|sticker` 的静态 JPEG/PNG 在落盘前转为 WebP（最长边 1600、质量 82、保留 alpha）；GIF 动画跳过、像素超限拒绝转换、转换失败或变大保留原图，绝不阻断上传；兼容非 Web 来源（移动端/第三方客户端）。**每张图只存一份**：服务端不再生成缩略图，气泡与灯箱同源 |
 | GET `/uploads/<年>/<月>/<文件名>` | — | 静态文件（始终挂载，兼容历史 URL）。**必须登录**：`Authorization: Bearer` 或同源 `mc_auth` cookie（`UploadAuth`）；未登录 401，封禁 403；目录列举 404；`Cache-Control: private, max-age=31536000, immutable`（文件名随机不可变，仅浏览器私有缓存，禁止代理共享）、`ETag`（mtime+size，条件请求 304）、`X-Content-Type-Options: nosniff`；标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`，支撑视频拖动播放与流式传输；gzip 排除该路径避免二次压缩。维护模式下非管理员不可访问。S3 模式的新文件由桶/CDN 提供，不经过此鉴权 |
 | GET `/api/favorites` | `?limit=1..200`（默认 100） | `FavoriteItem[]`（按收藏时间倒序）；**空时返回 `[]` 而非 `null`** |
@@ -210,8 +211,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`；`BackupFile = {name,size,createdAt}` |
 | POST `/api/admin/backups` | — | `{ok:true,file}`；依赖 `mysqldump`（`MYSQLDUMP_PATH`） |
 | GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,progress?,auto}`；前端轮询；`repo` = Release 托管仓库（发行版模式展示用）；`progress` = 下载进度 `{percent,phase,bytes,total}`；`auto` = 自动更新运行态（见下方实体形状）；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
-| POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
+| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；普通管理员可调用（只读诊断）；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
+| POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；**仅站长可调用**；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
 | POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50；源码模式下 `fromSha` 取「已构建 commit 记录」（`DATA_DIR/logs/update-built-sha`），`toSha` 记录本次实际构建出的目标 commit（源码更新改为一次性工作区后安装目录不再 `git pull`，其 HEAD 长期停在旧位置，故不以安装目录 HEAD 作为版本依据）；进程自重启后加载索引时把遗留的 `restarting` 结算为 `success`，避免任务永远停在「重启中」 |
@@ -224,7 +225,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活） |
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
-| GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer` | Prometheus 文本格式 |
+| GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
 ### 3.3 WebSocket（`/ws`）
 
@@ -360,7 +361,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - 慢查询：GORM `SlowThreshold=200ms` 记 warning
 - panic：Recover 中间件 → 500 + error 级含堆栈
 - 健康检查 `GET /api/health` 免鉴权
-- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`
+- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。
 
 ## 9. 配置与部署
 

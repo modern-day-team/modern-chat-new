@@ -7,6 +7,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/minio/minio-go/v7"
 )
 
 // ErrPresignNotSupported 表示当前存储后端不支持浏览器直传（例如本地磁盘）。
@@ -19,10 +21,12 @@ const (
 	MaxPresignTTL = 7 * 24 * time.Hour
 )
 
-// Presigner 让浏览器把文件直传到存储后端，服务端只签发一次性 PUT URL。
+// Presigner 让浏览器把文件直传到存储后端，服务端只签发一次性上传凭据。
 type Presigner interface {
-	// PresignPut 返回一个 HTTP PUT 到 key 的预签名地址。
+	// PresignPut 返回一个 HTTP PUT 到 key 的预签名地址（兼容旧客户端，不绑定长度）。
 	PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error)
+	// PresignPost 返回带 content-length-range 的 POST policy，新客户端优先使用。
+	PresignPost(ctx context.Context, key, contentType string, minSize, maxSize int64, ttl time.Duration) (string, map[string]string, error)
 }
 
 // PublicURLer 把存储 key 还原为浏览器可访问的公网地址。
@@ -149,6 +153,34 @@ func (s *S3Storage) PresignPut(ctx context.Context, key, contentType string, ttl
 	return u.String(), nil
 }
 
+// PresignPost 为 S3 兼容存储签发带长度约束的 POST policy。
+// POST 策略把 content-length-range 签进 policy，服务端与浏览器都无法绕过，
+// 修复 PUT 预签名只绑定 key/Content-Type、客户端可声明小文件后上传大对象的问题。
+func (s *S3Storage) PresignPost(ctx context.Context, key, contentType string, minSize, maxSize int64, ttl time.Duration) (string, map[string]string, error) {
+	ttl = clampPresignTTL(ttl)
+	policy := minio.NewPostPolicy()
+	if err := policy.SetBucket(s.bucket); err != nil {
+		return "", nil, err
+	}
+	if err := policy.SetKey(key); err != nil {
+		return "", nil, err
+	}
+	if err := policy.SetContentType(contentType); err != nil {
+		return "", nil, err
+	}
+	if err := policy.SetContentLengthRange(minSize, maxSize); err != nil {
+		return "", nil, err
+	}
+	if err := policy.SetExpires(time.Now().Add(ttl)); err != nil {
+		return "", nil, err
+	}
+	u, fields, err := s.client.PresignedPostPolicy(ctx, policy)
+	if err != nil {
+		return "", nil, err
+	}
+	return u.String(), fields, nil
+}
+
 // PublicURL 返回 S3 对象的公网访问地址。
 func (s *S3Storage) PublicURL(key string) string {
 	return strings.TrimRight(s.publicBase, "/") + "/" + strings.TrimLeft(key, "/")
@@ -157,6 +189,11 @@ func (s *S3Storage) PublicURL(key string) string {
 // PresignPut 对本地存储永远返回 ErrPresignNotSupported。
 func (l *LocalStorage) PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
 	return "", ErrPresignNotSupported
+}
+
+// PresignPost 对本地存储永远返回 ErrPresignNotSupported。
+func (l *LocalStorage) PresignPost(ctx context.Context, key, contentType string, minSize, maxSize int64, ttl time.Duration) (string, map[string]string, error) {
+	return "", nil, ErrPresignNotSupported
 }
 
 // PublicURL 返回本地存储的访问地址。

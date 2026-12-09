@@ -252,7 +252,7 @@ func TestAdminGroupsList(t *testing.T) {
 		t.Fatalf("应只发 2 条查询（COUNT + 列表），实际 %d: %+v", len(*calls), *calls)
 	}
 	// 关键词里的 % 和 _ 必须转义，否则会变成通配符。
-	pattern := "%50\\%\\_%"
+	pattern := "%50!%!_%"
 	assertArgs(t, "COUNT", (*calls)[0].args, []sqldriver.Value{int64(2), pattern})
 	assertArgs(t, "列表", (*calls)[1].args, []sqldriver.Value{int64(2), pattern, int64(50), int64(100)})
 	if !strings.Contains((*calls)[1].query, "ORDER BY c.id DESC") {

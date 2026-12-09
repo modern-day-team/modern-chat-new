@@ -119,7 +119,12 @@ func (h *AdminUpdateHandler) Check(c *gin.Context) {
 // Start 启动更新任务（异步执行；前端轮询 Status 看进度）。
 // 请求体可选 {"mode":"release"|"source"}，省略时按当前部署方式。
 func (h *AdminUpdateHandler) Start(c *gin.Context) {
+	// 先判可用性：不可用环境统一 400（与既有集成测试契约一致），
+	// 可用环境再收紧到站长，避免普通管理员触发拉代码 / 重启服务。
 	if !h.ensureAvailable(c) {
+		return
+	}
+	if !h.requireOwner(c) {
 		return
 	}
 	if !h.ensureNotWatchBlocked(c) {
@@ -210,11 +215,12 @@ func (h *AdminUpdateHandler) checkPassword(admin *model.User, password string) b
 	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
 }
 
-// requireOwner 在线更新相关设置（更新方式、自动更新、实时源码更新）仅站长可操作。
+// requireOwner 在线更新执行与设置（启动更新、更新方式、自动更新、实时源码更新）仅站长可操作。
+// Check / Log / Jobs / JobLog 是只读诊断端点，普通管理员仍可访问。
 func (h *AdminUpdateHandler) requireOwner(c *gin.Context) bool {
 	admin := middleware.UserFrom(c)
 	if admin == nil || !admin.IsOwner {
-		httpx.Fail(c, http.StatusForbidden, "仅站长可操作在线更新设置")
+		httpx.Fail(c, http.StatusForbidden, "仅站长可操作在线更新")
 		return false
 	}
 	return true

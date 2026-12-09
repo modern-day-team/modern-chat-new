@@ -178,6 +178,10 @@ export interface PresignResponse {
   publicUrl?: string
   contentType?: string
   expiresIn?: number
+  /** 新字段：带 content-length-range 的 POST policy，优于无长度约束的 PUT URL。 */
+  postUrl?: string
+  postFields?: Record<string, string>
+  preferredMethod?: 'POST'
 }
 
 /** 与后端 presignKindMax 对齐：所有上传类型都应优先直传对象存储。 */
@@ -209,7 +213,7 @@ export async function requestPresign(
   return data as PresignResponse
 }
 
-/** 把文件直接 PUT 到对象存储，返回是否成功。 */
+/** 旧客户端 PUT 直传保留函数；新前端已改用 postToPresigned，不主动走这条无长度约束的路径。 */
 export async function putToPresigned(
   uploadUrl: string,
   blob: Blob,
@@ -223,6 +227,28 @@ export async function putToPresigned(
     signal: options.signal,
     // 预签名 URL 本身就是凭据；带 Cookie 会触发对象存储的 CORS credentials 约束，
     // 常见表现为 PUT 403/预检失败后回退到业务服务器。
+    withCredentials: false,
+  })
+  return response.ok
+}
+
+/** 把文件通过带长度约束的 POST policy 直传对象存储，返回是否成功。 */
+export async function postToPresigned(
+  postUrl: string,
+  fields: Record<string, string>,
+  blob: Blob,
+  name: string,
+  options: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
+): Promise<boolean> {
+  const body = new FormData()
+  // 策略字段必须全部出现在 file 之前；服务端签发的字段已含 Content-Type。
+  for (const [key, value] of Object.entries(fields)) body.append(key, value)
+  body.append('file', blob, name)
+
+  const response = await uploadWithProgress(postUrl, body, {
+    method: 'POST',
+    onProgress: options.onProgress,
+    signal: options.signal,
     withCredentials: false,
   })
   return response.ok
@@ -312,9 +338,11 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
       } catch {
         presign = null
       }
-      if (presign?.supported && presign.uploadUrl && presign.publicUrl) {
+      if (presign?.supported && presign.publicUrl && presign.postUrl && presign.postFields) {
+        // 没有 postFields（旧服务端或 POST policy 签名失败）时绝不退回无长度约束的 PUT，
+        // 直接落到下面的 multipart 上传。
         try {
-          const ok = await putToPresigned(presign.uploadUrl, input.blob, presign.contentType ?? input.blob.type, {
+          const ok = await postToPresigned(presign.postUrl, presign.postFields, input.blob, input.name, {
             onProgress: applyProgress,
             signal: controller.signal,
           })

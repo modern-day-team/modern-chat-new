@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"log/slog"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -64,7 +65,8 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	imageMax, audioMax, fileMax, videoMax := h.limits()
-	if _, msg := validatePresign(kind, req.Size, imageMax, audioMax, fileMax, videoMax); msg != "" {
+	maxSize, msg := validatePresign(kind, req.Size, imageMax, audioMax, fileMax, videoMax)
+	if msg != "" {
 		httpx.Fail(c, 400, msg)
 		return
 	}
@@ -96,7 +98,16 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 		publicURL = p.PublicURL(key)
 	}
 
-	c.JSON(200, gin.H{
+	// 新客户端优先使用带 content-length-range 的 POST policy；PUT URL 仅为旧客户端保留。
+	// 签名 POST 失败不阻断旧链路，但新客户端拿不到 postFields 会回退 multipart，不会降级到无长度约束的 PUT。
+	postURL, postFields, postErr := presigner.PresignPost(
+		c.Request.Context(), key, contentType, 1, maxSize, service.DefaultPresignTTL)
+	if postErr != nil && !errors.Is(postErr, service.ErrPresignNotSupported) {
+		slog.Warn("presign post policy failed", "err", postErr.Error(), "kind", kind)
+		postURL, postFields = "", nil
+	}
+
+	resp := gin.H{
 		"supported":   true,
 		"kind":        kind,
 		"key":         key,
@@ -104,5 +115,11 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 		"publicUrl":   publicURL,
 		"contentType": contentType,
 		"expiresIn":   int(service.DefaultPresignTTL.Seconds()),
-	})
+	}
+	if postURL != "" && len(postFields) > 0 {
+		resp["postUrl"] = postURL
+		resp["postFields"] = postFields
+		resp["preferredMethod"] = "POST"
+	}
+	c.JSON(200, resp)
 }

@@ -103,6 +103,10 @@ func TestLocalStoragePresignUnsupported(t *testing.T) {
 	if !errors.Is(err, ErrPresignNotSupported) {
 		t.Fatalf("err = %v, want ErrPresignNotSupported", err)
 	}
+	_, _, err = l.PresignPost(context.Background(), "2026/01/abc.jpg", "image/jpeg", 1, 1<<20, time.Minute)
+	if !errors.Is(err, ErrPresignNotSupported) {
+		t.Fatalf("PresignPost err = %v, want ErrPresignNotSupported", err)
+	}
 }
 
 func TestLocalStoragePublicURL(t *testing.T) {

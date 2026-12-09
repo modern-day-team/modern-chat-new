@@ -252,7 +252,7 @@ func New(d Deps) *gin.Engine {
 	api.GET("/health", siteapi.Health)
 	api.GET("/version", siteapi.Version)
 	// Prometheus 指标（可通过 METRICS_TOKEN 加 Bearer 保护）
-	api.GET("/metrics", metrics.Handler(d.Cfg.MetricsToken))
+	api.GET("/metrics", metrics.Handler(d.Cfg.MetricsToken, d.Cfg.GinMode != "release"))
 	// 站点信息（免鉴权）：站点名、注册开关、消息长度/撤回时限/上传上限。
 	// 不含任何密钥类配置。
 	siteH := siteapi.NewSiteHandler(settings, d.Mailer, users, d.Cfg.Call)

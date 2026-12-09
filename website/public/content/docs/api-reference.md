@@ -182,6 +182,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | 方法 路径 | 请求 | 响应 / 说明 |
 |---|---|---|
 | POST `/api/upload?kind=image\|audio\|sticker\|file\|video` | multipart `file` | `{kind, size, url}`。上限：图片 8MB / 语音 5MB / 表情 2MB / 群文件 20MB / 视频 30MB（后台可配）。**按文件头判真实类型**（伪装扩展名→400）；流式处理；每用户 10 次/分 |
+| POST `/api/upload/presign` | `{kind,name,size,contentType}` | 对象存储直传凭据；本地存储 `{supported:false}`。S3 返回 `{supported:true,key,publicUrl,contentType,expiresIn,uploadUrl,postUrl?,postFields?,preferredMethod?}`；**新客户端优先用 `postUrl`+`postFields` 发 POST multipart**（policy 签 `content-length-range=[1,类型上限]`，`file` 字段最后）；`uploadUrl` 是无长度约束的 PUT 兼容字段，仅供旧客户端 |
 | GET `/uploads/<年>/<月>/<文件名>` | — | 静态文件。**必须登录**（Bearer 或同源 `mc_auth` cookie）；未登录 401、封禁 403；维护模式非管理员不可访问；`Cache-Control: private`。S3 模式新文件由桶/CDN 直出 |
 | GET `/api/conversations/:id/files` | — | `ConversationFile[]`（≤100，新→旧） |
 | POST `/api/conversations/:id/files` | `{name, url, size}` | `ConversationFile`；`url` 须属本站存储 |

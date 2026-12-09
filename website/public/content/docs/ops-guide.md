@@ -85,7 +85,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `RELEASE_REPO_GITHUB` | `modern-day-team/modern-chat-new` | 否 | Release 托管仓库（`owner/repo`）：显式 URL 未配置时用它派生更新源，Release 放在 fork / 镜像仓库时配置 |
 | `GITHUB_TOKEN` | 空 | 否 | GitHub API 令牌（可选）：匿名 `api.github.com` 限流 60 次/小时/IP，配置后提升到 5000 次/小时，并支持私有仓库检查。仅随 GitHub 域更新请求发送，不落日志 |
 | `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | 空 / `/app` | 否 | 统一登录（聚合登录中心）：全部配置才启用，未启用时 `/api/auth/sso/*` 一律 404。`SSO_APP_BASE` 与前端挂载前缀一致（站点根部署设为空）。Provider 是 `Modernchat-Hub`（不是 SSO 服务）：`SSO_HUB_URL` 填 Hub 对外地址，`SSO_CLIENT_ID/SECRET` 在 Hub 概览页由管理员注册获取（secret 仅显示一次），详见 `docs/ops/客户端接入指南.md` |
-| `METRICS_TOKEN` | 空 | 否 | 非空时 `GET /api/metrics` 需 `Authorization: Bearer <token>`；留空则同站可匿名抓取，公网部署建议设置 |
+| `METRICS_TOKEN` | 空 | 生产必填 | 非空时 `GET /api/metrics` 需 `Authorization: Bearer <token>`；`GIN_MODE=release` 时留空直接 401，仅开发环境允许匿名抓取 |
 | `LEGACY_API_SECRET` | 空 | 否 | 旧站迁移密钥（≥32 字节），必须与旧站 `chat/migrate_config.php` 的 `MC_MIGRATE_SECRET` 完全一致。留空则 `/api/migrate/*` 全部返回「迁移未启用」 |
 | `LEGACY_DB_DSN` | 空 | 否 | 旧站库（**只读账号**）连接串，迁移程序只读不写。生产示例：`legacy_ro:<密码>@tcp(127.0.0.1:3306)/chat?charset=utf8mb4&parseTime=True&loc=Local` |
 | `LEGACY_UPLOAD_BASE` | 空 | 否 | 旧站上传目录的公网前缀（如 `https://legacy.example.com/chat/`），用于把旧站头像的相对路径改写成可访问地址。为空时相对路径头像按未设置处理（返回空）；已是 `http(s)://` 的绝对地址原样保留 |
@@ -455,7 +455,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 - 健康检查：`GET /api/health`（无需鉴权）
 - 版本信息：`GET /api/version`
-- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`），导出路由级请求计数与在线连接数
+- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数与在线连接数
 
 ```bash
 # 看某个用户当天做了什么
