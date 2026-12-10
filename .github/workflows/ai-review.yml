@@ -67,11 +67,10 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: 开启自动合并并删除 head 分支
+      - name: 开启自动合并
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -uo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -103,46 +102,18 @@ jobs:
             sleep 5
           done
 
-          # 2) 开启自动合并：同一 PR 可能触发多次本工作流，重复调用报错一律重试，不让 job 失败
-          auto_ok=0
+          # 2) 开启自动合并后立即退出：本 job 本身是 check run，长时间 in_progress
+          #    会让 PR 处于 UNSTABLE，反而阻塞 GitHub 原生 auto-merge。
           for attempt in $(seq 1 6); do
             if out=$(gh pr merge "$pr" --auto --squash --repo "$repo" 2>&1); then
-              log "已开启自动合并（第 ${attempt} 次尝试）"
-              auto_ok=1
-              break
+              log "已开启自动合并（第 ${attempt} 次尝试），后续由 GitHub 原生 auto-merge 完成"
+              exit 0
             fi
             log "开启自动合并失败（第 ${attempt} 次）：$(echo "$out" | tr '\n' ' ')"
             [ "$(pr_state)" = "MERGED" ] && exit 0
             case "$out" in
-              *"not allowed"*) log "仓库不允许自动合并，改走直接合并兜底"; break ;;
+              *"not allowed"*) break ;;
             esac
             sleep 15
           done
-
-          # 3) 等待合并真正完成（最多约 15 分钟）
-          merged=0
-          for i in $(seq 1 90); do
-            if [ "$(pr_state)" = "MERGED" ]; then merged=1; break; fi
-            sleep 10
-          done
-
-          # 4) 兜底：检查已通过且可合并时直接 squash 合并，不依赖 auto-merge
-          if [ "$merged" != "1" ]; then
-            info=$(pr_info)
-            set -- $info
-            log "仍未合并：state=${1:-UNKNOWN} mergeable=${2:-UNKNOWN} mergeState=${3:-UNKNOWN}"
-            if [ "${2:-UNKNOWN}" = "MERGEABLE" ] && { [ "${3:-UNKNOWN}" = "CLEAN" ] || [ "${3:-UNKNOWN}" = "UNSTABLE" ] || [ "${3:-UNKNOWN}" = "HAS_HOOKS" ]; }; then
-              if out=$(gh pr merge "$pr" --squash --repo "$repo" 2>&1); then
-                log "已直接 squash 合并"
-              else
-                log "直接合并失败：$(echo "$out" | tr '\n' ' ')"
-              fi
-            fi
-          fi
-
-          if [ "$(pr_state)" != "MERGED" ]; then
-            echo "::warning::PR 未在时限内完成合并，跳过分支删除"
-            exit 0
-          fi
-          gh api -X DELETE "repos/${repo}/git/refs/heads/${HEAD_REF}" >/dev/null 2>&1 \
-            && log "deleted ${HEAD_REF}" || log "branch already deleted"
+          echo "::warning::未能开启自动合并，请检查仓库 auto-merge 与规则集设置"
