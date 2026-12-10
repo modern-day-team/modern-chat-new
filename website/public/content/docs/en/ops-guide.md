@@ -533,12 +533,12 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 
 ## 9. CI & AI PR Review
 
-The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.2.1` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. From 0.2.1, documentation files skip SQL/command deterministic rules and `--local` honors `.gatekeeper.yml` ignore patterns.
+The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.3.1` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. 0.3.1 adds a second deep-review pass and file-level context (20 files / 400k chars by default) on top of 0.2.1, and keeps SQL/command deterministic rules out of documentation files.
 
 ### 9.1 Setup
 
 1. **Settings → Secrets and variables → Actions → New repository secret**: create `GATEKEEPER_ACCESS_KEY` (also used as the model API key).
-2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.2.1`.
+2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.3.1`.
 3. Review rules live in `docs/collaboration/代码审查技能.md`, loaded via `GATEKEEPER_RULE_FILES` from the **base branch**; edit that file instead of the workflow.
 4. The old `AI_REVIEW_API_KEY`, `AI_REVIEW_API_BASE`, `AI_REVIEW_MODEL` and `.pr_agent.toml` are no longer needed.
 
