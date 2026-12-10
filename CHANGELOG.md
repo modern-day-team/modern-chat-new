@@ -17,6 +17,8 @@
 
 ### 变更
 
+- **AI PR 审查从 PR-Agent 切换为 Gatekeeper**：`.github/workflows/ai-review.yml` 固定安装 `gatekeeper==0.2.0`，执行 `gatekeeper review --ci --json`；审查规则改为从基线分支读取 `docs/collaboration/代码审查技能.md`。Gatekeeper CLI 自身以 critical 判定门禁（1 阻断 / 0 放行 / 3 凭据无效），不再需要 PR-Agent 的评论抓取脚本与 `.pr_agent.toml`；仓库 Secret 改为 `GATEKEEPER_ACCESS_KEY`。
+
 - **`api/admin` 按职责拆包**：`admin.go` 从 615 行收敛到 89 行，仅保留类型、构造与审计 helper；21 个 handler 移入 `admin_stats.go`、`admin_users.go`、`admin_plugins.go`、`admin_announce.go`、`admin_audits.go`。纯文件移动，REST/WS 契约与行为不变。
 - **鉴权热路径跳过用户大字段**：`UserStore.ByIDBasic` 再跳过 `avatar` / `avatar_thumb`；`Auth` 中间件改用轻量行，单个已登录请求少读约 272KB。2FA 写回与密码再认证改为先 `ByID` 重载完整行，避免空字段覆盖或校验失败。
 - **插件列表不再读 WASM 大字段**：`ServerPluginStore.All` 只取列表元数据，跳过 `wasm_data`；依赖解析用 `AllBrief`（仅 name/version/enabled），从 N×8MB 降到 KB 级。

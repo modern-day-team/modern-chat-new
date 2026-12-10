@@ -30,9 +30,9 @@
 
 - base 分支固定为 `main`，compare 为功能分支；PR 标题即合并后的提交信息，遵循 §3 的 Conventional Commits + 中文描述。
 - 正文至少写清：**动机 / 影响面**、验证命令与结果、关联文档或 issue、是否破坏契约。文档与代码必须已在同一个分支里提交完成（§4）。
-- 合并前必须满足：CI 全绿（`repo` / `server` / `web` / `website` 四组 job）、`PR-Agent` 门禁通过（AI 未发现 `Possible Issue` / `Security` / `Bug`）、分支已 rebase 到最新 `main`。
+- 合并前必须满足：CI 全绿（`repo` / `server` / `web` / `website` 四组 job）、Gatekeeper 门禁通过（AI 未发现 critical 问题）、分支已 rebase 到最新 `main`。
 - 合并方式默认 **Squash Merge**：一个 PR 在 `main` 上留一条干净的提交，PR 标题就是最终提交信息。确需保留多提交语义时用 Rebase Merge，并在 PR 中说明原因。
-- **AI 只负责开发、推送分支、创建 PR、贴自检结果，然后停下；不得手动 approve 或 merge。** 合并由仓库自动合并策略执行：`PR-Agent` 门禁 + CI 全绿后自动 Squash；需要人工干预时由用户操作。
+- **AI 只负责开发、推送分支、创建 PR、贴自检结果，然后停下；不得手动 approve 或 merge。** 合并由仓库自动合并策略执行：Gatekeeper 门禁 + CI 全绿后自动 Squash；需要人工干预时由用户操作。
 - 紧急修复也走 `hotfix/*` 分支 + 加急 PR，不直接 push `main`。
 - 仓库已开启 `delete_branch_on_merge`，PR 合并后自动删除远端 head 分支；本地执行 `git switch main && git pull --rebase && git branch -d <branch>`。
 
@@ -44,7 +44,7 @@
 2. 从最新 `main` 建分支（命名见 §1），小步实现：一个提交只做一件事，不把无关重构塞进功能提交。
 3. 按 §5 自检，确保提交后代码可直接运行。
 4. 按 §4 在同一次提交内更新文档与 `CHANGELOG.md`。
-5. 显式 `git add <路径>` → `git commit` → `git push -u origin <分支名>` → 创建 PR 到 `main`。**每完成一个模块自动做到 PR 就绪，无需等用户提醒；合并由仓库自动合并策略执行（PR-Agent 门禁 + CI 全绿），AI 不手动 merge。**
+5. 显式 `git add <路径>` → `git commit` → `git push -u origin <分支名>` → 创建 PR 到 `main`。**每完成一个模块自动做到 PR 就绪，无需等用户提醒；合并由仓库自动合并策略执行（Gatekeeper 门禁 + CI 全绿），AI 不手动 merge。**
 6. PR 创建后贴出自检结果与文档链接；自动合并完成后同步本地 `main` 并删除分支。
 
 若工作区存在非本次任务产生的改动，必须按路径显式 `git add`，不要 `git add -A` 一把梭。
@@ -170,7 +170,7 @@ powershell -File website/scripts/sync-docs.ps1   # 中文文档改过时
 
 - AI 完成一个模块后自动从最新 `main` 建分支 → `git add` → `commit` → `push -u origin <分支>` → 创建 PR 到 `main`，无需用户提醒。
 - 文档与代码必须在同一次提交内更新；用户可见增量必须写入 `CHANGELOG.md [未发布]`。
-- PR 正文贴自检命令与结果、文档链接；**AI 到此停下，不手动 approve、不 merge**；仓库在 `PR-Agent` 门禁与 CI 全绿后自动 Squash 合并。
+- PR 正文贴自检命令与结果、文档链接；**AI 到此停下，不手动 approve、不 merge**；仓库在 Gatekeeper 门禁与 CI 全绿后自动 Squash 合并。
 - 非本次任务的未提交改动不碰，按路径显式 `git add`。
 - AI 本地规则文件只留本地，不提交、不推送。
 - 回滚同样走 `revert` 分支 + PR；需要合并或回滚时先说明方案，由用户确认后再执行。

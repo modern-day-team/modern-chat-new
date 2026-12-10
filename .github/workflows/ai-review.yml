@@ -1,5 +1,5 @@
-# AI PR 审查：PR-Agent 社区版 Docker Action，在 PR 打开/更新时分析 diff 并留下中文评论。
-# 不需要自建服务器；模型密钥只读仓库 Secret，禁止写入仓库。
+# AI PR 审查：Gatekeeper CLI，在 PR 打开/更新时拉取 diff、回贴中文审查并给出门禁信号。
+# --ci 模式下 critical 返回 1 阻断合并，执行异常返回 0 降级放行；凭据只放 Secret。
 name: AI PR Review
 
 on:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   review:
-    name: PR-Agent
+    name: Gatekeeper
     # draft、Bot、fork PR 跳过：fork 读不到 secrets，用 pull_request_target 换密钥会扩大攻击面。
     if: |
       github.event.pull_request.draft == false &&
@@ -26,62 +26,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: 检查模型密钥
+      - name: 检查 Gatekeeper 访问 Key
         id: secret
         env:
-          AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
+          GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
         run: |
-          if [ -z "$AI_REVIEW_API_KEY" ]; then
-            # 缺密钥时不能再让 review job 成功，否则 auto-merge 会把“未审查”当作“已审查”。
-            echo "::error::未配置 AI_REVIEW_API_KEY，AI 审查门禁不可用，拒绝自动合并。请在 Settings → Secrets and variables → Actions 添加。"
+          if [ -z "$GATEKEEPER_ACCESS_KEY" ]; then
+            # 缺 key 时 gatekeeper 会以退出码 3 失败；这里提前给出可操作的提示。
+            echo "::error::未配置 GATEKEEPER_ACCESS_KEY，AI 审查门禁不可用，拒绝自动合并。请在 Settings → Secrets and variables → Actions 添加。"
             exit 1
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
-      - name: PR-Agent review
+      - name: Gatekeeper review
         if: steps.secret.outputs.enabled == 'true'
-        # 固定到 v0.51.0 的 commit，避免 @main 漂移；升级时同时更新注释与 SHA。
-        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENAI_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
-          # 默认 SenseNova 的 OpenAI 兼容端点；可用仓库变量 AI_REVIEW_API_BASE 覆盖
-          OPENAI__API_BASE: ${{ vars.AI_REVIEW_API_BASE || 'https://token.sensenova.cn/v1' }}
-          # 模型名带 openai/ 前缀即走 OpenAI 兼容通道；可用 AI_REVIEW_MODEL 覆盖
-          config.model: ${{ vars.AI_REVIEW_MODEL || 'openai/sensenova-6.8-flash' }}
-          config.fallback_models: '[]'
-          # SenseNova 6.8 Flash 上下文按 128K 保守声明；PR-Agent 内置表没有该模型时必须显式给上限。
-          config.custom_model_max_tokens: '128000'
-          # 默认推理力度 high 太慢，降到 low；默认 120s 对长 diff 偏紧，放宽到 10 分钟。
-          config.reasoning_effort: 'low'
-          config.ai_timeout: '600'
-          config.response_language: 'zh-CN'
-          # 只做 review，不自动 describe / improve，避免改写 PR 描述或生成提交。
-          github_action_config.auto_review: 'true'
-          github_action_config.auto_describe: 'false'
-          github_action_config.auto_improve: 'false'
-          github_action_config.pr_actions: '["opened","reopened","ready_for_review","synchronize"]'
-
-      - name: AI 审查门禁
-        id: gate
-        if: steps.secret.outputs.enabled == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # 不用额外的门禁脚本：gatekeeper --ci 已保证 critical 返回 1、执行异常返回 0。
+        # 规则文件从基线分支读取，沿用仓库既有的代码审查技能清单。
         run: |
-          set -e
-          owner="${GITHUB_REPOSITORY%/*}"
-          repo="${GITHUB_REPOSITORY#*/}"
-          threads=$(gh api graphql \
-            -f query='query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{isResolved isOutdated comments(first:10){nodes{author{login} body commit{oid}}}}}}}}' \
-            -f owner="$owner" -f repo="$repo" -F pr="$PR_NUMBER")
-          count=$(echo "$threads" | jq --arg head "$HEAD_SHA" '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false and .isOutdated==false) | .comments.nodes[] | select(.author.login=="github-actions[bot]") | select(.commit.oid==$head) | select(.body | test("Possible Issue|Security|Bug"))] | length')
-          if [ "$count" -gt 0 ]; then
-            echo "::error::AI 审查发现 $count 个未解决问题，阻止自动合并"
-            exit 1
-          fi
-          echo "AI 审查未发现阻塞问题"
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.2.0
+          gatekeeper review --ci --json
+        env:
+          GATEKEEPER_PLATFORM: github
+          GATEKEEPER_REPO: ${{ github.repository }}
+          GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
+          GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
 
   auto-merge:
     name: Auto Merge

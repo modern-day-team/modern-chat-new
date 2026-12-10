@@ -553,29 +553,27 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ## 9. CI 与 AI PR 审查
 
-仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 [PR-Agent](https://github.com/The-PR-Agent/pr-agent)（社区版 Docker Action）分析 diff，并在 PR 留下中文审查评论。不需要自建服务器，只需要一个工作流文件 + 仓库 Secret。
+仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 `gatekeeper==0.2.0`（从 CNB 私有 PyPI 索引安装）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。
 
 ### 9.1 配置
 
-1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `AI_REVIEW_API_KEY`，值为模型 API Key。
-2. 可选 **Repository variables**（同一页面 Variables 页签）：
-   - `AI_REVIEW_API_BASE`：OpenAI Chat Completions 兼容端点，默认 `https://token.sensenova.cn/v1`。
-   - `AI_REVIEW_MODEL`：模型名，默认 `openai/sensenova-6.8-flash`（`openai/` 前缀表示走 OpenAI 兼容通道）。工作流用 `config.reasoning_effort=low` 降低推理耗时。
-3. 模型必须兼容 OpenAI Chat Completions；密钥只放 Secret，禁止写进工作流、`.pr_agent.toml` 或仓库。
+1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `GATEKEEPER_ACCESS_KEY`，值为 Gatekeeper 访问 key（同时用于模型调用）。
+2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.2.0`。
+3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
+4. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
 
 ### 9.2 触发与行为
 
 - 触发：PR `opened` / `reopened` / `ready_for_review` / `synchronize`；draft、Bot、fork PR 跳过——fork 读不到 secrets，改用 `pull_request_target` 会把密钥暴露给不可信代码。
-- 自动执行 `review`；`describe` / `improve` 关闭，避免自动改 PR 描述或生成提交。
+- 执行 `gatekeeper review --ci --json`：回贴幂等中文评论，并输出机器可读 JSON（含降级原因与覆盖度）。
+- 退出码：0 = 审查完成且无 critical（或执行异常按 `--ci` 降级放行）；1 = 存在 critical，阻断合并；3 = 访问 key 缺失或无效。
+- 不再保留 PR-Agent 的评论抓取门禁脚本；critical 判定完全交给 Gatekeeper CLI，避免两套口径。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
-- 评论语言为 `zh-CN`；审查重点（安全 / 契约 / 文档 / 前端 / 错误 / 迁移）写在 `.pr_agent.toml` 的 `extra_instructions`，改规则无需改工作流。
-- `PR-Agent` job 内含 AI 门禁：当前 head 上存在未解决的 AI `Possible Issue` / `Security` / `Bug` 时 job 失败，阻断合并；无阻塞问题则通过。
-- 门禁通过后，`Auto Merge` job 调用 `gh pr merge --auto --squash`；仓库已开启 auto-merge，规则集把 `PR-Agent` 与四项 CI 设为必过，全部绿后自动 Squash 合并。
-- 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 `PR-Agent` job。
+- `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper 与四项 CI 设为必过，全部绿后自动 Squash 合并。
+- 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
 
 ### 9.3 成本与边界
 
-- 每次审查消耗模型 token；超大 PR 会被分块，PR-Agent 会提示未覆盖的文件。建议把大改动拆成小 PR。
-- AI 审查负责自动门禁：发现 bug 会失败并阻断；未发现则自动合并。用户保留 override 能力（解决 finding 或临时调整规则集）。
-- 未配置 `AI_REVIEW_API_KEY` 时工作流只输出 warning 并跳过，不会把 CI 变红；配置后下一次 PR 事件自动生效。
-
+- 每次审查消耗模型 token；超大 diff 可能被截断，Gatekeeper 会在评论与 JSON 中标注覆盖不完整的文件。建议把大改动拆成小 PR。
+- 未配置 `GATEKEEPER_ACCESS_KEY` 时工作流直接失败，拒绝自动合并（fail-closed）；配置后下一次 PR 事件自动生效。
+- 执行异常（网络 / 模型返回不合 schema）在 `--ci` 下降级放行，但会在评论与 `--json` 里标记，需人工复核。

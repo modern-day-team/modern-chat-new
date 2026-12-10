@@ -1,6 +1,6 @@
 # Code review skills
 
-This is the review baseline for PR-Agent, referenced by `extra_instructions` in `.pr_agent.toml`.
+This is the Gatekeeper review baseline, loaded by the workflow via `GATEKEEPER_RULE_FILES` from the base branch.
 
 ## 1. Security audit
 
