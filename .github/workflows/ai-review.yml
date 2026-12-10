@@ -43,7 +43,7 @@ jobs:
         # 不用额外的门禁脚本：gatekeeper --ci 已保证 critical 返回 1、执行异常返回 0。
         # 规则文件从基线分支读取，沿用仓库既有的代码审查技能清单。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.2.0
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.2.1
           gatekeeper review --ci --json
         env:
           GATEKEEPER_PLATFORM: github
