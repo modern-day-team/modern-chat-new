@@ -3,6 +3,7 @@ package chat
 import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -97,6 +98,10 @@ func (h *ConversationHandler) Clear(c *gin.Context) {
 			return
 		}
 		upTo = latest
+	} else if upTo > math.MaxUint32 {
+		// 下转到 uint 之前先卡上界，避免 32 位平台截断出错误的消息 ID。
+		httpx.Fail(c, http.StatusBadRequest, "upToId 不合法")
+		return
 	} else {
 		msg, err := h.msgs.ByID(uint(upTo))
 		if err != nil {
