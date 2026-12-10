@@ -533,6 +533,8 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 
 ## 9. CI & AI PR Review
 
+> **Current status (2026-12-11)**: AI PR review and auto-merge workflows are disabled. PRs run CI only and are reviewed/approved by a developer before a manual Squash merge. Sections 9.1–9.3 are kept as reference for re-enabling them.
+
 The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.6.0` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. 0.6.0 adds `--fail-closed`, `--incremental`, SARIF, an independent verifier, and dependency scanning for YAML plus `package-lock.json` / `poetry.lock` / `Cargo.lock`; the repo keeps a critical-only gate via `.gatekeeper.yml`.
 
 ### 9.1 Setup

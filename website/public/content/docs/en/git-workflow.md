@@ -30,12 +30,11 @@ Use `<type>/<scope>-<short-english-slug>`, lowercase kebab-case, no Chinese or s
 
 - Base is always `main`, compare is the topic branch. The PR title becomes the final commit message and follows §3 (Conventional Commits + Chinese description).
 - Body must state **motivation / impact**, verification commands and results, linked docs or issues, and whether contracts changed. Docs and code must already be committed on the branch (§4).
-- Merge gates: all CI jobs green (`repo` / `server` / `web` / `website`), the Gatekeeper gate passes (no critical findings from AI review), `Merge Authorization` passes, and the branch is rebased onto the latest `main`.
-  - Developer-authored PRs (author is listed in the `DEVELOPERS` repository variable): green CI + Gatekeeper is enough for auto-merge; no human approval needed.
-  - Other authors also need at least one `APPROVED` review from a developer on the **current head commit**; the authorization workflow reruns after approval and auto-merge proceeds.
-  - Native required approvals are 0; approval is enforced by the `Merge Authorization` workflow. Read-only collaborators cannot approve a merge.
+- Merge gates: all CI jobs green (`repo` / `server` / `web` / `website`), at least one developer with write/admin permission approves the **current head commit**, and the branch is rebased onto the latest `main`.
+- AI PR review and auto-merge workflows are currently **disabled**: PRs run CI only and are reviewed/merged manually with Squash; a new push dismisses the previous approval.
+- Read-only collaborators may comment but cannot approve a merge; direct pushes to `main` remain blocked.
 - Default merge strategy is **Squash Merge** — one clean commit per PR on `main`, with the PR title as the message. Use Rebase Merge only when preserving commit semantics matters, and say why in the PR.
-- **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it never manually approves or merges.** Merging is done by the repository auto-merge policy: Gatekeeper gate + green CI triggers an automatic Squash; the user still has override control.
+- **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it never manually approves or merges.** A developer reviews and approves, then Squash-merges manually; the repository no longer auto-merges.
 - Hotfixes also use a `hotfix/*` branch and an expedited PR — never a direct push to `main`.
 - The repository enables `delete_branch_on_merge`, so the remote head branch is deleted automatically after merge; locally run `git switch main && git pull --rebase && git branch -d <branch>`.
 

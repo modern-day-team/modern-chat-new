@@ -553,6 +553,8 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ## 9. CI 与 AI PR 审查
 
+> **当前状态（2026-12-11）**：AI PR 审查与自动合并工作流已停用，PR 只跑 CI，由开发者人工审查批准后 Squash 合并。以下 9.1–9.3 仅保留为重新启用时的配置参考。
+
 仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 `gatekeeper==0.6.0`（从 CNB 私有 PyPI 索引安装）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
 
 ### 9.1 配置
