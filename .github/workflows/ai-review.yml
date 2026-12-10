@@ -5,6 +5,9 @@ name: AI PR Review
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
+  # 非开发者 PR 在开发者 approve 后要重新跑一遍，授权 job 才会放行 auto-merge。
+  pull_request_review:
+    types: [submitted]
 
 permissions:
   contents: write
@@ -53,12 +56,63 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
 
-  auto-merge:
-    name: Auto Merge
+  authorize:
+    name: Merge Authorization
     needs: review
     if: |
       always() &&
       needs.review.result == 'success' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: 开发者本人直接放行，其他人要求开发者批准
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # 具备 write / admin 权限的开发者；可用仓库变量 DEVELOPERS 覆盖
+          DEVELOPERS: ${{ vars.DEVELOPERS }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          if [ -z "${DEVELOPERS:-}" ]; then
+            echo "::error::未配置仓库变量 DEVELOPERS（逗号分隔的开发者 GitHub 用户名）"
+            exit 1
+          fi
+          author=$(gh pr view "$PR_NUMBER" --repo "$repo" --json author --jq '.author.login')
+
+          if printf ',%s,' "$DEVELOPERS" | grep -Fq ",${author},"; then
+            echo "作者 ${author} 是开发者，CI + Gatekeeper 通过后直接合并"
+            exit 0
+          fi
+
+          # 只认开发者列表中、且最新一次 review 状态为 APPROVED 的人。
+          count=$(gh api "repos/${repo}/pulls/${PR_NUMBER}/reviews" --paginate | jq --arg devs "$DEVELOPERS" '
+            ($devs | split(",")) as $dev
+            | [ .[] | select(.user.login as $u | $dev | index($u)) ]
+            | sort_by(.submitted_at)
+            | group_by(.user.login)
+            | map(last)
+            | map(select(.state == "APPROVED"))
+            | length
+          ')
+          if [ "${count:-0}" -lt 1 ]; then
+            echo "::error::作者 ${author} 不是开发者，需要至少 1 名开发者批准后才能自动合并"
+            exit 1
+          fi
+          echo "已获得 ${count} 名开发者批准"
+
+  auto-merge:
+    name: Auto Merge
+    needs: [review, authorize]
+    if: |
+      always() &&
+      needs.review.result == 'success' &&
+      needs.authorize.result == 'success' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.draft == false
     runs-on: ubuntu-latest
