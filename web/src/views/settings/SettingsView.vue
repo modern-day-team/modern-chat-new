@@ -114,7 +114,8 @@ function observeSections() {
 
 function goToSection(id: SettingsSectionId) {
   activeSection.value = id
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+  document.getElementById(id)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
 }
 
 type SettingsNavItem = { id: SettingsSectionId; label: string }
@@ -834,7 +835,7 @@ function goBack() {
           </UiButton>
         </div>
         <p class="settings-card__hint">{{ t('settings.layoutHint') }}</p>
-        <div v-for="p in layoutPanes" :key="p.key" class="settings-layout">
+        <div v-for="p in layoutPanes" :key="p.key" class="settings-layout__row">
           <div class="settings-layout__head">
             <span class="settings-layout__name">{{ p.label }}</span>
             <div class="settings-layout__tools">
@@ -1590,12 +1591,12 @@ function goBack() {
 }
 
 /* ===== 布局 ===== */
-.settings-layout {
+.settings-layout__row {
   padding: 14px 0;
   border-bottom: 1px solid var(--mc-hairline);
 }
 
-.settings-layout:last-child {
+.settings-layout__row:last-child {
   border-bottom: none;
 }
 

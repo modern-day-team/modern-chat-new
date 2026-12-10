@@ -10,6 +10,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixed
 
+- **Settings layout rows reused the page grid class**: `.settings-layout` was used for both the page skeleton and each layout row, so row padding/borders overrode the page gutter and rows inherited the page grid. Split rows into `.settings-layout__row`; page padding and the two-column grid are restored, and anchor jumps now respect `prefers-reduced-motion`.
 - **Settings anchor scroll jumping**: section order did not match the sidebar groups (`Layout` after 2FA, `Danger` after About), so the active highlight jumped up and down while scrolling. Reordered to Appearance → Notifications → Layout → Profile → Sessions → 2FA → Danger → Cache → Plugins → About, and added `overscroll-behavior: contain` to the anchor rail.
 - **Incomplete object storage config falls back to local**: with bucket set but endpoint / AccessKey / SecretKey missing, uploads now use local storage instead of being disabled; complete configs still fail hard on init/upload errors.
 - **LIKE escaping completed**: admin group list, group message search and public group search now include `ESCAPE '!'`, so `%` / `_` stay escaped after `likeEscape` switched to `!`.
