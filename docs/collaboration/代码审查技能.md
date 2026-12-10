@@ -1,6 +1,6 @@
 # 代码审查技能清单
 
-本文件是 PR-Agent 的代码审查技能基线，供 `extra_instructions` 引用。
+本文件是 Gatekeeper 的代码审查规则基线，由工作流通过 `GATEKEEPER_RULE_FILES` 从基线分支读取。
 
 ## 1. 安全审计
 

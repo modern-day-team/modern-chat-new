@@ -533,28 +533,27 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 
 ## 9. CI & AI PR Review
 
-The repo uses `.github/workflows/ai-review.yml` to run [PR-Agent](https://github.com/The-PR-Agent/pr-agent) (community Docker Action) on pull requests. It analyzes the diff and posts a Chinese review comment. No self-hosted server is required; only a workflow file and repository secrets.
+The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.2.0` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs.
 
 ### 9.1 Setup
 
-1. **Settings → Secrets and variables → Actions → New repository secret**: create `AI_REVIEW_API_KEY` with your model API key.
-2. Optional **Repository variables**:
-   - `AI_REVIEW_API_BASE`: OpenAI-compatible endpoint, default `https://token.sensenova.cn/v1`.
-   - `AI_REVIEW_MODEL`: model name, default `openai/sensenova-6.8-flash` (the `openai/` prefix selects the OpenAI-compatible adapter). The workflow sets `config.reasoning_effort=low` to reduce latency.
-3. The model must support OpenAI Chat Completions. Keep the key in Secrets; never write it into the workflow, `.pr_agent.toml`, or the repo.
+1. **Settings → Secrets and variables → Actions → New repository secret**: create `GATEKEEPER_ACCESS_KEY` (also used as the model API key).
+2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.2.0`.
+3. Review rules live in `docs/collaboration/代码审查技能.md`, loaded via `GATEKEEPER_RULE_FILES` from the **base branch**; edit that file instead of the workflow.
+4. The old `AI_REVIEW_API_KEY`, `AI_REVIEW_API_BASE`, `AI_REVIEW_MODEL` and `.pr_agent.toml` are no longer needed.
 
 ### 9.2 Triggers & behavior
 
-- Triggers on PR `opened` / `reopened` / `ready_for_review` / `synchronize`; draft, Bot and fork PRs are skipped — forks cannot read secrets, and `pull_request_target` would widen the attack surface.
-- Runs `review`; `describe` and `improve` are disabled to avoid editing PR descriptions or generating commits.
+- Triggers on PR `opened` / `reopened` / `ready_for_review` / `synchronize`; draft, Bot and fork PRs are skipped.
+- Runs `gatekeeper review --ci --json`: posts an idempotent Chinese comment and emits machine-readable JSON with degradation reasons and coverage.
+- Exit codes: 0 = clean review (or execution error degraded under `--ci`); 1 = critical findings, blocking merge; 3 = missing/invalid access key.
+- There is no separate comment-scraping gate anymore: critical decisions come from Gatekeeper CLI only.
 - A new push cancels the previous run (`concurrency`) to control duplicate cost.
-- Review language is `zh-CN`; security, contracts, docs, frontend, errors and migrations are prioritized in `extra_instructions` in `.pr_agent.toml`, so changing rules does not require touching the workflow.
-- The `PR-Agent` job includes an AI gate: unresolved AI `Possible Issue` / `Security` / `Bug` findings on the current head fail the job and block merging; a clean review passes.
-- After the gate passes, the `Auto Merge` job runs `gh pr merge --auto --squash`. Auto-merge is enabled and the ruleset requires `PR-Agent` plus the four CI jobs, so the PR merges automatically once everything is green.
-- The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the `PR-Agent` job.
+- `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper plus the four CI jobs, so green PRs merge automatically.
+- The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
 
 ### 9.3 Cost & boundaries
 
-- Each review consumes model tokens; large PRs are split into chunks and PR-Agent reports files it could not cover. Prefer small PRs.
-- AI review is an automatic gate: a bug fails the job and blocks merging; a clean review auto-merges. The user retains override control (resolve the finding or temporarily adjust the ruleset).
-- If `AI_REVIEW_API_KEY` is missing, the workflow emits a warning and skips instead of failing CI; once configured, it runs on the next PR event.
+- Each review consumes model tokens; large diffs may be truncated, with uncovered files reported in the comment and JSON. Prefer small PRs.
+- If `GATEKEEPER_ACCESS_KEY` is missing, the workflow fails and refuses auto-merge (fail-closed).
+- Execution errors (network / schema-invalid model output) degrade to pass under `--ci`, but are marked for manual review.

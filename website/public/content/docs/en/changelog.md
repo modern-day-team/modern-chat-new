@@ -8,6 +8,11 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- **AI PR review switched from PR-Agent to Gatekeeper**: `.github/workflows/ai-review.yml` now pins `gatekeeper==0.2.0` and runs `gatekeeper review --ci --json`; review rules are loaded from `docs/collaboration/代码审查技能.md` on the base branch. The CLI owns the gate (1 blocks on critical / 0 passes / 3 invalid key), so the comment-scraping gate and `.pr_agent.toml` are gone; the repository secret is now `GATEKEEPER_ACCESS_KEY`.
+
+
 ### Security hardening
 
 - **Online update execution is owner-only**: `Start` now requires `requireOwner`, matching update settings / auto update / live source update. `Check` / `Log` / `Jobs` / `JobLog` stay read-only diagnostics available to all admins.
