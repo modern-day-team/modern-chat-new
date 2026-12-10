@@ -93,9 +93,13 @@ function switchTab(next: AdminTab) {
   // 审计记录会随操作持续增长，进入页签时重新拉取，避免显示旧数据
   if (next === 'audits') void fetchAudits()
   if (next === 'invites') void fetchInvites()
-  // 设置只加载一次：反复拉取会把用户尚未保存的修改覆盖掉
+  // 设置只加载一次：反复拉取会把用户尚未保存的修改覆盖掉。
+  // 面板是 v-if 懒挂载，ref 要等本次渲染完成才可用，因此放到 nextTick。
   if (next === 'settings') {
-    void settingsPanelRef.value?.fetchSettings()
+    void nextTick(() => {
+      const panel = settingsPanelRef.value
+      if (panel && !panel.settingsLoaded) void panel.fetchSettings()
+    })
   }
   // 更新页签：进入时拉状态（available/phase 决定界面形态）+ 历史任务
   if (next === 'updates') {
