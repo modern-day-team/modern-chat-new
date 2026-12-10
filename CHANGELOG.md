@@ -8,6 +8,8 @@
 
 ## [未发布]
 
+## [0.13.2] — 2026-12-11
+
 ### 新增
 
 - **视频消息自绘播放器**：`VideoPlayer` 取代原生 `<video controls>` 与旧 `LazyVideo`——点击才加载、固定 16:9 占位；自绘播放/暂停、可拖动进度、时间、静音、全屏与下载，支持 Space/K、M、F、方向键 ±5s、双击全屏和 `prefers-reduced-motion`。下载走 blob，避免浏览器叠加「下载此媒体」按钮。
@@ -43,6 +45,10 @@
 - **文件消息恢复为真正下载**：统一走 `fetch → blob → <a download="原始文件名">`，跨域直链上的 txt 等文本不再被当网页预览；失败时回退新窗口并提示。
 - **旧站头像前缀改为环境变量注入**：`LEGACY_UPLOAD_BASE` 拼接相对路径，未配置时留空；已是 `http(s)://` 的地址原样保留。
 - **上传进度与文案**：上传任务先 `reactive()` 包装再入数组，进度卡片不再停在 0%；补齐中英 `message.uploading`，不再渲染原始键名。
+
+- **系统设置面板首次进入空白**：`AdminSettingsPanel` 上误加了 `v-if="settingsPanelRef"`，ref 要等组件挂载后才有值，导致面板永远不渲染。移除自引用条件，表单与存储服务商预设正常出现。
+- **本地存储上传 401**：multipart `/api/upload` 只带 cookie、没带 `Authorization`，而 `Auth` 中间件只认 Bearer。上传请求补 token，未配置对象存储时本地保存恢复正常。
+- **群聊清空历史边界**：`upToId` 在转 `uint` 前先卡上界，避免超大整数回绕导致清空范围异常。
 
 ### 安全加固
 
