@@ -1747,7 +1747,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
       <div v-if="tab === 'settings'" class="mc-admin__panel" role="tabpanel">
         <AdminSettingsPanel
-          v-if="settingsPanelRef"
           ref="settingsPanelRef"
           :update-status="updateStatus"
           :watch-available="watchState?.available === true && !!watchState?.hostScoped"

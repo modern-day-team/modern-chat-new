@@ -361,7 +361,14 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
     for (const [key, value] of input.extra ?? []) form.append(key, value)
     form.append('file', input.blob, input.name)
 
+    // multipart 走业务服务器的 Auth 中间件，只认 Authorization 头；
+    // 不能只依赖登录 cookie，否则本地存储（无对象存储）上传会 401。
+    const token = authTokenProvider()
+    const headers: Record<string, string> = {}
+    if (token) headers.Authorization = `Bearer ${token}`
+
     const response = await uploadWithProgress(input.base + input.path, form, {
+      headers,
       onProgress: applyProgress,
       signal: controller.signal,
     })
