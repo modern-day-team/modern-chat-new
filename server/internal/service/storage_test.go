@@ -302,6 +302,22 @@ func TestS3PublicBaseUsesConfiguredCDN(t *testing.T) {
 	}
 }
 
+func TestNewStorageFallsBackLocalWhenS3Incomplete(t *testing.T) {
+	s, err := NewStorage(StorageConfig{
+		Kind:      "s3",
+		DataDir:   t.TempDir(),
+		Bucket:    "bucket",
+		AccessKey: "ak",
+		// 缺 endpoint / secretKey：后台只填了一半时不应禁用上传
+	})
+	if err != nil {
+		t.Fatalf("NewStorage: %v", err)
+	}
+	if s.Kind() != "local" {
+		t.Fatalf("Kind = %q, want local", s.Kind())
+	}
+}
+
 // decodeAWSChunked 从 aws-chunked 请求体里取出第一块（<hex-size>;chunk-signature=...\r\n + data）。
 // 小文件只有一个数据块，取首块即可覆盖完整内容。
 func decodeAWSChunked(t *testing.T, body []byte) []byte {

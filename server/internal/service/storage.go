@@ -119,10 +119,15 @@ type StorageConfig struct {
 
 // NewStorage 按配置构造存储实现。
 //
-// 配置了 S3 就**不会**在失败时静默回退本地：站长既然填了对象存储，
+// S3 配置不完整（endpoint / bucket / accessKey / secretKey 任一缺失）时回落本地磁盘：
+// 后台可能只填了一半，此时禁用上传会让「发图/发文件」整体不可用。
+// 但配置完整、初始化失败时**不会**静默回退：站长既然填了对象存储，
 // 数据却偷偷写到本机磁盘，会造成"以为上传到云端、重装机器全丢"的事故。
 func NewStorage(cfg StorageConfig) (Storage, error) {
-	if cfg.Kind == "s3" && cfg.Endpoint != "" && cfg.Bucket != "" {
+	if cfg.Kind == "s3" {
+		if cfg.Endpoint == "" || cfg.Bucket == "" || cfg.AccessKey == "" || cfg.SecretKey == "" {
+			return NewLocalStorage(cfg.DataDir)
+		}
 		s, err := newS3Storage(cfg)
 		if err != nil {
 			return nil, err

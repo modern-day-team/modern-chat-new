@@ -10,6 +10,8 @@
 package metrics
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -114,9 +116,14 @@ func Handler(token string, allowEmpty bool) gin.HandlerFunc {
 			c.String(http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		if token != "" && c.GetHeader("Authorization") != "Bearer "+token {
-			c.String(http.StatusUnauthorized, "unauthorized")
-			return
+		if token != "" {
+			// 先各自哈希再定长比较，避免按字节比较 token 带来的时序侧信道。
+			got := sha256.Sum256([]byte(c.GetHeader("Authorization")))
+			want := sha256.Sum256([]byte("Bearer " + token))
+			if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+				c.String(http.StatusUnauthorized, "unauthorized")
+				return
+			}
 		}
 		c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		c.String(http.StatusOK, render())

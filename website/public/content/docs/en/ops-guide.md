@@ -132,7 +132,7 @@ Chat images and voice **store only a URL**; where the file lands is decided by c
 Key points:
 
 - **`storage.publicBase`**: the public access prefix (CDN domain); when empty it is auto-assembled from `endpoint/bucket`.
-- **Once object storage is configured, upload failures are hard errors and never fall back to local** — avoiding data split where you "think it's in the cloud but it's actually on this machine".
+- **Incomplete object storage config (bucket set but endpoint / AccessKey / SecretKey missing) falls back to local storage** so uploads stay available; a complete config with init/upload failures still returns a hard error and never falls back to local, avoiding data split.
 - **Switching storage does not migrate historical files**: `/uploads/...` in old messages is still served locally (as long as the `uploads/` directory still exists), and new messages use the new storage. Full migration requires moving files yourself with `mc`/`rclone` and batch-updating `messages.content`.
 - **`/uploads` requires login**: supports `Authorization: Bearer` or a same-origin `mc_auth` cookie (`UploadAuth`); directory listing always 404; responses use `Cache-Control: private, max-age=3600` + `nosniff` — no longer `public/immutable`, so private attachments never enter shared proxy caches.
 - **Cross-site deployment warning**: `mc_auth` is `SameSite=Lax`, so when the frontend and API are on different sites, `<img src=".../uploads/...">` sends no cookie and gets 401. Prefer a same-domain reverse proxy; for true cross-site, expose S3/CDN public domains instead, or fetch blobs with `Authorization` from the frontend.
