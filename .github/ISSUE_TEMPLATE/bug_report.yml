@@ -1,0 +1,111 @@
+name: 缺陷报告
+description: 报告可复现的功能异常，帮助我们定位并修复
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请确认：
+        - 已搜索现有 Issue / Discussion，没有重复；
+        - **安全问题不要在这里提交**，请按 [SECURITY.md](https://github.com/modern-day-team/modern-chat-new/blob/main/SECURITY.md) 的私密渠道报告。
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issue / Discussion，确认不是重复问题
+          required: true
+        - label: 这不是安全漏洞（安全漏洞走 SECURITY.md 的私密渠道）
+          required: true
+        - label: 我同意遵守本项目的 CODE_OF_CONDUCT.md
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      description: 页面「关于」显示的版本，或 `git rev-parse --short HEAD`
+      placeholder: v0.13.1 / 8dbd0f9
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: 部署方式
+      options:
+        - 源码运行（go run / npm run dev）
+        - Docker Compose
+        - install.sh 发行版（systemd）
+        - 其他（请在补充信息中说明）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响模块
+      multiple: true
+      options:
+        - 账号与登录
+        - 消息与会话
+        - 群聊与权限
+        - 上传与附件
+        - 插件
+        - 后台管理
+        - 官网 / 文档
+        - 构建 / 部署
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从干净状态开始，写出最小、可重复的步骤
+      placeholder: |
+        1. 以普通用户登录
+        2. 打开「...」
+        3. 点击「...」
+        4. 出现异常
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 环境信息
+      description: 操作系统、浏览器/客户端版本、MySQL/Redis/Node/Go 版本；涉及插件、SSO、对象存储请注明
+      placeholder: |
+        OS: Windows 11 / Ubuntu 24.04
+        Browser: Chrome 131
+        Backend: go 1.26 / MySQL 8.0
+        Frontend: Node 22 / npm 10
+        Plugins: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图 / 录屏
+      description: 可拖入截图或粘贴日志。**请先删除密码、令牌、Cookie、消息正文、服务器地址等敏感信息。**
+    validations:
+      required: false

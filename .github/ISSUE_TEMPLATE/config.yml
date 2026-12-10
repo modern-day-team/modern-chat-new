@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私密报告）
+    url: https://github.com/modern-day-team/modern-chat-new/security/advisories/new
+    about: 请勿公开披露未修复的安全问题，使用仓库的私密漏洞报告入口。
+  - name: 使用、部署与插件开发问答
+    url: https://github.com/modern-day-team/modern-chat-new/discussions
+    about: 配置、排障、插件写法等开放讨论请到 Discussions。
+  - name: 贡献指南
+    url: https://github.com/modern-day-team/modern-chat-new/blob/main/CONTRIBUTING.md
+    about: 分支命名、提交信息、测试与 PR 流程。
+  - name: 行为准则
+    url: https://github.com/modern-day-team/modern-chat-new/blob/main/CODE_OF_CONDUCT.md
+    about: 社区行为规范与私密举报渠道。
