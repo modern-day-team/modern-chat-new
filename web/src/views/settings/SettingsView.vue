@@ -74,10 +74,10 @@ const settingsSections = [
   'account-profile',
   'sessions',
   'twofa',
-  'danger',
   'cache',
   'extensions',
   'about',
+  'danger',
 ] as const
 type SettingsSectionId = (typeof settingsSections)[number]
 const activeSection = ref<SettingsSectionId>('appearance')
@@ -134,7 +134,6 @@ const navGroups = computed<Array<{ title: string; items: SettingsNavItem[] }>>((
       { id: 'account-profile', label: t('settings.navProfile') },
       { id: 'sessions', label: t('settings.navSessions') },
       { id: 'twofa', label: t('settings.navTwofa') },
-      { id: 'danger', label: t('settings.navDanger') },
     ],
   },
   {
@@ -757,6 +756,15 @@ function goBack() {
             {{ item.label }}
           </button>
         </div>
+
+        <button
+          type="button"
+          class="settings-anchors__link settings-anchors__link--danger"
+          :class="{ 'is-active': activeSection === 'danger' }"
+          @click="goToSection('danger')"
+        >
+          {{ t('settings.navDanger') }}
+        </button>
       </aside>
 
       <div class="settings-body">
@@ -1137,27 +1145,6 @@ function goBack() {
         </template>
       </section>
 
-      <!-- 危险操作区：账号安全分组的页尾 -->
-      <section id="danger" class="settings-card settings-card--danger settings-section">
-        <h2 class="settings-card__title">
-          <LockOnIcon class="settings-card__icon" />
-          {{ t('settings.dangerZone') }}
-        </h2>
-        <p class="settings-card__hint">{{ t('settings.dangerZoneHint') }}</p>
-        <SettingsRow
-          :title="t('settings.logoutOthers')"
-          :description="t('settings.logoutOthersHint')"
-        >
-          <UiButton variant="outline" theme="danger" size="small" @click="confirmLogoutOthers">
-            {{ t('settings.logoutOthers') }}
-          </UiButton>
-        </SettingsRow>
-        <SettingsRow :title="t('settings.logout')" last>
-          <UiButton theme="danger" size="small" @click="confirmLogout">
-            {{ t('settings.logout') }}
-          </UiButton>
-        </SettingsRow>
-      </section>
 
       <!-- 本地缓存 -->
       <section id="cache" class="settings-card settings-section">
@@ -1244,6 +1231,28 @@ function goBack() {
         </SettingsRow>
         <SettingsRow :title="t('settings.privacy')" link last @click="openLegal('/privacy')">
           <ChevronRightIcon class="settings-link-chevron" />
+        </SettingsRow>
+      </section>
+
+      <!-- 危险操作区：固定页面最底部，侧栏入口也单独放在锚点栏底部 -->
+      <section id="danger" class="settings-card settings-card--danger settings-section">
+        <h2 class="settings-card__title">
+          <LockOnIcon class="settings-card__icon" />
+          {{ t('settings.dangerZone') }}
+        </h2>
+        <p class="settings-card__hint">{{ t('settings.dangerZoneHint') }}</p>
+        <SettingsRow
+          :title="t('settings.logoutOthers')"
+          :description="t('settings.logoutOthersHint')"
+        >
+          <UiButton variant="outline" theme="danger" size="small" @click="confirmLogoutOthers">
+            {{ t('settings.logoutOthers') }}
+          </UiButton>
+        </SettingsRow>
+        <SettingsRow :title="t('settings.logout')" last>
+          <UiButton theme="danger" size="small" @click="confirmLogout">
+            {{ t('settings.logout') }}
+          </UiButton>
         </SettingsRow>
       </section>
 
@@ -1352,6 +1361,17 @@ function goBack() {
 .settings-anchors__link:focus-visible {
   outline: 2px solid var(--td-brand-color);
   outline-offset: -2px;
+}
+.settings-anchors__link--danger {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--mc-hairline);
+  border-radius: 0 0 var(--mc-radius-sm) var(--mc-radius-sm);
+  color: var(--td-error-color);
+}
+
+.settings-anchors__link--danger:hover {
+  color: var(--td-error-color);
 }
 
 .settings-body {
