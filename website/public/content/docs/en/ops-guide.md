@@ -533,14 +533,14 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 
 ## 9. CI & AI PR Review
 
-The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.4.0` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. 0.4.0 adds OSV dependency scanning, risk levels and `.gatekeeper.yml` policy (`block_on`, `require_approval_on`, `max_risk`) on top of 0.3.1; critical still blocks by default.
+The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.4.1` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. 0.4.0 adds OSV dependency scanning, risk levels and `.gatekeeper.yml` policy; 0.4.1 tightens the default to require approval for 1–2 warnings and block on 3+ warnings. The repo explicitly overrides this back to critical-only.
 
 ### 9.1 Setup
 
 1. **Settings → Secrets and variables → Actions → New repository secret**: create `GATEKEEPER_ACCESS_KEY` (also used as the model API key).
-2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.4.0`.
+2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.4.1`.
 3. Review rules live in `docs/collaboration/代码审查技能.md`, loaded via `GATEKEEPER_RULE_FILES` from the **base branch**; edit that file instead of the workflow.
-4. The gate policy lives in `.gatekeeper.yml` (also read from the base branch): `block_on: [critical]`, `require_approval_on: []`, `max_risk: null`, keeping the "critical-only" gate. 0.4.1 defaults to requiring approval for warnings, so this file overrides that.
+4. The gate policy lives in `.gatekeeper.yml` (also read from the base branch): `block_on: [critical]`, `require_approval_on: []`, `max_risk: null`, keeping the "critical-only" gate. 0.4.1 defaults to requiring approval for warnings (exit 4); this file overrides it back to critical-only.
 5. The old `AI_REVIEW_API_KEY`, `AI_REVIEW_API_BASE`, `AI_REVIEW_MODEL` and `.pr_agent.toml` are no longer needed.
 
 ### 9.2 Triggers & behavior

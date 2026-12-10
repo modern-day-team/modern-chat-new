@@ -553,14 +553,14 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ## 9. CI 与 AI PR 审查
 
-仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 `gatekeeper==0.4.0`（从 CNB 私有 PyPI 索引安装）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy（可用 `block_on` / `require_approval_on` / `max_risk` 调整门禁）；默认仍是 critical 阻断。
+仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 `gatekeeper==0.4.1`（从 CNB 私有 PyPI 索引安装）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.4.1 进一步把默认策略收紧为「1–2 条 warning 需审批、3 条以上 warning 阻断」，仓库已用 `.gatekeeper.yml` 显式覆盖回「仅 critical 阻断」。
 
 ### 9.1 配置
 
 1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `GATEKEEPER_ACCESS_KEY`，值为 Gatekeeper 访问 key（同时用于模型调用）。
-2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.4.0`。
+2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.4.1`。
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
-4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批，已显式覆盖。
+4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
 
 ### 9.2 触发与行为

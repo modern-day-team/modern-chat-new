@@ -13,7 +13,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Merged head-branch cleanup restored**: a `GITHUB_TOKEN` merge does not trigger the `pull_request: closed` workflow, so the old cleanup never ran. `delete-merged-branch.yml` now runs after `AI PR Review` via `workflow_run` with a 6-hour scheduled fallback; the Auto Merge job only enables auto-merge and exits immediately.
 
 
-- **AI PR review switched from PR-Agent to Gatekeeper**: `.github/workflows/ai-review.yml` now pins `gatekeeper==0.4.0` and runs `gatekeeper review --ci --json`; review rules are loaded from `docs/collaboration/代码审查技能.md` on the base branch. The CLI owns the gate (1 blocks on critical / 0 passes / 3 invalid key), so the comment-scraping gate and `.pr_agent.toml` are gone; the repository secret is now `GATEKEEPER_ACCESS_KEY`. 0.3.1 adds a second deep-review pass and file-level context, keeps SQL/command deterministic rules out of documentation files, and passed a two-PR shadow run with no critical false positives (16–31s per PR).
+- **AI PR review switched from PR-Agent to Gatekeeper**: `.github/workflows/ai-review.yml` now pins `gatekeeper==0.4.1` and runs `gatekeeper review --ci --json`; review rules are loaded from `docs/collaboration/代码审查技能.md` on the base branch. The CLI owns the gate (1 blocks on critical / 0 passes / 3 invalid key), so the comment-scraping gate and `.pr_agent.toml` are gone; the repository secret is now `GATEKEEPER_ACCESS_KEY`. 0.3.1 adds a second deep-review pass and file-level context, keeps SQL/command deterministic rules out of documentation files, and passed a two-PR shadow run with no critical false positives (16–31s per PR).
 
 
 ### Security hardening
