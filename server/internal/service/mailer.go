@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"sync"
@@ -207,6 +208,11 @@ func (m *Mailer) SendTest(to string) error {
 
 // deliverHTML SMTP 优先本地 HTML 模板（缺失时自动下载），API 通道保持纯文本。
 func deliverHTML(cfg config.SMTPConfig, to, subject, kind string, vars map[string]string, plain string) error {
+	to = NormalizeEmail(to)
+	if _, err := mail.ParseAddress(to); err != nil {
+		return fmt.Errorf("invalid recipient address: %w", err)
+	}
+
 	if apiConfigured(cfg) {
 		return sendAPIMail(cfg, to, subject, plain)
 	}
@@ -291,6 +297,11 @@ func buildPlainMessage(cfg config.SMTPConfig, to, subject, body string) []byte {
 }
 
 func sendMail(cfg config.SMTPConfig, to string, msg []byte) error {
+	to = NormalizeEmail(to)
+	if _, err := mail.ParseAddress(to); err != nil {
+		return fmt.Errorf("invalid recipient address: %w", err)
+	}
+
 	host := cfg.Host
 	addr := net.JoinHostPort(host, cfg.Port)
 	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
