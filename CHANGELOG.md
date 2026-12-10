@@ -17,6 +17,7 @@
 
 ### 变更
 
+- **Gatekeeper 门禁策略显式化**：新增 `.gatekeeper.yml`，显式设 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断、warning 只展示」的自动合并口径。
 - **AI PR 审查从 PR-Agent 切换为 Gatekeeper**：`.github/workflows/ai-review.yml` 固定安装 `gatekeeper==0.4.0`，执行 `gatekeeper review --ci --json`；审查规则改为从基线分支读取 `docs/collaboration/代码审查技能.md`。Gatekeeper CLI 自身以 critical 判定门禁（1 阻断 / 0 放行 / 3 凭据无效），不再需要 PR-Agent 的评论抓取脚本与 `.pr_agent.toml`；仓库 Secret 改为 `GATEKEEPER_ACCESS_KEY`。0.4.0 增加 OSV 依赖扫描、风险分级与可配置 policy；影子测试 PR #51 / #57 无 critical 误报，耗时 15–24 秒。
 
 - **`api/admin` 按职责拆包**：`admin.go` 从 615 行收敛到 89 行，仅保留类型、构造与审计 helper；21 个 handler 移入 `admin_stats.go`、`admin_users.go`、`admin_plugins.go`、`admin_announce.go`、`admin_audits.go`。纯文件移动，REST/WS 契约与行为不变。

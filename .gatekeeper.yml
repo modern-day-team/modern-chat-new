@@ -1,0 +1,9 @@
+# Gatekeeper 策略：保持「仅 critical 阻断」，warning / info 只展示、不审批。
+# 0.4.1 默认 require_approval_on=[warning] 且 max_risk=medium，会卡住自动合并；
+# 这里显式覆盖。若要收紧，把 require_approval_on 改为 [warning]、max_risk 改为 medium。
+policy:
+  block_on: [critical]
+  require_approval_on: []
+  max_risk: null
+  security_block: true
+  dependency_block: true
