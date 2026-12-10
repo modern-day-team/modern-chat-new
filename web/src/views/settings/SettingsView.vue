@@ -70,14 +70,14 @@ const { t, te } = useAppI18n()
 const settingsSections = [
   'appearance',
   'notifications',
+  'layout',
   'account-profile',
   'sessions',
   'twofa',
-  'layout',
+  'danger',
   'cache',
   'extensions',
   'about',
-  'danger',
 ] as const
 type SettingsSectionId = (typeof settingsSections)[number]
 const activeSection = ref<SettingsSectionId>('appearance')
@@ -821,6 +821,52 @@ function goBack() {
           </SettingsRow>
         </section>
 
+      <!-- 布局 -->
+      <section id="layout" class="settings-card settings-section">
+        <div class="settings-card__head">
+          <h2 class="settings-card__title">
+            <SettingIcon class="settings-card__icon" />
+            {{ t('settings.layout') }}
+          </h2>
+          <UiButton variant="outline" size="small" @click="layout.reset()">
+            <template #icon><RefreshIcon /></template>
+            {{ t('settings.resetLayout') }}
+          </UiButton>
+        </div>
+        <p class="settings-card__hint">{{ t('settings.layoutHint') }}</p>
+        <div v-for="p in layoutPanes" :key="p.key" class="settings-layout">
+          <div class="settings-layout__head">
+            <span class="settings-layout__name">{{ p.label }}</span>
+            <div class="settings-layout__tools">
+              <SettingsSegmented
+                class="settings-layout__seg"
+                :model-value="layout.panes[p.key].drawer ? 'drawer' : 'docked'"
+                :options="dockOptions"
+                :aria-label="p.label"
+                @update:model-value="layout.setDrawer(p.key, $event === 'drawer')"
+              />
+              <span class="settings-layout__value num">{{ layout.panes[p.key].width }}px</span>
+              <UiButton
+                variant="text"
+                size="small"
+                shape="square"
+                :aria-label="t('settings.resetPane', { name: p.label })"
+                :title="t('settings.resetPane', { name: p.label })"
+                @click="resetPane(p.key)"
+              >
+                <template #icon><RefreshIcon /></template>
+              </UiButton>
+            </div>
+          </div>
+          <UiSlider
+            :model-value="layout.panes[p.key].width"
+            :min="PANE_LIMITS[p.key].min"
+            :max="PANE_LIMITS[p.key].max"
+            @change="onWidthChange(p.key, $event)"
+          />
+        </div>
+      </section>
+
       <!-- 账号资料 -->
       <section id="account-profile" class="settings-card settings-section">
         <h2 class="settings-card__title">
@@ -1090,50 +1136,26 @@ function goBack() {
         </template>
       </section>
 
-      <!-- 布局 -->
-      <section id="layout" class="settings-card settings-section">
-        <div class="settings-card__head">
-          <h2 class="settings-card__title">
-            <SettingIcon class="settings-card__icon" />
-            {{ t('settings.layout') }}
-          </h2>
-          <UiButton variant="outline" size="small" @click="layout.reset()">
-            <template #icon><RefreshIcon /></template>
-            {{ t('settings.resetLayout') }}
+      <!-- 危险操作区：账号安全分组的页尾 -->
+      <section id="danger" class="settings-card settings-card--danger settings-section">
+        <h2 class="settings-card__title">
+          <LockOnIcon class="settings-card__icon" />
+          {{ t('settings.dangerZone') }}
+        </h2>
+        <p class="settings-card__hint">{{ t('settings.dangerZoneHint') }}</p>
+        <SettingsRow
+          :title="t('settings.logoutOthers')"
+          :description="t('settings.logoutOthersHint')"
+        >
+          <UiButton variant="outline" theme="danger" size="small" @click="confirmLogoutOthers">
+            {{ t('settings.logoutOthers') }}
           </UiButton>
-        </div>
-        <p class="settings-card__hint">{{ t('settings.layoutHint') }}</p>
-        <div v-for="p in layoutPanes" :key="p.key" class="settings-layout">
-          <div class="settings-layout__head">
-            <span class="settings-layout__name">{{ p.label }}</span>
-            <div class="settings-layout__tools">
-              <SettingsSegmented
-                class="settings-layout__seg"
-                :model-value="layout.panes[p.key].drawer ? 'drawer' : 'docked'"
-                :options="dockOptions"
-                :aria-label="p.label"
-                @update:model-value="layout.setDrawer(p.key, $event === 'drawer')"
-              />
-              <span class="settings-layout__value num">{{ layout.panes[p.key].width }}px</span>
-              <UiButton
-                variant="text"
-                size="small"
-                shape="square"
-                :aria-label="t('settings.resetPane', { name: p.label })"
-                :title="t('settings.resetPane', { name: p.label })"
-                @click="resetPane(p.key)"
-              >
-                <template #icon><RefreshIcon /></template>
-              </UiButton>
-            </div>
-          </div>
-          <UiSlider
-            :model-value="layout.panes[p.key].width"
-            :min="PANE_LIMITS[p.key].min"
-            :max="PANE_LIMITS[p.key].max"
-            @change="onWidthChange(p.key, $event)"
-          />
-        </div>
+        </SettingsRow>
+        <SettingsRow :title="t('settings.logout')" last>
+          <UiButton theme="danger" size="small" @click="confirmLogout">
+            {{ t('settings.logout') }}
+          </UiButton>
+        </SettingsRow>
       </section>
 
       <!-- 本地缓存 -->
@@ -1224,27 +1246,6 @@ function goBack() {
         </SettingsRow>
       </section>
 
-      <!-- 危险操作区：账号安全分组的页尾 -->
-      <section id="danger" class="settings-card settings-card--danger settings-section">
-        <h2 class="settings-card__title">
-          <LockOnIcon class="settings-card__icon" />
-          {{ t('settings.dangerZone') }}
-        </h2>
-        <p class="settings-card__hint">{{ t('settings.dangerZoneHint') }}</p>
-        <SettingsRow
-          :title="t('settings.logoutOthers')"
-          :description="t('settings.logoutOthersHint')"
-        >
-          <UiButton variant="outline" theme="danger" size="small" @click="confirmLogoutOthers">
-            {{ t('settings.logoutOthers') }}
-          </UiButton>
-        </SettingsRow>
-        <SettingsRow :title="t('settings.logout')" last>
-          <UiButton theme="danger" size="small" @click="confirmLogout">
-            {{ t('settings.logout') }}
-          </UiButton>
-        </SettingsRow>
-      </section>
       </div>
     </div>
   </div>
@@ -1299,6 +1300,8 @@ function goBack() {
   gap: 18px;
   max-height: calc(100vh - 96px);
   overflow-y: auto;
+  /* 鼠标滚轮在锚点栏内滚动到底后不要继续带动整页，避免页面突然跳一段。 */
+  overscroll-behavior: contain;
   padding-right: 4px;
 }
 

@@ -10,6 +10,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixed
 
+- **Settings anchor scroll jumping**: section order did not match the sidebar groups (`Layout` after 2FA, `Danger` after About), so the active highlight jumped up and down while scrolling. Reordered to Appearance → Notifications → Layout → Profile → Sessions → 2FA → Danger → Cache → Plugins → About, and added `overscroll-behavior: contain` to the anchor rail.
 - **Incomplete object storage config falls back to local**: with bucket set but endpoint / AccessKey / SecretKey missing, uploads now use local storage instead of being disabled; complete configs still fail hard on init/upload errors.
 - **LIKE escaping completed**: admin group list, group message search and public group search now include `ESCAPE '!'`, so `%` / `_` stay escaped after `likeEscape` switched to `!`.
 - **Constant-time metrics token check**: `/api/metrics` now compares SHA-256 digests with `subtle.ConstantTimeCompare`, removing the timing side channel.
