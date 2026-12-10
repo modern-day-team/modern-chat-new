@@ -109,6 +109,7 @@ async function fetchSettings() {
     }
     void loadStorageStats()
     void loadBackups()
+    void loadStorageProviders()
     settingsMeta.value = { smtpEnabled: s.smtpEnabled, redisEnabled: s.redisEnabled, storageApplied: s.storageApplied }
     secretMeta.value = {
       smtpPass: s.smtp.hasPass, smtpApiKey: s.smtp.hasApiKey, sesSecretKey: s.smtp.hasSesSecretKey,
@@ -160,6 +161,21 @@ async function sendTestMail() {
     void MessagePlugin.error(te(e))
   } finally {
     testingSMTP.value = false
+  }
+}
+
+async function loadStorageProviders() {
+  if (storageProviders.value.length) return
+  try {
+    const r = await adminApi.storageProviders()
+    storageProviders.value = r.providers.map((p) => ({
+      id: p.id,
+      label: p.label,
+      defaultRegion: p.defaultRegion,
+      endpointTemplate: p.endpointTemplate,
+    }))
+  } catch {
+    // 服务商预设拉取失败时保留「自定义」，不影响手动填 endpoint。
   }
 }
 
