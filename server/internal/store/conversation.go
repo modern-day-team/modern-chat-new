@@ -791,7 +791,7 @@ func (s *ConversationStore) singlePeers(convIDs []uint, userID uint) (map[uint]m
 func (s *ConversationStore) SearchGroups(kw string, limit int) ([]model.ConversationView, error) {
 	var cs []model.Conversation
 	pat := "%" + likeEscape(kw) + "%"
-	if err := s.db.Where("type = 2 AND name LIKE ?", pat).Order("id ASC").Limit(limit).Find(&cs).Error; err != nil {
+	if err := s.db.Where("type = 2 AND name LIKE ? ESCAPE '!'", pat).Order("id ASC").Limit(limit).Find(&cs).Error; err != nil {
 		return nil, err
 	}
 	// 一次 GROUP BY 拿全部成员数：旧实现是「命中 N 个群就查 N 次 COUNT」，

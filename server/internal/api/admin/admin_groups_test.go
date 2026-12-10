@@ -258,6 +258,10 @@ func TestAdminGroupsList(t *testing.T) {
 	if !strings.Contains((*calls)[1].query, "ORDER BY c.id DESC") {
 		t.Errorf("列表应按 id 倒序: %s", (*calls)[1].query)
 	}
+	// likeEscape 用 ! 作转义符，所有 LIKE 必须显式带 ESCAPE '!'，否则 % / _ 不会被转义。
+	if !strings.Contains((*calls)[0].query, "ESCAPE '!'") || !strings.Contains((*calls)[1].query, "ESCAPE '!'") {
+		t.Errorf("LIKE 条件缺少 ESCAPE '!': count=%s list=%s", (*calls)[0].query, (*calls)[1].query)
+	}
 
 	var got struct {
 		Total int64 `json:"total"`
@@ -428,8 +432,8 @@ func TestAdminGroupMessages(t *testing.T) {
 	if !strings.Contains(msgQuery.query, "m.id < ?") {
 		t.Errorf("游标条件缺失: %s", msgQuery.query)
 	}
-	if !strings.Contains(msgQuery.query, "m.content LIKE ? OR u.username LIKE ?") {
-		t.Errorf("搜索应同时匹配内容与发送者用户名: %s", msgQuery.query)
+	if !strings.Contains(msgQuery.query, "m.content LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!'") {
+		t.Errorf("搜索应同时匹配内容与发送者用户名，且 LIKE 带 ESCAPE: %s", msgQuery.query)
 	}
 	// admin_deleted_at 只能出现在 SELECT 表达式里；WHERE 里不能再过滤，否则管理员看不到被删内容。
 	if n := strings.Count(msgQuery.query, "admin_deleted_at"); n != 1 {

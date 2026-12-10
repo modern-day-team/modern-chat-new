@@ -10,6 +10,9 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixed
 
+- **Incomplete object storage config falls back to local**: with bucket set but endpoint / AccessKey / SecretKey missing, uploads now use local storage instead of being disabled; complete configs still fail hard on init/upload errors.
+- **LIKE escaping completed**: admin group list, group message search and public group search now include `ESCAPE '!'`, so `%` / `_` stay escaped after `likeEscape` switched to `!`.
+- **Constant-time metrics token check**: `/api/metrics` now compares SHA-256 digests with `subtle.ConstantTimeCompare`, removing the timing side channel.
 - **Merged head-branch cleanup restored**: a `GITHUB_TOKEN` merge does not trigger the `pull_request: closed` workflow, so the old cleanup never ran. `delete-merged-branch.yml` now runs after `AI PR Review` via `workflow_run` with a 6-hour scheduled fallback; the Auto Merge job only enables auto-merge and exits immediately.
 
 

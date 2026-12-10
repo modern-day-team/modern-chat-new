@@ -589,8 +589,14 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "尚未配置对象存储（bucket 为空）")
 		return
 	}
+	region := service.ResolveRegion(ss.Provider, ss.Region)
+	endpoint := service.ResolveEndpoint(ss.Provider, ss.Endpoint, region)
+	if endpoint == "" || ss.AccessKey == "" || ss.SecretKey == "" {
+		httpx.Fail(c, http.StatusBadRequest, "对象存储配置不完整：请填写可用的端点、AccessKey 与 SecretKey")
+		return
+	}
 	cfg := service.StorageConfig{
-		Kind: "s3", Provider: ss.Provider, Endpoint: ss.Endpoint, Region: ss.Region,
+		Kind: "s3", Provider: ss.Provider, Endpoint: endpoint, Region: region,
 		Bucket: ss.Bucket, AccessKey: ss.AccessKey, SecretKey: ss.SecretKey,
 		PublicBase: ss.PublicBase, PathStyle: service.FindS3Provider(ss.Provider).PathStyle,
 	}

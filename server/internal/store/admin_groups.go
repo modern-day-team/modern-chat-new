@@ -69,7 +69,7 @@ type AdminGroupMessageRow struct {
 func adminGroupFilter(q *gorm.DB, keyword string) *gorm.DB {
 	q = q.Where("c.type = ?", adminGroupConversationType)
 	if keyword != "" {
-		q = q.Where("c.name LIKE ?", "%"+likeEscape(keyword)+"%")
+		q = q.Where("c.name LIKE ? ESCAPE '!'", "%"+likeEscape(keyword)+"%")
 	}
 	return q
 }
@@ -160,7 +160,7 @@ func (s *MessageStore) AdminGroupMessages(convID uint, beforeID uint64, keyword 
 	}
 	if keyword != "" {
 		pat := "%" + likeEscape(keyword) + "%"
-		q = q.Where("m.content LIKE ? OR u.username LIKE ?", pat, pat)
+		q = q.Where("m.content LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!'", pat, pat)
 	}
 
 	rows := make([]AdminGroupMessageRow, 0, size)

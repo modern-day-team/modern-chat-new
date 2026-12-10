@@ -152,7 +152,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 要点：
 
 - **`storage.publicBase`**：对外访问前缀（CDN 域名），留空则按 `endpoint/bucket` 自动拼接。
-- **配了对象存储后，上传失败会直接报错，不会回退本地**——避免出现"以为在云端、实际在本机"的数据分裂。
+- **对象存储配置不完整（bucket 已填但 endpoint / AccessKey / SecretKey 缺失）时回退本地存储**，避免上传整体不可用；配置完整但初始化或上传失败仍直接报错，不回退本地——避免出现"以为在云端、实际在本机"的数据分裂。
 - **切换存储不迁移历史文件**：老消息里的 `/uploads/...` 仍由本地静态服务提供（前提是 `uploads/` 目录还在），新消息走新存储。要全量迁移需自行用 `mc`/`rclone` 搬文件并批量改 `messages.content`。
 - **`/uploads` 必须登录**：支持 `Authorization: Bearer` 或同源 `mc_auth` cookie（`UploadAuth`）；目录列举一律 404；响应为 `Cache-Control: private, max-age=3600` + `nosniff`，不再使用 `public/immutable`，私人附件不会进共享代理缓存。
 - **跨域部署注意**：`mc_auth` 是 `SameSite=Lax`，前端与 API 不同 site 时 `<img src=".../uploads/...">` 不会带 cookie，会 401。推荐同域反代；完全跨站请改用 S3/CDN 公开域名，或由前端带 `Authorization` 拉 blob。

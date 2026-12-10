@@ -28,6 +28,9 @@
 
 ### 修复
 
+- **对象存储配置不完整时回退本地**：bucket 已填但 endpoint / AccessKey / SecretKey 缺失时不再禁用上传，改为本地存储并记录 warn；完整配置下初始化/上传失败仍直接报错。
+- **LIKE 转义补全**：后台群列表、群消息搜索与公开群搜索补上 `ESCAPE '!'`，避免 `likeEscape` 用 `!` 转义后 `%` / `_` 仍被当通配符。
+- **metrics token 定长比较**：`/api/metrics` 的 Bearer token 改为 SHA-256 + `subtle.ConstantTimeCompare`，消除时序侧信道。
 - **合并后 head 分支删除恢复**：Auto Merge 用 `GITHUB_TOKEN` 合并时不会触发 `pull_request: closed` 工作流，原删分支任务不执行。改为 `delete-merged-branch.yml` 在 `AI PR Review` 完成后清理（`workflow_run`），并加每 6 小时定时兜底；Auto Merge 仍只负责开启自动合并并立即退出。
 - **设置保存不再吞配置**：改为字段级存在性感知——未提交的分区 / 字段不写库，显式空串才清空；修复只保存 SMTP 就把 SES 模板 ID、`storage.publicBase` 等旧值清零的问题。密钥留空依旧表示不修改。
 - **站长角色不再被降级**：`model.User` 写库前钩子还原 `role='owner'`，普通资料保存不再把站长写成管理员。

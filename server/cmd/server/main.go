@@ -111,17 +111,27 @@ func main() {
 
 	storageCfg := service.StorageConfig{Kind: "local", DataDir: cfg.DataDir}
 	if ss := settings.StorageSettings(); ss.Configured {
-		storageCfg = service.StorageConfig{
-			Kind:       "s3",
-			DataDir:    cfg.DataDir,
-			Provider:   ss.Provider,
-			Endpoint:   ss.Endpoint,
-			Region:     ss.Region,
-			Bucket:     ss.Bucket,
-			AccessKey:  ss.AccessKey,
-			SecretKey:  ss.SecretKey,
-			PublicBase: ss.PublicBase,
-			PathStyle:  service.FindS3Provider(ss.Provider).PathStyle,
+		region := service.ResolveRegion(ss.Provider, ss.Region)
+		endpoint := service.ResolveEndpoint(ss.Provider, ss.Endpoint, region)
+		if endpoint == "" || ss.AccessKey == "" || ss.SecretKey == "" {
+			// 只填了 bucket、端点或密钥不完整：默认存本地，避免上传接口整体不可用。
+			// 配置完整但初始化失败仍会 disable 上传（不静默改本地，防止数据写错地方）。
+			slog.Warn("object storage config incomplete; falling back to local storage",
+				"bucket", ss.Bucket, "endpoint", endpoint,
+				"has_access_key", ss.AccessKey != "", "has_secret_key", ss.SecretKey != "")
+		} else {
+			storageCfg = service.StorageConfig{
+				Kind:       "s3",
+				DataDir:    cfg.DataDir,
+				Provider:   ss.Provider,
+				Endpoint:   endpoint,
+				Region:     region,
+				Bucket:     ss.Bucket,
+				AccessKey:  ss.AccessKey,
+				SecretKey:  ss.SecretKey,
+				PublicBase: ss.PublicBase,
+				PathStyle:  service.FindS3Provider(ss.Provider).PathStyle,
+			}
 		}
 	}
 	uploadStorage, stErr := service.NewStorage(storageCfg)
