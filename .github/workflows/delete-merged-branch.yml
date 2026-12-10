@@ -1,25 +1,84 @@
+# 合并后清理 head 分支。
+# 不能只靠 pull_request: closed：Auto Merge 用 GITHUB_TOKEN 调 gh pr merge，
+# GitHub 不会为 GITHUB_TOKEN 触发的合并再派生 closed 事件工作流。
+# 因此改为 AI PR Review 完成后清理，并加每 6 小时定时兜底。
 name: Delete Merged Branch
 
 on:
-  pull_request:
-    types: [closed]
+  workflow_run:
+    workflows: ["AI PR Review"]
+    types: [completed]
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   delete:
-    name: Delete head branch
+    name: Delete merged head branches
+    # 只在审查成功完成后清理；失败/取消的 workflow_run 不进入轮询。
     if: |
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Delete merged head branch
+      - name: Delete merged head branches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          TRIGGER_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
-          set -e
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}"
-          echo "deleted ${HEAD_REF}"
+          set -uo pipefail
+          repo="$GITHUB_REPOSITORY"
+          owner="${repo%/*}"
+          trigger="${TRIGGER_BRANCH:-}"
+
+          delete_ref() {
+            branch="$1"
+            # 只接受常规 git 分支名；拒绝 refs/ 前缀、.. 与非白名单字符，避免 ref 路径被改写。
+            case "$branch" in
+              ''|main|refs/*|*..*|*[!A-Za-z0-9._/-]*)
+                echo "skip invalid branch name: $branch"
+                return 0
+                ;;
+            esac
+            open=$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq 'length' 2>/dev/null || echo 1)
+            if [ "$open" != "0" ]; then
+              echo "skip $branch: still has an open PR"
+              return 0
+            fi
+            ref_url="repos/${repo}/git/refs/heads/${branch}"
+            if gh api -X DELETE "$ref_url" >/dev/null 2>&1; then
+              echo "deleted $branch"
+            else
+              echo "skip $branch: already deleted or not found"
+            fi
+          }
+
+          if [ -n "$trigger" ]; then
+            # AI PR Review 只负责开启 auto-merge，合并可能还在排队；
+            # 本 workflow 不挂在 PR check 上，等待不会阻塞合并。
+            for i in $(seq 1 30); do
+              merged=$(gh pr list --repo "$repo" --head "$trigger" --state merged --json number --jq 'length' 2>/dev/null || echo 0)
+              if [ "$merged" != "0" ]; then
+                delete_ref "$trigger"
+                exit 0
+              fi
+              sleep 10
+            done
+            echo "branch not merged within 5 minutes: $trigger"
+            exit 0
+          fi
+
+          # 定时兜底：清理所有已合并 PR 的同仓库 head 分支。
+          gh pr list --repo "$repo" --state merged --limit 500 \
+            --json headRefName,headRepositoryOwner \
+            --jq '.[] | [.headRepositoryOwner.login, .headRefName] | @tsv' |
+          sort -u |
+          while IFS=$'\t' read -r head_owner branch; do
+            [ "$head_owner" = "$owner" ] || continue
+            delete_ref "$branch"
+          done

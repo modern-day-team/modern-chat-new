@@ -549,6 +549,7 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.2.1` f
 - Exit codes: 0 = clean review (or execution error degraded under `--ci`); 1 = critical findings, blocking merge; 3 = missing/invalid access key.
 - There is no separate comment-scraping gate anymore: critical decisions come from Gatekeeper CLI only.
 - A new push cancels the previous run (`concurrency`) to control duplicate cost.
+- Head-branch cleanup runs in `delete-merged-branch.yml` after `AI PR Review` via `workflow_run`, with a 6-hour scheduled fallback. Do not make the Auto Merge job poll for the merge, or its own in-progress check keeps the PR UNSTABLE.
 - `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper plus the four CI jobs, so green PRs merge automatically.
 - The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
 

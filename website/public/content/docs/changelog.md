@@ -27,6 +27,7 @@
 
 ### 修复
 
+- **合并后 head 分支删除恢复**：Auto Merge 用 `GITHUB_TOKEN` 合并时不会触发 `pull_request: closed` 工作流，原删分支任务不执行。改为 `delete-merged-branch.yml` 在 `AI PR Review` 完成后清理（`workflow_run`），并加每 6 小时定时兜底；Auto Merge 仍只负责开启自动合并并立即退出。
 - **设置保存不再吞配置**：改为字段级存在性感知——未提交的分区 / 字段不写库，显式空串才清空；修复只保存 SMTP 就把 SES 模板 ID、`storage.publicBase` 等旧值清零的问题。密钥留空依旧表示不修改。
 - **站长角色不再被降级**：`model.User` 写库前钩子还原 `role='owner'`，普通资料保存不再把站长写成管理员。
 - **历史对象存储直连地址归一化**：读写两侧按当前 CDN 公共前缀归一化，旧预签名地址导致的媒体消息「非本站上传地址」拦截消失。
