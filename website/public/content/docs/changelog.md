@@ -28,6 +28,7 @@
 
 ### 修复
 
+- **设置页锚点滚动乱跳**：页面区块顺序与侧栏分组不一致（「布局」在「两步验证」后、「危险操作」在「关于」后），滚动高亮会在侧栏上下跳。调整为 外观 → 通知 → 布局 → 账号资料 → 登录设备 → 两步验证 → 危险操作 → 本地缓存 → 插件 → 关于；锚点栏加 `overscroll-behavior: contain`，避免栏内滚动带动整页。
 - **对象存储配置不完整时回退本地**：bucket 已填但 endpoint / AccessKey / SecretKey 缺失时不再禁用上传，改为本地存储并记录 warn；完整配置下初始化/上传失败仍直接报错。
 - **LIKE 转义补全**：后台群列表、群消息搜索与公开群搜索补上 `ESCAPE '!'`，避免 `likeEscape` 用 `!` 转义后 `%` / `_` 仍被当通配符。
 - **metrics token 定长比较**：`/api/metrics` 的 Bearer token 改为 SHA-256 + `subtle.ConstantTimeCompare`，消除时序侧信道。
