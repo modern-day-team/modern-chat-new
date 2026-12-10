@@ -830,7 +830,12 @@ func extractTarGz(archive, dest string) error {
 			name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("压缩包包含越界路径 %q", hdr.Name)
 		}
-		target := filepath.Join(dest, name)
+		// 上方已拒绝越界条目；这里再把名字钉到根内，作为写入前最后一道归一化
+		// （同时也是静态扫描可识别的净化点）。
+		safeName := filepath.Clean("/" + hdr.Name)
+		safeName = strings.TrimPrefix(safeName, "/")
+		safeName = strings.TrimPrefix(safeName, `\`)
+		target := filepath.Join(dest, safeName)
 		rel, err := filepath.Rel(dest, target)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("压缩包包含越界路径 %q", hdr.Name)

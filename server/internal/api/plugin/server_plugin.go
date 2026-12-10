@@ -105,7 +105,7 @@ func (h *ServerPluginHandler) Install(c *gin.Context) {
 // UploadWASM POST /api/admin/server-plugins/wasm?id=:id —— 原始 WASM 二进制。
 // 先安装 manifest，再上传 wasm；两者分离，避免把二进制塞进 JSON。
 func (h *ServerPluginHandler) UploadWASM(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Query("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Query("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
@@ -373,7 +373,7 @@ func (h *ServerPluginHandler) wasm(c *gin.Context, name, path string, public boo
 
 // byID 解析并查找插件。
 func (h *ServerPluginHandler) byID(c *gin.Context) (*model.ServerPlugin, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return nil, false

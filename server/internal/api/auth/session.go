@@ -46,7 +46,7 @@ func (h *SessionHandler) List(c *gin.Context) {
 // Revoke 撤销单条会话：内核完成原子撤销，handler 负责踢 WS 与状态码映射。
 func (h *SessionHandler) Revoke(c *gin.Context) {
 	me := middleware.UserFrom(c)
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "会话 ID 无效")
 		return

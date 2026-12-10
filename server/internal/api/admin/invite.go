@@ -67,7 +67,7 @@ func (h *InviteHandler) Create(c *gin.Context) {
 
 // SetDisabled 停用 / 启用一个邀请码（不删除，保留审计线索）。
 func (h *InviteHandler) SetDisabled(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "邀请码 id 不合法")
 		return

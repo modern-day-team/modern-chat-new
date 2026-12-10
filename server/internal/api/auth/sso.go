@@ -273,14 +273,17 @@ func (h *AuthHandler) SSOCallback(c *gin.Context) {
 		httpx.Fail(c, http.StatusNotFound, "统一登录未启用")
 		return
 	}
+	// 本流程所有 SSO cookie（state / 票据绑定）用同一套 Secure 策略。
+	secureCookie := strings.HasPrefix(strings.ToLower(h.cfg.SSOSiteURL), "https://")
 	stateCookie, _ := c.Cookie(ssoStateCookie)
 	redirect, err := h.ssoVerifyState(c.Query("state"), stateCookie)
 	if err != nil {
 		httpx.Fail(c, http.StatusBadRequest, "登录请求已失效，请重新发起")
 		return
 	}
-	// state 已核销，清掉浏览器里的副本
-	c.SetCookie(ssoStateCookie, "", -1, "/", "", false, true)
+	// state 已核销，清掉浏览器里的副本。清理同样会下发 Set-Cookie，
+	// Secure 策略必须与写入时一致（不能用字面 false）。
+	c.SetCookie(ssoStateCookie, "", -1, "/", "", secureCookie, true)
 	if e := strings.TrimSpace(c.Query("error")); e != "" {
 		q := url.Values{}
 		q.Set("redirect", redirect)
@@ -323,7 +326,6 @@ func (h *AuthHandler) SSOCallback(c *gin.Context) {
 	}
 	// 票据只对发起本次登录的浏览器有效：把绑定串写进 HttpOnly cookie，
 	// 路径限定在换取接口，5 分钟后过期（与 ssoTicketTTL 一致）。
-	secureCookie := strings.HasPrefix(strings.ToLower(h.cfg.SSOSiteURL), "https://")
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(ssoTicketBindCookie, bind, 300, "/api/auth/sso/exchange", "", secureCookie, true)
 	slog.Info("sso login", "uid", u.ID, "username", u.Username)
@@ -342,7 +344,9 @@ func (h *AuthHandler) SSOExchange(c *gin.Context) {
 		return
 	}
 	bindCookie, _ := c.Cookie(ssoTicketBindCookie)
-	c.SetCookie(ssoTicketBindCookie, "", -1, "/api/auth/sso/exchange", "", false, true)
+	// 清理 cookie 沿用写入时的 Secure 策略，避免下发不安全的 Set-Cookie。
+	secureCookie := strings.HasPrefix(strings.ToLower(h.cfg.SSOSiteURL), "https://")
+	c.SetCookie(ssoTicketBindCookie, "", -1, "/api/auth/sso/exchange", "", secureCookie, true)
 	uid, err := ssoConsumeTicket(req.Ticket, bindCookie)
 	if err != nil {
 		httpx.Fail(c, http.StatusUnauthorized, "登录票据无效或已过期，请重新登录")

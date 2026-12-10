@@ -25,6 +25,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Security hardening
 
+- **Code scanning (CodeQL) alerts fixed**: ID parsing is now bounded to 32 bits, list allocations use fixed capacities, upload and release-extraction paths are normalized (path traversal / Zip Slip), plugin URL fetches enforce a scheme allowlist, SSO cookie clearing reuses the Secure policy, mail headers strip CR/LF, and the website's code-copy helper extracts text via `DOMParser`.
+
 - **Online update execution is owner-only**: `Start` now requires `requireOwner`, matching update settings / auto update / live source update. `Check` / `Log` / `Jobs` / `JobLog` stay read-only diagnostics available to all admins.
 - **Full-text search operators sanitized**: `fulltextPhrase` strips `+ - > < ( ) ~ * @` and quotes before building a BOOLEAN MODE phrase, falling back to LIKE when nothing remains. LIKE conditions now use `ESCAPE '!'`, with `likeEscape` escaping `!`, `%` and `_`.
 - **Migration secret comparison has no length side channel**: the handler pre-hashes `LegacyAPISecret` with SHA-256 and compares fixed-length digests.

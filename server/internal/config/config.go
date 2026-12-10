@@ -271,11 +271,11 @@ func Load() (Config, error) {
 		CookieDomain:        strings.TrimSpace(os.Getenv("COOKIE_DOMAIN")),
 		LogDir:              getv("LOG_DIR", "logs"),
 		DataDir:             getv("DATA_DIR", "data"),
-		LogRetainDays:       int(geti("LOG_RETAIN_DAYS", 15)),
+		LogRetainDays:       getInt("LOG_RETAIN_DAYS", 15),
 		MetricsToken:        getv("METRICS_TOKEN", ""),
 		BackupDir:           getv("BACKUP_DIR", ""),
-		BackupIntervalHours: int(geti("BACKUP_INTERVAL_HOURS", 0)),
-		BackupRetain:        int(geti("BACKUP_RETAIN", 7)),
+		BackupIntervalHours: getInt("BACKUP_INTERVAL_HOURS", 0),
+		BackupRetain:        getInt("BACKUP_RETAIN", 7),
 		MysqldumpPath:       getv("MYSQLDUMP_PATH", "mysqldump"),
 		// WebUpdate 站长后台图形化更新开关（默认开）。关闭后 /api/admin/update/*
 		// 一律不可用；仅支持 install.sh 的 systemd 部署，Docker / 裸机自动不可用。
@@ -299,7 +299,7 @@ func Load() (Config, error) {
 		AIBaseURL:        os.Getenv("AI_BASE_URL"),
 		AIAPIKey:         os.Getenv("AI_API_KEY"),
 		AIModel:          getv("AI_MODEL", "gpt-4o-mini"),
-		AITimeoutSeconds: int(geti("AI_TIMEOUT_SECONDS", 60)),
+		AITimeoutSeconds: getInt("AI_TIMEOUT_SECONDS", 60),
 		AIAllowPrivate:   getBool("AI_ALLOW_PRIVATE", false),
 		VAPIDPublicKey:   getv("VAPID_PUBLIC_KEY", ""),
 		VAPIDPrivateKey:  getv("VAPID_PRIVATE_KEY", ""),
@@ -313,7 +313,7 @@ func Load() (Config, error) {
 		Redis: RedisConfig{
 			Addr:     os.Getenv("REDIS_ADDR"),
 			Password: os.Getenv("REDIS_PASSWORD"),
-			DB:       int(geti("REDIS_DB", 0)),
+			DB:       getInt("REDIS_DB", 0),
 		},
 		SMTP: SMTPConfig{
 			Provider:           getv("MAIL_PROVIDER", "smtp"),
@@ -406,6 +406,16 @@ func geti(key string, def int64) int64 {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
 			return n
+		}
+	}
+	return def
+}
+
+// getInt 读取 int 型配置：按 32 位解析后再转 int，避免 64 位值在 32 位平台上截断。
+func getInt(key string, def int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 32); err == nil {
+			return int(n)
 		}
 	}
 	return def

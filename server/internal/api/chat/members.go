@@ -83,7 +83,7 @@ func (h *ConversationHandler) PatchMember(c *gin.Context) {
 }
 
 func parseMemberID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("userId"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("userId"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "用户 id 不合法")
 		return 0, false

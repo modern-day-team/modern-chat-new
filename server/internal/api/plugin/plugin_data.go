@@ -29,7 +29,7 @@ func NewPluginDataHandler(plugins *store.PluginStore, data *store.PluginDataStor
 
 // ownedPlugin 校验 :id 是当前用户安装的插件，返回插件 id。
 func (h *PluginDataHandler) ownedPlugin(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return 0, false
@@ -49,7 +49,7 @@ func (h *PluginDataHandler) ownedPlugin(c *gin.Context) (uint, bool) {
 
 // writablePlugin ownedPlugin + 全局下架检查（写操作）。
 func (h *PluginDataHandler) writablePlugin(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return 0, false

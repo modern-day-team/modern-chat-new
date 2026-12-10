@@ -217,11 +217,17 @@ func deliverHTML(cfg config.SMTPConfig, to, subject, kind string, vars map[strin
 	return sendMail(cfg, to, buildPlainMessage(cfg, to, subject, plain))
 }
 
+// headerValue 去掉 CR/LF：邮件头必须单行，防止地址/主题里夹带的换行
+// 注入额外头部（CWE-93）。收件地址在上游已用邮箱正则校验，这里是兜底。
+func headerValue(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
 // buildHTMLMessage 组装 HTML 邮件（正文 base64，每行 ≤76 字符）。
 func buildHTMLMessage(cfg config.SMTPConfig, to, subject, html string) []byte {
 	var b strings.Builder
-	b.WriteString("From: ModernChat <" + cfg.From + ">\r\n")
-	b.WriteString("To: <" + to + ">\r\n")
+	b.WriteString("From: ModernChat <" + headerValue(cfg.From) + ">\r\n")
+	b.WriteString("To: <" + headerValue(to) + ">\r\n")
 	b.WriteString("Subject: " + mime.BEncoding.Encode("UTF-8", subject) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
@@ -267,8 +273,8 @@ func buildResetMessage(cfg config.SMTPConfig, to, link, token string) []byte {
 // buildPlainMessage 通用纯文本邮件组装。
 func buildPlainMessage(cfg config.SMTPConfig, to, subject, body string) []byte {
 	var b strings.Builder
-	b.WriteString("From: ModernChat <" + cfg.From + ">\r\n")
-	b.WriteString("To: <" + to + ">\r\n")
+	b.WriteString("From: ModernChat <" + headerValue(cfg.From) + ">\r\n")
+	b.WriteString("To: <" + headerValue(to) + ">\r\n")
 	b.WriteString("Subject: " + mime.BEncoding.Encode("UTF-8", subject) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")

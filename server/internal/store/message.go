@@ -380,7 +380,8 @@ func (s *MessageStore) Unfavorite(userID uint, messageID uint) error {
 func (s *MessageStore) Favorites(userID uint, limit int) ([]model.FavoriteView, error) {
 	// 必须初始化成空切片而不是 nil：Go 的 nil slice 序列化成 JSON 是 null，
 	// 前端拿到 null 后 `items.map(...)` 直接抛错（收藏夹打不开）。
-	rows := make([]model.FavoriteView, 0, limit)
+	// 容量固定为页上限（上限由 service 层钳制到 100），不让入参直接决定分配量。
+	rows := make([]model.FavoriteView, 0, 100)
 	if err := s.db.Table("message_favorites f").
 		Select(`f.message_id, m.conversation_id, c.type AS conv_type,
 			COALESCE(c.name, '') AS conv_name, m.sender_id, u.nickname AS sender_nickname,

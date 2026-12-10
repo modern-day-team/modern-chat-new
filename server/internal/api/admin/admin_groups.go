@@ -116,7 +116,7 @@ func (h *AdminGroupsHandler) GroupMessages(c *gin.Context) {
 
 // parseAdminGroupID 解析路径参数 :id；非数字或 0 回 400。
 func parseAdminGroupID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "群聊 id 不合法")
 		return 0, false

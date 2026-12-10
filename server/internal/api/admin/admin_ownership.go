@@ -179,7 +179,7 @@ func (h *AdminHandler) CancelOwnership(c *gin.Context) {
 // PatchOwnershipTransfer RESTful 资源端点：
 // PATCH /admin/ownership-transfers/:id {status:"accepted"|"rejected"|"cancelled"}。
 func (h *AdminHandler) PatchOwnershipTransfer(c *gin.Context) {
-	id64, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id64, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id64 == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "转让请求编号不合法")
 		return

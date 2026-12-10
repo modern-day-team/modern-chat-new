@@ -134,7 +134,7 @@ func (h *FriendHandler) Handle(c *gin.Context) {
 
 // Remove 删除好友（路径参数 = 对方 user_id），单聊保留。
 func (h *FriendHandler) Remove(c *gin.Context) {
-	friendID, err := strconv.ParseUint(c.Param("friendId"), 10, 64)
+	friendID, err := strconv.ParseUint(c.Param("friendId"), 10, 32)
 	if err != nil || friendID == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "路径参数不合法")
 		return
