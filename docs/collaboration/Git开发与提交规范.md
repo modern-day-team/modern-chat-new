@@ -30,7 +30,10 @@
 
 - base 分支固定为 `main`，compare 为功能分支；PR 标题即合并后的提交信息，遵循 §3 的 Conventional Commits + 中文描述。
 - 正文至少写清：**动机 / 影响面**、验证命令与结果、关联文档或 issue、是否破坏契约。文档与代码必须已在同一个分支里提交完成（§4）。
-- 合并前必须满足：CI 全绿（`repo` / `server` / `web` / `website` 四组 job）、Gatekeeper 门禁通过（AI 未发现 critical 问题）、分支已 rebase 到最新 `main`。
+- 合并前必须满足：CI 全绿（`repo` / `server` / `web` / `website` 四组 job）、Gatekeeper 门禁通过（AI 未发现 critical 问题）、`Merge Authorization` 通过、分支已 rebase 到最新 `main`。
+  - 开发者本人 PR（作者在仓库变量 `DEVELOPERS` 列表中）：CI + Gatekeeper 通过即可自动合并，无需人工 approve。
+  - 其他作者：还需要至少 1 名开发者对**当前 head commit** 的 `APPROVED` review；approve 后授权工作流会重跑并自动合并。
+  - 原生 required approvals 为 0，审批由 `Merge Authorization` 工作流承担；只读协作者不能放行合并。
 - 合并方式默认 **Squash Merge**：一个 PR 在 `main` 上留一条干净的提交，PR 标题就是最终提交信息。确需保留多提交语义时用 Rebase Merge，并在 PR 中说明原因。
 - **AI 只负责开发、推送分支、创建 PR、贴自检结果，然后停下；不得手动 approve 或 merge。** 合并由仓库自动合并策略执行：Gatekeeper 门禁 + CI 全绿后自动 Squash；需要人工干预时由用户操作。
 - 紧急修复也走 `hotfix/*` 分支 + 加急 PR，不直接 push `main`。
