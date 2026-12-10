@@ -569,6 +569,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - 退出码：0 = 审查完成且无 critical（或执行异常按 `--ci` 降级放行）；1 = 存在 critical，阻断合并；3 = 访问 key 缺失或无效。
 - 不再保留 PR-Agent 的评论抓取门禁脚本；critical 判定完全交给 Gatekeeper CLI，避免两套口径。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
+- head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper 与四项 CI 设为必过，全部绿后自动 Squash 合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
 
