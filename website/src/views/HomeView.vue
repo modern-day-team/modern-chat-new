@@ -13,8 +13,11 @@ import '@/styles/home.css'
 
 const { t } = useI18n()
 
-/** 去掉高亮标签得到可复制的纯文本 */
-const plain = (html: string) => html.replace(/<[^>]*>/g, '')
+/** 去掉高亮标签得到可复制的纯文本；用 DOMParser 解析后取 textContent，避免正则剥离不彻底 */
+const plain = (html: string) => {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  return doc.body.textContent ?? ''
+}
 
 /* ---------------- 首屏 ---------------- */
 const INSTALL = 'curl -fsSL https://github.com/modern-day-team/modern-chat-new/raw/main/scripts/install.sh | bash'

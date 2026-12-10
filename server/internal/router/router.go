@@ -234,7 +234,10 @@ func New(d Deps) *gin.Engine {
 			// 强 ETag（mtime+size）：http.FileServer 自己不生成 ETag，
 			// 若不做条件请求，浏览器每次 stale 都要重新下载整文件。
 			// 这里先 stat 出 ETag，再交给 FileServer 处理 Range/206 与 304。
-			rel := strings.TrimPrefix(c.Param("filepath"), "/")
+			// Clean("/"+rel) 把 ../ 与绝对路径钉回上传根内，避免 stat 越出目录。
+			rel := filepath.Clean("/" + c.Param("filepath"))
+			rel = strings.TrimPrefix(rel, "/")
+			rel = strings.TrimPrefix(rel, `\`)
 			base := service.UploadsDir(d.Cfg.DataDir)
 			if st, err := os.Stat(filepath.Join(base, filepath.FromSlash(rel))); err == nil && !st.IsDir() {
 				etag := `"` + strconv.FormatInt(st.ModTime().UnixNano(), 36) + `-` + strconv.FormatInt(st.Size(), 36) + `"`

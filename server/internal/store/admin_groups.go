@@ -84,7 +84,8 @@ func (s *ConversationStore) ListAdminGroups(keyword string, page, size int) ([]A
 		return nil, 0, err
 	}
 
-	rows := make([]AdminGroupRow, 0, size)
+	// 容量用固定页上限，避免调用方传入的 size 直接决定一次性分配量（CWE-770）。
+	rows := make([]AdminGroupRow, 0, 100)
 	err := adminGroupFilter(s.db.Table("conversations c"), keyword).
 		Select("c.id AS id, COALESCE(c.name, '') AS name, " +
 			"COALESCE(c.owner_id, 0) AS owner_id, " +
@@ -163,7 +164,8 @@ func (s *MessageStore) AdminGroupMessages(convID uint, beforeID uint64, keyword 
 		q = q.Where("m.content LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!'", pat, pat)
 	}
 
-	rows := make([]AdminGroupMessageRow, 0, size)
+	// 同上：容量固定为页上限，不随 size 变化。
+	rows := make([]AdminGroupMessageRow, 0, 100)
 	if err := q.Order("m.id DESC").Limit(size + 1).Find(&rows).Error; err != nil {
 		return nil, false, err
 	}

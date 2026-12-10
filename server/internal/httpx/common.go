@@ -165,7 +165,7 @@ func randomToken(nBytes int) string {
 
 // parseConvID 解析路径参数 :id 为会话 ID。
 func parseConvID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		fail(c, http.StatusBadRequest, "会话 id 不合法")
 		return 0, false
@@ -175,7 +175,7 @@ func parseConvID(c *gin.Context) (uint, bool) {
 
 // parseMessageID 解析路径参数 :messageId 为消息 ID。
 func parseMessageID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("messageId"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("messageId"), 10, 32)
 	if err != nil || id == 0 {
 		fail(c, http.StatusBadRequest, "消息 id 不合法")
 		return 0, false
@@ -187,6 +187,18 @@ func parseMessageID(c *gin.Context) (uint, bool) {
 func parseUint64(s string) uint64 {
 	n, _ := strconv.ParseUint(s, 10, 64)
 	return n
+}
+
+// ParseUint32 解析十进制无符号整数并限制在 32 位内（非法或越界返回 0）。
+//
+// 路径/查询串里的 ID 用它：直接 ParseUint(..., 64) 再转 uint 在 32 位平台上
+// 会静默截断，先按 32 位解析可从入口就拒绝越界值。
+func ParseUint32(s string) uint {
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint(n)
 }
 
 // parseUint64Default 宽松解析并带默认值（用于可选 limit/page 参数）。
@@ -229,7 +241,7 @@ func without(ids []uint, exclude uint) []uint {
 
 // parseUserID 解析路径参数 :id 为用户 ID。
 func parseUserID(c *gin.Context) (uint, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		fail(c, http.StatusBadRequest, "用户 id 不合法")
 		return 0, false

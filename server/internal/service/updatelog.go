@@ -339,7 +339,7 @@ func (u *Updater) Jobs(limit int) []UpdateJob {
 	}
 	u.jobsMu.Lock()
 	dir := u.effectiveLogDir()
-	out := make([]UpdateJob, 0, limit)
+	out := make([]UpdateJob, 0, maxUpdateJobs)
 	for i := len(u.jobs) - 1; i >= 0 && len(out) < limit; i-- {
 		j := u.jobs[i]
 		// 进程异常退出时 LinesTotal 可能未落盘，按文件真实行数补齐。

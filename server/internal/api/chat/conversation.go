@@ -283,7 +283,7 @@ func (h *ConversationHandler) SearchMessages(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "关键词需为 1-50 个字符")
 		return
 	}
-	convID := uint(httpx.ParseUint64(c.Query("convId")))
+	convID := httpx.ParseUint32(c.Query("convId"))
 	if convID > 0 && !h.requireMember(c, convID) {
 		return
 	}

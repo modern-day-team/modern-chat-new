@@ -46,6 +46,8 @@
 
 ### 安全加固
 
+- **代码扫描告警修复（CodeQL）**：ID 解析统一限定 32 位、列表分配改为固定容量上限、上传文件与发行包解压路径归一化（防路径穿越 / Zip Slip）、插件 URL 拉取增加 scheme 白名单、SSO 清理 cookie 沿用 Secure 策略、邮件头剥离 CR/LF，官网首页代码复制改用 `DOMParser` 取纯文本。
+
 - **在线更新执行仅站长可执行**：`Start` 增加 `requireOwner`，普通管理员不能再拉取代码 / 重启服务；`Check` / `Log` / `Jobs` / `JobLog` 保持只读诊断端点，对所有管理员开放。
 - **全文搜索收敛 BOOLEAN 操作符**：`fulltextPhrase` 剔除 `+ - > < ( ) ~ * @` 等操作符，清洗后为空则回退 LIKE，避免搜索语义被用户输入改变或触发前缀扫描。
 - **LIKE 转义显式化**：用户与消息 LIKE 条件统一用 `ESCAPE '!'`，`likeEscape` 同步转义 `!` `%` `_`，不再依赖 `sql_mode` 是否开启 `NO_BACKSLASH_ESCAPES`。

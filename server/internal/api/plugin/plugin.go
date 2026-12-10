@@ -67,7 +67,7 @@ func (h *PluginHandler) Active(c *gin.Context) {
 
 // Code 下发插件 JS 源码。
 func (h *PluginHandler) Code(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
@@ -348,7 +348,7 @@ func jsonSetEqual(a, b string) bool {
 
 // SetEnabled 启用 / 禁用（仅本人）。
 func (h *PluginHandler) SetEnabled(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return
@@ -398,7 +398,7 @@ func (h *PluginHandler) SetEnabled(c *gin.Context) {
 
 // Remove 卸载（仅本人）。
 func (h *PluginHandler) Remove(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "插件 id 不合法")
 		return

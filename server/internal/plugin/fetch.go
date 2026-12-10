@@ -9,9 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// fetchURLRe 只放行 http(s) 绝对链接且不含空白字符，先把 scheme 钉死；
+// 内网/保留地址的拦截仍由 DialContext 在拨号时逐 IP 完成。
+var fetchURLRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
 
 // fetchTimeout 单次拉取超时。
 const fetchTimeout = 10 * time.Second
@@ -54,7 +59,11 @@ func mustCIDRs(cidrs ...string) []*net.IPNet {
 // （校验时公网、连接时 127.0.0.1）。现在由自定义 DialContext 在拨号时解析、
 // 校验并直接连接该 IP，校验与连接天然原子，重定向的每一跳也同样经过这里。
 func Fetch(rawURL string, maxSize int64) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
+	raw := strings.TrimSpace(rawURL)
+	if !fetchURLRe.MatchString(raw) {
+		return "", fmt.Errorf("%w: 仅支持 http/https 链接", ErrInvalid)
+	}
+	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", fmt.Errorf("%w: 仅支持 http/https 链接", ErrInvalid)
 	}
@@ -96,7 +105,7 @@ func Fetch(rawURL string, maxSize int64) (string, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return "", fmt.Errorf("%w: 链接不合法", ErrInvalid)
 	}

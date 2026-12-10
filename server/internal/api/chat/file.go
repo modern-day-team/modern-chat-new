@@ -100,7 +100,7 @@ func (h *FileHandler) Add(c *gin.Context) {
 
 // Delete 删除群文件。上传者本人或群主可删。
 func (h *FileHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "文件 id 不合法")
 		return

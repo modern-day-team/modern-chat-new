@@ -84,7 +84,7 @@ func (h *StickerHandler) Add(c *gin.Context) {
 
 // Delete 删除自己的表情。
 func (h *StickerHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		httpx.Fail(c, http.StatusBadRequest, "表情 id 不合法")
 		return
