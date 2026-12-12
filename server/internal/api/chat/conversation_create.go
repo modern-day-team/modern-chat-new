@@ -241,6 +241,26 @@ func (h *ConversationHandler) CreateInviteLink(c *gin.Context) {
 		httpx.Fail(c, http.StatusUnprocessableEntity, "只有群聊可以生成邀请链接")
 		return
 	}
+	// 邀请链接等同「把外部人拉进群」：被禁言/全员禁言期间的普通成员不应绕过
+	// 发送限制继续扩充群成员（发送链路已经拦了，入口也要拦）。
+	me := middleware.UserFrom(c)
+	member, mErr := h.convs.MemberOf(convID, me.ID)
+	if mErr != nil {
+		httpx.Internal(c, mErr)
+		return
+	}
+	if member == nil {
+		httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
+		return
+	}
+	if conv.MuteAll && member.Role != "owner" && member.Role != "admin" {
+		httpx.Fail(c, http.StatusForbidden, "群已开启全员禁言，只有群主和管理员可以生成邀请链接")
+		return
+	}
+	if member.MuteUntil != nil && time.Now().Before(*member.MuteUntil) {
+		httpx.Fail(c, http.StatusForbidden, "你已被禁言，暂时不能生成邀请链接")
+		return
+	}
 	var req struct {
 		// ExpiresDays 有效期（天）；0 表示永久有效
 		ExpiresDays int `json:"expiresDays"`

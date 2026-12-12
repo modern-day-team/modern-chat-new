@@ -36,6 +36,13 @@ func (s *ServerPluginKVStore) Set(pluginID uint, key, value string) error {
 	}).Create(&row).Error
 }
 
+// Count 返回该插件已有键数量（写入上限判断用）。
+func (s *ServerPluginKVStore) Count(pluginID uint) (int64, error) {
+	var n int64
+	err := s.db.Model(&model.ServerPluginKV{}).Where("plugin_id = ?", pluginID).Count(&n).Error
+	return n, err
+}
+
 // Delete 删除键。
 func (s *ServerPluginKVStore) Delete(pluginID uint, key string) error {
 	return s.db.Where("plugin_id = ? AND `key` = ?", pluginID, key).Delete(&model.ServerPluginKV{}).Error

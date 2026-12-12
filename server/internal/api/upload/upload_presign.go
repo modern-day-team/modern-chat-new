@@ -53,6 +53,25 @@ func validatePresign(kind string, size int64, imageMax, audioMax, fileMax, video
 	return max, ""
 }
 
+// validatePresignType 校验 kind 与实际解析出的 MIME 一致：
+// 否则可以用 image 的小限额签发视频/任意文件，绕过按类型的体积上限。
+func validatePresignType(kind, mime string) string {
+	mime = strings.ToLower(mime)
+	need := ""
+	switch kind {
+	case "image", "sticker":
+		need = "image/"
+	case "audio":
+		need = "audio/"
+	case "video":
+		need = "video/"
+	}
+	if need != "" && !strings.HasPrefix(mime, need) {
+		return "文件类型与声明不符：" + kind + " 需要 " + need + "*"
+	}
+	return ""
+}
+
 // Presign 为浏览器直传签发预签名 PUT 地址。
 //
 // 本地磁盘存储无法直传，返回 200 {supported:false}，前端回退到 multipart 上传。
@@ -74,6 +93,10 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 	key, contentType, err := service.PresignKey(req.Name, req.ContentType)
 	if err != nil {
 		httpx.Fail(c, 400, err.Error())
+		return
+	}
+	if msg := validatePresignType(kind, contentType); msg != "" {
+		httpx.Fail(c, 400, msg)
 		return
 	}
 

@@ -26,12 +26,12 @@ func CORS(allowed []string) gin.HandlerFunc {
 		}
 	}
 	return func(c *gin.Context) {
+		// 无论来源是否在白名单，响应都随 Origin 变化：Vary 必须始终写，
+		// 否则共享缓存可能把「无 Allow-Origin」的响应复用给白名单来源（或反之）。
+		c.Header("Vary", "Origin")
 		origin := c.GetHeader("Origin")
 		if origin != "" {
 			if _, ok := origins[normalizeOrigin(origin)]; ok {
-				// Vary 必须写：否则代理 / 浏览器可能把带 Allow-Origin 的响应缓存下来
-				// 给另一个 Origin 复用，等于白名单失效。
-				c.Header("Vary", "Origin")
 				c.Header("Access-Control-Allow-Origin", origin)
 				c.Header("Access-Control-Allow-Credentials", "true")
 				c.Header("Access-Control-Allow-Headers",

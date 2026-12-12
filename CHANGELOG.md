@@ -35,6 +35,9 @@
 
 ### 安全加固
 
+- **插件宿主与出站请求**：插件 `name` 限定字母/数字/空格与 `._-`（会进审计与前端渲染）；`fetch` 拒绝 URL userinfo 与 https→http 重定向降级；单插件 KV 键上限 5000（value 仍 ≤64KB）；`auth.qr.start` 按插件 10 次/分钟签发。
+- **上传与接口**：预签名校验 `kind` 与实际 MIME 一致（防止用 image 限额签发视频）；`/uploads` 拒绝点文件；CORS 始终发送 `Vary: Origin`；`/api/metrics` 空 token 时开发环境也只放行回环；邀请落地页按 IP 限流，被禁言/全员禁言期间的普通成员不能生成邀请链接。
+- **后台密钥回显**：`GET /api/admin/settings` 的 S3 `AccessKey` 只回显末 4 位（`****abcd`）；原样提交掩码视为“不修改”，避免前后端一轮保存把真实 key 覆盖成星号。
 - **自动更新默认关闭，更新源强制 https**：发行包只有同源 `.sha256`、无签名，托管账号被接管或 `RELEASE_*` 指向明文镜像时同源校验挡不住替换。`AUTO_UPDATE` 默认改为 `false`（`install.sh` 同步）；显式 `RELEASE_API_URL` / `RELEASE_DL_URL` 非 https 会被拒绝并退回官方派生地址（仅回环地址允许 http）。
 - **WASM 单实例内存上限 256 MiB**：运行时配置补 `WithMemoryLimitPages(4096)`，防止模块声明 4 GiB × 16 并发打爆进程。
 - **内存限流改为按最后访问时间淘汰**：键表达到上限时不再随机删除 map 元素（可能删掉正在计数的桶，让攻击者靠键洪水重置配额），改为淘汰最久未访问的 10%，并补回归测试。
