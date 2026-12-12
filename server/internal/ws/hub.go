@@ -57,6 +57,7 @@ type shard struct {
 type Deps struct {
 	Convs      *store.ConversationStore
 	Messages   *store.MessageStore
+	Outbox     *store.MessageOutboxStore // 消息可靠分发（可为 nil，测试环境跳过）
 	Friends    *store.FriendStore
 	Users      *store.UserStore       // 连接级封禁 / token_version 复核（可为 nil）
 	Moderation *store.ModerationStore // 单聊拉黑拦截（可为 nil，测试环境跳过）

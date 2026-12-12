@@ -332,7 +332,11 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		Forwarded:      f.Forwarded,
 		CreatedAt:      time.Now(),
 	}
-	if err := h.deps.Messages.CreateWithInbox(msg, memberIDs); err != nil {
+	var outbox *model.MessageOutbox
+	if h.OutboxEnabled() {
+		outbox = model.NewMessageOutbox(memberIDs, c.UserID, f.ClientMsgID, "")
+	}
+	if err := h.deps.Messages.CreateWithInbox(msg, memberIDs, outbox); err != nil {
 		// 并发重发命中唯一键：回查已落库的那条并回放，避免用户看到假失败。
 		if errors.Is(err, store.ErrDuplicateMessage) {
 			if existing, qErr := h.deps.Messages.ByClientMsg(f.ConvID, f.ClientMsgID); qErr == nil && existing != nil {
@@ -348,39 +352,8 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, "发送失败，请稍后重试", f.ClientMsgID)
 		return
 	}
-	// 广播帧要带引用摘要：单条装配一次（复用批量实现，避免再写一套查询）
-	one := []model.Message{*msg}
-	if aErr := h.deps.Messages.AttachReply(one); aErr == nil {
-		msg.ReplyTo = one[0].ReplyTo
-	}
-
-	// 消息正文不入日志（隐私），只记元数据
-	slog.Debug("message stored",
-		"msg", msg.ID, "conv", msg.ConversationID, "from", msg.SenderID,
-		"type", msg.MsgType, "chars", len([]rune(msg.Content)))
-
-	// 收件箱 last、未读 +1、@ 标记已与消息本体在同一事务内提交；
-	// 之前在这里分开写且失败只记日志，会出现消息已入库、列表/未读没更新
-	// 甚至事务失败后仍然广播的永久不一致。
-
-	// fan-out：message 帧；非发送者额外 conv_change
-	mf := messageFrame(msg, f.ClientMsgID)
-	others := withoutID(memberIDs, c.UserID)
-	h.ToUsers(memberIDs, mf)
-	h.ToUsers(others, ginH{"type": "conv_change", "convId": f.ConvID})
-	// 离线用户补一条 Web Push（在线用户已经收到桌面通知，不重复打扰）
-	h.notifyPush(others, msg)
-	// 服务端插件事件：消息成功落库并广播后异步通知订阅端点。
-	// 失败由 runtime 内部只记日志，绝不影响消息主流程。
-	if h.deps.Events != nil {
-		h.deps.Events.Emit("message:new", ginH{
-			"id":        msg.ID,
-			"convId":    msg.ConversationID,
-			"from":      msg.SenderID,
-			"msgType":   msg.MsgType,
-			"content":   msg.Content,
-			"createdAt": msg.CreatedAt.UTC().Format(time.RFC3339Nano),
-		})
+	if outbox == nil {
+		h.DispatchNow(msg, memberIDs, f.ClientMsgID, "")
 	}
 }
 

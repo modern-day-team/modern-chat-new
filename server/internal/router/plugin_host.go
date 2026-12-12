@@ -163,46 +163,15 @@ func WireServerPluginHost(
 				Content:        content,
 				CreatedAt:      time.Now(),
 			}
-			if err := msgs.CreateWithInbox(msg, memberIDs); err != nil {
+			var outbox *model.MessageOutbox
+			if hub != nil && hub.OutboxEnabled() {
+				outbox = model.NewMessageOutbox(memberIDs, from, clientMsgID, string(payload))
+			}
+			if err := msgs.CreateWithInbox(msg, memberIDs, outbox); err != nil {
 				return err
 			}
-			if hub != nil {
-				frame := map[string]any{
-					"type":        "message",
-					"id":          msg.ID,
-					"convId":      msg.ConversationID,
-					"from":        map[string]any{"id": msg.SenderID},
-					"content":     msg.Content,
-					"msgType":     msg.MsgType,
-					"createdAt":   msg.CreatedAt,
-					"clientMsgId": clientMsgID,
-				}
-				// payload 是插件自定义结构化数据：只随实时帧下发，不落库，
-				// 老客户端忽略该字段，不影响既有 message 帧解析。
-				if len(payload) > 0 {
-					frame["pluginPayload"] = payload
-				}
-				hub.ToUsers(memberIDs, frame)
-				others := make([]uint, 0, len(memberIDs))
-				for _, id := range memberIDs {
-					if id != from {
-						others = append(others, id)
-					}
-				}
-				hub.ToUsers(others, map[string]any{"type": "conv_change", "convId": convID})
-				// 离线成员补一条浏览器通知，与聊天主链路一致；失败只记日志。
-				if pusher != nil {
-					go func(ids []uint, preview string) {
-						for _, id := range ids {
-							if id == 0 || hub.IsOnline(id) {
-								continue
-							}
-							if err := pusher(id, "ModernChat", preview); err != nil {
-								slog.Warn("server plugin message push failed", "uid", id, "err", err.Error())
-							}
-						}
-					}(others, service.PushPreview(content, msgType))
-				}
+			if hub != nil && outbox == nil {
+				hub.DispatchNow(msg, memberIDs, clientMsgID, string(payload))
 			}
 			return nil
 		}
