@@ -17,6 +17,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixed
 
+- **Email-change re-auth restored**: `EmailCodeChange` compared the request password against the middleware's lightweight user row (`ByIDBasic` omits `password_hash`), so bcrypt always failed and the whole email-change flow was stuck at 400; it now reloads the full row with `ByID`.
+- **Attachment GC keeps merged-forward media**: chatcard bodies are JSON with media under `items[].c`, so the old `/uploads/` prefix match missed them and deleted still-referenced images as orphans; any content containing `/uploads/` is now scanned and paths extracted.
+- **Recall checks membership**: a member who left or was kicked could still recall messages and broadcast `message_update`; it now verifies current membership like edit/reaction.
+- **`mc_auth` Secure check is case-insensitive**: a proxy sending `X-Forwarded-Proto: HTTPS` no longer skips the Secure flag, matching the existing `SetAuthCookie` behavior.
 - **REST client no longer treats malformed responses as success**: a 2xx with an HTML / non-JSON / scalar body now throws `502 服务返回了无法解析的响应` instead of handing `{}` to callers as `T`; conversation and plugin lists also guard with `Array.isArray`, so a bad response shows an empty list instead of blanking the sidebar.
 - **Website doc cross-links restored**: marked percent-encodes Chinese filenames, and `resolveDocLink` matched `LINK_MAP` before decoding, so about 40 Chinese doc links bounced back to the home page. It now decodes with `decodeURIComponent` first.
 - **System settings not loading on first entry / overwriting edits**: the panel mounts lazily via `v-if`, so calling `fetchSettings()` in the same tick had no ref and could leave defaults on screen; returning to the tab also refetched and discarded unsaved edits. Now it fetches once after `nextTick`, only when not loaded.
@@ -34,6 +38,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Security hardening
 
+- **Auto-update is off by default and update sources must be https**: release packages only carry a same-origin `.sha256` with no signature, so a hijacked hosting account or a plaintext `RELEASE_*` mirror defeats the check. `AUTO_UPDATE` now defaults to `false` (install.sh matches), and explicit `RELEASE_API_URL` / `RELEASE_DL_URL` values that are not https are rejected in favour of the official derived URLs (loopback http stays allowed for local mirrors/tests).
+- **WASM memory capped at 256 MiB per instance**: the runtime config now sets `WithMemoryLimitPages(4096)`, preventing a module declaring 4 GiB × 16 concurrent slots from exhausting the process.
 - **In-memory limiter evicts by last access**: when the key table hits its cap it no longer deletes random map entries (which could remove a bucket that is currently counting and let a key flood reset quotas); it evicts the 10% least-recently-used and has a regression test.
 - **Installer validates the database password charset**: `DB_PASS` flows into `CREATE USER` and the DSN, so `' " @ : / ? #` or spaces break SQL/DSN. New installs allow only letters, digits and `. _ ~ ! * ( ) + = -` (8–64 chars); resumed installs only warn.
 

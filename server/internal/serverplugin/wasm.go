@@ -39,7 +39,9 @@ var (
 	wasmCompileCache  = wazero.NewCompilationCache()
 	wasmRuntimeConfig = wazero.NewRuntimeConfig().
 				WithCompilationCache(wasmCompileCache).
-				WithCloseOnContextDone(true)
+		// 单实例内存上限 256 MiB：模块可声明到 4 GiB，16 并发足以打爆进程。
+		WithMemoryLimitPages(4096).
+		WithCloseOnContextDone(true)
 	// wasmSem 限制同时进入 WASM 的请求数，防止慢模块把 goroutine/内存打满。
 	wasmSem = make(chan struct{}, 16)
 	// wasmQueue 限制等待执行的请求数；有界队列 + 超时避免无上限堆积 1MB body。

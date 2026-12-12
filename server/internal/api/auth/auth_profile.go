@@ -297,6 +297,18 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 		return
 	}
 	u := middleware.UserFrom(c)
+	// 中间件只装载轻量行（ByIDBasic 会 Omit password_hash），密码再认证必须重载整行，
+	// 否则 bcrypt 比对的是空哈希，换绑邮箱在这里恒 400，整条链路死锁。
+	full, fErr := h.users.ByID(u.ID)
+	if fErr != nil {
+		httpx.Internal(c, fErr)
+		return
+	}
+	if full == nil {
+		httpx.Fail(c, http.StatusUnauthorized, "用户不存在")
+		return
+	}
+	u = full
 	var req struct {
 		Email string `json:"email"`
 		// Password 发码前再认证：避免被盗会话当成向任意邮箱发信的跳板，

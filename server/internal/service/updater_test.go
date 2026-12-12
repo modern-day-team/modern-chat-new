@@ -244,3 +244,27 @@ func TestTruncateNotes(t *testing.T) {
 		t.Errorf("long 未按预期截断：len=%d suffix=%q", len(got), got[max(0, len(got)-20):])
 	}
 }
+
+// 更新源必须是 https：sha256 清单与包同源，明文通道可同时被改写。
+func TestNewUpdaterRejectsPlainHTTP(t *testing.T) {
+	u := NewUpdater(t.TempDir(), "8080", ReleaseSource{
+		API: "http://mirror.example.com/latest",
+		DL:  "http://mirror.example.com/download",
+	})
+	if u.explicit {
+		t.Fatal("http 更新源不应被接受")
+	}
+	if !strings.HasPrefix(u.releaseAPI, "https://") || !strings.HasPrefix(u.releaseDL, "https://") {
+		t.Fatalf("应退回 https 派生地址，got api=%q dl=%q", u.releaseAPI, u.releaseDL)
+	}
+}
+
+func TestNewUpdaterAcceptsHTTPS(t *testing.T) {
+	u := NewUpdater(t.TempDir(), "8080", ReleaseSource{
+		API: "https://mirror.example.com/latest",
+		DL:  "https://mirror.example.com/download",
+	})
+	if !u.explicit || u.releaseDL != "https://mirror.example.com/download" {
+		t.Fatalf("https 地址应被保留，got explicit=%v dl=%q", u.explicit, u.releaseDL)
+	}
+}

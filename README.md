@@ -348,7 +348,7 @@ Windows 本地开发不走升级脚本：拉取后直接重新构建运行即可
 **核对是否生效**：`curl http://127.0.0.1:8080/api/version`，或看站长后台右上角的构建信息（`版本 · 提交 · 构建时间`）。
 
 > **三种升级方式**：
-> - **自动（默认，仅发行版 + systemd）**：`AUTO_UPDATE=true` 时定时查 GitHub Release，发现新 tag 自动升级（与一键更新同一条链路：sha256 校验 + 原子替换 + 优雅重启，写 `auto_update` 审计）。开关只能在服务器 `.env` 改、界面刻意不提供；`AUTO_UPDATE=false` 关闭。源码 / Docker / 裸机不自动更新。详见运维手册 §4.2。
+> - **自动（需显式开启，仅发行版 + systemd）**：默认关闭；设 `AUTO_UPDATE=true` 后定时查 GitHub Release，发现新 tag 自动升级（与一键更新同一条链路：sha256 校验 + 原子替换 + 优雅重启，写 `auto_update` 审计）。默认关是因为发行包没有签名、sha256 与包同源，托管账号被接管时同源校验挡不住替换。开关只能在服务器 `.env` 改、界面刻意不提供；`AUTO_UPDATE=false` 关闭。源码 / Docker / 裸机不自动更新。详见运维手册 §4.2。
 > - **图形化**：站长后台 → 在线更新页签，一键升级 + 自动重启。发行版安装（install.sh）走 Release 下载（sha256 校验，无需本机编译）；源码部署走 git pull + 本地编译。安全边界：仅站长可用、目标版本来自 Release 服务端 / origin/main（不接收用户输入）、操作写审计、仅 install.sh 的 systemd 部署可用、`WEB_UPDATE=false` 可整体关闭。风险与脚本升级本质相同（站长账号可触发代码更新），请保管好管理员账号。
 > - **脚本（推荐生产 / 无人值守）**：安装目录里的 `scripts/update.sh`（发行版模式：下载新 Release 校验替换后重启；源码模式：git pull + 编译），详见运维手册 §4。
 
