@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"golang.org/x/time/rate"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/plugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service/qrsession"
@@ -47,7 +49,16 @@ var (
 	// wasmQueue 限制等待执行的请求数；有界队列 + 超时避免无上限堆积 1MB body。
 	wasmQueue        = make(chan struct{}, 64)
 	wasmQueueTimeout = 3 * time.Second
+	// qrStartLimiters 按插件限制 auth.qr.start 的签发速率：qrsession 是内存票据，
+	// 不设限时一个插件路由就能把票据表刷爆（每条 10 分钟有效）。
+	qrStartLimiters sync.Map // pluginID -> *rate.Limiter
 )
+
+// allowQRStart 每个插件 10 次/分钟、突发 5 的票据签发预算。
+func allowQRStart(pluginID uint) bool {
+	v, _ := qrStartLimiters.LoadOrStore(pluginID, rate.NewLimiter(rate.Limit(10.0/60.0), 5))
+	return v.(*rate.Limiter).Allow()
+}
 
 // hostOps 是 WASM 宿主支持的全部 mc_call op，须与 dispatchHostCall 的 switch 同步。
 // 导出给测试自检：新增 op 必须进这个清单，避免实现了却漏登记。
@@ -297,6 +308,21 @@ func (r *Runtime) dispatchHostCall(ctx context.Context, wp *wasmPlugin, op strin
 		if !validKVKey(in.Key) || len(in.Value) > 64*1024 {
 			return nil, fmt.Errorf("kv key 需为 1-120 个字符且 value ≤64KB")
 		}
+		// 单插件最多 5000 个键：value 已限 64KB，但没有键数上限时反复写新键
+		// 仍可把 DB 撑到任意大小；更新已有键不受限制。
+		existing, gerr := wp.kv.Get(wp.id, in.Key)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if existing == "" {
+			n, cerr := wp.kv.Count(wp.id)
+			if cerr != nil {
+				return nil, cerr
+			}
+			if n >= 5000 {
+				return nil, fmt.Errorf("kv 键数量已达上限（5000）")
+			}
+		}
 		if err := wp.kv.Set(wp.id, in.Key, in.Value); err != nil {
 			return nil, err
 		}
@@ -334,6 +360,9 @@ func (r *Runtime) dispatchHostCall(ctx context.Context, wp *wasmPlugin, op strin
 	case "auth.qr.start":
 		if !wp.permissions["auth:qr"] {
 			return nil, fmt.Errorf("缺少 auth:qr 权限")
+		}
+		if !allowQRStart(wp.id) {
+			return nil, fmt.Errorf("扫码登录发起过于频繁，请稍后再试")
 		}
 		token, expires, err := qrsession.Default().Issue()
 		if err != nil {

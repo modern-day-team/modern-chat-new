@@ -667,9 +667,9 @@ onBeforeUnmount(() => {
               <span class="auth-card__agree-text">
                 {{ t('legal.agreePrefix') }}
                 <!-- 新标签打开，避免打断登录流程 -->
-                <RouterLink :to="'/terms'" target="_blank" @click.stop>{{ t('legal.termsLink') }}</RouterLink>
+                <RouterLink :to="'/terms'" target="_blank" rel="noopener noreferrer" @click.stop>{{ t('legal.termsLink') }}</RouterLink>
                 {{ t('legal.and') }}
-                <RouterLink :to="'/privacy'" target="_blank" @click.stop>{{ t('legal.privacyLink') }}</RouterLink>
+                <RouterLink :to="'/privacy'" target="_blank" rel="noopener noreferrer" @click.stop>{{ t('legal.privacyLink') }}</RouterLink>
               </span>
             </UiCheckbox>
           </div>

@@ -75,3 +75,26 @@ func TestPresignRouteRegistered(t *testing.T) {
 		t.Fatalf("presign route must point at uploadH.Presign, got: %s", line)
 	}
 }
+
+// kind 与解析出的 MIME 必须一致，否则可用 image 的小限额签发视频/任意文件。
+func TestValidatePresignType(t *testing.T) {
+	cases := []struct {
+		kind, mime string
+		ok         bool
+	}{
+		{"image", "image/png", true},
+		{"sticker", "image/webp", true},
+		{"audio", "audio/webm", true},
+		{"video", "video/webm", true},
+		{"file", "application/pdf", true},
+		{"image", "video/mp4", false},
+		{"video", "image/gif", false},
+		{"audio", "application/octet-stream", false},
+	}
+	for _, c := range cases {
+		got := validatePresignType(c.kind, c.mime) == ""
+		if got != c.ok {
+			t.Fatalf("kind=%s mime=%s ok=%v want=%v", c.kind, c.mime, got, c.ok)
+		}
+	}
+}

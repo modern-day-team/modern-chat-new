@@ -70,6 +70,11 @@ func Fetch(rawURL string, maxSize int64) (string, error) {
 	if u.Host == "" {
 		return "", fmt.Errorf("%w: 链接缺少主机名", ErrInvalid)
 	}
+	// 与 post.go 一致：拒绝 URL userinfo（形如 user:pass@host），避免日志/错误里泄露凭据，
+	// 也避免同一 URL 在不同代理层被解析成不同主机。
+	if u.User != nil {
+		return "", fmt.Errorf("%w: 链接不能包含用户名密码", ErrInvalid)
+	}
 
 	dialer := &net.Dialer{Timeout: fetchTimeout, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
@@ -97,6 +102,15 @@ func Fetch(rawURL string, maxSize int64) (string, error) {
 			}
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return errors.New("重定向到非 http(s)")
+			}
+			// 不允许 https → http 降级：跳转链上任何一跳降级都等于把后续请求
+			// 暴露在明文通道，私网校验就失去意义。
+			if req.URL.Scheme == "http" {
+				for _, prev := range via {
+					if prev.URL.Scheme == "https" {
+						return errors.New("禁止重定向降级到 http")
+					}
+				}
 			}
 			// 目标地址的私网校验由 DialContext 在真正连接时完成
 			return nil

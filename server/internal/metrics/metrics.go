@@ -14,6 +14,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"sort"
 	"strings"
@@ -108,13 +109,23 @@ func Middleware() gin.HandlerFunc {
 	}
 }
 
+// isLoopbackIP 判断来源是否本机回环（开发环境无 token 时的唯一放行条件）。
+func isLoopbackIP(raw string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	return err == nil && addr.IsLoopback()
+}
+
 // Handler 指标导出端点。token 非空时要求 Authorization: Bearer <token>；
 // token 为空时仅 allowEmpty 为真（开发环境）才放行，生产不得裸暴露运营指标。
 func Handler(token string, allowEmpty bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if token == "" && !allowEmpty {
-			c.String(http.StatusUnauthorized, "unauthorized")
-			return
+		if token == "" {
+			// 空 token 只允许开发环境的本机访问：即便没配 METRICS_TOKEN，
+			// 非 release 部署也不能把路由表/调用统计暴露给整个内网。
+			if !allowEmpty || !isLoopbackIP(c.ClientIP()) {
+				c.String(http.StatusUnauthorized, "unauthorized")
+				return
+			}
 		}
 		if token != "" {
 			// 先各自哈希再定长比较，避免按字节比较 token 带来的时序侧信道。

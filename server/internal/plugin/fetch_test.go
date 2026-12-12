@@ -43,3 +43,10 @@ func TestCheckIPAllowsPublic(t *testing.T) {
 		}
 	}
 }
+
+// URL userinfo 会进日志/错误信息，且不同代理可能解析成不同主机，直接拒绝。
+func TestFetchRejectsUserInfo(t *testing.T) {
+	if _, err := Fetch("http://user:secret@example.com/x", 1024); err == nil {
+		t.Fatal("带 userinfo 的 URL 应被拒绝")
+	}
+}

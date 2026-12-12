@@ -58,7 +58,10 @@ var ValidPermissions = map[string]bool{
 
 var (
 	versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
-	hostRe    = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	// nameRe 限制插件名只能由 Unihan/字母数字与空格、点、下划线、连字符组成：
+	// 名称会进审计日志、slog 与前端渲染，拒绝引号、斜杠、尖括号等可拼接字符。
+	nameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]*$`)
+	hostRe = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 )
 
 // Parse 从插件代码提取并校验 manifest。
@@ -83,6 +86,9 @@ func Parse(code string) (*Manifest, error) {
 func (m *Manifest) Validate() error {
 	if n := len([]rune(m.Name)); n < 1 || n > 30 {
 		return fmt.Errorf("%w: name 需为 1-30 个字符", ErrInvalid)
+	}
+	if !nameRe.MatchString(m.Name) {
+		return fmt.Errorf("%w: name 只能包含字母、数字、空格与 . _ -", ErrInvalid)
 	}
 	if !versionRe.MatchString(m.Version) {
 		return fmt.Errorf("%w: version 需为 x.y.z 形式", ErrInvalid)

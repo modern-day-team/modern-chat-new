@@ -88,3 +88,21 @@ func TestParseErrors(t *testing.T) {
 		})
 	}
 }
+
+// 插件名会进审计、日志与前端渲染，必须拒绝引号/尖括号/斜杠等可拼接字符。
+func TestValidationRejectsUnsafeName(t *testing.T) {
+	bad := []string{`x"><script>`, "a/b", "a<b", `a\b`}
+	for _, name := range bad {
+		m := &Manifest{Name: name, Version: "1.0.0", Permissions: []string{"net"}}
+		if err := m.Validate(); err == nil {
+			t.Fatalf("name=%q 应被拒绝", name)
+		}
+	}
+}
+
+func TestValidationAcceptsUnicodeName(t *testing.T) {
+	m := &Manifest{Name: "天气 面板-v2", Version: "1.0.0", Permissions: []string{"net"}}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("正常中文名不应被拒：%v", err)
+	}
+}

@@ -99,6 +99,18 @@ type redisSetting struct {
 	HasPass bool `json:"hasPass"`
 }
 
+// maskAccessKey 只回显末 4 位。AccessKey 单独不能签名，但配合泄露的
+// SecretKey 就能接管存储桶；后台只需要「已配置」与末尾便于核对。
+func maskAccessKey(v string) string {
+	if v == "" {
+		return ""
+	}
+	if len(v) <= 4 {
+		return "****"
+	}
+	return "****" + v[len(v)-4:]
+}
+
 type storageSetting struct {
 	// present 记录本次请求实际提交了哪些字段
 	present      sectionFields `json:"-"`
@@ -232,7 +244,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 			Endpoint:     all[store.KeyStorageEndpoint],
 			Region:       all[store.KeyStorageRegion],
 			Bucket:       all[store.KeyStorageBucket],
-			AccessKey:    all[store.KeyStorageAccessKey],
+			AccessKey:    maskAccessKey(all[store.KeyStorageAccessKey]),
 			HasSecretKey: all[store.KeyStorageSecretKey] != "",
 			PublicBase:   all[store.KeyStoragePublicBase],
 		},
@@ -510,7 +522,11 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 			updates[store.KeyStorageBucket] = strings.TrimSpace(s.Bucket)
 		}
 		if s.present.has("accessKey") {
-			updates[store.KeyStorageAccessKey] = strings.TrimSpace(s.AccessKey)
+			v := strings.TrimSpace(s.AccessKey)
+			// 回显的是 ****abcd：原样提交表示「不改」，不能用掩码覆盖真实 key。
+			if !strings.HasPrefix(v, "****") {
+				updates[store.KeyStorageAccessKey] = v
+			}
 		}
 		if s.present.has("secretKey") {
 			updates[store.KeyStorageSecretKey] = s.SecretKey

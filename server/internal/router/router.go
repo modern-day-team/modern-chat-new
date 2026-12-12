@@ -238,6 +238,13 @@ func New(d Deps) *gin.Engine {
 			rel := filepath.Clean("/" + c.Param("filepath"))
 			rel = strings.TrimPrefix(rel, "/")
 			rel = strings.TrimPrefix(rel, `\`)
+			// 点文件（.env / .git 配置等）误落到上传目录时也不能被下载。
+			for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+				if strings.HasPrefix(seg, ".") {
+					c.Status(http.StatusNotFound)
+					return
+				}
+			}
 			base := service.UploadsDir(d.Cfg.DataDir)
 			if st, err := os.Stat(filepath.Join(base, filepath.FromSlash(rel))); err == nil && !st.IsDir() {
 				etag := `"` + strconv.FormatInt(st.ModTime().UnixNano(), 36) + `-` + strconv.FormatInt(st.Size(), 36) + `"`
@@ -263,7 +270,9 @@ func New(d Deps) *gin.Engine {
 	// 客户端版本探测（免鉴权）：各端启动时提示升级，不阻断旧端登录
 	api.GET("/client/version", siteapi.ClientVersion(d.Cfg.MinClientVersion))
 	// 群邀请落地页信息（免登录可看；实际加入需要登录）
-	api.GET("/invite/:token", convH.InviteInfo)
+	// 免登录 + token 不可枚举，但仍按 IP 限流，避免匿名刷接口探测数据库。
+	inviteLimit := middleware.RateLimit(newLimiter("invite", 30, 10), middleware.KeyByIP)
+	api.GET("/invite/:token", inviteLimit, convH.InviteInfo)
 
 	// 认证（免鉴权，按 IP 限流 10/min）
 	authLimit := middleware.RateLimit(d.AuthLimiter, middleware.KeyByIP)
