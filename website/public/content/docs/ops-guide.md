@@ -581,6 +581,14 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
 
+### 9.3 CodeQL 代码扫描
+
+仓库使用 `.github/workflows/codeql.yml`（高级配置）分析 `go` / `javascript-typescript` / `actions` 三种语言。
+
+- Go 用 `build-mode: manual`，在 `server/` 下执行 `go build ./...`。默认设置的 autobuild 找不到子目录里的 Go 模块，会报「Go files were found but not processed」，扫描结果为空。
+- 仓库设置里的 CodeQL default setup 已停用（`state=not-configured`），避免同一语言重复分析；重新启用 default setup 前先删除该工作流。
+- 运行时机：推 `main`、PR 到 `main`、每周一 03:17（UTC）定时扫描。CodeQL 结果不参与合并门禁，门禁仍是 Gatekeeper + Merge Authorization + 四项 CI。
+
 ### 9.3 成本与边界
 
 - 每次审查消耗模型 token；超大 diff 可能被截断，Gatekeeper 会在评论与 JSON 中标注覆盖不完整的文件。建议把大改动拆成小 PR。

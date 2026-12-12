@@ -1,0 +1,62 @@
+# CodeQL 高级配置：默认设置的 autobuild 无法编译 server/ 下的 Go 模块，
+# 会报「Go files were found but not processed」，这里改为手动构建。
+# 切换前已在仓库设置里停用 default setup，避免同一语言重复分析。
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  security-events: write
+  contents: read
+  actions: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+          - language: actions
+            build-mode: none
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        if: matrix.build-mode == 'manual'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          # 仓库根没有 go.sum，必须显式指向子目录，否则 CodeQL 的 Go 缓存一直命中失败。
+          cache-dependency-path: server/go.sum
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build Go
+        if: matrix.build-mode == 'manual'
+        working-directory: server
+        # 手动构建让 CodeQL 提取器真正编译并跟踪 server/ 下的包。
+        run: go build ./...
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

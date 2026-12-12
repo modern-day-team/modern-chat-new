@@ -559,6 +559,14 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.7.0` f
 - `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper, Merge Authorization plus the four CI jobs, so project-member PRs merge automatically. Native required approvals are 0; admins keep a break-glass bypass.
 - The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
 
+### 9.3 CodeQL code scanning
+
+The repo uses `.github/workflows/codeql.yml` (advanced setup) for `go`, `javascript-typescript` and `actions`.
+
+- Go uses `build-mode: manual` with `go build ./...` in `server/`. Default-setup autobuild cannot find the module in a subdirectory and reports "Go files were found but not processed", leaving the Go analysis empty.
+- CodeQL default setup is disabled (`state=not-configured`) so the same language is not analyzed twice; delete the workflow before re-enabling default setup.
+- Runs on pushes to `main`, PRs targeting `main`, and a weekly Monday 03:17 UTC scan. CodeQL results are not merge gates; the gates remain Gatekeeper + Merge Authorization + the four CI jobs.
+
 ### 9.3 Cost & boundaries
 
 - Each review consumes model tokens; large diffs may be truncated, with uncovered files reported in the comment and JSON. Prefer small PRs.

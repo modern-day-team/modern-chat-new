@@ -16,6 +16,7 @@
 
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。
 - **AI 审查升级到 Gatekeeper 0.7.0**：工作流固定 `gatekeeper==0.7.0`，并用 `actions/setup-python`（固定到提交 SHA）显式指定 Python 3.12（0.7.0 要求 ≥3.12，不依赖 runner 默认解释器）。0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等。工作流显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2`——0.7.0 默认 12 次才切备用线路，而单次上游 524 约等 2 分钟，默认值会耗尽 20 分钟的 job 超时。门禁改为 `--ci --fail-closed`：只有「审查完成且无 critical」才算绿，上游故障或执行异常时 job 失败阻断合并，不再降级放行后在未审查的情况下自动合并。
+- **CodeQL 改用高级配置**：`server/go.mod` 位于子目录，默认设置的 autobuild 报「Go files were found but not processed」，Go 扫描实际为空。新增 `.github/workflows/codeql.yml`（`build-mode: manual` + `server/` 下 `go build ./...`），并停用仓库 default setup 避免重复分析；仍覆盖 `go` / `javascript-typescript` / `actions`。
 
 ### 安全加固
 
