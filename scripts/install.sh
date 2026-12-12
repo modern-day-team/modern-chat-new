@@ -47,7 +47,7 @@ RELEASE_REPO_GITHUB="${RELEASE_REPO_GITHUB:-modern-day-team/modern-chat-new}"
 RELEASE_TAG="${RELEASE_TAG:-latest}"         # latest | 指定 tag（v0.10.3）
 GITHUB_TOKEN="${GITHUB_TOKEN:-}"             # GitHub API 令牌（可选）：匿名 api.github.com
                                              # 限流 60 次/小时/IP，配置后提升到 5000 次/小时
-AUTO_UPDATE="${AUTO_UPDATE:-true}"           # true=发现新 Release tag 自动升级；false=关闭
+AUTO_UPDATE="${AUTO_UPDATE:-false}"          # true=发现新 Release tag 自动升级（默认关：发行包无签名，避免托管账号被接管后无人值守升级）
 AUTO_UPDATE_INTERVAL="${AUTO_UPDATE_INTERVAL:-30}" # 检查间隔分钟（最小 5）
 INSTALL_DIR="${INSTALL_DIR:-}"
 DOMAIN="${DOMAIN:-}"

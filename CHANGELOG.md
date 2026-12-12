@@ -23,9 +23,15 @@
 
 - **REST 客户端不再把异常响应当成功**：2xx 但响应体是 HTML/非 JSON/标量时抛 `502 服务返回了无法解析的响应`，避免 `{}` 被当作数组下发；会话列表与插件列表补 `Array.isArray` 兜底，接口异常时显示空列表而不是整栏白屏。
 - **官网文档站站内跳转恢复**：marked 会把中文文件名百分号编码，`resolveDocLink` 查表前未解码，导致 `docs/` 下约 40 条中文互链点击后被弹回首页；现在先 `decodeURIComponent` 再匹配 `LINK_MAP`。
+- **换绑邮箱再认证恢复**：`EmailCodeChange` 用中间件轻量行（`ByIDBasic` 省略 `password_hash`）做 bcrypt 比对，恒失败导致换绑链路死锁；改为先 `ByID` 重载整行。
+- **附件 GC 不再误删合并转发媒体**：chatcard 正文是 JSON、媒体在 `items[].c`，不以 `/uploads/` 开头，原前缀匹配会把仍被引用的图片当孤儿删掉；改为匹配任意包含 `/uploads/` 的内容并抽取路径。
+- **撤回补成员校验**：退群/被踢成员仍可撤回并广播 `message_update`；与 edit/reaction 一致，先校验当前成员身份。
+- **`mc_auth` Secure 判定忽略大小写**：反代传 `X-Forwarded-Proto: HTTPS` 时 cookie 不置 Secure，与 `SetAuthCookie` 的忽略大小写判定口径统一。
 
 ### 安全加固
 
+- **自动更新默认关闭，更新源强制 https**：发行包只有同源 `.sha256`、无签名，托管账号被接管或 `RELEASE_*` 指向明文镜像时同源校验挡不住替换。`AUTO_UPDATE` 默认改为 `false`（`install.sh` 同步）；显式 `RELEASE_API_URL` / `RELEASE_DL_URL` 非 https 会被拒绝并退回官方派生地址（仅回环地址允许 http）。
+- **WASM 单实例内存上限 256 MiB**：运行时配置补 `WithMemoryLimitPages(4096)`，防止模块声明 4 GiB × 16 并发打爆进程。
 - **内存限流改为按最后访问时间淘汰**：键表达到上限时不再随机删除 map 元素（可能删掉正在计数的桶，让攻击者靠键洪水重置配额），改为淘汰最久未访问的 10%，并补回归测试。
 - **安装器校验数据库密码字符集**：`DB_PASS` 会进入 `CREATE USER` 与 DSN，含 `' " @ : / ? #` 或空格都会破坏 SQL/连接。新建安装强制只允许字母数字与 `. _ ~ ! * ( ) + = -`（8–64 位）；旧安装续跑只告警不阻断。
 - **SSO 不再按邮箱自动认领账号**：只有聚合中心 `email_verified=true` 且本站邮箱已验证时才允许按邮箱关联；未验证邮箱要求先登录原账号显式绑定。维护模式下禁止 SSO 新建账号；建号时继承聚合侧邮箱验证状态。

@@ -50,9 +50,12 @@ type Config struct {
 	MysqldumpPath string
 	// WebUpdate 站长后台图形化更新开关（WEB_UPDATE，默认开）
 	WebUpdate bool
-	// AutoUpdate 自动更新开关（AUTO_UPDATE，默认开）：定时查询 GitHub Release，
+	// AutoUpdate 自动更新开关（AUTO_UPDATE，默认关）：定时查询 GitHub Release，
 	// 发现新 tag 自动触发升级。仅发行版 + systemd 部署生效；源码模式不自动
 	// git pull（本地构建风险更高，且 tag 在源码模式没有语义）。
+	// 默认关闭：发行包与 .sha256 走同一通道、没有签名，托管账号被接管时
+	// 同源校验挡不住替换，无人值守升级等于把仓库账号变成服务器 RCE。
+	// 需要自动更新时显式设 AUTO_UPDATE=true，并确保 RELEASE_* 使用 https。
 	AutoUpdate bool
 	// AutoUpdateIntervalMin 自动更新检查间隔分钟（AUTO_UPDATE_INTERVAL，默认 30，
 	// 下限 5 分钟防止打爆 GitHub 匿名 60 次/小时的 API 限额）。
@@ -281,7 +284,7 @@ func Load() (Config, error) {
 		// 一律不可用；仅支持 install.sh 的 systemd 部署，Docker / 裸机自动不可用。
 		WebUpdate: getBool("WEB_UPDATE", true),
 		// 自动更新默认开启；间隔下限 5 分钟，非法值回退 30 分钟
-		AutoUpdate:            getBool("AUTO_UPDATE", true),
+		AutoUpdate:            getBool("AUTO_UPDATE", false),
 		AutoUpdateIntervalMin: autoUpdateInterval(),
 		// 本机专属（默认关）：只有显式配置的机器才显示并默认启用实时源码更新
 		SourceWatchDefaultOn: getBool("SOURCE_WATCH_DEFAULT_ON", false),

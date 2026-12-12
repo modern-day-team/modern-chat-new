@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,16 +124,41 @@ func NewUpdater(rootDir string, port string, src ReleaseSource) *Updater {
 		token:   strings.TrimSpace(src.Token),
 		phase:   "idle",
 	}
-	if strings.TrimSpace(src.API) != "" && strings.TrimSpace(src.DL) != "" {
-		u.releaseAPI = strings.TrimSpace(src.API)
-		u.releaseDL = strings.TrimSpace(src.DL)
-		u.explicit = true
-	} else {
-		// 只配了一半的显式地址视为未配置：半配置会拼出错误的下载前缀，
-		// 整体退回仓库派生比"API 新地址 + DL 旧地址"更可控。
+	api := strings.TrimSpace(src.API)
+	dl := strings.TrimSpace(src.DL)
+	if api != "" && dl != "" {
+		// 更新源必须 https：明文通道可被中间人替换，而 .sha256 清单与包走同源，
+		// 只能防损坏、防不了主动篡改。非 https 一律退回官方派生地址。
+		if err := requireHTTPS(api); err != nil {
+			slog.Warn("release api url rejected", "err", err.Error())
+		} else if err := requireHTTPS(dl); err != nil {
+			slog.Warn("release download url rejected", "err", err.Error())
+		} else {
+			u.releaseAPI, u.releaseDL = api, dl
+			u.explicit = true
+		}
+	}
+	if !u.explicit {
+		// 只配了一半、或地址不合法：整体退回仓库派生，避免「API 新地址 + DL 旧前缀」拼错。
 		u.releaseAPI, u.releaseDL = deriveReleaseURLs(u.repo)
 	}
 	return u
+}
+
+// requireHTTPS 只接受 https 更新源；本机回环地址（测试/本地镜像）除外。
+func requireHTTPS(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(parsed.Scheme, "https") {
+		return nil
+	}
+	switch parsed.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return nil
+	}
+	return fmt.Errorf("更新源必须使用 https：%s", raw)
 }
 
 // statusView 传给 handler 的快照。

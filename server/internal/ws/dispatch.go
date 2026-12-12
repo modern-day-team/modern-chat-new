@@ -469,6 +469,12 @@ func (h *Hub) handleRecall(c *Client, f *clientFrame) {
 	if err != nil || msg == nil || msg.SenderID != c.UserID {
 		return
 	}
+	// 退群/被踢后不能再撤回：撤回会给当前成员广播 message_update，
+	// 与 edit/reaction 一致，必须先校验当前成员身份。
+	if member, mErr := h.deps.Convs.MemberOf(msg.ConversationID, c.UserID); mErr != nil || member == nil {
+		h.sendError(c, "你已不在该会话中，无法撤回")
+		return
+	}
 	// 撤回时限可配（0 表示禁止撤回）
 	recallMinutes := store.DefaultOps().RecallMinutes
 	if h.deps.Settings != nil {

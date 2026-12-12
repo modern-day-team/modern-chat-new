@@ -98,3 +98,22 @@ func TestGCKeepsFreshUnreferencedFiles(t *testing.T) {
 		t.Fatalf("fresh file should not be removed, deleted=%d", deleted)
 	}
 }
+
+// 合并转发卡片把媒体放在 JSON 的 items[].c 里，不以 /uploads/ 开头；
+// GC 必须从任意 content 中抽出路径，否则卡片引用的图片会被当孤儿删掉。
+func TestExtractUploadRefsFromChatCard(t *testing.T) {
+	card := `{"v":1,"items":[{"c":"/uploads/2026/12/a.png","m":"image"},{"c":"text"},{"c":"/uploads/2026/12/b_1x2.webp"}]}`
+	refs := extractUploadRefs(card)
+	want := map[string]bool{"/uploads/2026/12/a.png": true, "/uploads/2026/12/b_1x2.webp": true}
+	if len(refs) != len(want) {
+		t.Fatalf("refs=%v", refs)
+	}
+	for _, r := range refs {
+		if !want[r] {
+			t.Fatalf("多了引用 %q", r)
+		}
+	}
+	if got := extractUploadRefs("纯文本没有附件"); len(got) != 0 {
+		t.Fatalf("不应命中：%v", got)
+	}
+}

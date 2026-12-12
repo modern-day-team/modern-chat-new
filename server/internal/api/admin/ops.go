@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -157,7 +158,9 @@ func gcOrphans(root string, ref map[string]bool, minAge time.Duration, now time.
 func (h *OpsHandler) referencedUploads() (map[string]bool, error) {
 	var msgURLs []string
 	if err := h.db.Model(&model.Message{}).
-		Where("content LIKE ?", "/uploads/%").
+		// 合并转发卡片是 JSON，媒体地址在 items[].c 里，内容不以 /uploads/ 开头。
+		// 只按前缀匹配会在 24 小时后把仍被卡片引用的图片当孤儿删掉（卡片破图）。
+		Where("content LIKE ?", "%/uploads/%").
 		Pluck("content", &msgURLs).Error; err != nil {
 		return nil, err
 	}
@@ -189,7 +192,21 @@ func (h *OpsHandler) referencedUploads() (map[string]bool, error) {
 	for _, list := range [][]string{msgURLs, stickerURLs, fileURLs, convAvatars, userAvatars, userAvatarThumbs} {
 		addUploadRefs(out, list)
 	}
+	// 纯文本消息 content 就是 URL；卡片/富文本则把 URL 包在 JSON 里，需逐条抽取。
+	for _, content := range msgURLs {
+		for _, ref := range extractUploadRefs(content) {
+			out[ref] = true
+		}
+	}
 	return out, nil
+}
+
+// uploadRefRe 从任意文本（含 chatcard JSON）中抽取 /uploads/ 文件路径。
+// 字符集限定到路径常用字符，遇到引号、括号、问号即停止。
+var uploadRefRe = regexp.MustCompile(`/uploads/[A-Za-z0-9._~%/-]+`)
+
+func extractUploadRefs(content string) []string {
+	return uploadRefRe.FindAllString(content, -1)
 }
 
 // addUploadRefs 把业务引用的 URL 加入集合。
