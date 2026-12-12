@@ -9,6 +9,8 @@
 
 **Technical premises**: single-instance self-hosting. MySQL 8.0 is the only required dependency; Redis (shared rate-limit quota + cross-instance kick broadcast) and SMTP (password-recovery emails) are **optional** and degrade gracefully when absent. Multi-instance deployments need Redis: rate-limit quotas are shared and bans/single-device sign-outs are broadcast instantly via Pub/Sub to every instance (see `REDIS_ADDR` in §2.1). Online presence is still in-process only and is not aggregated across instances (phase-two boundary in the design doc §9.5).
 
+> **Message delivery is still single-instance only**: each process consumes `message_outbox` with its own worker, and `message` / `conv_change` frames are written to the local Hub only. With replicas, a user connected to instance B will not receive messages sent on instance A (Redis covers rate limiting and kicks, not message delivery). Keep one instance in production, or make the front proxy route by conversation/user stickiness; real cross-instance broadcast is phase two.
+
 ```
 Browser ──HTTPS──▶ nginx (static assets + /api proxy + /ws upgrade)
                         │

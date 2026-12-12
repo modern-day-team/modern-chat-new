@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,7 +102,8 @@ func RateLimit(l Limiter, keyFn func(c *gin.Context) string) gin.HandlerFunc {
 	}
 }
 
-// evictLocked 先清空闲项；仍超限时按最久未访问淘汰 10%，保证 map 有界。
+// evictLocked 先清空闲项；仍超限时按最后访问时间淘汰最旧的 10%，保证 map 有界。
+// 不能随机删 map 元素：那样可能删掉正在计数的桶，让攻击者靠键洪水重置配额。
 func (l *LimiterStore) evictLocked(now time.Time) {
 	cutoff := now.Add(-30 * time.Minute)
 	for key, e := range l.items {
@@ -113,13 +115,20 @@ func (l *LimiterStore) evictLocked(now time.Time) {
 		return
 	}
 	target := len(l.items) - l.maxEntries + l.maxEntries/10 + 1
+	if target <= 0 {
+		return
+	}
+	type victim struct {
+		key  string
+		last time.Time
+	}
+	victims := make([]victim, 0, len(l.items))
 	for key, e := range l.items {
-		if target <= 0 {
-			break
-		}
-		_ = e
-		delete(l.items, key)
-		target--
+		victims = append(victims, victim{key: key, last: e.last})
+	}
+	sort.Slice(victims, func(i, j int) bool { return victims[i].last.Before(victims[j].last) })
+	for i := 0; i < target && i < len(victims); i++ {
+		delete(l.items, victims[i].key)
 	}
 }
 

@@ -619,7 +619,7 @@ Images / audio / video in messages store **URLs only**; where they actually live
 6. **In S3 mode `/uploads` auth does not apply**: new files are `publicBase` absolute URLs whose access control belongs to the bucket policy/CDN; the local static service only covers historical files. Attachment GC also only scans local `DATA_DIR/uploads`; S3 orphan objects need a separate lifecycle rule.
 
 ### 9.5 Scaling boundary (explicit, not vague)
-- **This phase is single-instance**: presence and Hub routing live in memory; no horizontal scaling.
+- **This phase is single-instance**: presence, Hub routing and message outbox consumption all live in memory; extra replicas drop messages for users connected elsewhere, so no horizontal scaling.
 - Multi-instance in v2 requires: stateless Go + Redis (presence, connection routing, cross-instance pub/sub); the Hub would need a rewrite — not in this phase.
 
 ### 9.6 Operational switches (`store.Ops`, all take effect immediately)

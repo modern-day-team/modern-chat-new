@@ -63,7 +63,7 @@
 | 邮件 | 验证码 / 找回密码 / 登录通知等邮件；支持 SMTP 与**腾讯云 SES**，模板 ID 后台可编辑并保存后热生效，模板缺失时可从仓库同步本地 HTML；未配置发信时重置链接仅落脱敏日志 |
 | 运维 | 结构化日志（轮转 + 保留天数）、健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`（`METRICS_TOKEN` 可选保护）、三级限流、WS Origin 白名单、数据库备份（后台手动 / 定时）、附件孤儿清理、发行版一键安装与在线更新（**发现新 Release tag 可自动升级**，`AUTO_UPDATE` 控制，仅发行版 + systemd 生效）、覆盖率脚本（单测 + 集成合并统计） |
 
-**本期不做（二期）**：群管理员禁言之外的进阶权限、水平扩展（Redis 限流与跨实例踢线已支持，presence/call 状态仍内存）、图片多选预览发送、语音波形与拖动进度。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
+**本期不做（二期）**：群管理员禁言之外的进阶权限、水平扩展（Redis 限流与跨实例踢线已支持，但消息广播/outbox 仍在单实例完成，多副本会让其他实例上的用户收不到消息）、图片多选预览发送、语音波形与拖动进度。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
 
 ## 技术栈
 
@@ -359,7 +359,7 @@ Windows 本地开发不走升级脚本：拉取后直接重新构建运行即可
 - **裸机**：`go build -o modernchat-server ./cmd/server`；前端 `npm run build` 产物交 Nginx，`/api` 反代 `:8080`，`/ws` 加 `Upgrade` / `Connection` 头（`deploy/nginx.conf.example`）
 - 生产必须设置：`GIN_MODE=release`、`JWT_SECRET`（≥32 字节，缺省拒绝启动）、`FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）、`MIGRATE=true`
 - 配置（DB DSN、JWT_SECRET、SMTP）走环境变量，不进仓库
-- 本期为**单实例**架构（在线状态与 Hub 路由在内存），水平扩展列入二期
+- 本期为**单实例**架构（在线状态、Hub 路由与消息 outbox 消费都在本进程内存）；多副本部署会让连在其他实例上的用户收不到消息，水平扩展列入二期
 
 ## 仓库
 

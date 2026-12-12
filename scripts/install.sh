@@ -179,7 +179,7 @@ if [ -f "$STATE_FILE" ]; then
       PARAM_DB_MODE)      [ -z "$DB_MODE" ] && DB_MODE="$v" ;;
       PARAM_DB_ROOT_PASS) [ -z "$DB_ROOT_PASS" ] && DB_ROOT_PASS="$v" ;;
       PARAM_DB_USER)      [ -z "$DB_USER" ] && DB_USER="$v" ;;
-      PARAM_DB_PASS)      [ -z "$DB_PASS" ] && DB_PASS="$v" ;;
+      PARAM_DB_PASS)      [ -z "$DB_PASS" ] && { DB_PASS="$v"; DB_PASS_RESTORED=1; } ;;
       PARAM_DB_NAME)      [ "$DB_NAME" = "modernchat" ] && DB_NAME="$v" ;;
       PARAM_RELEASE_TAG)  [ "$RELEASE_TAG" = "latest" ] && RELEASE_TAG="$v" ;;
       # PUBLIC_URL 不从 state 恢复：它是 DOMAIN/SITE_PORT 的派生值，每次运行重新推导
@@ -338,6 +338,17 @@ if [ -z "${DB_PASS:-}" ]; then
   DB_PASS="$REPLY"
 fi
 [ -n "$DB_PASS" ] || DB_PASS="$(openssl rand -hex 16 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# 密码会同时进入 SQL 字面量与 DSN（user:pass@tcp(...)）：' " \ @ : / ? # 空格
+# 任一都会破坏 CREATE USER 或 DSN 解析，症状是“装完连不上库”，甚至以 root 执行出错 SQL。
+# 限定安全字符集，而不是事后转义两套语法。
+if ! printf '%s' "$DB_PASS" | grep -Eq '^[A-Za-z0-9._~!*()+=-]{8,64}$'; then
+  if [ "${DB_PASS_RESTORED:-0}" = "1" ]; then
+    # 旧安装续跑：密码已写进 CREATE USER 与 .env，改了会连不上库，只提示不阻断。
+    warn "现有数据库密码含特殊字符（可能已影响连接），如需规范请改密码后重装；新建安装会强制安全字符集"
+  else
+    die "数据库密码只能包含字母、数字和 . _ ~ ! * ( ) + = -，长度 8-64。含 ' \" @ : / ? # 空格 会破坏 SQL 或 DSN，请换一个（或留空自动生成）"
+  fi
+fi
 save_state "PARAM_DB_ROOT_USER" "$DB_ROOT_USER"
 save_state "PARAM_DB_ROOT_PASS" "$DB_ROOT_PASS"
 save_state "PARAM_DB_USER"      "$DB_USER"

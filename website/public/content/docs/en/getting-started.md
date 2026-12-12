@@ -59,7 +59,7 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | Mail | Password recovery email (SMTP, 465 implicit TLS / 587 STARTTLS, QQ / 163 auth codes); link printed to server log when SMTP is not configured |
 | Ops | Structured logs (rotation + retention days), health check `/api/health`, version `/api/version`, Prometheus `/api/metrics` (`METRICS_TOKEN` optional protection), three-tier rate limiting, WS Origin whitelist, database backup (manual in the console / scheduled), orphan attachment cleanup, one-command install & online update for release builds (**auto-upgrade on new Release tags**, `AUTO_UPDATE`-gated, release + systemd only), coverage script (unit + integration merged) |
 
-**Not in this phase (v2)**: advanced permissions beyond group-admin muting, plugin marketplace (manual install only in this phase), horizontal scaling (Redis shared rate limiting and cross-instance kicks are supported; presence/call state remains in-process), multi-select image preview & send, voice waveform and seek, the default entry for emoji reactions (implemented in code, disabled by default). One-to-one WebRTC voice and video calls are implemented (signaling relayed by the server; call state in-process).
+**Not in this phase (v2)**: advanced permissions beyond group-admin muting, plugin marketplace (manual install only in this phase), horizontal scaling (Redis shared rate limiting and cross-instance kicks are supported, but message fan-out/outbox still runs in a single instance — extra replicas drop messages for users connected elsewhere), multi-select image preview & send, voice waveform and seek, the default entry for emoji reactions (implemented in code, disabled by default). One-to-one WebRTC voice and video calls are implemented (signaling relayed by the server; call state in-process).
 
 ## Tech Stack
 
@@ -367,7 +367,7 @@ Windows local development does not use the upgrade script: pull and rebuild manu
 - **Bare metal**: `go build -o modernchat-server ./cmd/server`; frontend `npm run build` output served by Nginx, `/api` reverse-proxied to `:8080`, `/ws` with `Upgrade` / `Connection` headers (`deploy/nginx.conf.example`)
 - Production must set: `GIN_MODE=release`, `JWT_SECRET` (≥32 bytes, refuses to start by default), `FRONTEND_URL` (WS Origin whitelist + password-recovery links), `MIGRATE=true`
 - Config (DB DSN, JWT_SECRET, SMTP) goes through environment variables, never committed
-- This phase is a **single instance** architecture (presence & Hub routing are in memory); horizontal scaling is planned for v2
+- This phase is a **single instance** architecture (presence, Hub routing and message outbox consumption are all in-process); extra replicas drop messages for users connected to other instances, so horizontal scaling is planned for v2
 
 ## Repository
 
