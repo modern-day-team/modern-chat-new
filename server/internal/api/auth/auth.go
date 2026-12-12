@@ -103,7 +103,10 @@ func (h *AuthHandler) issueLoginToken(c *gin.Context, u *model.User) (string, er
 	// 旧客户端没有设备 ID 时为空串，指纹退化为平台 + UA，行为保持兼容。
 	deviceID := middleware.SanitizeHeader(c.GetHeader("X-Client-Device-ID"))
 	if h.sessions != nil {
-		sid := middleware.DeviceSID(u.ID, h.cfg.JWTSecret, platform, clientType, deviceID)
+		// 每次登录都用独立随机 sid：不再按设备指纹复用，旧 JWT 不能靠
+		// 同设备重新登录触发 Activate 复活。deviceID 仍用于客户端标识展示。
+		_ = deviceID
+		sid := middleware.NewSessionID()
 		if _, err := h.sessions.Activate(u.ID, sid, platform, clientType, appVersion, c.ClientIP()); err != nil {
 			return "", err
 		}

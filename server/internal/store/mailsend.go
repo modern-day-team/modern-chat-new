@@ -24,6 +24,20 @@ type MailSendLog struct {
 // TableName 表名固定，便于运维直接查。
 func (MailSendLog) TableName() string { return "mail_send_logs" }
 
+// canonicalMailKey 去掉 + 后缀别名，仅用于风控计数；不改变实际投递地址。
+func canonicalMailKey(email string) string {
+	email = strings.ToLower(strings.TrimSpace(email))
+	at := strings.LastIndex(email, "@")
+	if at <= 0 {
+		return email
+	}
+	local := email[:at]
+	if i := strings.Index(local, "+"); i > 0 {
+		local = local[:i]
+	}
+	return local + email[at:]
+}
+
 // MailSendStore 发信风控的数据侧。
 type MailSendStore struct{ db *gorm.DB }
 
@@ -36,7 +50,7 @@ func (s *MailSendStore) AutoMigrate() error { return s.db.AutoMigrate(&MailSendL
 // Guard 发信前的闸门：先看 24 小时日限额（封锁更久、更该先提示），再看发送间隔。
 // 返回 nil 表示放行。
 func (s *MailSendStore) Guard(ops Ops, email, ip string, now time.Time) (*MailRestriction, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = canonicalMailKey(email)
 	if email == "" {
 		return nil, nil
 	}
@@ -75,7 +89,7 @@ func (s *MailSendStore) Guard(ops Ops, email, ip string, now time.Time) (*MailRe
 // Record 记一封**已成功发出**的邮件（失败的发送不占额度，否则重试会被自己卡死）。
 func (s *MailSendStore) Record(email, ip, kind string) error {
 	return s.db.Create(&MailSendLog{
-		Email: strings.ToLower(strings.TrimSpace(email)),
+		Email: canonicalMailKey(email),
 		IP:    strings.TrimSpace(ip),
 		Kind:  kind,
 	}).Error
@@ -83,7 +97,7 @@ func (s *MailSendStore) Record(email, ip, kind string) error {
 
 // LastKindAt 同一邮箱最近一次指定用途的发信时间（登录通知去重窗口用）。
 func (s *MailSendStore) LastKindAt(email, kind string) (time.Time, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = canonicalMailKey(email)
 	if email == "" {
 		return time.Time{}, nil
 	}

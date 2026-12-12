@@ -3,7 +3,9 @@ package middleware
 import (
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,15 +32,20 @@ type LimiterStore struct {
 	items  map[string]*limiterEntry
 	perMin rate.Limit
 	burst  int
+	// maxEntries 防止匿名来源轮换 IP 时 map 无界增长；超过后淘汰最久未访问项。
+	maxEntries int
 }
+
+const limiterMaxEntries = 100000
 
 // NewLimiterStore 每分钟 perMin 次、突发 burst。
 // 每 10 分钟只清理超过 30 分钟未访问的空闲桶，活跃桶的令牌不会被重置。
 func NewLimiterStore(perMin, burst int) *LimiterStore {
 	l := &LimiterStore{
-		items:  make(map[string]*limiterEntry),
-		perMin: rate.Limit(float64(perMin) / 60.0),
-		burst:  burst,
+		items:      make(map[string]*limiterEntry),
+		perMin:     rate.Limit(float64(perMin) / 60.0),
+		burst:      burst,
+		maxEntries: limiterMaxEntries,
 	}
 	go func() {
 		ticker := time.NewTicker(10 * time.Minute)
@@ -63,6 +70,9 @@ func (l *LimiterStore) Allow(key string) bool {
 	l.mu.Lock()
 	e, ok := l.items[key]
 	if !ok {
+		if len(l.items) >= l.maxEntries {
+			l.evictLocked(now)
+		}
 		e = &limiterEntry{lim: rate.NewLimiter(l.perMin, l.burst)}
 		l.items[key] = e
 	}
@@ -91,8 +101,44 @@ func RateLimit(l Limiter, keyFn func(c *gin.Context) string) gin.HandlerFunc {
 	}
 }
 
+// evictLocked 先清空闲项；仍超限时按最久未访问淘汰 10%，保证 map 有界。
+func (l *LimiterStore) evictLocked(now time.Time) {
+	cutoff := now.Add(-30 * time.Minute)
+	for key, e := range l.items {
+		if e.last.Before(cutoff) {
+			delete(l.items, key)
+		}
+	}
+	if len(l.items) < l.maxEntries {
+		return
+	}
+	target := len(l.items) - l.maxEntries + l.maxEntries/10 + 1
+	for key, e := range l.items {
+		if target <= 0 {
+			break
+		}
+		_ = e
+		delete(l.items, key)
+		target--
+	}
+}
+
+// NormalizeIP 把 IPv6 归一到 /64，避免攻击者在单个前缀内轮换地址刷桶。
+func NormalizeIP(raw string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return strings.TrimSpace(raw)
+	}
+	if addr.Is6() && !addr.Is4In6() {
+		if p, err := addr.Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return addr.String()
+}
+
 // KeyByIP 按 IP 限流（登录/注册/找回）。
-func KeyByIP(c *gin.Context) string { return "ip:" + c.ClientIP() }
+func KeyByIP(c *gin.Context) string { return "ip:" + NormalizeIP(c.ClientIP()) }
 
 // KeyByUID 按用户限流（发消息 / 插件安装；须置于 Auth 之后）。
 func KeyByUID(c *gin.Context) string {

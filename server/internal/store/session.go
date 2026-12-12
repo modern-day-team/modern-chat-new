@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
@@ -21,30 +20,28 @@ func (s *SessionStore) Touch(uid uint, sid, platform, clientType, appVersion, ip
 		return nil, nil
 	}
 	now := time.Now()
-	row := &model.UserSession{
-		UserID: uid, SID: sid, Platform: platform, ClientType: clientType,
-		AppVersion: appVersion, IP: ip, CreatedAt: now, LastSeenAt: now,
-	}
-	err := s.db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "sid"}},
-		DoUpdates: clause.Assignments(map[string]any{
+	// Touch 只更新已存在的会话，绝不补建：否则已删除/不存在的 sid 会被
+	// 旧 JWT 重新插活。会话行只由登录 Activate 创建。
+	res := s.db.Model(&model.UserSession{}).
+		Where("sid = ? AND user_id = ?", sid, uid).
+		Updates(map[string]any{
 			"last_seen_at": now,
 			"platform":     platform,
 			"client_type":  clientType,
 			"app_version":  appVersion,
 			"ip":           ip,
-		}),
-	}).Create(row).Error
-	if err != nil {
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
+	}
+	var row model.UserSession
+	if err := s.db.Where("sid = ?", sid).First(&row).Error; err != nil {
 		return nil, err
 	}
-	// OnConflict 走 UPDATE 时 row 的主键不会被回填，需要用 sid 再查一次。
-	if row.ID == 0 {
-		if err := s.db.Where("sid = ?", sid).First(row).Error; err != nil {
-			return nil, err
-		}
-	}
-	return row, nil
+	return &row, nil
 }
 
 // Activate 登录时按 sid 复用/新建会话行并清除撤销标记。
@@ -59,31 +56,12 @@ func (s *SessionStore) Activate(uid uint, sid, platform, clientType, appVersion,
 		UserID: uid, SID: sid, Platform: platform, ClientType: clientType,
 		AppVersion: appVersion, IP: ip, CreatedAt: now, LastSeenAt: now,
 	}
-	err := s.db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "sid"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"platform":     platform,
-			"client_type":  clientType,
-			"app_version":  appVersion,
-			"ip":           ip,
-			"last_seen_at": now,
-			"revoked_at":   nil,
-		}),
-	}).Create(row).Error
+	err := s.db.Create(row).Error
 	if err != nil {
 		return nil, err
 	}
-	if row.ID == 0 {
-		if err := s.db.Where("sid = ?", sid).First(row).Error; err != nil {
-			return nil, err
-		}
-	}
-	// 清理升级前随机 sid 造成的同设备重复行；只删同一用户/平台/客户端类型，
-	// 不影响其他浏览器或设备，也不会误伤已撤销行以外的跨端会话。
-	if err := s.db.Where("user_id = ? AND platform = ? AND client_type = ? AND sid <> ?", uid, platform, clientType, sid).
-		Delete(&model.UserSession{}).Error; err != nil {
-		return nil, err
-	}
+	// 不再清理同设备其他会话、也不清除 revoked_at：每次登录 sid 随机，
+	// 旧会话的墓碑必须保留，Auth 才能持续拒绝被撤销的旧 JWT。
 	return row, nil
 }
 

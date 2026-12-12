@@ -45,6 +45,10 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 
 ## 2. 环境变量全表
 
+> **反向代理（2026-12 安全加固）**：`TRUSTED_PROXIES` 必须覆盖 nginx 地址/网段；nginx 所有 location（含 `/ws`）都要覆盖 `X-Forwarded-For`，不要透传客户端原值。compose 默认网段为 `172.28.0.0/16`。安装目录的 `/server/`、`/data/`、`/.git/`、`.env` 已在示例 vhost 中拒绝访问。
+
+
+
 后端从环境变量读取全部配置（`server/internal/config/config.go`），`.env` 文件在 `server/` 目录（已被 gitignore，**不要提交**）。
 
 | 变量 | 默认值 | 必填 | 说明 |

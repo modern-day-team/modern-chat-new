@@ -1100,6 +1100,7 @@ export default {
     twofaOn: '已开启（{method}）',
     twofaOff: '未开启',
     twofaEnable: '开启',
+    twofaPassword: '当前密码',
     twofaChoose: '选择',
     twofaMethodApp: '验证器应用',
     twofaMethodEmail: '邮箱验证码',

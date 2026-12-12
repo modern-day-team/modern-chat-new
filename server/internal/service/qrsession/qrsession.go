@@ -26,9 +26,11 @@ type entry struct {
 	// sid/tv 是确认者当时的登录凭据。桌面端签发前必须复核该会话仍有效、
 	// token_version 未变，否则「退出所有设备 / 单设备下线」挡不住已经确认的扫码。
 	// bound 为 false 表示插件确认路径（当前只拿到用户，无会话上下文）。
-	bound   bool
-	sid     string
-	tv      int64
+	bound bool
+	sid   string
+	tv    int64
+	// bind 发起扫码的浏览器绑定串；status 必须携带同值才可换登录态。
+	bind    string
 	expires time.Time
 }
 
@@ -39,6 +41,7 @@ type Result struct {
 	Bound  bool
 	SID    string
 	TV     int64
+	Bind   string
 }
 
 // Store 进程内一次性扫码会话表；单实例部署，重启后自然作废。
@@ -57,6 +60,11 @@ func Default() *Store { return defaultStore }
 
 // Issue 生成 256 位随机票据与过期时间，并顺手清理过期/已消费会话。
 func (s *Store) Issue() (string, time.Time, error) {
+	return s.IssueBound("")
+}
+
+// IssueBound 签发时绑定发起浏览器；桌面 status 必须带同一 bind 才允许换登录态。
+func (s *Store) IssueBound(bind string) (string, time.Time, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", time.Time{}, err
@@ -71,7 +79,7 @@ func (s *Store) Issue() (string, time.Time, error) {
 			delete(s.m, k)
 		}
 	}
-	s.m[token] = &entry{expires: expires}
+	s.m[token] = &entry{expires: expires, bind: bind}
 	return token, expires, nil
 }
 
@@ -123,7 +131,7 @@ func (s *Store) TakeResult(token string) Result {
 	}
 	if e.status == Confirmed {
 		e.status = Expired
-		return Result{State: Confirmed, UserID: e.userID, Bound: e.bound, SID: e.sid, TV: e.tv}
+		return Result{State: Confirmed, UserID: e.userID, Bound: e.bound, SID: e.sid, TV: e.tv, Bind: e.bind}
 	}
 	return Result{State: Expired}
 }

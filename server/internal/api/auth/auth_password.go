@@ -35,22 +35,21 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	if u != nil {
-		// 风控在生成令牌之前：被限额拦下的请求不该往库里写一条可用令牌
-		if !h.mailGuard(c, req.Email, "reset") {
-			return
-		}
-		token := httpx.RandomToken(32)
-		if err := h.resets.Create(u.ID, token); err != nil {
-			httpx.Internal(c, err)
-			return
-		}
-		link := h.cfg.FrontendURLs[0] + "/forgot?token=" + token
-		h.mailer.SendResetLink(req.Email, u.Username, link, token)
-		h.mailRecord(req.Email, c.ClientIP(), "reset")
-	} else {
-		// 均衡耗时：执行一次等价的 bcrypt 比对
-		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Email))
+	// 无论邮箱是否存在都执行一次 bcrypt；发信异步，避免响应码与耗时成为枚举判据。
+	_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Email))
+	key := service.CanonicalEmail(req.Email)
+	ip := c.ClientIP()
+	if u != nil && h.mailerReady() && h.mailGuardByEmail(key, ip, "reset") {
+		go func(userID uint, to, username string) {
+			token := httpx.RandomToken(32)
+			if err := h.resets.Create(userID, token); err != nil {
+				slog.Warn("create reset token failed", "uid", userID, "err", err.Error())
+				return
+			}
+			link := h.cfg.FrontendURLs[0] + "/forgot?token=" + token
+			h.mailer.SendResetLink(to, username, link, token)
+			h.mailRecord(key, ip, "reset")
+		}(u.ID, req.Email, u.Username)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -148,13 +147,9 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, msg)
 		return
 	}
-	if existing, err := h.users.ByEmail(email); err != nil {
-		httpx.Internal(c, err)
-		return
-	} else if existing != nil {
-		httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
-		return
-	}
+	// 不在这里回显邮箱是否已注册：否则匿名者可批量枚举。
+	// 已注册邮箱同样走发码流程，最终注册阶段再拒绝。
+	key := service.CanonicalEmail(email)
 	if h.emailCodes == nil {
 		httpx.Internal(c, fmt.Errorf("email code store not initialized"))
 		return
@@ -166,10 +161,10 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 	}
 
 	// 发信风控先于发码：被限额时不生成可用验证码，也不留冷却状态
-	if !h.mailGuard(c, email, "code") {
+	if !h.mailGuard(c, key, "code") {
 		return
 	}
-	code, retryAfter, err := h.emailCodes.Issue(email, store.EmailVerifyPurposeRegister)
+	code, retryAfter, err := h.emailCodes.Issue(key, store.EmailVerifyPurposeRegister)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -183,7 +178,7 @@ func (h *AuthHandler) EmailCode(c *gin.Context) {
 		httpx.Fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
 		return
 	}
-	h.mailRecord(email, c.ClientIP(), "code")
+	h.mailRecord(key, c.ClientIP(), "code")
 	slog.Info("email verify code sent", "ip", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(store.EmailCodeCooldown.Seconds())})
 }

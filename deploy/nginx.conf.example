@@ -36,6 +36,12 @@ server {
     ssl_certificate_key /etc/nginx/ssl/modernchat.key;
 
     root /var/www/modernchat;
+
+    # 安装目录包含 server/.env、日志与 data，禁止被当作静态资源下载。
+    location ^~ /server/ { deny all; }
+    location ^~ /data/   { deny all; }
+    location ^~ /.git/   { deny all; }
+    location ~ /\.env   { deny all; }
     index index.html;
 
     # ===== 压缩 =====
@@ -124,7 +130,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         # TLS 在 nginx 终止、回源是明文；不传这个头后端会以为请求是 HTTP，
         # 于是登录 cookie 不带 Secure，可被同域 http:// 请求带出。
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -136,7 +142,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         client_max_body_size 210m;
         proxy_request_buffering off;
@@ -149,7 +155,7 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
@@ -166,6 +172,8 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        # 覆盖客户端自带的 XFF：边缘 nginx 只信真实对端地址，避免伪造 IP。
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 300s;   # 心跳 25s，留足余量
         proxy_send_timeout 300s;

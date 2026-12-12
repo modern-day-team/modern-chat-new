@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // ---- 统一登录（聚合登录中心 login.example.com）----
@@ -45,7 +46,9 @@ type ssoProfile struct {
 	Username string `json:"username"`
 	Nickname string `json:"nickname"`
 	Email    string `json:"email"`
-	Avatar   string `json:"avatar"`
+	// EmailVerified 聚合中心是否证明该邮箱归属；缺失/未验证一律不能用于认领已有账号。
+	EmailVerified bool   `json:"email_verified"`
+	Avatar        string `json:"avatar"`
 }
 
 type ssoTicketEntry struct {
@@ -482,19 +485,33 @@ func (h *AuthHandler) ssoLinkUser(p *ssoProfile) (*model.User, error) {
 	if u, err := h.users.ByUsername(username); err == nil && u != nil {
 		// 命中用户名：必须邮箱一致才允许绑定（聚合中心邮箱可选，
 		// 无邮箱时无法证明同一身份，拒绝以免顶替他人账号）。
-		if email == "" || u.Email == nil || strings.ToLower(strings.TrimSpace(*u.Email)) != email {
-			return nil, fmt.Errorf("该用户名已被其它账号占用，请使用原账号登录或联系管理员")
+		if email == "" || u.Email == nil || !p.EmailVerified || !u.EmailVerified || strings.ToLower(strings.TrimSpace(*u.Email)) != email {
+			return nil, fmt.Errorf("该用户名已被其它账号占用，请使用原账号登录后再绑定统一登录")
 		}
 		h.bindSSOSub(u, sub)
 		return u, nil
 	} else if err != nil {
 		slog.Warn("sso lookup username failed", "err", err.Error())
 	}
-	if email != "" {
+	// 不再仅凭聚合中心返回的邮箱自动认领已有账号：
+	// 邮箱必须具备「聚合中心已验证 + 本站邮箱已验证 + 字符串一致」三个条件，
+	// 否则攻击者可用受害者邮箱在聚合中心建号后接管本地账号。
+	if email != "" && p.EmailVerified {
 		if u, err := h.users.ByEmail(email); err == nil && u != nil {
-			h.bindSSOSub(u, sub)
-			return u, nil
+			if u.EmailVerified && u.Email != nil && strings.EqualFold(strings.TrimSpace(*u.Email), email) {
+				h.bindSSOSub(u, sub)
+				return u, nil
+			}
+			return nil, fmt.Errorf("该邮箱属于已有账号但尚未在本站验证，请先用原账号登录并绑定统一登录")
 		}
+	}
+	// 维护模式下不再创建新账号（已绑定/已存在账号仍可登录）。
+	ops := store.DefaultOps()
+	if h.settings != nil {
+		ops = h.settings.Ops()
+	}
+	if ops.MaintenanceMode {
+		return nil, fmt.Errorf("站点正在维护，暂时无法创建新账号")
 	}
 	// 建号：用户名按本站规则清洗，密码为随机值（用户只在聚合登录中心设密码）。
 	local := ssoSafeUsername(username)
@@ -521,6 +538,7 @@ func (h *AuthHandler) ssoLinkUser(p *ssoProfile) (*model.User, error) {
 	}
 	if email != "" {
 		u.Email = &email
+		u.EmailVerified = p.EmailVerified
 	}
 	if err := h.users.Create(u); err != nil {
 		return nil, fmt.Errorf("创建账号失败：%v", err)
