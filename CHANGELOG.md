@@ -19,6 +19,11 @@
 - **AI 审查升级到 Gatekeeper 0.7.0**：工作流固定 `gatekeeper==0.7.0`，并用 `actions/setup-python`（固定到提交 SHA）显式指定 Python 3.12（0.7.0 要求 ≥3.12，不依赖 runner 默认解释器）。0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等。工作流显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2`——0.7.0 默认 12 次才切备用线路，而单次上游 524 约等 2 分钟，默认值会耗尽 20 分钟的 job 超时。门禁改为 `--ci --fail-closed`：只有「审查完成且无 critical」才算绿，上游故障或执行异常时 job 失败阻断合并，不再降级放行后在未审查的情况下自动合并。
 - **CodeQL 改用高级配置**：`server/go.mod` 位于子目录，默认设置的 autobuild 报「Go files were found but not processed」，Go 扫描实际为空。新增 `.github/workflows/codeql.yml`（`build-mode: manual` + `server/` 下 `go build ./...`），并停用仓库 default setup 避免重复分析；仍覆盖 `go` / `javascript-typescript` / `actions`。工作流声明 `workflow_dispatch`，可用 `gh workflow run codeql.yml --ref main` 立即刷新默认分支基线（auto-merge 用 `GITHUB_TOKEN` 的 push 不触发 `push` 工作流）。
 
+### 修复
+
+- **REST 客户端不再把异常响应当成功**：2xx 但响应体是 HTML/非 JSON/标量时抛 `502 服务返回了无法解析的响应`，避免 `{}` 被当作数组下发；会话列表与插件列表补 `Array.isArray` 兜底，接口异常时显示空列表而不是整栏白屏。
+- **官网文档站站内跳转恢复**：marked 会把中文文件名百分号编码，`resolveDocLink` 查表前未解码，导致 `docs/` 下约 40 条中文互链点击后被弹回首页；现在先 `decodeURIComponent` 再匹配 `LINK_MAP`。
+
 ### 安全加固
 
 - **内存限流改为按最后访问时间淘汰**：键表达到上限时不再随机删除 map 元素（可能删掉正在计数的桶，让攻击者靠键洪水重置配额），改为淘汰最久未访问的 10%，并补回归测试。

@@ -17,6 +17,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixed
 
+- **REST client no longer treats malformed responses as success**: a 2xx with an HTML / non-JSON / scalar body now throws `502 服务返回了无法解析的响应` instead of handing `{}` to callers as `T`; conversation and plugin lists also guard with `Array.isArray`, so a bad response shows an empty list instead of blanking the sidebar.
+- **Website doc cross-links restored**: marked percent-encodes Chinese filenames, and `resolveDocLink` matched `LINK_MAP` before decoding, so about 40 Chinese doc links bounced back to the home page. It now decodes with `decodeURIComponent` first.
 - **System settings not loading on first entry / overwriting edits**: the panel mounts lazily via `v-if`, so calling `fetchSettings()` in the same tick had no ref and could leave defaults on screen; returning to the tab also refetched and discarded unsaved edits. Now it fetches once after `nextTick`, only when not loaded.
 - **Storage provider presets never loaded**: system settings never called `/admin/settings/storage/providers`, leaving only “Custom” in the dropdown. Providers are now loaded with the settings so AWS / MinIO / OSS presets appear.
 - **Settings layout rows reused the page grid class**: `.settings-layout` was used for both the page skeleton and each layout row, so row padding/borders overrode the page gutter and rows inherited the page grid. Split rows into `.settings-layout__row`; page padding and the two-column grid are restored, and anchor jumps now respect `prefers-reduced-motion`.

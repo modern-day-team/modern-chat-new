@@ -306,7 +306,9 @@ export const useConversationsStore = defineStore('conversations', () => {
   // ===== 会话列表 =====
 
   async function loadConversations() {
-    conversations.value = await convApi.list()
+    // 接口异常时宁可显示空列表：直接赋值 {} 会让 sortedConvs 的 .filter/.sort 抛错
+    const list = await convApi.list()
+    conversations.value = Array.isArray(list) ? list : []
     rebuildConvIndex()
     // 服务端若返回精简字段，保证本地状态字段完整
     for (const c of conversations.value) {

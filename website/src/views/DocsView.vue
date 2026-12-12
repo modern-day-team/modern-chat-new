@@ -269,14 +269,24 @@ const LINK_MAP: Record<string, string> = {
   'website/README.md': 'website-readme.md',
 }
 
+/** marked 会把中文路径百分号编码（docs/backend/%E5%90%8E...md），查表前必须先解码。 */
+function decodeDocPath(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
 /** 把仓库内 md 链接解析为站内文档文件名；未知链接返回 null（不静默跳错页）。 */
 function resolveDocLink(href: string): string | null {
   // href 形如 docs/architecture/设计文档.md、server/README.md、../web/README.md 或裸 filename.md
-  const clean = href.replace(/^\.?\//, '').split('#')[0]
+  // 先剥掉 ./、../、/ 前缀再解码：marked 会把中文编码，二者都不处理就查不到表。
+  const clean = decodeDocPath(href.replace(/^(?:\.{1,2}\/|\/)+/, '').split('#')[0])
   if (LINK_MAP[clean]) return LINK_MAP[clean]
-  // 兼容只写文件名的旧链接：在映射表里按后缀再找一次（仅当唯一时安全）
+  // 兼容只写文件名的旧链接：在映射表里按后缀再找一次，仅当唯一时才安全
+  // （README.md 这类重名会有多个候选，按 null 处理，不静默跳错页）
   const base = clean.split('/').pop() ?? clean
-  if (base === clean) return null
   const candidates = Object.entries(LINK_MAP).filter(([key]) => key.endsWith('/' + base))
   return candidates.length === 1 ? candidates[0][1] : null
 }
