@@ -36,6 +36,11 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **AI PR review switched from PR-Agent to Gatekeeper**: `.github/workflows/ai-review.yml` now pins `gatekeeper==0.6.0` and runs `gatekeeper review --ci --json`; review rules are loaded from `docs/collaboration/代码审查技能.md` on the base branch. The CLI owns the gate (1 blocks on critical / 0 passes / 3 invalid key), so the comment-scraping gate and `.pr_agent.toml` are gone; the repository secret is now `GATEKEEPER_ACCESS_KEY`. 0.3.1 adds a second deep-review pass and file-level context, keeps SQL/command deterministic rules out of documentation files, and passed a two-PR shadow run with no critical false positives (16–31s per PR).
 
 
+### Performance
+
+- **Message delivery wakes on commit**: `message_outbox` used a fixed 500ms poll, adding ~250ms average latency per message and two transactions per second when idle; the worker now wakes via a non-blocking `NotifyOutbox` after commit, with the poll reduced to a 2s safety net.
+- **Inbox rows written in one statement**: the old path upserted 200 `user_conversations` rows and then updated the same 200 rows to bump unread, taking two rounds of row locks per group message. A single `ON DUPLICATE KEY UPDATE` now bumps unread via `IF(...)`, roughly halving write amplification and lock hold time (announcements use the same path).
+
 ### Security hardening
 
 - **Auto-update is off by default and update sources must be https**: release packages only carry a same-origin `.sha256` with no signature, so a hijacked hosting account or a plaintext `RELEASE_*` mirror defeats the check. `AUTO_UPDATE` now defaults to `false` (install.sh matches), and explicit `RELEASE_API_URL` / `RELEASE_DL_URL` values that are not https are rejected in favour of the official derived URLs (loopback http stays allowed for local mirrors/tests).

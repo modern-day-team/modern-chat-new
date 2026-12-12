@@ -974,17 +974,19 @@ func (s *ConversationStore) Announce(adminID uint, content string) (*model.Conve
 		msgID := uint64(m.ID)
 		rows := make([]model.UserConversation, 0, len(userIDs))
 		for _, uid := range userIDs {
+			unread := 0
+			if uid != adminID {
+				unread = 1
+			}
 			rows = append(rows, model.UserConversation{
 				UserID:         uid,
 				ConversationID: c.ID,
 				LastMessageID:  &msgID,
 				LastMessageAt:  &m.CreatedAt,
+				UnreadCount:    unread,
 			})
 		}
-		if err := upsertInbox(tx, rows); err != nil {
-			return err
-		}
-		return bumpUnread(tx, c.ID, adminID, msgID)
+		return upsertInboxWithUnread(tx, rows, adminID)
 	})
 	if err != nil {
 		return nil, nil, nil, err

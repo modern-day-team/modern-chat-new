@@ -243,17 +243,21 @@ func (s *MessageStore) CreateWithInbox(m *model.Message, memberIDs []uint, outbo
 		rows := make([]model.UserConversation, 0, len(memberIDs))
 		for _, uid := range memberIDs {
 			id := uint64(m.ID)
+			// 新行（成员此前没有收件箱行）直接按「未读 1」插入；已有行走 ON CONFLICT
+			// 的 unread 表达式递增。这样一次语句完成原来的 upsert + bump 两步。
+			unread := 0
+			if uid != m.SenderID {
+				unread = 1
+			}
 			rows = append(rows, model.UserConversation{
 				UserID:         uid,
 				ConversationID: m.ConversationID,
 				LastMessageID:  &id,
 				LastMessageAt:  &m.CreatedAt,
+				UnreadCount:    unread,
 			})
 		}
-		if err := upsertInbox(tx, rows); err != nil {
-			return err
-		}
-		if err := bumpUnread(tx, m.ConversationID, m.SenderID, uint64(m.ID)); err != nil {
+		if err := upsertInboxWithUnread(tx, rows, m.SenderID); err != nil {
 			return err
 		}
 		return markMention(tx, m.ConversationID, m.Mentions)
@@ -287,14 +291,27 @@ func upsertInbox(db *gorm.DB, rows []model.UserConversation) error {
 	}).Create(&rows).Error
 }
 
-// bumpUnread 对除发送者外的成员未读 +1。
-// 修复缺陷：原条件 last_message_id = 新消息 id 在并发 upsert 下会漏计/错计
-// （upsert 先写入了更大的 id 时该条件不成立）。改为「该用户尚未读到这条消息」
-// 的语义条件：last_read_message_id < msgID；未读只增不减，重复执行也不会回退。
-func bumpUnread(db *gorm.DB, convID, senderID uint, msgID uint64) error {
-	return db.Model(&model.UserConversation{}).
-		Where("conversation_id = ? AND user_id <> ? AND last_read_message_id < ?", convID, senderID, msgID).
-		UpdateColumn("unread_count", gorm.Expr("unread_count + 1")).Error
+// upsertInboxWithUnread 写入/更新收件箱行，并在同一条语句里给「非发送者且尚未读到
+// 这条消息」的成员未读 +1。原来 upsert 后再 UPDATE 同一批行，一条群消息会对 200 行
+// 加两轮行锁；合并后写放大与锁持有时间近似减半。
+func upsertInboxWithUnread(db *gorm.DB, rows []model.UserConversation, senderID uint) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}, {Name: "conversation_id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			// 外层再 COALESCE 一次：新值为 NULL 时 GREATEST 会得到 NULL，
+			// 那样会把已有的历史值抹掉，因此回退到旧值。
+			"last_message_id": gorm.Expr(
+				"COALESCE(GREATEST(COALESCE(last_message_id, 0), COALESCE(VALUES(last_message_id), 0)), last_message_id)"),
+			"last_message_at": gorm.Expr(
+				"COALESCE(GREATEST(COALESCE(last_message_at, VALUES(last_message_at)), VALUES(last_message_at)), last_message_at)"),
+			"unread_count": gorm.Expr(
+				"unread_count + IF(user_id <> ? AND COALESCE(last_read_message_id, 0) < COALESCE(VALUES(last_message_id), 0), 1, 0)",
+				senderID),
+		}),
+	}).Create(&rows).Error
 }
 
 // MarkRead 上报已读：清未读、推进 last_read_message_id（只前进不后退）。

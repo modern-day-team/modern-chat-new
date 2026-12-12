@@ -172,6 +172,8 @@ func WireServerPluginHost(
 			}
 			if hub != nil && outbox == nil {
 				hub.DispatchNow(msg, memberIDs, clientMsgID, string(payload))
+			} else if hub != nil {
+				hub.NotifyOutbox()
 			}
 			return nil
 		}

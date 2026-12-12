@@ -136,6 +136,9 @@ type Hub struct {
 	ipConns    map[string]int
 	ipLimiters map[string]*ipLimiterEntry
 	done       chan struct{}
+	// outboxWake 落库后的即时唤醒（缓冲 1、非阻塞）：消息分发不必等固定轮询，
+	// ticker 只兜住漏通知的事件。
+	outboxWake chan struct{}
 	// clusterCancel 取消跨实例事件订阅（Close 时调用，与 done 分开：done 是 Hub 生命周期）。
 	clusterCancel context.CancelFunc
 	closed        bool
@@ -186,7 +189,8 @@ func newShard() *shard { return &shard{conns: make(map[uint]map[*Client]struct{}
 // NewHub 创建 Hub（deps 可为 nil：仅注册表功能，供测试）。
 func NewHub(deps *Deps) *Hub {
 	h := &Hub{
-		deps: deps, done: make(chan struct{}), calls: newCallManager(),
+		deps: deps, done: make(chan struct{}), outboxWake: make(chan struct{}, 1),
+		calls:   newCallManager(),
 		ipConns: make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
 	}
 	for i := range h.shards {
