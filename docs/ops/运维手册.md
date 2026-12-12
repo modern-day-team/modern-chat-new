@@ -566,14 +566,15 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
-6. 0.7.0 的多线路故障转移默认 `GATEKEEPER_LLM_FAILOVER_AFTER=12`：单次上游 524 约等 2 分钟，12 次会超过 20 分钟的 job 超时，把 PR 卡在 Gatekeeper 上。工作流显式设为 `2`，主线路连续失败两次即切备用线路；备用线路只有 3 次预算，仍失败则按 `--ci` 降级放行（评论里会标记降级原因）。
+6. 0.7.0 的多线路故障转移默认 `GATEKEEPER_LLM_FAILOVER_AFTER=12`：单次上游 524 约等 2 分钟，12 次会超过 20 分钟的 job 超时，把 PR 卡在 Gatekeeper 上。工作流显式设为 `2`，主线路连续失败两次即切备用线路；备用线路只有 3 次预算，仍失败则按 `--fail-closed` 让 job 失败阻断合并（最多约 10 分钟），等上游恢复后重跑，而不是在未产出审查结论时自动合并。
 
 ### 9.2 触发与行为
 
 - 触发：PR `opened` / `reopened` / `ready_for_review` / `synchronize`；draft、Bot、fork PR 跳过——fork 读不到 secrets，改用 `pull_request_target` 会把密钥暴露给不可信代码。
 - `Merge Authorization` 同步作为必过检查：只放行本仓库且作者在 `DEVELOPERS` 白名单的 PR；fork / 外部作者直接失败，不进入 AI 审查与自动合并。
-- 执行 `gatekeeper review --ci --json`：回贴幂等中文评论，并输出机器可读 JSON（含降级原因与覆盖度）。
-- 退出码：0 = 审查完成且无 critical（或执行异常按 `--ci` 降级放行）；1 = 存在 critical，阻断合并；3 = 访问 key 缺失或无效。
+- 执行 `gatekeeper review --ci --fail-closed --json`：回贴幂等中文评论，并输出机器可读 JSON（含降级原因与覆盖度）。
+- 退出码：0 = 审查完成且无 critical；1 = 存在 critical，或（`--fail-closed` 下）执行异常 / 配置错误，阻断合并；3 = 访问 key 缺失或无效。
+- 为什么用 `--fail-closed`：默认 `--ci` 会把执行异常当成功放行，上游模型故障期间 PR 会在没有审查结论的情况下被自动合并；宁可失败等重跑。管理员 bypass 仍是紧急口子。
 - 不再保留 PR-Agent 的评论抓取门禁脚本；critical 判定完全交给 Gatekeeper CLI，避免两套口径。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
 - head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。

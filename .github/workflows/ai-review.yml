@@ -1,5 +1,6 @@
 # AI PR 审查：Gatekeeper CLI，在 PR 打开/更新时拉取 diff、回贴中文审查并给出门禁信号。
-# --ci 模式下 critical 返回 1 阻断合并，执行异常返回 0 降级放行；凭据只放 Secret。
+# --ci 模式下 critical 返回 1 阻断合并；--fail-closed 让执行异常也阻断，
+# 避免上游模型故障时「未审查却自动合并」。凭据只放 Secret。
 name: AI PR Review
 
 on:
@@ -41,17 +42,17 @@ jobs:
       - name: 安装 Python 3.12
         if: steps.secret.outputs.enabled == 'true'
         # gatekeeper 0.7.0 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
       - name: Gatekeeper review
         if: steps.secret.outputs.enabled == 'true'
-        # 不用额外的门禁脚本：gatekeeper --ci 已保证 critical 返回 1、执行异常返回 0。
-        # 规则文件从基线分支读取，沿用仓库既有的代码审查技能清单。
+        # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
+        # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
           pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.0
-          gatekeeper review --ci --json
+          gatekeeper review --ci --fail-closed --json
         env:
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
