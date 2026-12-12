@@ -589,10 +589,11 @@ type ServerFrame =
 
 ### 9.1 发消息链路
 1. 校验：会话成员、封禁状态、限流；`client_msg_id` 幂等去重。
-2. 写 `messages`（拿 id）。
-3. 批量 upsert 成员的 `user_conversations`：更新 last_message；非发送者 `unread_count+1`。
-4. 在线成员 fan-out `message` 帧；未读接收者额外推 `conv_change`。
-5. 打开会话上报 read 时：清 `unread_count`、写 `last_read_message_id`，并向其他在线成员推 `read` 帧。
+2. 同一事务写 `messages`（拿 id）、批量 upsert 成员的 `user_conversations`（last_message；非发送者 `unread_count+1`）与一条 `message_outbox` 事件。
+3. 后台 outbox worker 消费事件：fan-out `message` 帧；未读接收者额外推 `conv_change`；离线成员发 Web Push；触发 `message:new` 插件事件。
+4. 打开会话上报 read 时：清 `unread_count`、写 `last_read_message_id`，并向其他在线成员推 `read` 帧。
+
+> 可靠分发：`message_outbox` 与消息同事务提交，进程崩溃不会丢广播；worker 用 `SKIP LOCKED` 领取、失败指数退避重试、处理中租约 2 分钟可重新领取。投递语义为**至少一次**，前端按 message id / clientMsgId 去重。
 
 > 撤回：仅发送者本人、`chat.recallMinutes` 时限内（默认 2 分钟，0=关闭）；若接收方尚未读（其 `last_read_message_id < 撤回消息 id`），对应 `unread_count` 同步 -1。
 
@@ -606,6 +607,7 @@ type ServerFrame =
 - **鉴权不拉大字段**：REST Auth 走 `ByIDNoAvatar()`（省略 256KB 的 avatar MEDIUMTEXT，但保留 password_hash / 2FA 列以支持 `Save(me)` 与密码再认证），需要显示头像的 `GET /me`、`UpdateMe` 单独取完整行；`/uploads` 媒体鉴权与 WS 状态复核用更小的 `ByIDBasic()`。
 - **短 TTL 缓存与即时失效**：会话成员列表（30s，`ws/membercache.go`）与 presence / user_change 受众集合（20s，`ws/presence.go`）走短 TTL，REST 侧成员增减 / 好友增删经 `InvalidateMembers` / `InvalidateRelated` 即时失效，TTL 只兜未接线的直改库路径；两者都随 `Hub.Run` 每 5 分钟清扫过期条目，避免长运行站点内存单调增长。
 - **索引补齐**：`messages(sender_id)`（后台按发送者统计，迁移 `0021`）、`messages(conversation_id)`（游标分页，InnoDB 二级索引叶子含主键即等效 `(conversation_id, id)`）、`(conversation_id, client_msg_id)` 唯一（幂等）、`friends (friend_id, status)`（好友反查 / presence，迁移 `0031`）。
+- **消息 outbox 与 fan-out 解耦**：发送者 readPump 只负责校验与事务落库，不再同步遍历成员广播；worker 顺序消费同一会话事件，避免大群 fan-out 阻塞后续帧。
 - 每连接 send channel（256）+ 写超时，慢消费者踢出；读/写 pump 分离。
 - **群成员上限 200**（控制 fan-out 写放大与单分片热点）；超大群二期走"拉模型"（不做写扩散）。
 - 历史游标分页（`beforeId`），禁 OFFSET 深分页。

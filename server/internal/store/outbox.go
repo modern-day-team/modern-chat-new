@@ -1,0 +1,110 @@
+package store
+
+import (
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+)
+
+const (
+	outboxStatusPending    = "pending"
+	outboxStatusProcessing = "processing"
+	outboxStatusFailed     = "failed"
+	// 处理中超过该时长视为 worker 崩溃遗留，允许重新领取。
+	outboxLease = 2 * time.Minute
+	// 达到该次数后不再重试，保留 failed 行便于排查。
+	outboxMaxAttempts = 10
+)
+
+// MessageOutboxStore 持久化消息分发事件。
+type MessageOutboxStore struct{ db *gorm.DB }
+
+func NewMessageOutboxStore(db *gorm.DB) *MessageOutboxStore {
+	return &MessageOutboxStore{db: db}
+}
+
+// Claim 以 SKIP LOCKED 领取一批待分发事件，避免多 worker / 多实例重复消费。
+// pending 到期事件与租约过期的 processing 事件都可领取。
+func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	now := time.Now()
+	stale := now.Add(-outboxLease)
+	var ids []uint64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		rows, err := tx.Raw(
+			`SELECT id FROM message_outbox
+			 WHERE (status = ? AND next_attempt_at <= ?)
+			    OR (status = ? AND claimed_at IS NOT NULL AND claimed_at < ?)
+			 ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED`,
+			outboxStatusPending, now, outboxStatusProcessing, stale, limit,
+		).Rows()
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id uint64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// 必须先关闭游标再发 UPDATE：MySQL 驱动不允许同一连接上还有未读完的结果集。
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		return tx.Model(&model.MessageOutbox{}).
+			Where("id IN ?", ids).
+			Updates(map[string]any{
+				"status":     outboxStatusProcessing,
+				"claimed_at": now,
+				"updated_at": now,
+			}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var events []model.MessageOutbox
+	if err := s.db.Where("id IN ?", ids).Order("id").Find(&events).Error; err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+// Done 删除已完成事件；outbox 只承担投递中转，不保留历史。
+func (s *MessageOutboxStore) Done(id uint64) error {
+	return s.db.Where("id = ?", id).Delete(&model.MessageOutbox{}).Error
+}
+
+// Fail 记录失败并按退避时间重试；超过上限转为 failed 不再自动领取。
+func (s *MessageOutboxStore) Fail(id uint64, attempts int, errMsg string) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	updates := map[string]any{
+		"attempts":   attempts,
+		"claimed_at": nil,
+		"last_error": errMsg,
+		"updated_at": time.Now(),
+	}
+	if attempts >= outboxMaxAttempts {
+		updates["status"] = outboxStatusFailed
+	} else {
+		updates["status"] = outboxStatusPending
+		backoff := time.Duration(1<<min(attempts, 6)) * time.Second
+		updates["next_attempt_at"] = time.Now().Add(backoff)
+	}
+	return s.db.Model(&model.MessageOutbox{}).Where("id = ?", id).Updates(updates).Error
+}

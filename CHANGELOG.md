@@ -8,6 +8,10 @@
 
 ## [未发布]
 
+### 新增
+
+- **消息可靠分发 Outbox**：`messages`、收件箱与 `message_outbox` 事件同事务写入；后台 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 消费，异步 fan-out `message` / `conv_change`、离线 Web Push 与 `message:new` 插件事件。进程崩溃不再出现「消息已入库但没广播」；失败按指数退避重试，超过 10 次保留 `failed` 行；租约过期可重新领取。消费语义为至少一次，前端按 message id / clientMsgId 去重。聊天与插件 `message.send` 两条链路统一走该队列。
+
 ### 变更
 
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。

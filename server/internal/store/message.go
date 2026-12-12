@@ -214,15 +214,31 @@ func (s *MessageStore) RecallWithUnreadAdjust(id uint, convID, senderID uint, ms
 }
 
 // CreateWithInbox 在一个事务里完成「写消息 + 全员收件箱 last/时间推进 +
-// 未读 +1 + @ 标记」。任一步失败整体回滚，调用方不再广播——
+// 未读 +1 + @ 标记 + 可选 outbox 事件」。任一步失败整体回滚，调用方不再广播——
 // 否则会出现消息已入库、收件箱/未读没更新的永久不一致。
-func (s *MessageStore) CreateWithInbox(m *model.Message, memberIDs []uint) error {
+func (s *MessageStore) CreateWithInbox(m *model.Message, memberIDs []uint, outbox ...*model.MessageOutbox) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(m).Error; err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
 				return ErrDuplicateMessage
 			}
 			return err
+		}
+		if len(outbox) > 0 && outbox[0] != nil {
+			ev := outbox[0]
+			ev.MessageID = uint64(m.ID)
+			ev.ConversationID = m.ConversationID
+			ev.SenderID = m.SenderID
+			ev.ClientMsgID = m.ClientMsgID
+			if ev.Status == "" {
+				ev.Status = "pending"
+			}
+			if ev.NextAttemptAt.IsZero() {
+				ev.NextAttemptAt = time.Now()
+			}
+			if err := tx.Create(ev).Error; err != nil {
+				return err
+			}
 		}
 		rows := make([]model.UserConversation, 0, len(memberIDs))
 		for _, uid := range memberIDs {

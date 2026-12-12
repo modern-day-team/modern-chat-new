@@ -566,14 +566,16 @@ When a plugin wants to show UI, it sends a **UI description JSON** to the host, 
 
 ### 9.1 Send pipeline
 1. Validate: conversation membership, ban status, rate limit; dedupe by `client_msg_id`.
-2. Write `messages` (get id).
-3. Batch upsert members' `user_conversations`: update last_message; `unread_count+1` for non-senders.
-4. Fan-out `message` frames to online members; additionally push `conv_change` to receivers with unread.
-5. When a read is reported on an open conversation: clear `unread_count`, write `last_read_message_id`, push `read` frames to other online members.
+2. In one transaction write `messages` (get id), batch-upsert members' `user_conversations` (last_message; `unread_count+1` for non-senders), and insert one `message_outbox` event.
+3. A background outbox worker consumes the event: fan-out `message` frames, push `conv_change` to other receivers, send offline Web Push, and emit the `message:new` plugin event.
+4. When a read is reported on an open conversation: clear `unread_count`, write `last_read_message_id`, push `read` frames to other online members.
+
+> Reliable delivery: `message_outbox` commits with the message, so a crash cannot leave "stored but never broadcast". The worker claims with `SKIP LOCKED`, retries with exponential backoff and reclaims processing events after a 2-minute lease. Delivery is **at-least-once**; the client dedupes by message id / clientMsgId.
 
 > Recall: only by the sender, within the `chat.recallMinutes` limit (default 2 minutes, 0=off); if a receiver hasn't read it yet (their `last_read_message_id < recalled id`), their `unread_count` decrements by one accordingly.
 
 ### 9.2 Performance
+- **Outbox decouples fan-out**: the sender readPump only validates and commits; the worker consumes same-conversation events in order, so a large group fan-out no longer blocks the sender's next frame.
 - The Hub shards by **userID** into 64 locks (`shards[uid%64]`); broadcast only locks the target shard; multi-device per user (`userID->[]*Client`) with reference-counted offline. Sharding by user keeps one user's devices in the same shard so each delivery locks one shard; sharding by conversation would require locking the multiple shards its members live on per fan-out.
 - **Queries do not materialize irrelevant rows**: the conversation list only takes "member count (one `GROUP BY`) + the direct-chat peer" and no longer JOINs all members of all the user's conversations back to `users` (20 full groups drop from ~4000 rows to a few dozen); group search likewise replaces "N hits → N COUNT queries" with one `GROUP BY`.
 - **One file per image**: the browser compresses to max edge 1600 / webp q0.82 before upload, and the server no longer derives thumbnails. An earlier version generated a ≤480px `_t.jpg` to save bubble traffic, but the trade-off did not pay off (a 76 KB image produced a 50 KB thumbnail — 26 KB saved for one extra object, one extra write and a doubled storage listing), so only the main image is stored and the bubble / lightbox / save / download all use it. Legacy `_t.jpg` files are reclaimed by orphan cleanup.

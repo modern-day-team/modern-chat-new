@@ -246,6 +246,7 @@ func main() {
 	pluginUsers := store.NewUserStore(db)
 	pluginConvs := store.NewConversationStore(db)
 	pluginMsgs := store.NewMessageStore(db)
+	messageOutbox := store.NewMessageOutboxStore(db)
 	pluginPushSubs := store.NewPushStore(db)
 
 	// 跨实例踢线总线：仅在 Redis 可用时启用。未配置 Redis 时保持 nil，
@@ -260,6 +261,7 @@ func main() {
 	hubDeps := &ws.Deps{
 		Convs:      pluginConvs,
 		Messages:   pluginMsgs,
+		Outbox:     messageOutbox,
 		Friends:    store.NewFriendStore(db),
 		Users:      pluginUsers, // 连接级封禁 / tv 复核（task-4 修复点）
 		Moderation: store.NewModerationStore(db),
@@ -285,6 +287,8 @@ func main() {
 	}
 	runtimeCtx, runtimeCancel := context.WithCancel(context.Background())
 	go serverPluginRuntime.Start(runtimeCtx)
+	// 插件 runtime 就绪后再消费 outbox，避免历史事件打到未初始化的插件宿主。
+	go hub.RunOutbox(context.Background())
 
 	r := router.New(router.Deps{
 		Cfg:            cfg,
