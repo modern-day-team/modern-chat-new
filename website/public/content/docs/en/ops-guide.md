@@ -544,14 +544,15 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.7.0` f
 3. Review rules live in `docs/collaboration/代码审查技能.md`, loaded via `GATEKEEPER_RULE_FILES` from the **base branch**; edit that file instead of the workflow.
 4. The gate policy lives in `.gatekeeper.yml` (also read from the base branch): `block_on: [critical]`, `require_approval_on: []`, `max_risk: null`, keeping the "critical-only" gate. 0.4.1 defaults to requiring approval for warnings (exit 4); this file overrides it back to critical-only.
 5. The old `AI_REVIEW_API_KEY`, `AI_REVIEW_API_BASE`, `AI_REVIEW_MODEL` and `.pr_agent.toml` are no longer needed.
-6. 0.7.0's multi-endpoint failover defaults to `GATEKEEPER_LLM_FAILOVER_AFTER=12`. A single upstream 524 already takes about two minutes, so 12 attempts exceed the 20-minute job timeout and stall every PR on Gatekeeper. The workflow pins it to `2` (switch to the fallback after two consecutive failures); the fallback gets three attempts and then `--ci` degrades to pass, marking the reason in the review comment.
+6. 0.7.0's multi-endpoint failover defaults to `GATEKEEPER_LLM_FAILOVER_AFTER=12`. A single upstream 524 already takes about two minutes, so 12 attempts exceed the 20-minute job timeout and stall every PR on Gatekeeper. The workflow pins it to `2` (switch to the fallback after two consecutive failures); the fallback gets three attempts, then `--fail-closed` fails the job (about ten minutes worst case). Re-run once the upstream recovers instead of auto-merging a PR that never got a verdict.
 
 ### 9.2 Triggers & behavior
 
 - Triggers on project-member same-repository PRs (`opened` / `reopened` / `ready_for_review` / `synchronize`); draft, Bot and fork PRs are skipped.
 - `Merge Authorization` is a required check: it only passes for same-repository PRs authored by a `DEVELOPERS` project member. Fork / external PRs fail immediately and never enter AI review or auto-merge.
-- Runs `gatekeeper review --ci --json`: posts an idempotent Chinese comment and emits machine-readable JSON with degradation reasons and coverage.
-- Exit codes: 0 = clean review (or execution error degraded under `--ci`); 1 = critical findings, blocking merge; 3 = missing/invalid access key.
+- Runs `gatekeeper review --ci --fail-closed --json`: posts an idempotent Chinese comment and emits machine-readable JSON with degradation reasons and coverage.
+- Exit codes: 0 = review completed with no critical findings; 1 = critical findings, or (under `--fail-closed`) an execution/config error, blocking merge; 3 = missing/invalid access key.
+- Why `--fail-closed`: plain `--ci` degrades execution errors to success, so during an upstream model outage a PR could be auto-merged without a review verdict. Failing and re-running is preferred; the admin bypass remains the break-glass path.
 - There is no separate comment-scraping gate anymore: critical decisions come from Gatekeeper CLI only.
 - A new push cancels the previous run (`concurrency`) to control duplicate cost.
 - Head-branch cleanup runs in `delete-merged-branch.yml` after `AI PR Review` via `workflow_run`, with a 6-hour scheduled fallback. Do not make the Auto Merge job poll for the merge, or its own in-progress check keeps the PR UNSTABLE.
