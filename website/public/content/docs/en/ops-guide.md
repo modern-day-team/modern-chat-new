@@ -545,13 +545,14 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.6.0` f
 
 ### 9.2 Triggers & behavior
 
-- Triggers on PR `opened` / `reopened` / `ready_for_review` / `synchronize`; draft, Bot and fork PRs are skipped.
+- Triggers on project-member same-repository PRs (`opened` / `reopened` / `ready_for_review` / `synchronize`); draft, Bot and fork PRs are skipped.
+- `Merge Authorization` is a required check: it only passes for same-repository PRs authored by a `DEVELOPERS` project member. Fork / external PRs fail immediately and never enter AI review or auto-merge.
 - Runs `gatekeeper review --ci --json`: posts an idempotent Chinese comment and emits machine-readable JSON with degradation reasons and coverage.
 - Exit codes: 0 = clean review (or execution error degraded under `--ci`); 1 = critical findings, blocking merge; 3 = missing/invalid access key.
 - There is no separate comment-scraping gate anymore: critical decisions come from Gatekeeper CLI only.
 - A new push cancels the previous run (`concurrency`) to control duplicate cost.
 - Head-branch cleanup runs in `delete-merged-branch.yml` after `AI PR Review` via `workflow_run`, with a 6-hour scheduled fallback. Do not make the Auto Merge job poll for the merge, or its own in-progress check keeps the PR UNSTABLE.
-- `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper plus the four CI jobs, so green PRs merge automatically.
+- `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper, Merge Authorization plus the four CI jobs, so project-member PRs merge automatically. Native required approvals are 0; admins keep a break-glass bypass.
 - The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
 
 ### 9.3 Cost & boundaries

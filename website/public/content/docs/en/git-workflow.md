@@ -31,9 +31,9 @@ Use `<type>/<scope>-<short-english-slug>`, lowercase kebab-case, no Chinese or s
 - Base is always `main`, compare is the topic branch. The PR title becomes the final commit message and follows §3 (Conventional Commits + Chinese description).
 - Body must state **motivation / impact**, verification commands and results, linked docs or issues, and whether contracts changed. Docs and code must already be committed on the branch (§4).
 - Merge gates: all CI jobs green (`repo` / `server` / `web` / `website`), the Gatekeeper gate passes (no critical findings from AI review), `Merge Authorization` passes, and the branch is rebased onto the latest `main`.
-  - Developer-authored PRs (author is listed in the `DEVELOPERS` repository variable): green CI + Gatekeeper is enough for auto-merge; no human approval needed.
-  - Other authors also need at least one `APPROVED` review from a developer on the **current head commit**; the authorization workflow reruns after approval and auto-merge proceeds.
-  - Native required approvals are 0; approval is enforced by the `Merge Authorization` workflow. Read-only collaborators cannot approve a merge.
+  - Only PRs from **this repository** whose author is in the `DEVELOPERS` project-member list enter AI review and auto-merge. `Merge Authorization` validates `head.repo == this repository` and the author allowlist.
+  - Fork / external-author PRs fail `Merge Authorization`, are not reviewed by Gatekeeper, and cannot auto-merge; a required check blocks them from being merged manually too.
+  - Native required approvals are 0. Project members' PRs squash-merge automatically after CI + Gatekeeper + Merge Authorization pass; repository admins keep a break-glass bypass.
 - Default merge strategy is **Squash Merge** — one clean commit per PR on `main`, with the PR title as the message. Use Rebase Merge only when preserving commit semantics matters, and say why in the PR.
 - **AI only develops, pushes the branch, opens the PR and posts self-check results, then stops; it never manually approves or merges.** Merging is done by the repository auto-merge policy: Gatekeeper gate + green CI triggers an automatic Squash; the user still has override control.
 - Hotfixes also use a `hotfix/*` branch and an expedited PR — never a direct push to `main`.

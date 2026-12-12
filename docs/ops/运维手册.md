@@ -553,7 +553,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ## 9. CI 与 AI PR 审查
 
-仓库通过 `.github/workflows/ai-review.yml` 在 PR 打开/更新时调用 `gatekeeper==0.6.0`（从 CNB 私有 PyPI 索引安装）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
+仓库通过 `.github/workflows/ai-review.yml` 在**项目成员的同仓库 PR** 打开/更新时调用 `gatekeeper==0.6.0`（从 CNB 私有 PyPI 索引安装）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
 
 ### 9.1 配置
 
@@ -566,12 +566,13 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 ### 9.2 触发与行为
 
 - 触发：PR `opened` / `reopened` / `ready_for_review` / `synchronize`；draft、Bot、fork PR 跳过——fork 读不到 secrets，改用 `pull_request_target` 会把密钥暴露给不可信代码。
+- `Merge Authorization` 同步作为必过检查：只放行本仓库且作者在 `DEVELOPERS` 白名单的 PR；fork / 外部作者直接失败，不进入 AI 审查与自动合并。
 - 执行 `gatekeeper review --ci --json`：回贴幂等中文评论，并输出机器可读 JSON（含降级原因与覆盖度）。
 - 退出码：0 = 审查完成且无 critical（或执行异常按 `--ci` 降级放行）；1 = 存在 critical，阻断合并；3 = 访问 key 缺失或无效。
 - 不再保留 PR-Agent 的评论抓取门禁脚本；critical 判定完全交给 Gatekeeper CLI，避免两套口径。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
 - head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。
-- `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper 与四项 CI 设为必过，全部绿后自动 Squash 合并。
+- `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
 
 ### 9.3 成本与边界
