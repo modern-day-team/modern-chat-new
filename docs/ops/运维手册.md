@@ -587,7 +587,8 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 - Go 用 `build-mode: manual`，在 `server/` 下执行 `go build ./...`。默认设置的 autobuild 找不到子目录里的 Go 模块，会报「Go files were found but not processed」，扫描结果为空。
 - 仓库设置里的 CodeQL default setup 已停用（`state=not-configured`），避免同一语言重复分析；重新启用 default setup 前先删除该工作流。
-- 运行时机：推 `main`、PR 到 `main`、每周一 03:17（UTC）定时扫描。CodeQL 结果不参与合并门禁，门禁仍是 Gatekeeper + Merge Authorization + 四项 CI。
+- 运行时机：推 `main`、PR 到 `main`、每周一 03:17（UTC）定时扫描，以及手动 `workflow_dispatch`。CodeQL 结果不参与合并门禁，门禁仍是 Gatekeeper + Merge Authorization + 四项 CI。
+- 默认分支基线刷新：auto-merge 用 `GITHUB_TOKEN` 合并产生的 push 不会触发 `push` 工作流（main 上的 CI 同理），所以合并后要立刻刷新结果就跑 `gh workflow run codeql.yml --ref main`；否则只能等每周定时任务。
 
 ### 9.3 成本与边界
 

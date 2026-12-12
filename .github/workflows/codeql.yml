@@ -1,6 +1,8 @@
 # CodeQL 高级配置：默认设置的 autobuild 无法编译 server/ 下的 Go 模块，
 # 会报「Go files were found but not processed」，这里改为手动构建。
 # 切换前已在仓库设置里停用 default setup，避免同一语言重复分析。
+# auto-merge 用 GITHUB_TOKEN 推 main 不会触发 push 工作流，默认分支基线靠
+# 每周 schedule 或手动 `gh workflow run codeql.yml --ref main` 刷新。
 name: CodeQL
 
 on:
@@ -10,6 +12,7 @@ on:
     branches: [main]
   schedule:
     - cron: "17 3 * * 1"
+  workflow_dispatch:
 
 permissions:
   security-events: write

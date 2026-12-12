@@ -565,7 +565,8 @@ The repo uses `.github/workflows/codeql.yml` (advanced setup) for `go`, `javascr
 
 - Go uses `build-mode: manual` with `go build ./...` in `server/`. Default-setup autobuild cannot find the module in a subdirectory and reports "Go files were found but not processed", leaving the Go analysis empty.
 - CodeQL default setup is disabled (`state=not-configured`) so the same language is not analyzed twice; delete the workflow before re-enabling default setup.
-- Runs on pushes to `main`, PRs targeting `main`, and a weekly Monday 03:17 UTC scan. CodeQL results are not merge gates; the gates remain Gatekeeper + Merge Authorization + the four CI jobs.
+- Runs on pushes to `main`, PRs targeting `main`, the weekly Monday 03:17 UTC schedule, and manual `workflow_dispatch`. CodeQL results are not merge gates; the gates remain Gatekeeper + Merge Authorization + the four CI jobs.
+- To refresh the default-branch baseline: pushes created by auto-merge use `GITHUB_TOKEN`, which does not trigger `push` workflows (same for CI on `main`). Run `gh workflow run codeql.yml --ref main` after merging; otherwise the next refresh waits for the weekly schedule.
 
 ### 9.3 Cost & boundaries
 
