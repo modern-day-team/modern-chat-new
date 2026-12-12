@@ -28,6 +28,11 @@
 - **撤回补成员校验**：退群/被踢成员仍可撤回并广播 `message_update`；与 edit/reaction 一致，先校验当前成员身份。
 - **`mc_auth` Secure 判定忽略大小写**：反代传 `X-Forwarded-Proto: HTTPS` 时 cookie 不置 Secure，与 `SetAuthCookie` 的忽略大小写判定口径统一。
 
+### 性能
+
+- **消息分发改为落库即唤醒**：`message_outbox` 之前固定 500ms 轮询，接收端每条消息平均多 250ms 延迟、空载每秒 2 次事务；现在事务提交后 `NotifyOutbox` 非阻塞唤醒 worker，轮询降为 2s 兜底。
+- **收件箱单语句合并写**：原来先 upsert 200 行、再 UPDATE 同一批 200 行累加未读，一条群消息对 `user_conversations` 加两轮行锁；改为同一条 `ON DUPLICATE KEY UPDATE` 里用 `IF(...)` 递增未读，写放大与锁持有时间近似减半（公告写入同样合并）。
+
 ### 安全加固
 
 - **自动更新默认关闭，更新源强制 https**：发行包只有同源 `.sha256`、无签名，托管账号被接管或 `RELEASE_*` 指向明文镜像时同源校验挡不住替换。`AUTO_UPDATE` 默认改为 `false`（`install.sh` 同步）；显式 `RELEASE_API_URL` / `RELEASE_DL_URL` 非 https 会被拒绝并退回官方派生地址（仅回环地址允许 http）。

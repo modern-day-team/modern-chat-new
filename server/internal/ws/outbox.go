@@ -11,8 +11,10 @@ import (
 )
 
 const (
-	outboxBatch        = 20
-	outboxPollInterval = 500 * time.Millisecond
+	outboxBatch = 20
+	// outboxPollInterval 只是兜底：正常路径由 NotifyOutbox 在事务提交后唤醒，
+	// 轮询只负责收尾漏通知的事件（每轮 Claim 是 2 次 DB 往返）。
+	outboxPollInterval = 2 * time.Second
 )
 
 // RunOutbox 后台消费 message_outbox，把落库消息异步分发到各连接 / 离线推送 / 插件事件。
@@ -29,7 +31,20 @@ func (h *Hub) RunOutbox(ctx context.Context) {
 			return
 		case <-ticker.C:
 			h.drainOutbox()
+		case <-h.outboxWake:
+			h.drainOutbox()
 		}
+	}
+}
+
+// NotifyOutbox 落库事务提交后唤醒 worker。缓冲 1，并发唤醒合并成一次。
+func (h *Hub) NotifyOutbox() {
+	if h == nil {
+		return
+	}
+	select {
+	case h.outboxWake <- struct{}{}:
+	default:
 	}
 }
 

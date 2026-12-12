@@ -354,6 +354,9 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	}
 	if outbox == nil {
 		h.DispatchNow(msg, memberIDs, f.ClientMsgID, "")
+	} else {
+		// 事务已提交：立刻唤醒 worker，别等 2s 兜底轮询。
+		h.NotifyOutbox()
 	}
 }
 
