@@ -125,13 +125,6 @@ func (h *AuthHandler) Register(c *gin.Context) {
 			httpx.Fail(c, http.StatusBadRequest, msg)
 			return
 		}
-		if existing, err := h.users.ByEmail(email); err != nil {
-			httpx.Internal(c, err)
-			return
-		} else if existing != nil {
-			httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
-			return
-		}
 		if needCode {
 			if h.emailCodes == nil {
 				httpx.Internal(c, fmt.Errorf("email code store not initialized"))
@@ -142,7 +135,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 				httpx.Fail(c, http.StatusBadRequest, "请填写邮箱验证码")
 				return
 			}
-			ok, err := h.emailCodes.Verify(email, store.EmailVerifyPurposeRegister, code)
+			ok, err := h.emailCodes.Verify(service.CanonicalEmail(email), store.EmailVerifyPurposeRegister, code)
 			if err != nil {
 				httpx.Internal(c, err)
 				return
@@ -152,6 +145,14 @@ func (h *AuthHandler) Register(c *gin.Context) {
 				return
 			}
 			emailVerified = true
+		}
+		// 查重放在验证码校验之后：否则匿名者可用注册接口逐个邮箱探测是否已注册。
+		if existing, err := h.users.ByEmail(email); err != nil {
+			httpx.Internal(c, err)
+			return
+		} else if existing != nil {
+			httpx.Fail(c, http.StatusConflict, "邮箱已被绑定")
+			return
 		}
 		emailPtr = &email
 	}

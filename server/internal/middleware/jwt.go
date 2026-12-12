@@ -78,6 +78,9 @@ func IssueTokenWithSID(uid uint, tv int64, secret, sid string) (string, error) {
 }
 
 // newSessionID 生成 128 位随机会话 ID（hex，32 字符）。
+// NewSessionID 生成每次登录独立的随机会话 ID（不再按设备指纹复用）。
+func NewSessionID() string { return newSessionID() }
+
 func newSessionID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {

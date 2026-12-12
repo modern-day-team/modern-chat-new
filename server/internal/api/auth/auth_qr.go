@@ -1,6 +1,10 @@
 package auth
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
@@ -33,6 +37,12 @@ import (
 
 // 兼容旧代码与测试：具体状态机在 service/qrsession，serverplugin 也使用同一实例。
 func qrIssueSession() (string, time.Time, error) { return qrsession.Default().Issue() }
+func qrIssueBoundSession(bind string) (string, time.Time, error) {
+	return qrsession.Default().IssueBound(bind)
+}
+
+const qrBindCookie = "mc_qr_bind"
+
 func qrConfirmSession(token string, userID uint) bool {
 	return qrsession.Default().Confirm(token, userID)
 }
@@ -47,11 +57,22 @@ func qrInvalidateSession(token string) { qrsession.Default().Invalidate(token) }
 
 // QRStart 桌面端发起扫码登录。
 func (h *AuthHandler) QRStart(c *gin.Context) {
-	token, expiresAt, err := qrIssueSession()
+	// 绑定发起扫码的浏览器：否则攻击者可把 token 生成二维码诱导他人确认，
+	// 再由任意客户端轮询取走登录态（QRLJacking）。
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	bind := hex.EncodeToString(raw)
+	token, expiresAt, err := qrIssueBoundSession(bind)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
+	secure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(qrBindCookie, bind, int(qrsession.TTL.Seconds()), "/api/auth/qr", "", secure, true)
 	c.JSON(http.StatusOK, gin.H{"token": token, "expiresAt": expiresAt.UTC().Format(time.RFC3339)})
 }
 
@@ -63,7 +84,16 @@ func (h *AuthHandler) QRStatus(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
+	// status 必须由发起扫码的同一浏览器发起：token 不再是唯一凭据。
+	// 插件发起的票据没有浏览器 bind，按过期处理（避免无绑定票据被任意轮询）。
 	res := qrTakeResult(strings.TrimSpace(req.Token))
+	bindCookie, _ := c.Cookie(qrBindCookie)
+	if res.State == qrsession.Confirmed && (res.Bind == "" || bindCookie == "" ||
+		subtle.ConstantTimeCompare([]byte(res.Bind), []byte(bindCookie)) != 1) {
+		qrInvalidateSession(strings.TrimSpace(req.Token))
+		c.JSON(http.StatusOK, gin.H{"status": "expired"})
+		return
+	}
 	switch res.State {
 	case qrsession.Confirmed:
 		u, err := h.users.ByID(res.UserID)

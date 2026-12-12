@@ -351,6 +351,7 @@ const twofaSetup = ref<'' | 'choose' | 'app' | 'email' | 'recovery'>('')
 const twofaSecret = ref('')
 const twofaOtpauthImg = ref('')
 const twofaSetupCode = ref('')
+const twofaSetupPassword = ref('')
 const twofaEnabling = ref(false)
 const twofaRecovery = ref<string[]>([])
 const twofaEmailCd = ref(0)
@@ -398,13 +399,14 @@ function cancelTwofaSetup() {
   twofaSecret.value = ''
   twofaOtpauthImg.value = ''
   twofaSetupCode.value = ''
+  twofaSetupPassword.value = ''
   twofaRecovery.value = []
 }
 
 async function enableTotp() {
   twofaEnabling.value = true
   try {
-    const r = await authApi.twofaTotpEnable(twofaSetupCode.value.trim())
+    const r = await authApi.twofaTotpEnable(twofaSetupCode.value.trim(), twofaSetupPassword.value)
     twofaRecovery.value = r.recoveryCodes
     twofaSetup.value = 'recovery'
     await loadTwofa()
@@ -433,7 +435,7 @@ async function sendTwofaSetupCode() {
 async function enableEmail() {
   twofaEnabling.value = true
   try {
-    const r = await authApi.twofaEmailEnable(twofaSetupCode.value.trim())
+    const r = await authApi.twofaEmailEnable(twofaSetupCode.value.trim(), twofaSetupPassword.value)
     twofaRecovery.value = r.recoveryCodes
     twofaSetup.value = 'recovery'
     await loadTwofa()
@@ -1077,10 +1079,13 @@ function goBack() {
               {{ t('auth.manualCode') }}：<span class="num">{{ twofaSecret }}</span>
             </p>
             <div class="settings-field">
+              <UiInput v-model="twofaSetupPassword" type="password" :placeholder="t('settings.twofaPassword')" clearable />
+            </div>
+            <div class="settings-field">
               <UiInput v-model="twofaSetupCode" :maxlength="6" :placeholder="t('auth.enter6')" clearable />
             </div>
             <div class="settings-actions">
-              <UiButton theme="primary" :loading="twofaEnabling" @click="enableTotp">
+              <UiButton theme="primary" :loading="twofaEnabling" :disabled="!twofaSetupPassword" @click="enableTotp">
                 {{ t('settings.twofaEnable') }}
               </UiButton>
               <UiButton variant="outline" @click="cancelTwofaSetup">{{ t('common.cancel') }}</UiButton>
@@ -1090,6 +1095,9 @@ function goBack() {
           <!-- 开启：邮箱验证码 -->
           <template v-if="!twofa.enabled && twofaSetup === 'email'">
             <p class="settings-field__hint">{{ t('auth.emailDesc', { email: profile.email || '' }) }}</p>
+            <div class="settings-field">
+              <UiInput v-model="twofaSetupPassword" type="password" :placeholder="t('settings.twofaPassword')" clearable />
+            </div>
             <div class="settings-code-row">
               <UiInput v-model="twofaSetupCode" :maxlength="6" :placeholder="t('auth.enter6')" />
               <UiButton variant="outline" :disabled="twofaEmailCd > 0" @click="sendTwofaSetupCode">
@@ -1097,7 +1105,7 @@ function goBack() {
               </UiButton>
             </div>
             <div class="settings-actions">
-              <UiButton theme="primary" :loading="twofaEnabling" :disabled="!twofaSetupCode" @click="enableEmail">
+              <UiButton theme="primary" :loading="twofaEnabling" :disabled="!twofaSetupCode || !twofaSetupPassword" @click="enableEmail">
                 {{ t('settings.twofaEnable') }}
               </UiButton>
               <UiButton variant="outline" @click="cancelTwofaSetup">{{ t('common.cancel') }}</UiButton>

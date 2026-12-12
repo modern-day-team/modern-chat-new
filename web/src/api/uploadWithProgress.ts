@@ -174,7 +174,6 @@ export interface PresignResponse {
   supported: boolean
   kind?: string
   key?: string
-  uploadUrl?: string
   publicUrl?: string
   contentType?: string
   expiresIn?: number
@@ -211,25 +210,6 @@ export async function requestPresign(
   if (!payload) return null
   const data = (payload as { data?: unknown }).data ?? payload
   return data as PresignResponse
-}
-
-/** 旧客户端 PUT 直传保留函数；新前端已改用 postToPresigned，不主动走这条无长度约束的路径。 */
-export async function putToPresigned(
-  uploadUrl: string,
-  blob: Blob,
-  contentType: string,
-  options: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
-): Promise<boolean> {
-  const response = await uploadWithProgress(uploadUrl, blob, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType || 'application/octet-stream' },
-    onProgress: options.onProgress,
-    signal: options.signal,
-    // 预签名 URL 本身就是凭据；带 Cookie 会触发对象存储的 CORS credentials 约束，
-    // 常见表现为 PUT 403/预检失败后回退到业务服务器。
-    withCredentials: false,
-  })
-  return response.ok
 }
 
 /** 把文件通过带长度约束的 POST policy 直传对象存储，返回是否成功。 */

@@ -92,6 +92,21 @@ func (s *UserStore) Create(u *model.User) error { return s.db.Create(u).Error }
 
 func (s *UserStore) Save(u *model.User) error { return s.db.Save(u).Error }
 
+// UpdateTwofaSecret 只更新待启用的 TOTP 密钥，避免整行 Save 覆盖并发封禁/改密。
+func (s *UserStore) UpdateTwofaSecret(uid uint, secret string) error {
+	return s.db.Model(&model.User{}).Where("id = ?", uid).
+		Update("twofa_secret", secret).Error
+}
+
+// UpdateTwofa 只更新两步验证开关字段，绝不整行写回。
+func (s *UserStore) UpdateTwofa(uid uint, enabled bool, method, secret string) error {
+	return s.db.Model(&model.User{}).Where("id = ?", uid).Updates(map[string]any{
+		"twofa_enabled": enabled,
+		"twofa_method":  method,
+		"twofa_secret":  secret,
+	}).Error
+}
+
 func (s *UserStore) ByUsername(username string) (*model.User, error) {
 	var u model.User
 	err := s.db.Where("username = ?", username).First(&u).Error

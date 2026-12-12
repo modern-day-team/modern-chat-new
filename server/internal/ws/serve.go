@@ -57,10 +57,9 @@ func quotaIP(remoteAddr string) string {
 	if host == "" {
 		return ""
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return ""
-	}
-	return host
+	// 不再把回环地址归一为空串：空串会让 allowHandshake / acquireIPSlot
+	// 直接放行，伪造 XFF=127.0.0.1 即可绕过握手限流与每 IP 配额。
+	return middleware.NormalizeIP(host)
 }
 
 // upgraderFor 构造带 Origin 白名单的升级器：
@@ -219,7 +218,8 @@ func Serve(
 		kickCh: make(chan struct{}),
 		hub:    hub,
 		// 非聊天上行帧限流桶（F2）：20 帧/秒、突发 40，见 dispatch.go 阈值说明
-		ctrl: rate.NewLimiter(ctrlFrameRate, ctrlFrameBurst),
+		ctrl:  rate.NewLimiter(ctrlFrameRate, ctrlFrameBurst),
+		frame: rate.NewLimiter(frameRate, frameBurst),
 	}
 	client.lastInbound.Store(time.Now().UnixNano())
 	hub.Register(client)
@@ -331,6 +331,11 @@ func readPump(c *Client) {
 		return c.Conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
 	for {
+		// 必须在解压/读取前限制帧率；超限直接断开，避免高压缩帧持续消耗 CPU。
+		if !c.allowFrame() {
+			slog.Warn("ws frame rate limited", "uid", c.UserID)
+			return
+		}
 		data, err := readFrame(c.Conn)
 		if err != nil {
 			if errors.Is(err, errMsgTooBig) {

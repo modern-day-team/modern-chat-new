@@ -42,6 +42,9 @@ var (
 				WithCloseOnContextDone(true)
 	// wasmSem 限制同时进入 WASM 的请求数，防止慢模块把 goroutine/内存打满。
 	wasmSem = make(chan struct{}, 16)
+	// wasmQueue 限制等待执行的请求数；有界队列 + 超时避免无上限堆积 1MB body。
+	wasmQueue        = make(chan struct{}, 64)
+	wasmQueueTimeout = 3 * time.Second
 )
 
 // hostOps 是 WASM 宿主支持的全部 mc_call op，须与 dispatchHostCall 的 switch 同步。
@@ -114,11 +117,20 @@ func (r *Runtime) HandleWASM(ctx context.Context, pluginName string, req WASMReq
 	if req.Kind == "" {
 		req.Kind = "http"
 	}
+	// 先占排队名额，队列满直接 503；再带超时等待执行槽，避免 goroutine 无界堆积。
+	select {
+	case wasmQueue <- struct{}{}:
+		defer func() { <-wasmQueue }()
+	default:
+		return WASMResponse{}, fmt.Errorf("插件请求过多，请稍后再试")
+	}
 	select {
 	case wasmSem <- struct{}{}:
 		defer func() { <-wasmSem }()
 	case <-ctx.Done():
 		return WASMResponse{}, ctx.Err()
+	case <-time.After(wasmQueueTimeout):
+		return WASMResponse{}, fmt.Errorf("插件执行队列繁忙，请稍后再试")
 	}
 	// 宿主调用可读取当前用户；公开路由 req.User 为 nil，auth.qr.confirm 会拒绝。
 	ctx = context.WithValue(ctx, wasmUserKey{}, req.User)
@@ -572,6 +584,7 @@ func (r *Runtime) hostAIChat(ctx context.Context, wp *wasmPlugin, raw []byte) ([
 	if len(in.Messages) == 0 || len(in.Messages) > 40 {
 		return nil, fmt.Errorf("messages 数量需为 1-40")
 	}
+	total := 0
 	for _, m := range in.Messages {
 		if m.Role != "system" && m.Role != "user" && m.Role != "assistant" {
 			return nil, fmt.Errorf("非法消息角色 %q", m.Role)
@@ -579,6 +592,10 @@ func (r *Runtime) hostAIChat(ctx context.Context, wp *wasmPlugin, raw []byte) ([
 		if len(m.Content) > 32*1024 {
 			return nil, fmt.Errorf("单条消息超过 32KB")
 		}
+		total += len(m.Content)
+	}
+	if total > 96*1024 {
+		return nil, fmt.Errorf("消息上下文超过 96KB")
 	}
 	reqBody, _ := json.Marshal(map[string]any{
 		"model":       r.ai.Model,

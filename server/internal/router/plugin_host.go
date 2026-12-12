@@ -106,20 +106,38 @@ func WireServerPluginHost(
 			if conv == nil {
 				return fmt.Errorf("会话不存在")
 			}
+			if conv.Type == 3 {
+				return fmt.Errorf("系统通知会话只能由站长公告写入")
+			}
+			// 单聊拉黑与 WS 主链路同源：任一方向拉黑后插件也不能绕过。
+			if conv.Type == 1 && hub != nil {
+				if mod := hub.Moderation(); mod != nil {
+					if peerID, pErr := convs.OtherMemberID(conv.ID, from); pErr == nil && peerID > 0 {
+						if blocked, bErr := mod.BlockedEither(from, peerID); bErr == nil && blocked {
+							return fmt.Errorf("你们已互相拉黑，无法发送消息")
+						}
+					}
+				}
+			}
 			if conv.MuteAll && member.Role != "owner" && member.Role != "admin" {
 				return fmt.Errorf("群已开启全员禁言，只有群主和管理员可以发言")
-			}
-			// 媒体消息的 content 必须是本站上传地址，防止借插件加载外部资源。
-			switch msgType {
-			case "image", "audio", "sticker", "video":
-				if storage == nil || !storage.Owns(content) {
-					return fmt.Errorf("媒体消息的内容必须是本站上传地址")
-				}
 			}
 			// 敏感词规则与聊天主链路同源（后台可配）。
 			ops := store.DefaultOps()
 			if settings != nil {
 				ops = settings.Ops()
+			}
+			// 媒体归属与 chatcard 结构校验复用 WS 主链路，补上 file 与卡片缺口。
+			if hub != nil && !hub.ValidatePluginMessage(msgType, content, ops.BlockedWords) {
+				return fmt.Errorf("媒体消息的内容必须是本站上传地址，或卡片结构不合法")
+			}
+			if hub == nil {
+				switch msgType {
+				case "image", "audio", "sticker", "video", "file":
+					if storage == nil || !storage.Owns(content) {
+						return fmt.Errorf("媒体消息的内容必须是本站上传地址")
+					}
+				}
 			}
 			for _, w := range ops.BlockedWords {
 				if w != "" && strings.Contains(content, w) {

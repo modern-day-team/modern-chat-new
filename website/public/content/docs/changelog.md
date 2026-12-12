@@ -12,6 +12,21 @@
 
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。
 
+### 安全加固
+
+- **SSO 不再按邮箱自动认领账号**：只有聚合中心 `email_verified=true` 且本站邮箱已验证时才允许按邮箱关联；未验证邮箱要求先登录原账号显式绑定。维护模式下禁止 SSO 新建账号；建号时继承聚合侧邮箱验证状态。
+- **管理员重置密码加站长保护**：普通管理员只能重置普通用户或自己；重置站长/其他管理员密码需要站长身份，并保留审计。
+- **登录会话模型收紧**：每次登录签发独立随机 sid，不再按设备指纹复用；`Touch` 只更新已有会话、不补建；`Activate` 不再清除 `revoked_at`、不删除同设备其他会话。被单设备下线/退出所有设备的旧 JWT 不会再复活；`/auth/logout` 校验 `token_version`。
+- **扫码登录绑定发起浏览器**：`/auth/qr/start` 下发 HttpOnly 绑定 cookie，`/auth/qr/status` 校验一致才签发 JWT；插件确认产生的无绑定票据按过期处理。
+- **2FA 加固**：开启 TOTP/邮箱 2FA 必须再认证当前密码；2FA 失败按账号累计并锁定；关闭 2FA 的密码尝试同样计数；用户表更新改为字段级 Update，不再整行 Save 覆盖封禁/密码字段。
+- **账号锁定 DoS**：正确密码始终可以登录并清除锁定；锁定只影响错误口令，匿名者不能把账号永久锁死。
+- **代理 IP 与限流**：nginx 统一覆盖客户端 `X-Forwarded-For`（含 `/ws`），compose 显式信任 nginx 网段；内存限流器增加容量上限与淘汰，IPv6 按 /64 聚合；WS 全帧限流在 JSON 解析前生效。
+- **默认安装日志暴露**：nginx 增加 `/server/`、`/data/`、`/.git/`、`.env` 拒绝规则；安装目录不再可被匿名下载日志。
+- **WASM/插件 DoS**：WASM 执行增加有界排队与 3 秒等待超时；`/api/ext` 按用户限流；AI 上下文总量限制 96KB。
+- **邮箱枚举/轰炸/注入**：注册发码不再回显邮箱已注册；找回密码统一 200 且异步发信；登录对不存在用户执行 dummy bcrypt；发信风控与验证码计数使用规范化邮箱（去 `+` 别名）；邮件模板变量统一 HTML 转义。
+- **插件消息校验对齐 WS**：插件 message.send 补单聊拉黑、系统会话禁写、`file` 媒体归属与 `chatcard` 结构校验；全员禁言期间普通成员不能再编辑消息。
+- **预签名 PUT 下线**：`/api/upload/presign` 只返回带 `content-length-range` 的 POST policy，不再返回无长度约束的 PUT 地址；前端删除旧 PUT 直传代码。
+
 ## [0.13.2] — 2026-12-11
 
 ### 新增

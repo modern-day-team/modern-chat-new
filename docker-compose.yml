@@ -68,6 +68,8 @@ services:
       LOG_LEVEL: info
       MIGRATE: "true"
       FRONTEND_URL: "http://localhost:5173"
+      # nginx 与 backend 同 compose 网络；显式信任该网段，否则 ClientIP 会坍缩成 nginx 容器地址。
+      TRUSTED_PROXIES: "172.28.0.0/16"
     # 探活走免鉴权的 /api/health（busybox wget，运行镜像自带，无需额外安装 curl）
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health || exit 1"]
@@ -80,6 +82,12 @@ services:
 
 volumes:
   mysql-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
 
 # 若要把已构建的前端也放进容器（cd web && npm run build 后）：
 # 注意 web 的 vite base 固定为 /app/，产物必须挂到 html/app/ 子目录，

@@ -1098,6 +1098,7 @@ export default {
     twofaOn: 'Enabled ({method})',
     twofaOff: 'Disabled',
     twofaEnable: 'Enable',
+    twofaPassword: 'Current password',
     twofaChoose: 'Choose',
     twofaMethodApp: 'Authenticator app',
     twofaMethodEmail: 'Email code',

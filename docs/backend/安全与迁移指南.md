@@ -114,11 +114,23 @@ Cookie 名 `mc_auth`，与 localStorage 里的 JWT **是同一个字符串**（`
 ### 2.2 `POST /api/auth/logout`
 
 - 免鉴权、维护模式下也可用（否则维护时用户无法退出）；
-- 只做 `ClearAuthCookie`，返回 `{ "ok": true }`；
-- **不 bump `token_version`，也不踢 WS**：已泄露的 Bearer token 在 7 天有效期内仍可用；
+- 校验 token 的 `token_version`：已被“退出所有设备”作废的历史 token 不能撤销当前会话；
+- 有效 token 会撤销对应 `sid` 会话并踢掉该设备 WS，同时清 cookie；
 - 前端 `auth.logout` 使用 `fetch(..., { method: 'POST', keepalive: true })`，页面跳转也不会中断请求。
 
-需要“立即吊销”时使用下一节的“退出所有设备”。
+### 2.2.1 会话模型（2026-12 安全加固）
+
+- 每次登录签发**独立随机 sid**，不再按设备指纹复用；`user_sessions` 行只由登录 `Activate` 创建。
+- `Touch` 只更新已存在会话，不得为不存在的 sid 补建；`Activate` 不清 `revoked_at`、不删除同设备其他行。
+- 被单设备下线/退出所有设备的旧 JWT 会因 `ActiveBySID` 查不到活跃行而持续 401，不再在“同平台重新登录”后复活。
+- 扫码登录桌面端必须携带 `/auth/qr/start` 下发的绑定 cookie；插件确认产生的无绑定票据按过期处理。
+- 开启 2FA 需要当前密码再认证；2FA 失败按账号累计，不再只按票据/IP 计数。
+
+### 2.2.2 SSO 邮箱绑定
+
+- 只有聚合中心返回 `email_verified=true` 且本站账号 `email_verified=true` 时，才允许按邮箱关联已有账号；
+- 未验证邮箱必须由用户先登录本地账号后显式绑定，不能再由回调自动认领；
+- 维护模式下禁止 SSO 新建本地账号，已有账号登录不受影响。
 
 ### 2.3 `token_version` 的失效语义
 
@@ -401,6 +413,12 @@ base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker
 | `BUILD_TIME` | 构建时间 | `unknown` |
 
 `docker-compose.yml` 已透传这三个参数；`/api/version` 读取的就是这些值。构建上下文没有 `.git` 也能工作，不需要为了版本号挂载仓库元数据。
+
+### 7.1.1 反向代理真实 IP（必读）
+
+- nginx 的每个反代 location（含 `/ws`）都必须**覆盖** `X-Forwarded-For`，不能透传客户端自带值；示例配置使用 `proxy_set_header X-Forwarded-For $remote_addr;`。
+- `TRUSTED_PROXIES` 必须包含 nginx 的地址/网段；compose 默认网络为 `172.28.0.0/16`，已在 `docker-compose.yml` 显式配置。
+- 安装目录包含 `server/.env`、日志与 `data`，vhost 必须拒绝 `/server/`、`/data/`、`/.git/` 与 `.env`；示例已加兜底规则。
 
 ### 7.2 镜像源可配置参数
 

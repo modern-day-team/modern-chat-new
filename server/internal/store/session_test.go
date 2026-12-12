@@ -44,22 +44,29 @@ func TestSessionStoreRoundTrip(t *testing.T) {
 	}
 	s := NewSessionStore(db)
 	sid := "test-session-" + time.Now().Format("20060102150405.000")
-	row, err := s.Touch(1, sid, "web", "test", "0", "127.0.0.1")
+	t.Cleanup(func() { _ = db.Exec("DELETE FROM user_sessions WHERE sid = ?", sid) })
+	row, err := s.Activate(1, sid, "web", "test", "0", "127.0.0.1")
 	if err != nil || row == nil {
-		t.Fatalf("Touch: row=%v err=%v", row, err)
+		t.Fatalf("Activate: row=%v err=%v", row, err)
+	}
+	// Touch 只更新已存在行，不得补建；这里验证更新路径。
+	if _, err := s.Touch(1, sid, "web", "test", "1", "127.0.0.2"); err != nil {
+		t.Fatalf("Touch: %v", err)
 	}
 	got, err := s.ActiveBySID(sid)
 	if err != nil || got == nil || got.SID != sid {
 		t.Fatalf("ActiveBySID: got=%v err=%v", got, err)
 	}
-	if err := s.RevokeAllForUser(1); err != nil {
-		t.Fatalf("RevokeAllForUser: %v", err)
+	if _, err := s.Revoke(1, row.ID); err != nil {
+		t.Fatalf("Revoke: %v", err)
 	}
-	_ = db.Exec("DELETE FROM user_sessions WHERE sid = ?", sid)
+	if again, err := s.ActiveBySID(sid); err != nil || again != nil {
+		t.Fatalf("撤销后不得再活跃: got=%v err=%v", again, err)
+	}
 }
 
-// TestSessionActivateReusesDevice 同设备重复登录应复用同一行，并在被撤销后重新激活。
-func TestSessionActivateReusesDevice(t *testing.T) {
+// TestSessionNewLoginDoesNotResurrectRevoked 新登录使用新 sid；被撤销的旧 sid 永久失效。
+func TestSessionNewLoginDoesNotResurrectRevoked(t *testing.T) {
 	dsn := os.Getenv("DB_DSN")
 	if dsn == "" {
 		t.Skip("DB_DSN 未设置，跳过真实存储往返")
@@ -72,27 +79,34 @@ func TestSessionActivateReusesDevice(t *testing.T) {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
 	s := NewSessionStore(db)
-	sid := "test-device-" + time.Now().Format("20060102150405.000")
-	cleanup := func() { _ = db.Exec("DELETE FROM user_sessions WHERE sid = ?", sid) }
+	oldSID := "test-old-" + time.Now().Format("20060102150405.000")
+	newSID := "test-new-" + time.Now().Format("20060102150405.000")
+	cleanup := func() { _ = db.Exec("DELETE FROM user_sessions WHERE sid IN (?, ?)", oldSID, newSID) }
 	cleanup()
 	t.Cleanup(cleanup)
 
-	first, err := s.Activate(1, sid, "web", "Chrome · Windows", "0.12.0", "127.0.0.1")
+	first, err := s.Activate(1, oldSID, "web", "Chrome · Windows", "0.12.0", "127.0.0.1")
 	if err != nil || first == nil {
 		t.Fatalf("first Activate: row=%v err=%v", first, err)
 	}
 	if _, err := s.Revoke(1, first.ID); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	second, err := s.Activate(1, sid, "web", "Chrome · Windows", "0.12.0", "127.0.0.1")
+	second, err := s.Activate(1, newSID, "web", "Chrome · Windows", "0.12.0", "127.0.0.1")
 	if err != nil || second == nil {
 		t.Fatalf("second Activate: row=%v err=%v", second, err)
 	}
-	if second.ID != first.ID {
-		t.Fatalf("同设备应复用会话行: first=%d second=%d", first.ID, second.ID)
+	if second.ID == first.ID {
+		t.Fatalf("新登录必须使用新会话行: first=%d second=%d", first.ID, second.ID)
 	}
-	active, err := s.ActiveBySID(sid)
-	if err != nil || active == nil {
-		t.Fatalf("重新激活失败: row=%v err=%v", active, err)
+	if revoked, err := s.ActiveBySID(oldSID); err != nil || revoked != nil {
+		t.Fatalf("旧 sid 不得复活: got=%v err=%v", revoked, err)
+	}
+	if active, err := s.ActiveBySID(newSID); err != nil || active == nil {
+		t.Fatalf("新 sid 应活跃: got=%v err=%v", active, err)
+	}
+	// Touch 对不存在的 sid 不得补建。
+	if row, err := s.Touch(1, "missing-"+oldSID, "web", "test", "0", "127.0.0.1"); err != nil || row != nil {
+		t.Fatalf("Touch 不应补建: row=%v err=%v", row, err)
 	}
 }

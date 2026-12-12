@@ -31,6 +31,12 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 	if token != "" && h.sessions != nil {
 		if cl, err := middleware.ParseToken(token, h.cfg.JWTSecret); err == nil && cl.SID != "" {
+			// 已被 token_version 作废的历史令牌不能撤销当前会话/踢线。
+			if u, uErr := h.users.ByIDBasic(cl.UID); uErr != nil || u == nil || u.TokenVersion != cl.TV {
+				middleware.ClearAuthCookie(c)
+				c.JSON(http.StatusOK, gin.H{"ok": true})
+				return
+			}
 			sess, sErr := h.sessions.ActiveBySID(cl.SID)
 			if sErr != nil {
 				// 撤销失败不该让退出接口 500：cookie 仍会被清，前端也会清本地 token
@@ -227,7 +233,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 				httpx.Internal(c, fmt.Errorf("email code store not initialized"))
 				return
 			}
-			ok, err := h.emailCodes.Verify(e, store.EmailVerifyPurposeChange, code)
+			ok, err := h.emailCodes.Verify(service.CanonicalEmail(e), store.EmailVerifyPurposeChange, code)
 			if err != nil {
 				httpx.Internal(c, err)
 				return
@@ -332,7 +338,7 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 	if !h.mailGuard(c, email, "code") {
 		return
 	}
-	code, retryAfter, err := h.emailCodes.Issue(email, store.EmailVerifyPurposeChange)
+	code, retryAfter, err := h.emailCodes.Issue(service.CanonicalEmail(email), store.EmailVerifyPurposeChange)
 	if err != nil {
 		httpx.Internal(c, err)
 		return

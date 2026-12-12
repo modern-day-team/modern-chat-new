@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,6 +76,31 @@ type Deps struct {
 	ClusterEvents EventSubscriber
 }
 
+// Moderation 返回审核依赖（插件宿主复用单聊拉黑校验）。
+func (h *Hub) Moderation() *store.ModerationStore {
+	if h == nil || h.deps == nil {
+		return nil
+	}
+	return h.deps.Moderation
+}
+
+// ValidatePluginMessage 复用 WS 主链路的媒体归属与合并卡片校验。
+func (h *Hub) ValidatePluginMessage(msgType, content string, words []string) bool {
+	owns := func(s string) bool {
+		if h != nil && h.deps != nil && h.deps.Storage != nil {
+			return h.deps.Storage.Owns(s)
+		}
+		return strings.HasPrefix(s, "/uploads/") && !strings.Contains(s, "..")
+	}
+	switch msgType {
+	case "image", "audio", "sticker", "video", "file":
+		return owns(content)
+	case "chatcard":
+		return validChatCard(content, words, owns)
+	}
+	return true
+}
+
 // EventBroadcaster 由 ws 消费方定义的窄接口：只负责广播踢线事件。
 type EventBroadcaster interface {
 	Publish(ev cluster.Event) error
@@ -143,6 +169,8 @@ type Client struct {
 	// ctrl 非聊天上行帧（typing/read/recall/edit/reaction/delivered）的每连接
 	// 令牌桶（F2）：serve.go 装配；测试裸构造 Client 时由 allowCtrlFrame 惰性创建。
 	ctrl *rate.Limiter
+	// frame 所有上行帧的每连接硬限流，必须在 JSON 解析/解压前生效。
+	frame *rate.Limiter
 	// connStateAt 上次连接级复核（checkConnState）成功的 UnixNano：短 TTL 内
 	// 复用结果，避免高频帧每帧一次 Users.ByID 查库（F2）。封禁 / 重置密码均由
 	// KickUser 立即断连兜底，此处只是把防御性复核降频。

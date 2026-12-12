@@ -83,43 +83,30 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 		return
 	}
 
-	uploadURL, err := presigner.PresignPut(c.Request.Context(), key, contentType, service.DefaultPresignTTL)
-	if err != nil {
-		if errors.Is(err, service.ErrPresignNotSupported) {
-			c.JSON(200, gin.H{"supported": false, "kind": kind})
-			return
-		}
-		httpx.Internal(c, err)
-		return
-	}
-
 	publicURL := ""
 	if p, ok := h.storage.(service.PublicURLer); ok {
 		publicURL = p.PublicURL(key)
 	}
 
-	// 新客户端优先使用带 content-length-range 的 POST policy；PUT URL 仅为旧客户端保留。
-	// 签名 POST 失败不阻断旧链路，但新客户端拿不到 postFields 会回退 multipart，不会降级到无长度约束的 PUT。
+	// 只签发带 content-length-range 的 POST policy；不再返回无长度约束的 PUT URL。
 	postURL, postFields, postErr := presigner.PresignPost(
 		c.Request.Context(), key, contentType, 1, maxSize, service.DefaultPresignTTL)
-	if postErr != nil && !errors.Is(postErr, service.ErrPresignNotSupported) {
-		slog.Warn("presign post policy failed", "err", postErr.Error(), "kind", kind)
-		postURL, postFields = "", nil
+	if postErr != nil || postURL == "" || len(postFields) == 0 {
+		if postErr != nil && !errors.Is(postErr, service.ErrPresignNotSupported) {
+			slog.Warn("presign post policy failed", "err", postErr.Error(), "kind", kind)
+		}
+		c.JSON(200, gin.H{"supported": false, "kind": kind})
+		return
 	}
-
-	resp := gin.H{
-		"supported":   true,
-		"kind":        kind,
-		"key":         key,
-		"uploadUrl":   uploadURL,
-		"publicUrl":   publicURL,
-		"contentType": contentType,
-		"expiresIn":   int(service.DefaultPresignTTL.Seconds()),
-	}
-	if postURL != "" && len(postFields) > 0 {
-		resp["postUrl"] = postURL
-		resp["postFields"] = postFields
-		resp["preferredMethod"] = "POST"
-	}
-	c.JSON(200, resp)
+	c.JSON(200, gin.H{
+		"supported":       true,
+		"kind":            kind,
+		"key":             key,
+		"publicUrl":       publicURL,
+		"contentType":     contentType,
+		"expiresIn":       int(service.DefaultPresignTTL.Seconds()),
+		"postUrl":         postURL,
+		"postFields":      postFields,
+		"preferredMethod": "POST",
+	})
 }

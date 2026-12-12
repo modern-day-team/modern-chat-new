@@ -120,6 +120,8 @@ So environment variables still act as a fallback (containerized deployments can 
 > Fix: after changing `JWT_SECRET`, re-enter the SMTP password / API Key / SES SecretKey / Redis password / object storage SecretKey in the admin console.
 > If you only want everyone to log in again, use "reset password" or bump `token_version` — there is **no need** to change `JWT_SECRET`.
 
+> **Reverse proxy (2026-12 hardening)**: `TRUSTED_PROXIES` must cover the nginx address/CIDR; every nginx location (including `/ws`) must overwrite `X-Forwarded-For` instead of forwarding the client value. The compose default subnet is `172.28.0.0/16`. The example vhosts deny `/server/`, `/data/`, `/.git/` and `.env` under the install root.
+
 ### 2.2 Object Storage (Where Images / Voice Live)
 
 Chat images and voice **store only a URL**; where the file lands is decided by config:

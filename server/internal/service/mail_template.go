@@ -7,6 +7,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -86,7 +87,8 @@ func RenderMailTemplate(kind string, vars map[string]string) (string, error) {
 	}
 	body := string(raw)
 	for k, v := range vars {
-		body = strings.ReplaceAll(body, "{{"+k+"}}", v)
+		// 外部变量（邮箱、用户名）必须 HTML 转义，避免注入官方邮件正文。
+		body = strings.ReplaceAll(body, "{{"+k+"}}", html.EscapeString(v))
 	}
 	return body, nil
 }

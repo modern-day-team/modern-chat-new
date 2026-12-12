@@ -206,6 +206,21 @@ func (h *AdminHandler) ResetPassword(c *gin.Context) {
 	if !ok {
 		return
 	}
+	me := middleware.UserFrom(c)
+	target, tErr := h.users.ByID(id)
+	if tErr != nil {
+		httpx.Internal(c, tErr)
+		return
+	}
+	if target == nil {
+		httpx.Fail(c, http.StatusNotFound, "用户不存在")
+		return
+	}
+	// 只有站长能重置站长/其他管理员密码，普通管理员只能重置普通用户。
+	if (target.IsOwner || target.Role == "admin") && (me == nil || !me.IsOwner) && id != me.ID {
+		httpx.Fail(c, http.StatusForbidden, "只有站长可以重置站长或其他管理员的密码")
+		return
+	}
 	pwd := httpx.RandomPassword(12)
 	if err := h.userAdmin.ResetPassword(id, pwd, httpx.HashPassword); err != nil {
 		if !userAdminFail(c, err) {

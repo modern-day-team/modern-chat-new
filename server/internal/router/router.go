@@ -329,12 +329,13 @@ func New(d Deps) *gin.Engine {
 		// 扫码登录：手机端（已登录）确认授权桌面登录；维护模式随组内中间件 503
 		authed.POST("/auth/qr/confirm", authH.QRConfirm)
 		// 两步验证：状态 / 开启（TOTP、邮箱）/ 关闭（需密码再认证）
+		twofaLimit := middleware.RateLimit(newLimiter("twofa", 10, 10), middleware.KeyByUID)
 		authed.GET("/me/2fa", authH.TwofaStatus)
-		authed.POST("/me/2fa/totp/setup", authH.TwofaTotpSetup)
-		authed.POST("/me/2fa/totp/enable", authH.TwofaTotpEnable)
+		authed.POST("/me/2fa/totp/setup", twofaLimit, authH.TwofaTotpSetup)
+		authed.POST("/me/2fa/totp/enable", twofaLimit, authH.TwofaTotpEnable)
 		authed.POST("/me/2fa/email/code", authH.TwofaEmailCode)
-		authed.POST("/me/2fa/email/enable", authH.TwofaEmailEnable)
-		authed.POST("/me/2fa/disable", authH.TwofaDisable)
+		authed.POST("/me/2fa/email/enable", twofaLimit, authH.TwofaEmailEnable)
+		authed.POST("/me/2fa/disable", twofaLimit, authH.TwofaDisable)
 		// 换绑邮箱：给「新邮箱」发验证码（按用户限流，60 秒冷却由 store 保证）
 		emailCodeLimit := middleware.RateLimit(newLimiter("email-code-change", 5, 5), middleware.KeyByUID)
 		authed.POST("/me/email-code", emailCodeLimit, authH.EmailCodeChange)
@@ -451,9 +452,10 @@ func New(d Deps) *gin.Engine {
 		authed.GET("/call/config", siteH.CallConfig)
 		authed.GET("/ai/status", aiH.Status)
 		authed.POST("/ai/chat", aiLimit, aiH.Chat)
-		// 服务端插件：页面声明与动态接口（仍需登录）
+		// 服务端插件：页面声明与动态接口（仍需登录，按用户限流，避免插件接口被刷）
 		authed.GET("/server-plugins/pages", serverPluginH.Pages)
-		authed.Any("/ext/:plugin/*path", serverPluginH.Dynamic)
+		extLimit := middleware.RateLimit(newLimiter("ext", 60, 20), middleware.KeyByUID)
+		authed.Any("/ext/:plugin/*path", extLimit, serverPluginH.Dynamic)
 	}
 
 	// 站长

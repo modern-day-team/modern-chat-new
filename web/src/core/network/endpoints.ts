@@ -92,11 +92,13 @@ export const authApi = {
   /** 两步验证：生成 TOTP 密钥与 otpauth URL（前端本地渲染二维码） */
   twofaTotpSetup: () => http.post<{ secret: string; otpauthUrl: string }>('/me/2fa/totp/setup'),
   /** 两步验证：校验 6 位码后开启验证器应用方式，返回一次性恢复码 */
-  twofaTotpEnable: (code: string) => http.post<TwofaEnableResult>('/me/2fa/totp/enable', { code }),
+  twofaTotpEnable: (code: string, password: string) =>
+    http.post<TwofaEnableResult>('/me/2fa/totp/enable', { code, password }),
   /** 两步验证：向本人邮箱发送开启用验证码（60s 冷却） */
   twofaEmailCode: () => http.post<{ ok: true; cooldownSeconds: number }>('/me/2fa/email/code'),
   /** 两步验证：校验邮箱验证码后开启邮箱方式，返回一次性恢复码 */
-  twofaEmailEnable: (code: string) => http.post<TwofaEnableResult>('/me/2fa/email/enable', { code }),
+  twofaEmailEnable: (code: string, password: string) =>
+    http.post<TwofaEnableResult>('/me/2fa/email/enable', { code, password }),
   /** 两步验证：关闭（需密码再认证，恢复码与密钥一并清除） */
   twofaDisable: (password: string) => http.post<{ ok: true }>('/me/2fa/disable', { password }),
   /** 发送注册验证码；返回剩余冷却秒数（冷却期内重复调用也返回 200） */

@@ -3,6 +3,8 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
+
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
@@ -136,7 +138,7 @@ func (h *AuthHandler) TwofaTotpSetup(c *gin.Context) {
 		return
 	}
 	u.TwofaSecret = secret
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.UpdateTwofaSecret(u.ID, secret); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
@@ -150,12 +152,23 @@ func (h *AuthHandler) TwofaTotpSetup(c *gin.Context) {
 // 同时生成 8 个一次性恢复码（明文仅此一次下发）。
 func (h *AuthHandler) TwofaTotpEnable(c *gin.Context) {
 	var req struct {
-		Code string `json:"code"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
 	}
 	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
+	// 开启第二因子必须再认证当前密码：仅有登录会话的攻击者不能替受害者绑定验证器。
+	full, fErr := h.users.ByID(me.ID)
+	if fErr != nil || full == nil {
+		httpx.Internal(c, fErr)
+		return
+	}
+	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(full.PasswordHash), []byte(req.Password)) != nil {
+		httpx.Fail(c, http.StatusBadRequest, "请输入当前密码")
+		return
+	}
 	if me.TwofaSecret == "" {
 		httpx.Fail(c, http.StatusBadRequest, "请先生成密钥并扫码")
 		return
@@ -174,9 +187,7 @@ func (h *AuthHandler) TwofaTotpEnable(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	u.TwofaEnabled = true
-	u.TwofaMethod = "app"
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.UpdateTwofa(u.ID, true, "app", u.TwofaSecret); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
@@ -196,10 +207,11 @@ func (h *AuthHandler) TwofaEmailCode(c *gin.Context) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(*me.Email))
-	if !h.mailGuard(c, email, "code") {
+	key := service.CanonicalEmail(email)
+	if !h.mailGuard(c, key, "code") {
 		return
 	}
-	code, retryAfter, err := h.emailCodes.Issue(email, twofaEmailPurpose)
+	code, retryAfter, err := h.emailCodes.Issue(key, twofaEmailPurpose)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -213,7 +225,7 @@ func (h *AuthHandler) TwofaEmailCode(c *gin.Context) {
 		httpx.Fail(c, http.StatusServiceUnavailable, "验证邮件发送失败，请联系管理员检查邮件服务")
 		return
 	}
-	h.mailRecord(email, c.ClientIP(), "code")
+	h.mailRecord(key, c.ClientIP(), "code")
 	slog.Info("2fa email code sent", "uid", me.ID, "ip", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true, "cooldownSeconds": int(store.EmailCodeCooldown.Seconds())})
 }
@@ -221,17 +233,27 @@ func (h *AuthHandler) TwofaEmailCode(c *gin.Context) {
 // TwofaEmailEnable POST /api/me/2fa/email/enable —— 校验邮箱验证码后开启邮箱方式。
 func (h *AuthHandler) TwofaEmailEnable(c *gin.Context) {
 	var req struct {
-		Code string `json:"code"`
+		Code     string `json:"code"`
+		Password string `json:"password"`
 	}
 	if !httpx.Bind(c, &req) {
 		return
 	}
 	me := middleware.UserFrom(c)
+	full, fErr := h.users.ByID(me.ID)
+	if fErr != nil || full == nil {
+		httpx.Internal(c, fErr)
+		return
+	}
+	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(full.PasswordHash), []byte(req.Password)) != nil {
+		httpx.Fail(c, http.StatusBadRequest, "请输入当前密码")
+		return
+	}
 	if me.Email == nil || *me.Email == "" {
 		httpx.Fail(c, http.StatusBadRequest, "账号未绑定邮箱，无法使用邮箱验证码")
 		return
 	}
-	okCode, err := h.emailCodes.Verify(strings.ToLower(strings.TrimSpace(*me.Email)), twofaEmailPurpose, req.Code)
+	okCode, err := h.emailCodes.Verify(service.CanonicalEmail(*me.Email), twofaEmailPurpose, req.Code)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -250,9 +272,7 @@ func (h *AuthHandler) TwofaEmailEnable(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	u.TwofaEnabled = true
-	u.TwofaMethod = "email"
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.UpdateTwofa(u.ID, true, "email", u.TwofaSecret); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
@@ -284,9 +304,31 @@ func (h *AuthHandler) TwofaDisable(c *gin.Context) {
 		httpx.Fail(c, http.StatusUnauthorized, "用户不存在")
 		return
 	}
+	// 关闭 2FA 的密码尝试按账号计数，避免持有会话者无限猜密码。
+	ops := store.DefaultOps()
+	if h.settings != nil {
+		ops = h.settings.Ops()
+	}
+	key := "2fa-disable:" + u.Username
+	if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
+		if locked, remaining, lErr := h.loginAttempts.IsLocked(key); lErr != nil {
+			httpx.Internal(c, lErr)
+			return
+		} else if locked {
+			httpx.Fail(c, http.StatusTooManyRequests,
+				fmt.Sprintf("密码错误次数过多，请 %d 分钟后重试", int(remaining.Minutes())+1))
+			return
+		}
+	}
 	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+		if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
+			_ = h.loginAttempts.Fail(key, ops.LoginMaxAttempts, ops.LoginLockMinutes)
+		}
 		httpx.Fail(c, http.StatusBadRequest, "密码不正确")
 		return
+	}
+	if h.loginAttempts != nil {
+		_ = h.loginAttempts.Reset(key)
 	}
 	// bcrypt 要几十到上百毫秒，期间管理员可能已封禁/重置密码。再次读整行再
 	// 落库，避免把旧行的 banned_until / token_version / password_hash 覆盖回去。
@@ -299,10 +341,7 @@ func (h *AuthHandler) TwofaDisable(c *gin.Context) {
 		httpx.Fail(c, http.StatusUnauthorized, "用户不存在")
 		return
 	}
-	u.TwofaEnabled = false
-	u.TwofaMethod = ""
-	u.TwofaSecret = ""
-	if err := h.users.Save(u); err != nil {
+	if err := h.users.UpdateTwofa(u.ID, false, "", ""); err != nil {
 		httpx.Internal(c, err)
 		return
 	}
@@ -343,10 +382,11 @@ func (h *AuthHandler) TwofaEmailCodeForLogin(c *gin.Context) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(*u.Email))
-	if !h.mailGuard(c, email, "code") {
+	key := service.CanonicalEmail(email)
+	if !h.mailGuard(c, key, "code") {
 		return
 	}
-	code, retryAfter, err := h.emailCodes.Issue(email, twofaEmailPurpose)
+	code, retryAfter, err := h.emailCodes.Issue(key, twofaEmailPurpose)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -391,6 +431,24 @@ func (h *AuthHandler) TwofaVerify(c *gin.Context) {
 		httpx.Fail(c, http.StatusForbidden, "账号已被封禁或不存在")
 		return
 	}
+	// 2FA 失败按账号累计（与密码登录分开用 "2fa:" 前缀）：
+	// 只按票据/来源 IP 计数时，攻击者可重新登录取新票或轮换 IP 绕过。
+	ops := store.DefaultOps()
+	if h.settings != nil {
+		ops = h.settings.Ops()
+	}
+	twofaKey := "2fa:" + u.Username
+	if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
+		if locked, remaining, lErr := h.loginAttempts.IsLocked(twofaKey); lErr != nil {
+			httpx.Internal(c, lErr)
+			return
+		} else if locked {
+			twofaDropTicket(ticket)
+			httpx.Fail(c, http.StatusTooManyRequests,
+				fmt.Sprintf("两步验证失败次数过多，请 %d 分钟后重试", int(remaining.Minutes())+1))
+			return
+		}
+	}
 
 	code := strings.TrimSpace(req.Code)
 	verified := false
@@ -417,7 +475,7 @@ func (h *AuthHandler) TwofaVerify(c *gin.Context) {
 			httpx.Fail(c, http.StatusBadRequest, "账号未绑定邮箱，请使用验证器应用或恢复码")
 			return
 		}
-		verified, err = h.emailCodes.Verify(strings.ToLower(strings.TrimSpace(*u.Email)), twofaEmailPurpose, code)
+		verified, err = h.emailCodes.Verify(service.CanonicalEmail(*u.Email), twofaEmailPurpose, code)
 		if err != nil {
 			httpx.Internal(c, err)
 			return
@@ -428,9 +486,17 @@ func (h *AuthHandler) TwofaVerify(c *gin.Context) {
 	}
 
 	if !verified {
+		if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
+			if fErr := h.loginAttempts.Fail(twofaKey, ops.LoginMaxAttempts, ops.LoginLockMinutes); fErr != nil {
+				slog.Error("record 2fa failure failed", "err", fErr.Error())
+			}
+		}
 		// 统一文案不区分「码错」与「码过期」，不额外泄露信息
 		httpx.Fail(c, http.StatusBadRequest, "验证码不正确或已过期")
 		return
+	}
+	if h.loginAttempts != nil {
+		_ = h.loginAttempts.Reset(twofaKey)
 	}
 
 	twofaDropTicket(ticket)

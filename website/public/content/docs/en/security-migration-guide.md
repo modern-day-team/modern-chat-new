@@ -13,7 +13,7 @@
 | Topic | One-line conclusion | Code location |
 |---|---|---|
 | `/uploads` authorization | Login required; either `Authorization` or the same-origin `mc_auth` cookie; directory listing returns 404; cache is `private, max-age=3600` | `server/internal/router/router.go` `serveUpload`, `onlyFilesFS`; `server/internal/middleware/jwt.go` `UploadAuth` |
-| Logout | `POST /api/auth/logout` only clears the cookie, it does not revoke the JWT; only "log out all devices" bumps `token_version` and kicks the WS | `api/auth/auth.go` `Logout`; `api/user/user.go` `LogoutOthers`; `ws/hub.go` `KickUser` |
+| Logout | `POST /api/auth/logout` validates `token_version`, revokes the current `sid` session and kicks that device WS; revoked historical tokens cannot revoke a re-login session | `api/auth/auth.go` `Logout`; `api/user/user.go` `LogoutOthers`; `ws/hub.go` `KickUser` |
 | Realtime channel | Handshake keeps `?token=`, falling back to the cookie when missing; **every frame** re-checks ban state and tv, and on failure sends an error frame and disconnects | `ws/serve.go` `Serve`; `ws/dispatch.go` `Dispatch` / `checkConnState` |
 | Plugin isolation | `sandbox="allow-scripts"` (no same-origin), started via `srcdoc`, CSP closes the egress; **bare `fetch` no longer works, `mc.request` must be used** | `web/src/composables/usePluginHost.ts` `mountRuntime` / `buildSandboxCsp` / `hostAllowed` |
 | Upload pipeline | Sniff the first 512 bytes first and **write them back**; limits follow the admin-console settings; one file per image (no derived thumbnail); GC decides by the `/uploads/` prefix | `service/storage.go` `SaveStream` / `extFor`; `api/admin/ops.go` `referencedUploads` |
@@ -112,12 +112,24 @@ Newly uploaded files return an absolute URL of `publicBase + key` and **do not g
 
 ### 2.2 `POST /api/auth/logout`
 
-- Requires no auth and also works in maintenance mode (otherwise users could not sign out during maintenance);
-- Only performs `ClearAuthCookie` and returns `{ "ok": true }`;
-- **Does not bump `token_version` and does not kick the WS**: a leaked Bearer token stays usable for the remaining 7 days;
+- Requires no auth and also works in maintenance mode (otherwise users could not sign out during maintenance).
+- Validates the token `token_version`: a historical token already invalidated by "log out all devices" cannot revoke a newer session.
+- A valid token revokes its `sid` session and kicks that device's WS, then clears the cookie.
 - The frontend `auth.logout` uses `fetch(..., { method: 'POST', keepalive: true })`, so a page navigation does not abort the request.
 
-When you need "revoke immediately", use "log out all devices" in the next section.
+### 2.2.1 Session model (2026-12 hardening)
+
+- Each login issues a random `sid`; sessions are no longer reused by device fingerprint. Rows are created only by login `Activate`.
+- `Touch` only updates an existing session and never recreates a missing `sid`; `Activate` neither clears `revoked_at` nor deletes other sessions on the same device.
+- Old JWTs revoked by single-device logout or "log out all devices" stay invalid after the user signs in again on the same platform.
+- QR desktop polling must carry the bind cookie issued by `/auth/qr/start`; plugin-confirmed tokens without a bind are treated as expired.
+- Enabling 2FA requires current-password re-authentication; 2FA failures are counted per account, not per ticket/IP.
+
+### 2.2.2 SSO email binding
+
+- An existing local account may be linked by email only when the hub returns `email_verified=true` and the local account also has `email_verified=true`.
+- Unverified emails must be bound explicitly after the user signs in locally; the callback no longer auto-claims an account by email.
+- SSO cannot create new local accounts in maintenance mode; existing accounts may still sign in.
 
 ### 2.3 Invalidation semantics of `token_version`
 
@@ -451,7 +463,7 @@ All defaults are official sources, so behavior is unchanged when no argument is 
 
 ## 9. Common Pitfalls
 
-1. **Thinking logout revoked the token**: `/api/auth/logout` only clears the cookie; real revocation needs "log out all devices".
+1. **Thinking logout only clears the cookie**: it now revokes the current `sid` and kicks the device WS; use "log out all devices" to invalidate every session.
 2. **Thinking the cookie expires by itself**: it is only a 7-day copy; after a password reset the old cookie returns 401, but the browser keeps it until logout or natural expiry.
 3. **Forgetting to rebuild the backend after an API change**: locally you run `bin/modernchat-server.exe`, so after editing Go sources you must `go build -o ../bin/modernchat-server.exe ./cmd/server` and restart.
 4. **Relying on `/uploads` authorization in S3 mode**: S3 URLs do not go through `UploadAuth`; access control is the bucket/CDN's job.

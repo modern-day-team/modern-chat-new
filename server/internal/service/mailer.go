@@ -354,6 +354,21 @@ func sendMail(cfg config.SMTPConfig, to string, msg []byte) error {
 // NormalizeEmail 去空格小写。
 func NormalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
+// CanonicalEmail 去掉 + 后缀别名，仅用于发信风控/验证码计数键。
+// 实际投递仍使用用户输入的原始地址，避免改变邮件路由语义。
+func CanonicalEmail(s string) string {
+	n := NormalizeEmail(s)
+	at := strings.LastIndex(n, "@")
+	if at <= 0 {
+		return n
+	}
+	local := n[:at]
+	if i := strings.Index(local, "+"); i > 0 {
+		local = local[:i]
+	}
+	return local + n[at:]
+}
+
 // SendLoginNotice 发送「账号登录通知」（模板 240879）：SES 可用时走模板通道，
 // 否则退回普通 SMTP/API 纯文本，保证只配了 SMTP 的部署也能收到登录提醒。
 func (m *Mailer) SendLoginNotice(to, username, ip, device, location string) error {

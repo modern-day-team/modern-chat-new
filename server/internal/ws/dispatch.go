@@ -32,6 +32,10 @@ const (
 // 节流）、read 带已上报水位去重、recall/edit/reaction/delivered 均为人类操作
 // 或被动回执频率，20 帧/秒 + 突发 40 只会命中脚本刷帧，不会误伤正常使用。
 const (
+	// frameRate/frameBurst 是每连接所有上行帧的硬上限（含 chat）。
+	frameRate  = rate.Limit(40)
+	frameBurst = 80
+
 	ctrlFrameRate  = rate.Limit(20)
 	ctrlFrameBurst = 40
 	// connStateTTL 连接级复核结果复用窗口：封禁 / 重置密码 / 强制下线均由
@@ -47,6 +51,14 @@ func (c *Client) allowCtrlFrame() bool {
 		c.ctrl = rate.NewLimiter(ctrlFrameRate, ctrlFrameBurst)
 	}
 	return c.ctrl.Allow()
+}
+
+// allowFrame 所有上行帧的统一入口限流：必须在 Unmarshal / 解压前执行。
+func (c *Client) allowFrame() bool {
+	if c.frame == nil {
+		c.frame = rate.NewLimiter(frameRate, frameBurst)
+	}
+	return c.frame.Allow()
 }
 
 // 上行帧（§7）：宽松解析，按 type 路由。
@@ -176,6 +188,10 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	if err != nil {
 		slog.Error("ws conversation lookup", "err", err.Error(), "conv", f.ConvID)
 		h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
+		return
+	}
+	if conv != nil && conv.Type == 3 {
+		h.sendError(c, "系统通知会话只能由站长公告写入", f.ClientMsgID)
 		return
 	}
 	if conv != nil && conv.MuteAll {
@@ -577,6 +593,11 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		h.sendError(c, "你已被禁言，暂时不能编辑消息")
 		return
 	}
+	if conv, cErr := h.deps.Convs.ByID(msg.ConversationID); cErr == nil && conv != nil && conv.MuteAll &&
+		member.Role != "owner" && member.Role != "admin" {
+		h.sendError(c, "群已开启全员禁言，只有群主和管理员可以编辑消息")
+		return
+	}
 	ops := store.DefaultOps()
 	if h.deps.Settings != nil {
 		ops = h.deps.Settings.Ops()
@@ -719,6 +740,13 @@ func (h *Hub) loadConnState(c *Client) (reason string, err error) {
 		}
 		if u.TokenVersion != c.tv {
 			return "登录已失效，请重新登录", nil
+		}
+		ops := store.DefaultOps()
+		if h.deps.Settings != nil {
+			ops = h.deps.Settings.Ops()
+		}
+		if ops.MaintenanceMode && !u.IsOwner && u.Role != "admin" {
+			return "站点正在维护，请稍后再试", nil
 		}
 	}
 	if sessions := h.sessions.Load(); sessions != nil && c.sid != "" {

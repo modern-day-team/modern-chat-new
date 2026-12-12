@@ -31,29 +31,31 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		ops = h.settings.Ops()
 	}
 	locking := ops.LoginMaxAttempts > 0 && h.loginAttempts != nil
-	if locking {
-		locked, remaining, lErr := h.loginAttempts.IsLocked(username)
-		if lErr != nil {
-			httpx.Internal(c, lErr)
-			return
-		}
-		if locked {
-			httpx.Fail(c, http.StatusTooManyRequests,
-				fmt.Sprintf("登录失败次数过多，账号已锁定，请 %d 分钟后重试", int(remaining.Minutes())+1))
-			return
-		}
-	}
 
 	u, err := h.users.ByUsername(username)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
-	if u == nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+	bad := true
+	if u == nil {
+		// 用户不存在也执行一次等价 bcrypt，抹平用户名枚举的时序差。
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Password))
+	} else if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) == nil {
+		bad = false
+	}
+	if bad {
 		if locking {
 			if fErr := h.loginAttempts.Fail(username, ops.LoginMaxAttempts, ops.LoginLockMinutes); fErr != nil {
 				// 计数失败不该让登录接口变成 500（否则等于给攻击者一个禁用手段）
 				slog.Error("record login failure failed", "err", fErr.Error())
+			}
+			// 锁定只影响错误口令；正确口令在上面已经放行，避免匿名者把账号永久锁死。
+			if locked, remaining, lErr := h.loginAttempts.IsLocked(username); lErr == nil && locked {
+				slog.Warn("login locked", "username", req.Username, "ip", c.ClientIP())
+				httpx.Fail(c, http.StatusTooManyRequests,
+					fmt.Sprintf("登录失败次数过多，账号已锁定，请 %d 分钟后重试", int(remaining.Minutes())+1))
+				return
 			}
 		}
 		// 登录失败是安全审计要点（撞库/暴力破解的早期信号），只记用户名与来源，不记密码
