@@ -8,6 +8,11 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- **AI review upgraded to Gatekeeper 0.7.0**: `.github/workflows/ai-review.yml` pins `gatekeeper==0.7.0` and pins Python 3.12 via `actions/setup-python` (0.7.0 requires ≥ 3.12, so the runner default is no longer relied on). 0.7.0 adds multi-key / multi-endpoint LLM failover with startup latency probing, DeepSeek thinking levels, language- and framework-specific rules, skill switches, and a wider default rule-file set (including `AGENTS.md`). The workflow pins `GATEKEEPER_LLM_FAILOVER_AFTER=2`: the 0.7.0 default of 12 retries on the primary endpoint can exceed the 20-minute job timeout, because a single upstream 524 already takes about two minutes. The gate is unchanged: critical-only, and execution errors still degrade to pass under `--ci`.
+- **AI review and auto-merge limited to project members**: `Merge Authorization` only passes PRs from this repository whose author is in the `DEVELOPERS` allowlist. Fork / external PRs fail immediately and never enter Gatekeeper review or Auto Merge; project-member PRs squash-merge automatically once CI + Gatekeeper + Merge Authorization are green (required approvals = 0, admins keep a break-glass bypass).
+
 ### Fixed
 
 - **System settings not loading on first entry / overwriting edits**: the panel mounts lazily via `v-if`, so calling `fetchSettings()` in the same tick had no ref and could leave defaults on screen; returning to the tab also refetched and discarded unsaved edits. Now it fetches once after `nextTick`, only when not loaded.

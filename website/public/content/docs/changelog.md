@@ -15,6 +15,7 @@
 ### 变更
 
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。
+- **AI 审查升级到 Gatekeeper 0.7.0**：工作流固定 `gatekeeper==0.7.0`，并用 `actions/setup-python` 显式固定 Python 3.12（0.7.0 要求 ≥3.12，不依赖 runner 默认解释器）。0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等。工作流显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2`——0.7.0 默认 12 次才切备用线路，而单次上游 524 约等 2 分钟，默认值会耗尽 20 分钟的 job 超时。门禁口径不变：仅 critical 阻断，执行异常按 `--ci` 降级放行。
 
 ### 安全加固
 

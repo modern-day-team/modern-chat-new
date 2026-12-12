@@ -38,12 +38,19 @@ jobs:
           fi
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+      - name: 安装 Python 3.12
+        if: steps.secret.outputs.enabled == 'true'
+        # gatekeeper 0.7.0 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Gatekeeper review
         if: steps.secret.outputs.enabled == 'true'
         # 不用额外的门禁脚本：gatekeeper --ci 已保证 critical 返回 1、执行异常返回 0。
         # 规则文件从基线分支读取，沿用仓库既有的代码审查技能清单。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.6.0
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.0
           gatekeeper review --ci --json
         env:
           GATEKEEPER_PLATFORM: github
@@ -52,6 +59,9 @@ jobs:
           GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
+          # 主线路连续 2 次上游 5xx 就切备用线路。0.7.0 默认 12 次，而一次 524 要等约 2 分钟，
+          # 默认值会耗尽 20 分钟的 job 超时，把所有 PR 卡在 Gatekeeper 上。
+          GATEKEEPER_LLM_FAILOVER_AFTER: "2"
 
   auto-merge:
     name: Auto Merge
