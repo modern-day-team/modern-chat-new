@@ -176,6 +176,23 @@ describe('失败归一', () => {
       message: '请求失败（502）',
     })
   })
+
+  // 网关错误页/被截断的响应常以 2xx + HTML 返回：不能把 {} 当数组下发
+  it('2xx 但响应体不是 JSON 时抛 502，而不是把 {} 当结果', async () => {
+    mockFetch(() => new Response('<html>bad gateway</html>', { status: 200 }))
+    await expect(http.get('/conversations')).rejects.toMatchObject({
+      status: 502,
+      message: '服务返回了无法解析的响应',
+    })
+  })
+
+  it('2xx 但响应体是标量 JSON 时同样拒绝', async () => {
+    mockFetch(() => new Response('true', { status: 200 }))
+    await expect(http.get('/conversations')).rejects.toMatchObject({
+      status: 502,
+      message: '服务返回了非对象响应',
+    })
+  })
 })
 
 // ---- 网络异常 ----

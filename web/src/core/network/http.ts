@@ -206,7 +206,23 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
       throw new ApiError(401, '登录已失效，请重新登录')
     }
 
-    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+    // 2xx 也要校验响应体：代理错误页/截断响应会返回 HTML 或空体，
+    // 直接 `as T` 会把 `{}` 当数组/对象下发，调用方再 .map/.filter 就整块白屏。
+    const raw = await res.text()
+    let data: Record<string, unknown> = {}
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (parsed !== null && typeof parsed === 'object') {
+          data = parsed as Record<string, unknown>
+        } else if (res.ok) {
+          throw new ApiError(502, '服务返回了非对象响应')
+        }
+      } catch (e) {
+        if (e instanceof ApiError) throw e
+        if (res.ok) throw new ApiError(502, '服务返回了无法解析的响应')
+      }
+    }
     if (!res.ok) {
       throw new ApiError(
         res.status,

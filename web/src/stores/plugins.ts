@@ -9,11 +9,13 @@ export const usePluginsStore = defineStore('plugins', () => {
   const plugins = ref<Plugin[]>([])
 
   async function load() {
-    plugins.value = await pluginApi.list()
+    const list = await pluginApi.list()
+    plugins.value = Array.isArray(list) ? list : []
   }
 
   async function loadActive() {
-    plugins.value = await pluginApi.active()
+    const list = await pluginApi.active()
+    plugins.value = Array.isArray(list) ? list : []
   }
 
   async function setEnabled(id: number, enabled: boolean) {
