@@ -1,12 +1,11 @@
-# 合并授权：开发者本人 PR 直接放行；其他作者需要开发者批准。
-# job 名固定为 Merge Authorization，已加入 main 规则集必过检查。
+# 合并授权：只有项目成员（同仓库 + DEVELOPERS 白名单）的 PR 才能进入 AI 审查与自动合并。
+# fork / 外部作者的 PR 直接失败，不审查、不自动合并。
+# job 名固定为 Merge Authorization，加入 main 规则集必过检查。
 name: Merge Authorization
 
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
-  pull_request_review:
-    types: [submitted]
 
 permissions:
   contents: read
@@ -14,72 +13,44 @@ permissions:
 
 concurrency:
   group: merge-auth-${{ github.event.pull_request.number }}
-  # 必过 check 不能被后到的运行取消，否则 PR 会卡在 cancelled 状态。
   cancel-in-progress: false
 
 jobs:
   authorize:
     name: Merge Authorization
-    # review 事件只在 approve 时重跑；其他 review 状态不改变检查结果。
-    if: |
-      github.event_name == 'pull_request' ||
-      (github.event_name == 'pull_request_review' && github.event.review.state == 'approved')
+    if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: 开发者本人直接放行，其他人要求开发者批准
+      - name: 仅允许项目成员的同仓库 PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          # 具备 write / admin 权限的开发者；仓库变量 DEVELOPERS，逗号分隔
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          # 具备 write / admin 权限的项目成员；仓库变量 DEVELOPERS，逗号分隔
           DEVELOPERS: ${{ vars.DEVELOPERS }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           [ -n "${PR_NUMBER:-}" ] || { echo "::error::缺少 PR 编号"; exit 1; }
-          [ -n "${DEVELOPERS:-}" ] || { echo "::error::未配置仓库变量 DEVELOPERS（逗号分隔的开发者 GitHub 用户名）"; exit 1; }
+          [ -n "${DEVELOPERS:-}" ] || { echo "::error::未配置仓库变量 DEVELOPERS（逗号分隔的项目成员 GitHub 用户名）"; exit 1; }
 
-          # 只认当前 head 上的 review：旧 approve 不能放行后续 push。
-          read -r author head_sha is_draft < <(
-            gh pr view "$PR_NUMBER" --repo "$repo" \
-              --json author,headRefOid,isDraft \
-              --jq '"\(.author.login) \(.headRefOid) \(.isDraft)"'
-          )
-          [ "$is_draft" = "false" ] || { echo "::error::草稿 PR 不参与合并授权"; exit 1; }
+          # fork / 外部仓库的 PR 一律拒绝：不进入 AI 审查，也不允许自动合并。
+          if [ "${HEAD_REPO:-}" != "$repo" ]; then
+            echo "::error::外部 fork PR 不允许自动审查或合并，仅项目成员的同仓库分支可提交"
+            exit 1
+          fi
 
-          # 用户名大小写不敏感，列表项去掉空格后统一小写比较。
+          author=$(gh pr view "$PR_NUMBER" --repo "$repo" --json author --jq '.author.login')
           norm_devs=$(printf '%s' "$DEVELOPERS" \
             | tr ',' '\n' \
             | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
             | tr '[:upper:]' '[:lower:]' \
             | paste -sd, -)
           author_lc=$(printf '%s' "$author" | tr '[:upper:]' '[:lower:]')
-
           if printf ',%s,' "$norm_devs" | grep -Fq ",${author_lc},"; then
-            echo "作者 ${author} 是开发者，CI + Gatekeeper 通过后直接合并"
+            echo "作者 ${author} 是项目成员，允许 AI 审查并在门禁通过后自动合并"
             exit 0
           fi
-
-          # 只看当前 head commit 上、开发者列表中成员的最新一次 review；排除自审与机器人。
-          count=$(gh api "repos/${repo}/pulls/${PR_NUMBER}/reviews" --paginate | jq -s \
-            --arg devs "$norm_devs" --arg head "$head_sha" --arg author "$author_lc" '
-              add
-              | ($devs | split(",")) as $dev
-              | [
-                  .[]
-                  | select(.commit_id == $head)
-                  | select(.user.login as $u | ($u | ascii_downcase) as $ul | ($dev | index($ul)))
-                  | select((.user.login | ascii_downcase) != $author)
-                  | select((.user.type // "User") != "Bot")
-                ]
-              | sort_by(.submitted_at)
-              | group_by(.user.login)
-              | map(last)
-              | map(select(.state == "APPROVED"))
-              | length
-            ')
-          if [ "${count:-0}" -lt 1 ]; then
-            echo "::error::作者 ${author} 不是开发者，需要至少 1 名开发者对当前提交批准后才能自动合并"
-            exit 1
-          fi
-          echo "已获得 ${count} 名开发者对当前提交的批准"
+          echo "::error::作者 ${author} 不在 DEVELOPERS 项目成员白名单，禁止自动审查/合并"
+          exit 1
