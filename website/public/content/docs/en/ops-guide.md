@@ -535,15 +535,16 @@ The plugin must be **enabled** in "Plugin manager"; plugins taken down globally 
 
 ## 9. CI & AI PR Review
 
-The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.6.0` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. 0.6.0 adds `--fail-closed`, `--incremental`, SARIF, an independent verifier, and dependency scanning for YAML plus `package-lock.json` / `poetry.lock` / `Cargo.lock`; the repo keeps a critical-only gate via `.gatekeeper.yml`.
+The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.7.0` from a CNB private PyPI index, analyze the diff on pull requests, post a Chinese review comment and provide the gate signal. Gatekeeper is a CLI: it never edits code or merges PRs. 0.6.0 added `--fail-closed`, `--incremental`, SARIF, an independent verifier, and dependency scanning for YAML plus `package-lock.json` / `poetry.lock` / `Cargo.lock`; 0.7.0 adds multi-key / multi-endpoint LLM failover with a startup latency probe, DeepSeek thinking levels, language- and framework-specific rules, skill switches, and a wider default rule-file set (including `AGENTS.md`). The repo keeps a critical-only gate via `.gatekeeper.yml`.
 
 ### 9.1 Setup
 
 1. **Settings → Secrets and variables → Actions → New repository secret**: create `GATEKEEPER_ACCESS_KEY` (also used as the model API key).
-2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.6.0`.
+2. The workflow pins the index `https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple` and version `0.7.0`. This version requires Python ≥ 3.12, so the workflow pins `3.12` via `actions/setup-python` instead of relying on the runner default.
 3. Review rules live in `docs/collaboration/代码审查技能.md`, loaded via `GATEKEEPER_RULE_FILES` from the **base branch**; edit that file instead of the workflow.
 4. The gate policy lives in `.gatekeeper.yml` (also read from the base branch): `block_on: [critical]`, `require_approval_on: []`, `max_risk: null`, keeping the "critical-only" gate. 0.4.1 defaults to requiring approval for warnings (exit 4); this file overrides it back to critical-only.
 5. The old `AI_REVIEW_API_KEY`, `AI_REVIEW_API_BASE`, `AI_REVIEW_MODEL` and `.pr_agent.toml` are no longer needed.
+6. 0.7.0's multi-endpoint failover defaults to `GATEKEEPER_LLM_FAILOVER_AFTER=12`. A single upstream 524 already takes about two minutes, so 12 attempts exceed the 20-minute job timeout and stall every PR on Gatekeeper. The workflow pins it to `2` (switch to the fallback after two consecutive failures); the fallback gets three attempts and then `--ci` degrades to pass, marking the reason in the review comment.
 
 ### 9.2 Triggers & behavior
 
