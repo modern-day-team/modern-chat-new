@@ -3,9 +3,40 @@ package middleware
 import (
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/time/rate"
 )
+
+// 有界之外还要保证淘汰语义正确：键洪水顶满时只能删最久未访问的桶，
+// 不能把刚访问过的桶删掉——否则攻击者可借此重置自己的配额。
+func TestLimiterStoreEvictsOldestFirst(t *testing.T) {
+	l := NewLimiterStore(60, 1)
+	l.maxEntries = 3
+	now := time.Now()
+	newEntry := func(last time.Time) *limiterEntry {
+		return &limiterEntry{lim: rate.NewLimiter(rate.Limit(1), 1), last: last}
+	}
+	l.mu.Lock()
+	l.items["old"] = newEntry(now.Add(-20 * time.Minute))
+	l.items["idle"] = newEntry(now.Add(-10 * time.Minute))
+	l.items["hot"] = newEntry(now)
+	l.evictLocked(now)
+	l.mu.Unlock()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.items["hot"]; !ok {
+		t.Fatal("刚访问过的桶被误删，攻击者可重置配额")
+	}
+	if _, ok := l.items["old"]; ok {
+		t.Fatal("应优先淘汰最久未访问的桶")
+	}
+	if _, ok := l.items["idle"]; !ok {
+		t.Fatal("未超出淘汰份额的桶不应被删")
+	}
+}
 
 func TestLimiterStoreBounded(t *testing.T) {
 	l := NewLimiterStore(60, 1)

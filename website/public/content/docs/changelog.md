@@ -14,12 +14,15 @@
 
 ### 变更
 
+- **明确多实例只覆盖限流与踢线**：`message_outbox` 消费与 `message` / `conv_change` 广播都在本进程 Hub 内完成，Redis 不承担消息跨实例投递。README、设计文档与运维手册补充说明：多副本会丢失跨实例消息，生产需单实例或按会话/用户粘性路由。
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。
 - **AI 审查升级到 Gatekeeper 0.7.0**：工作流固定 `gatekeeper==0.7.0`，并用 `actions/setup-python`（固定到提交 SHA）显式指定 Python 3.12（0.7.0 要求 ≥3.12，不依赖 runner 默认解释器）。0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等。工作流显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2`——0.7.0 默认 12 次才切备用线路，而单次上游 524 约等 2 分钟，默认值会耗尽 20 分钟的 job 超时。门禁改为 `--ci --fail-closed`：只有「审查完成且无 critical」才算绿，上游故障或执行异常时 job 失败阻断合并，不再降级放行后在未审查的情况下自动合并。
 - **CodeQL 改用高级配置**：`server/go.mod` 位于子目录，默认设置的 autobuild 报「Go files were found but not processed」，Go 扫描实际为空。新增 `.github/workflows/codeql.yml`（`build-mode: manual` + `server/` 下 `go build ./...`），并停用仓库 default setup 避免重复分析；仍覆盖 `go` / `javascript-typescript` / `actions`。工作流声明 `workflow_dispatch`，可用 `gh workflow run codeql.yml --ref main` 立即刷新默认分支基线（auto-merge 用 `GITHUB_TOKEN` 的 push 不触发 `push` 工作流）。
 
 ### 安全加固
 
+- **内存限流改为按最后访问时间淘汰**：键表达到上限时不再随机删除 map 元素（可能删掉正在计数的桶，让攻击者靠键洪水重置配额），改为淘汰最久未访问的 10%，并补回归测试。
+- **安装器校验数据库密码字符集**：`DB_PASS` 会进入 `CREATE USER` 与 DSN，含 `' " @ : / ? #` 或空格都会破坏 SQL/连接。新建安装强制只允许字母数字与 `. _ ~ ! * ( ) + = -`（8–64 位）；旧安装续跑只告警不阻断。
 - **SSO 不再按邮箱自动认领账号**：只有聚合中心 `email_verified=true` 且本站邮箱已验证时才允许按邮箱关联；未验证邮箱要求先登录原账号显式绑定。维护模式下禁止 SSO 新建账号；建号时继承聚合侧邮箱验证状态。
 - **管理员重置密码加站长保护**：普通管理员只能重置普通用户或自己；重置站长/其他管理员密码需要站长身份，并保留审计。
 - **登录会话模型收紧**：每次登录签发独立随机 sid，不再按设备指纹复用；`Touch` 只更新已有会话、不补建；`Activate` 不再清除 `revoked_at`、不删除同设备其他会话。被单设备下线/退出所有设备的旧 JWT 不会再复活；`/auth/logout` 校验 `token_version`。

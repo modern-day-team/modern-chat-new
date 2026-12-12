@@ -10,6 +10,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Changed
 
+- **Multi-instance covers rate limiting and kicks only**: `message_outbox` consumption and `message` / `conv_change` fan-out happen inside the local Hub; Redis does not deliver messages across instances. README, the design doc and the ops guide now state that replicas drop cross-instance messages, so production must stay single-instance or route by conversation/user stickiness.
 - **AI review upgraded to Gatekeeper 0.7.0**: `.github/workflows/ai-review.yml` pins `gatekeeper==0.7.0` and pins Python 3.12 via `actions/setup-python` (pinned to a commit SHA; 0.7.0 requires ≥ 3.12, so the runner default is no longer relied on). 0.7.0 adds multi-key / multi-endpoint LLM failover with startup latency probing, DeepSeek thinking levels, language- and framework-specific rules, skill switches, and a wider default rule-file set (including `AGENTS.md`). The workflow pins `GATEKEEPER_LLM_FAILOVER_AFTER=2` (the 0.7.0 default of 12 retries on the primary endpoint can exceed the 20-minute job timeout, because a single upstream 524 already takes about two minutes) and runs `--ci --fail-closed`: only "review completed with no critical findings" is green, while upstream outages or execution errors fail the job instead of auto-merging an unreviewed PR.
 - **CodeQL moved to advanced setup**: `server/go.mod` lives in a subdirectory, so default-setup autobuild reported "Go files were found but not processed" and the Go analysis was effectively empty. Added `.github/workflows/codeql.yml` (`build-mode: manual` with `go build ./...` in `server/`) and disabled default setup to avoid duplicate analyses; `go` / `javascript-typescript` / `actions` are still covered. The workflow declares `workflow_dispatch`, so `gh workflow run codeql.yml --ref main` refreshes the default-branch baseline immediately (pushes made by auto-merge use `GITHUB_TOKEN` and do not trigger `push` workflows).
 - **AI review and auto-merge limited to project members**: `Merge Authorization` only passes PRs from this repository whose author is in the `DEVELOPERS` allowlist. Fork / external PRs fail immediately and never enter Gatekeeper review or Auto Merge; project-member PRs squash-merge automatically once CI + Gatekeeper + Merge Authorization are green (required approvals = 0, admins keep a break-glass bypass).
@@ -30,6 +31,9 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 
 ### Security hardening
+
+- **In-memory limiter evicts by last access**: when the key table hits its cap it no longer deletes random map entries (which could remove a bucket that is currently counting and let a key flood reset quotas); it evicts the 10% least-recently-used and has a regression test.
+- **Installer validates the database password charset**: `DB_PASS` flows into `CREATE USER` and the DSN, so `' " @ : / ? #` or spaces break SQL/DSN. New installs allow only letters, digits and `. _ ~ ! * ( ) + = -` (8–64 chars); resumed installs only warn.
 
 - **Code scanning (CodeQL) alerts fixed**: ID parsing is now bounded to 32 bits, list allocations use fixed capacities, upload and release-extraction paths are normalized (path traversal / Zip Slip), plugin URL fetches enforce a scheme allowlist, SSO cookie clearing reuses the Secure policy, mail headers strip CR/LF, and the website's code-copy helper extracts text via `DOMParser`.
 
