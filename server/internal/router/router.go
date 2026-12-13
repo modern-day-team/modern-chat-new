@@ -119,8 +119,13 @@ func New(d Deps) *gin.Engine {
 	// WS 侧用 permessage-deflate 单独压缩（见 internal/ws 的 upgraderFor）。
 	// /uploads 也排除：JPEG/视频/音频本身已是压缩格式，再 gzip 白耗 CPU 且几乎不再变小。
 	// MinLength=1024：小于该长度的响应压缩后反而更大（gzip 头 + 熵不足）。
+	// 压缩级别取 BestSpeed 而非默认 6 级：
+	// 动态 JSON（会话列表 / 消息页）用实测 29KB 载荷对比——1 级 126µs vs 6 级
+	// 444µs（约 3.5× 快），压缩后仅多 558B（3.9KB vs 3.3KB）。REST 响应普遍是
+	// 小体积、高 QPS，CPU 是更稀缺的资源，多出的几百字节可忽略。
+	// 静态资源不走这里（nginx gzip_static 直接发预压缩文件）。
 	r.Use(gzip.Gzip(
-		gzip.DefaultCompression,
+		gzip.BestSpeed,
 		// /api/ext 的插件响应可能只有几十字节；gzip 中间件会给小响应错误地打上
 		// Content-Encoding: gzip（浏览器解压失败），统一排除动态插件接口。
 		gzip.WithExcludedPaths([]string{"/ws", "/uploads", "/api/ext", "/api/ext-public"}),
@@ -226,17 +231,8 @@ func New(d Deps) *gin.Engine {
 			// 维护模式下与 API 一致的受控行为（管理员仍可访问）
 			middleware.Maintenance(settings),
 		)
+		base := service.UploadsDir(d.Cfg.DataDir)
 		serveUpload := func(c *gin.Context) {
-			// 文件名随机且内容不可变（上传后从不覆盖），可安全长期缓存；
-			// 仍用 private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
-			// immutable 让浏览器命中缓存时不再发条件请求，减少往返。
-			c.Header("Cache-Control", "private, max-age=31536000, immutable")
-			c.Header("X-Content-Type-Options", "nosniff")
-
-			// 强 ETag（mtime+size）：http.FileServer 自己不生成 ETag，
-			// 若不做条件请求，浏览器每次 stale 都要重新下载整文件。
-			// 这里先 stat 出 ETag，再交给 FileServer 处理 Range/206 与 304。
-			// Clean("/"+rel) 把 ../ 与绝对路径钉回上传根内，避免 stat 越出目录。
 			rel := filepath.Clean("/" + c.Param("filepath"))
 			rel = strings.TrimPrefix(rel, "/")
 			rel = strings.TrimPrefix(rel, `\`)
@@ -247,14 +243,7 @@ func New(d Deps) *gin.Engine {
 					return
 				}
 			}
-			base := service.UploadsDir(d.Cfg.DataDir)
-			if st, err := os.Stat(filepath.Join(base, filepath.FromSlash(rel))); err == nil && !st.IsDir() {
-				etag := `"` + strconv.FormatInt(st.ModTime().UnixNano(), 36) + `-` + strconv.FormatInt(st.Size(), 36) + `"`
-				c.Header("ETag", etag)
-			}
-
-			fs := onlyFilesFS{http.Dir(base)}
-			http.StripPrefix("/uploads", http.FileServer(fs)).ServeHTTP(c.Writer, c.Request)
+			serveUploadFile(c, base, rel)
 		}
 		uploads.GET("/*filepath", serveUpload)
 		uploads.HEAD("/*filepath", serveUpload)
@@ -589,25 +578,54 @@ func New(d Deps) *gin.Engine {
 	return r
 }
 
-// onlyFilesFS 只允许打开普通文件，目录一律返回不存在。
-//
-// http.FileServer 对目录会列出文件名；上传目录里全是私人图片/语音/视频，
-// 一旦可枚举就等于把全站附件公开。这里让目录 Open 直接失败，列表页变成 404。
-type onlyFilesFS struct{ http.FileSystem }
+// headOnlyWriter 在 HEAD 请求下丢弃任何 body 写入。
+// http.ServeContent 本身已按 r.Method == HEAD 只写头部，这里再兜一层：
+// 将来若替换发送实现或包装层误写 body，也不会把文件内容发给 HEAD 客户端。
+type headOnlyWriter struct{ http.ResponseWriter }
 
-func (o onlyFilesFS) Open(name string) (http.File, error) {
-	f, err := o.FileSystem.Open(name)
-	if err != nil {
-		return nil, err
+func (w headOnlyWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// serveUploadFile 发送上传目录内的单个文件。
+//
+// 旧实现每个请求至少 3 次 stat + 1 次 open（handler 算 ETag 一次、
+// onlyFilesFS.Open 一次、http.FileServer 又一次）；这里只 open + stat 一次，
+// Cache-Control/ETag 直接下发给 http.ServeContent，由标准库处理
+// Range/206、If-Modified-Since、If-None-Match 与 HEAD。
+//
+// rel 是已 Clean 的站内相对路径；这里再做一次 Rel 越界校验，
+// 防止 Windows 盘符/绝对路径绕过前面的前缀处理。
+func serveUploadFile(c *gin.Context, base, rel string) {
+	full := filepath.Join(base, filepath.FromSlash(rel))
+	if r, err := filepath.Rel(base, full); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
 	}
+	f, err := os.Open(full)
+	if err != nil {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	defer f.Close()
 	st, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
+	if err != nil || !st.Mode().IsRegular() {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
 	}
-	if st.IsDir() {
-		_ = f.Close()
-		return nil, os.ErrNotExist
+	// 文件名随机且内容不可变（上传后从不覆盖），可安全长期缓存；
+	// 仍用 private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
+	// immutable 让浏览器命中缓存时不再发条件请求，减少往返。
+	c.Header("Cache-Control", "private, max-age=31536000, immutable")
+	c.Header("X-Content-Type-Options", "nosniff")
+	// 强 ETag（mtime+size）：ServeContent 据此处理 If-None-Match 304。
+	c.Header("ETag", `"`+strconv.FormatInt(st.ModTime().UnixNano(), 36)+`-`+strconv.FormatInt(st.Size(), 36)+`"`)
+	if c.Request.Method == http.MethodHead {
+		http.ServeContent(headOnlyWriter{c.Writer}, c.Request, st.Name(), st.ModTime(), f)
+		c.Writer.WriteHeaderNow()
+		return
 	}
-	return f, nil
+	http.ServeContent(c.Writer, c.Request, st.Name(), st.ModTime(), f)
+	// ServeContent 命中 If-None-Match 时只调用 WriteHeader(304)、不写 body；
+	// Gin 的 ResponseWriter 把状态码延迟到 Write/WriteHeaderNow 才下发，
+	// 这里显式冲刷，确保 304 不会在 handler 返回后丢失（正常 200/206 已是 no-op）。
+	c.Writer.WriteHeaderNow()
 }

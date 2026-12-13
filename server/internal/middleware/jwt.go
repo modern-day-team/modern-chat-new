@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -138,32 +139,23 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 		}
 		// 鉴权热路径只取必要列，跳过 password_hash / avatar / avatar_thumb。
 		// 需要整行写回的 handler（2FA）必须自行 ByID 重载，不能直接 Save 本结果。
-		u, err := users.ByIDBasic(cl.UID)
-		if err != nil {
-			slog.Error("auth load user", "err", err)
-			abort401(c)
-			return
-		}
-		if u == nil || u.TokenVersion != cl.TV {
-			abort401(c)
-			return
-		}
-		// 会话校验：sid 已撤销 → 401（单设备下线立即生效）。
-		// 安全收紧：启用会话表后，无 sid 的存量老 token 一律拒绝——
-		// 否则单设备撤销只改 revoked_at、不改 tv，老 token 在 7 天 TTL 内
-		// 仍可绕过撤销。升级后需重新登录一次（文档已说明）。
-		if sessionStore != nil && cl.SID == "" {
-			abort401With(c, "登录态需要更新，请重新登录")
-			return
-		}
+		var u *model.User
 		if sessionStore != nil {
+			// 会话校验：sid 已撤销 → 401（单设备下线立即生效）。
+			// 安全收紧：启用会话表后，无 sid 的存量老 token 一律拒绝——
+			// 否则单设备撤销只改 revoked_at、不改 tv，老 token 在 7 天 TTL 内
+			// 仍可绕过撤销。升级后需重新登录一次（文档已说明）。
+			if cl.SID == "" {
+				abort401With(c, "登录态需要更新，请重新登录")
+				return
+			}
 			// lazy 登记：签发时只把 sid 写进 JWT，首次认证请求才落库。
-			// 必须先 Touch 再查 ActiveBySID，否则新登录的第一个请求会被误判为
+			// 必须先 Touch 再校验会话，否则新登录的第一个请求会被误判为
 			// "该设备已退出登录"（2026-11-24 集成测试发现的真实缺陷）。
 			// 会话活跃时间按 SID 节流写库，避免每请求一次 UPSERT；撤销仍由
-			// ActiveBySID 的 revoked_at IS NULL 逐请求校验。
+			// JOIN 的 revoked_at IS NULL 逐请求校验。
 			if authTouch.shouldTouch(cl.SID, time.Now()) {
-				if _, err := sessionStore.Touch(u.ID, cl.SID,
+				if err := sessionStore.TouchOnly(cl.UID, cl.SID,
 					ClientPlatform(c.GetHeader("X-Client-Platform")),
 					SanitizeHeader(c.GetHeader("X-Client-Type")),
 					SanitizeHeader(c.GetHeader("X-Client-Version")),
@@ -172,17 +164,44 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 					slog.Warn("auth touch session failed", "err", err.Error())
 				}
 			}
-			sess, err := sessionStore.ActiveBySID(cl.SID)
+			// 一次 JOIN 同时取「未撤销会话」与用户轻量行（原本两条 SELECT）。
+			// 并发到达的同 token 请求（媒体页 N 张图 / 首屏并行 REST）合并为一次查询；
+			// 结果不缓存，撤销仍由下一次请求重新校验。
+			// 撤销/用户不存在都返回 nil：失败路径再回查一次，仅为保留区分提示。
+			u, err = authUserFlights.Do(c.Request.Context(), cl.UID, cl.SID, func(ctx context.Context) (*model.User, error) {
+				return users.ByIDSessionCtx(ctx, cl.UID, cl.SID)
+			})
 			if err != nil {
-				slog.Error("auth load session", "err", err.Error())
+				slog.Error("auth load user+session", "err", err.Error())
 				abort401(c)
 				return
 			}
-			if sess == nil {
+			if u == nil {
+				fallback, ferr := users.ByIDBasic(cl.UID)
+				if ferr != nil {
+					slog.Error("auth load user", "err", ferr.Error())
+					abort401(c)
+					return
+				}
+				if fallback == nil || fallback.TokenVersion != cl.TV {
+					abort401(c)
+					return
+				}
 				abort401With(c, "该设备已退出登录，请重新登录")
 				return
 			}
 			c.Set("sid", cl.SID)
+		} else {
+			u, err = users.ByIDBasic(cl.UID)
+			if err != nil {
+				slog.Error("auth load user", "err", err)
+				abort401(c)
+				return
+			}
+		}
+		if u == nil || u.TokenVersion != cl.TV {
+			abort401(c)
+			return
 		}
 		// 顺带写入 HttpOnly cookie，供同源的 <img>/<video> 读取 /uploads 时鉴权。
 		// 只用于只读文件访问；REST 接口仍只认 Authorization，避免引入 CSRF 面。
@@ -222,11 +241,49 @@ func UploadAuth(users *store.UserStore, secret string, sessions ...*store.Sessio
 		// 媒体请求是最热的一条鉴权路径（一页图片消息 = N 次 /uploads 鉴权），
 		// 用 Basic 查询避开 avatar MEDIUMTEXT 与密码哈希的读放大；
 		// 该链路只判封禁态与身份，不返回资料。
-		u, err := users.ByIDBasic(cl.UID)
-		if err != nil {
-			slog.Error("upload auth load user", "err", err)
-			abort401(c)
-			return
+		// 启用会话表时用一次 JOIN 同时校验「会话未撤销 + 用户轻量行」，
+		// 把每个附件请求原本的两次 SELECT 压成一次；一页媒体并发请求再经
+		// singleflight 合并为一次查询（不缓存，撤销仍即时生效）。
+		var u *model.User
+		if sessionStore != nil {
+			if cl.SID == "" {
+				abort401With(c, "登录态需要更新，请重新登录")
+				return
+			}
+			u, err = authUserFlights.Do(c.Request.Context(), cl.UID, cl.SID, func(ctx context.Context) (*model.User, error) {
+				return users.ByIDSessionCtx(ctx, cl.UID, cl.SID)
+			})
+			if err != nil {
+				slog.Error("upload auth load user+session", "err", err)
+				abort401(c)
+				return
+			}
+			if u == nil {
+				// 失败路径回查以保留原有区分：先封禁（403）再会话撤销（401）。
+				fallback, ferr := users.ByIDBasic(cl.UID)
+				if ferr != nil {
+					slog.Error("upload auth load user", "err", ferr.Error())
+					abort401(c)
+					return
+				}
+				if fallback == nil || fallback.TokenVersion != cl.TV {
+					abort401(c)
+					return
+				}
+				if fallback.IsBanned() {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "账号已被封禁"})
+					return
+				}
+				abort401With(c, "该设备已退出登录，请重新登录")
+				return
+			}
+		} else {
+			u, err = users.ByIDBasic(cl.UID)
+			if err != nil {
+				slog.Error("upload auth load user", "err", err)
+				abort401(c)
+				return
+			}
 		}
 		if u == nil || u.TokenVersion != cl.TV {
 			abort401(c)
@@ -235,19 +292,6 @@ func UploadAuth(users *store.UserStore, secret string, sessions ...*store.Sessio
 		if u.IsBanned() {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "账号已被封禁"})
 			return
-		}
-		// 安全收紧：会话已撤销（单设备下线）时，即使 cookie 仍在也不允许读附件。
-		// 与 Auth / WS 同一口径，避免被撤设备的浏览器凭 mc_auth 继续读 /uploads。
-		if sessionStore != nil {
-			if cl.SID == "" {
-				abort401With(c, "登录态需要更新，请重新登录")
-				return
-			}
-			sess, err := sessionStore.ActiveBySID(cl.SID)
-			if err != nil || sess == nil {
-				abort401With(c, "该设备已退出登录，请重新登录")
-				return
-			}
 		}
 		// 用 Authorization 头访问文件的客户端（下载器 / 旧前端）也补发 cookie，
 		// 下次 <img>/<video> 直接加载同源地址时即可带上。

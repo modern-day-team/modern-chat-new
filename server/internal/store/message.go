@@ -37,6 +37,34 @@ func (s *MessageStore) ByID(id uint) (*model.Message, error) {
 	return &m, nil
 }
 
+// ByIDs 批量按主键取消息，供 outbox 批量分发使用。
+// 返回 id → 消息指针；不存在的 id 不出现在结果里（可能已被物理清理）。
+// 单条 IN 查询替代每个事件一次 First：一批 50 条消息从 50 次往返降为 1 次。
+func (s *MessageStore) ByIDs(ids []uint64) (map[uint64]*model.Message, error) {
+	out := make(map[uint64]*model.Message, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	// 去重：同一消息理论上只有一个 outbox 事件，但防御重复 id 造成无谓的 IN 膨胀。
+	uniq := make([]uint, 0, len(ids))
+	seen := make(map[uint64]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, uint(id))
+	}
+	var rows []model.Message
+	if err := s.db.Where("id IN ?", uniq).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		out[uint64(rows[i].ID)] = &rows[i]
+	}
+	return out, nil
+}
+
 // ByIDMeta 只取定位与状态列（不含 TEXT 正文），供 WS 上行的归属校验用：
 // read / delivered / reaction / recall 只需要 id、会话、发送者、撤回态与时间，
 // 每帧全行拉正文是纯读放大（read/delivered 是逐消息逐读者的最高频路径）。

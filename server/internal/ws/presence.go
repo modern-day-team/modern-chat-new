@@ -69,8 +69,10 @@ func (h *Hub) relatedUsers(uid uint) []uint {
 			return e.ids
 		}
 	}
-	out := h.computeRelatedUsers(uid)
-	h.relatedCache.Store(uid, &relatedEntry{ids: out, at: now})
+	out, _ := h.relatedFlights.Do(uid, func() ([]uint, error) {
+		return h.computeRelatedUsers(uid), nil
+	})
+	h.relatedCache.Store(uid, &relatedEntry{ids: out, at: time.Now()})
 	return out
 }
 

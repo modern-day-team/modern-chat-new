@@ -555,26 +555,36 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 		}
 	}
 
-	// 「仅自己删除」：收件箱指向的最后一条若已被本人删除，回退到仍可见的最近一条，
+	// 「仅自己删除 / 管理员删除」：收件箱指向的最后一条若不可见，回退到仍可见的最近一条，
 	// 否则会话列表会继续显示一条聊天记录里已经看不到的消息。
-	deleted, err := s.deletedLastIDs(userID, rawLastIDs)
+	// 预览内容与删除标记一次查回（正常路径 1 条查询）；只有确实需要回退时，
+	// 才对回退后的 id 补一次预览查询——旧实现固定先 deletedLastIDs(UNION) 再 previewMap。
+	previews, err := s.previewMap(rawLastIDs, userID)
 	if err != nil {
 		return nil, err
 	}
-	// 「仅自己删除」回退：收齐需要回退的会话后一次查询，避免逐会话 LIMIT 1 的 N+1。
+
 	fallbackIDs := make([]uint, 0)
 	for i := range rows {
-		if rows[i].LastMessageID == nil || !deleted[*rows[i].LastMessageID] {
+		if rows[i].LastMessageID == nil {
 			continue
 		}
-		fallbackIDs = append(fallbackIDs, rows[i].ID)
+		p, ok := previews[*rows[i].LastMessageID]
+		// 预览缺失 = 消息已被物理清理；Deleted = 本人或管理员删除，均需回退。
+		if !ok || p.Deleted {
+			fallbackIDs = append(fallbackIDs, rows[i].ID)
+		}
 	}
 	fallback, err := s.latestVisibleMap(userID, fallbackIDs)
 	if err != nil {
 		return nil, err
 	}
 	for i := range rows {
-		if rows[i].LastMessageID == nil || !deleted[*rows[i].LastMessageID] {
+		if rows[i].LastMessageID == nil {
+			continue
+		}
+		p, ok := previews[*rows[i].LastMessageID]
+		if ok && !p.Deleted {
 			continue
 		}
 		f, ok := fallback[rows[i].ID]
@@ -595,10 +605,21 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 			lastIDs = append(lastIDs, *r.LastMessageID)
 		}
 	}
-
-	previews, err := s.previewMap(lastIDs)
-	if err != nil {
-		return nil, err
+	// 回退后的消息还没有预览内容：只补缺失的 id（无删除时这里是空集）。
+	missing := make([]uint64, 0, len(lastIDs))
+	for _, id := range lastIDs {
+		if _, ok := previews[id]; !ok {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) > 0 {
+		more, err := s.previewMap(missing, userID)
+		if err != nil {
+			return nil, err
+		}
+		for id, p := range more {
+			previews[id] = p
+		}
 	}
 	// 只取「成员数」和「单聊对方」：
 	// 旧实现把用户所有会话的全部成员行 JOIN users 拉回来，只为 len() 求成员数，
@@ -663,34 +684,6 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 	return out, nil
 }
 
-// deletedLastIDs 返回这些消息里被该用户「仅自己删除」的集合。
-func (s *ConversationStore) deletedLastIDs(userID uint, ids []uint64) (map[uint64]bool, error) {
-	out := make(map[uint64]bool, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	var found []uint64
-	if err := s.db.Model(&model.MessageDeletion{}).
-		Where("user_id = ? AND message_id IN ?", userID, ids).
-		Pluck("message_id", &found).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range found {
-		out[id] = true
-	}
-	// 管理员删除的消息对所有成员都不可见，同样需要回退列表预览
-	var adminDeleted []uint64
-	if err := s.db.Model(&model.Message{}).
-		Where("id IN ? AND admin_deleted_at IS NOT NULL", ids).
-		Pluck("id", &adminDeleted).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range adminDeleted {
-		out[id] = true
-	}
-	return out, nil
-}
-
 // latestVisibleMap 批量取每个会话里该用户仍可见的最近一条消息（排除本人/管理员删除的）。
 // 一次 IN 查询 + ROW_NUMBER 替代逐会话 LIMIT 1，避免会话列表的 N+1。
 func (s *ConversationStore) latestVisibleMap(userID uint, convIDs []uint) (map[uint]latestVisible, error) {
@@ -725,32 +718,45 @@ type latestVisible struct {
 	at time.Time
 }
 
-// previewMap 消息预览（撤回显示固定文案）。
+// previewInfo 列表预览内容 + 删除标记（viewer 私有删除 / 管理员删除）。
 type previewInfo struct {
 	Content string
 	MsgType string
+	Deleted bool
 }
 
-func (s *ConversationStore) previewMap(ids []uint64) (map[uint64]previewInfo, error) {
+// previewMap 一次查询取消息预览与删除标记（viewer 维度）。
+// 之前固定先跑 deletedLastIDs（UNION）再跑 previewMap；合并后正常路径少一条查询。
+func (s *ConversationStore) previewMap(ids []uint64, viewerID uint) (map[uint64]previewInfo, error) {
 	out := make(map[uint64]previewInfo, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	var rows []struct {
-		ID         uint64
-		Content    string
-		MsgType    string
-		IsRecalled bool
+		ID           uint64 `gorm:"column:id"`
+		Content      string `gorm:"column:content"`
+		MsgType      string `gorm:"column:msg_type"`
+		IsRecalled   bool   `gorm:"column:is_recalled"`
+		AdminDeleted bool   `gorm:"column:admin_deleted"`
+		SelfDeleted  bool   `gorm:"column:self_deleted"`
 	}
 	// 列表只需 80 字预览，不必把最长 5000 字的正文整列拉回内存；
-	// LEFT 保留 enc1. 前缀（5 字符），下方密文判断不受影响。
-	if err := s.db.Model(&model.Message{}).
-		Select("id, LEFT(content, 80) AS content, msg_type, is_recalled").
-		Where("id IN ?", ids).
-		Scan(&rows).Error; err != nil {
+	// LEFT JOIN 只在 message_id IN (...) 的结果集上做，索引命中 message_id。
+	if err := s.db.Raw(`
+		SELECT m.id, LEFT(m.content, 80) AS content, m.msg_type, m.is_recalled,
+		       (m.admin_deleted_at IS NOT NULL) AS admin_deleted,
+		       (d.message_id IS NOT NULL) AS self_deleted
+		FROM messages m
+		LEFT JOIN message_deletions d ON d.message_id = m.id AND d.user_id = ?
+		WHERE m.id IN ?`, viewerID, ids).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
+		if r.AdminDeleted || r.SelfDeleted {
+			// 不可见的最后一条需要回退；这里只带标记，内容在回退后补查。
+			out[r.ID] = previewInfo{Deleted: true}
+			continue
+		}
 		if r.IsRecalled {
 			// 不写死中文：文案由前端按当前语言渲染（英文界面刷新后不该冒出中文）。
 			// MsgType 用合成的 "recalled"，前端据此显示「消息已撤回」。

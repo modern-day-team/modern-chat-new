@@ -32,10 +32,19 @@ export const useSiteStore = defineStore('site', () => {
     call: { enabled: false },
   })
   const loaded = ref(false)
+  /** 上次成功响应的 ETag：轮询带上 If-None-Match，未变化时服务端回 304 */
+  let etag = ''
 
   async function refresh() {
     try {
-      const next = await siteApi.get()
+      const res = await siteApi.getWithEtag(etag)
+      if (res.notModified) {
+        // 配置没变：保留原对象引用，订阅了 config 的输入区 / 消息菜单不重算
+        loaded.value = true
+        return
+      }
+      etag = res.etag
+      const next = res.config
       const prev = config.value
       // 值没变就不要整体替换 config：MessagePane 的 canRecall、输入区字数上限、
       // 上传体积提示等都订阅了 config，替换对象会让它们每 30 秒全部失效重算

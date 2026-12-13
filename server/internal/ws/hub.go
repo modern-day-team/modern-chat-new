@@ -122,6 +122,10 @@ type Hub struct {
 	// membersCache 会话成员 id 列表短 TTL 缓存（见 membercache.go），
 	// REST 侧成员变更经 Notifier.InvalidateMembers 失效。
 	membersCache sync.Map // convID -> *membersEntry
+	// memberFlights / relatedFlights 缓存 miss 时的在途查询合并，防止同一会话/用户在
+	// 冷启动或刚失效瞬间被多连接并发打穿（只合并进行中的查询，不缓存结果）。
+	memberFlights  *uintSliceFlight
+	relatedFlights *uintSliceFlight
 	// relatedCache 用户「相关受众」短 TTL 缓存（见 presence.go）：上下线广播
 	// 每次要取同会话全部成员 ∪ 好友，最热的高频查库路径之一。
 	relatedCache sync.Map // userID -> *relatedEntry
@@ -190,8 +194,10 @@ func newShard() *shard { return &shard{conns: make(map[uint]map[*Client]struct{}
 func NewHub(deps *Deps) *Hub {
 	h := &Hub{
 		deps: deps, done: make(chan struct{}), outboxWake: make(chan struct{}, 1),
-		calls:   newCallManager(),
-		ipConns: make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
+		calls:          newCallManager(),
+		memberFlights:  newUintSliceFlight(),
+		relatedFlights: newUintSliceFlight(),
+		ipConns:        make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
 	}
 	for i := range h.shards {
 		h.shards[i] = newShard()
@@ -286,6 +292,18 @@ func (h *Hub) evictIdleIPs() {
 	}
 }
 
+// connStateKey / connStateResult 供一轮巡检内复用同一账号+会话+token 版本的查询结果。
+type connStateKey struct {
+	uid uint
+	sid string
+	tv  int64
+}
+
+type connStateResult struct {
+	reason string
+	err    error
+}
+
 // sweepConns 定时复核全部既有连接（见 connSweepInterval）。
 // 只收集指针、在分片锁外判定：loadConnState 会查库，不能持锁；失效连接只用
 // requestKick 关闭，不投递 error 帧 —— Unregister 会并发关闭 c.send，
@@ -302,20 +320,32 @@ func (h *Hub) sweepConns() {
 		}
 		s.mu.RUnlock()
 	}
+	// 同一账号的多端（最多 maxConnsPerUser 条）共享同一 uid/sid/tv 的判定结果：
+	// 一轮巡检只查一次库，避免 8 个标签页放大成 8 次查询。
+	cache := make(map[connStateKey]connStateResult)
 	for _, c := range conns {
 		if time.Since(time.Unix(0, c.connStateAt.Load())) < connStateTTL {
 			continue // 刚由上行帧复核过
 		}
-		reason, err := h.loadConnState(c)
-		if err != nil {
-			slog.Warn("ws conn sweep lookup failed, skip", "uid", c.UserID, "err", err.Error())
+		key := connStateKey{uid: c.UserID, sid: c.sid, tv: c.tv}
+		res, ok := cache[key]
+		if !ok {
+			res.reason, res.err = h.loadConnState(c)
+			cache[key] = res
+			if res.err != nil {
+				slog.Warn("ws conn sweep lookup failed, skip", "uid", c.UserID, "err", res.err.Error())
+			}
+			if res.reason != "" {
+				slog.Warn("ws conn swept: state changed", "uid", c.UserID, "sid", c.sid, "reason", res.reason)
+			}
+		}
+		if res.err != nil {
 			continue
 		}
-		if reason == "" {
+		if res.reason == "" {
 			c.connStateAt.Store(time.Now().UnixNano())
 			continue
 		}
-		slog.Warn("ws conn swept: state changed", "uid", c.UserID, "sid", c.sid, "reason", reason)
 		c.requestKick(true)
 	}
 }

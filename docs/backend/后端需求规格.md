@@ -197,7 +197,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/ownership-transfers/staff` | — | `{staff}`；候选管理员（规范端点） |
 | GET `/api/admin/ownership/pending` / POST `transfer` / `respond` / `cancel` / GET `staff` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
-| GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值** |
+| GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值**。响应带强 `ETag`；请求带匹配的 `If-None-Match` 时返回 `304` 且无响应体（配置未变时前端轮询不再传整份 JSON）；序列化结果做 2 秒上限缓存，且配置版本（`SettingStore.Revision`）变化时**立即失效**；构建失败返回 `500 {"error":"站点配置读取失败"}`，不会把错误体当配置下发 |
 | GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
 | PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；**存在性感知**：请求里没出现的分区不写库，旧值保留；`smtp`（邮件通道 / SES）与 `storage`（对象存储 / CDN）两个分区再做字段级判断——分区内没提交的字段同样不写库（如只渲染 SMTP 表单不会清空已配置的 SES 模板 ID 或 `storage.publicBase`）；显式提交空串仍会写入，可用于主动清空非敏感项；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
 | GET `/api/admin/invites` | — | `InviteCode[]`（`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`，新→旧） |
@@ -358,7 +358,17 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 ## 7. 性能与并发
 
 - **单实例目标**：≥10,000 WS 并发在线；单消息端到端 P99 <100ms（同机）；历史分页 <20ms
-- **列表类接口的查询约束**：会话列表的成员数只能来自 `COUNT(*) ... GROUP BY conversation_id`（禁止物化成员行）；群搜索一次 `GROUP BY` 取全部成员数（禁止逐群 COUNT）；`/api/site` 的「是否已有账号」用 `LIMIT 1` 探测而不是 `COUNT(*)`
+- **列表类接口的查询约束**：会话列表的成员数只能来自 `COUNT(*) ... GROUP BY conversation_id`（禁止物化成员行）；群搜索一次 `GROUP BY` 取全部成员数（禁止逐群 COUNT）；`/api/site` 的「是否已有账号」用 `LIMIT 1` 探测而不是 `COUNT(*)`，且一旦探测到 `true` 就单向记忆化（该事实只会 false→true），轮询不再逐次打库；`/api/site` 的序列化结果带强 `ETag`，2 秒上限缓存命中需同时满足配置 revision 未变，匹配 `If-None-Match` 时返回 304 无响应体
+- **鉴权热路径合并查询**：启用会话表时，`Auth` / `UploadAuth` / WS 连接巡检用一次 `JOIN user_sessions ... AND revoked_at IS NULL` 同时取「未撤销会话 + 用户轻量行」，把每个已登录请求的两次 SELECT 压成一次；撤销仍逐请求校验（JOIN 条件），失败路径才回退 `ByIDBasic + ActiveBySID` 以保留「用户失效 / 封禁 / 会话撤销」的区分提示。`ByIDSession` 与 `ByIDBasic` 一样跳过 `password_hash / avatar / avatar_thumb`，不可用于 Save 或密码校验
+- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 Auth / UploadAuth 请求共享**在途**查询结果，查询结束立即删除条目（不缓存已完成结果，撤销/封禁仍逐请求生效）。每个调用方拿到 `*model.User` 的独立浅拷贝，避免同一可变 struct 被多个请求的 gin.Context 共享；等待方受请求 `context` 约束，客户端断开/超时即返回；leader 查询使用脱离单次请求取消的 5 秒上限 context，避免数据库挂起把所有等待者拖死。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权只触发 1 次「用户 + 会话」查询
+- **会话活跃时间只写不读**：`SessionStore.TouchOnly` 只执行节流 UPSERT，不回读整行；Auth / WS 握手原本调用 `Touch` 并丢弃返回值，每次节流写库都白付一条 SELECT（10k 在线、60 秒节流约 167 次/秒）
+- **WS 握手一次轻量 JOIN**：握手改用 `ByIDSession` 一次取「未撤销会话 + 用户轻量行」，不再 `ByID` 全行读取（旧实现会读 `password_hash` 与 `avatar` MEDIUMTEXT）；失败路径才回查以保留登录失效/封禁/会话撤销的区分提示
+- **WS 巡检一轮一查**：`sweepConns` 在一轮巡检内按 `(uid, sid, tv)` 缓存 `loadConnState` 结果，同一账号的多端（最多 8 条）共享一次判定；单账号多标签页不再把巡检查询放大成 N 次
+- **WS 成员/受众缓存 singleflight**：`MemberUserIDsCached` 与 `relatedUsers` 在缓存 miss 时合并同 key 的在途查询（查询结束即删，不缓存结果）；大群同帧扇出或缓存刚失效时，多连接不再重复打同一张成员表/好友表
+- **上传静态文件零冗余 stat**：`/uploads` 由 `os.Open` + `Stat` 一次后直接交给 `http.ServeContent`，由标准库处理 Range/206、If-Modified-Since、If-None-Match/304 与 HEAD；HEAD 额外用丢弃 body 的 writer 兜底，确保任何包装层都不会把文件内容写给 HEAD 客户端。旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）
+- **会话列表删除检测合并**：本人「仅自己删除」与管理员删除的标记随预览内容一次 `LEFT JOIN message_deletions` 查回；正常路径会话列表从 6 次查询降到 **4 次**（只有最后一条确实被删、需要回退时才补一次预览查询）
+- **Outbox 批量投递**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（不再先查 id、更新、再按 id 回查事件）、一次 `IN` 预取全部消息、一次装配引用摘要、一条 `DELETE ... IN` 批量确认；单批数据库往返约 **4–5 次**。失败仍逐条退避，顺序保持 Claim 的 id 升序，语义仍为至少一次。`DispatchNow`（无 outbox 的降级/集成测试路径）复用调用方已落库的消息对象，不再按 id 回查；仅在消息带引用时补一次摘要查询
+- **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询
 - **配置读取**：`SettingStore.Ops()` 返回解析后的缓存快照（`atomic.Pointer`），`Save/Invalidate` 必须同时失效该缓存，否则配置改动不即时生效
 - **上传流式 + 配额缓存**：multipart 分段直接流到存储层（本地：临时文件 + 原子改名；S3：先落临时文件再以已知长度 PutObject）；本地配额检查走 **60s TTL 缓存 + 上传成功增量累加**，不再每次上传 `filepath.Walk` 全目录
 - Hub 按 **userID** 64 分片锁（`shards[uid%64]`）；`userID -> []*Client` 多端在线，引用计数下线。按用户分片让同一用户的多端落在同一片，每次投递只锁一片
@@ -366,7 +376,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - 群成员上限 `chat.maxGroupMembers`（2–2000，默认 200；入群事务内 `SELECT ... FOR UPDATE` 原子校验）
 - 限流（内存令牌桶或 Redis，按 key 分桶）：登录/注册/找回 **每 IP 10 次/分**；发消息 **每用户 20 条/分**；插件安装 **每用户 5 次/分**；媒体上传 **每用户 10 次/分**；换绑邮箱验证码 **每用户 5 次/分**
 - 历史分页只走 `(conversation_id, id)` 游标，**禁止 OFFSET**
-- 压缩：REST `gin-contrib/gzip`（可选）；WS `permessage-deflate` 可开关（默认关）
+- 压缩：REST `gin-contrib/gzip` 固定 1 级（BestSpeed，实测 29KB JSON 126µs vs 默认 6 级 444µs，压缩后仅多 558B；静态资源由 nginx 预压缩，不走此中间件）；WS `permessage-deflate` 可开关（默认关）
 
 ## 8. 日志与监控
 

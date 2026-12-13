@@ -139,6 +139,9 @@ type SettingStore struct {
 
 	mu    sync.RWMutex
 	cache map[string]string // 解密后的明文缓存
+	// rev 配置版本：Save/Invalidate 递增，供上层（如 /api/site 的 ETag 响应缓存）
+	// 在配置变化时立即失效，而不是等 TTL 到期。
+	rev atomic.Uint64
 	// ops 解析后的业务规则缓存。
 	//
 	// Ops() 在每个请求里至少被调用 2 次（维护中间件 + handler 本身），
@@ -243,6 +246,7 @@ func (s *SettingStore) Save(updates map[string]string, by uint) error {
 	s.cache = nil // 失效缓存，下次读取重新加载
 	s.mu.Unlock()
 	s.ops.Store(nil) // 解析结果一并失效，否则新配置要等进程重启才生效
+	s.rev.Add(1)
 	return nil
 }
 
@@ -252,6 +256,13 @@ func (s *SettingStore) Invalidate() {
 	s.cache = nil
 	s.mu.Unlock()
 	s.ops.Store(nil)
+	s.rev.Add(1)
+}
+
+// Revision 当前配置版本。递增发生在 Save / Invalidate 之后，
+// 上层缓存可用它做「配置变化立即失效」的判断。
+func (s *SettingStore) Revision() uint64 {
+	return s.rev.Load()
 }
 
 // Ops 可在后台调整的业务规则（站点 / 聊天 / 上传）。

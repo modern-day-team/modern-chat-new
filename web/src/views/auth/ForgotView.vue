@@ -10,6 +10,7 @@ import { KeyIcon, LockOnIcon, MailIcon } from 'tdesign-icons-vue-next'
 
 import AuthScene from '@/components/common/AuthScene.vue'
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
+import TdConfig from '@/components/common/TdConfig.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { authApi } from '@/core/network/endpoints'
 
@@ -107,6 +108,7 @@ onMounted(() => {
 
 <template>
   <div class="auth-page">
+    <TdConfig>
     <AuthScene />
 
     <div class="auth-top">
@@ -197,6 +199,7 @@ onMounted(() => {
         </div>
     </div>
     </main>
+    </TdConfig>
   </div>
 </template>
 

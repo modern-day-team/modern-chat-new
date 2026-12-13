@@ -6,7 +6,6 @@ import UiInput from '@/components/ui/UiInput.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import { computed, ref } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
-import { List as TList, ListItem as TListItem } from 'tdesign-vue-next'
 import { AddIcon, ChatIcon, SearchIcon, UserCircleIcon } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
@@ -434,10 +433,11 @@ const sortedConvs = computed(() => {
 
     <div v-if="kw.trim()" class="mc-sidebar__results">
       <div v-if="userResults.length" class="mc-sidebar__group-label">{{ t('chat.groupUsers') }}</div>
-      <TList v-if="userResults.length">
-        <TListItem
+      <div v-if="userResults.length" class="mc-sidebar__result-list">
+        <button
           v-for="u in userResults"
           :key="u.id"
+          type="button"
           class="mc-sidebar__result-item"
           :class="{ 'is-busy': busyKey === `single-${u.id}` }"
           @click="startSingle(u)"
@@ -445,13 +445,14 @@ const sortedConvs = computed(() => {
           <AvatarBadge :name="u.nickname" :src="u.avatarThumb || u.avatar" :color="u.avatarColor" :size="32" />
           <span class="mc-sidebar__result-name">{{ u.nickname }}</span>
           <span class="text-placeholder">@{{ u.username }}</span>
-        </TListItem>
-      </TList>
+        </button>
+      </div>
       <div v-if="groupResults.length" class="mc-sidebar__group-label">{{ t('chat.groupChats') }}</div>
-      <TList v-if="groupResults.length">
-        <TListItem
+      <div v-if="groupResults.length" class="mc-sidebar__result-list">
+        <button
           v-for="g in groupResults"
           :key="g.id"
+          type="button"
           class="mc-sidebar__result-item"
           :class="{ 'is-busy': busyKey === `join-${g.id}` }"
           @click="joinGroup(g)"
@@ -464,8 +465,8 @@ const sortedConvs = computed(() => {
           />
           <span class="mc-sidebar__result-name">{{ g.name }}</span>
           <span class="text-placeholder num">{{ t('chat.membersCount', { n: g.memberCount }) }}</span>
-        </TListItem>
-      </TList>
+        </button>
+      </div>
       <div v-if="messageResults.length" class="mc-sidebar__group-label">{{ t('chat.groupMessages') }}</div>
       <button
         v-for="hit in messageResults"
@@ -733,8 +734,19 @@ const sortedConvs = computed(() => {
   padding: 6px 8px 10px;
 }
 
+.mc-sidebar__result-list {
+  display: flex;
+  flex-direction: column;
+}
+
 .mc-sidebar__result-item {
   cursor: pointer;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   border-radius: var(--mc-radius-sm);
   display: flex;
   align-items: center;

@@ -200,9 +200,13 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 | 主题 | 做法 | 现状 |
 |---|---|---|
-| 组件体积 | 迁移到自研 `Ui*` 后，TDesign 只剩后台表格/页签与认证页表单；**不写 `app.use(TDesign)`**，仍在用的组件按需 import。插件声明式渲染器（`components/declarative`）里的 `Select` 体积大（约 140 KB）且插件消息里不常见，经 `MessageRow` 静态引入会被拉进聊天首屏——已改为 `DeclarativeSelect.vue` 挂载时按需动态加载，仅插件确实渲染 `select` 节点时才加载该 chunk | TDesign 主体不占首屏；`Select` 已懒加载移出首屏 |
-| 分包 | `manualChunks` 只固定框架核心为 `vendor`；后台页按路由分包，不进首屏 | 首屏约 **161 KB / 21 请求**（未压缩） |
-| 传输压缩 | 构建生成 `.gz` / `.br`，nginx `gzip_static on` 优先发预压缩文件 | 首屏 **161 KB → 约 65 KB** |
+| 组件体积 | 迁移到自研 `Ui*` 后，TDesign 只剩后台表格/页签与认证页表单；**不写 `app.use(TDesign)`**，仍在用的组件按需 import。插件声明式渲染器（`components/declarative`）里的 `Select` 体积大（约 140 KB）且插件消息里不常见，经 `MessageRow` 静态引入会被拉进聊天首屏——已改为 `DeclarativeSelect.vue` 挂载时按需动态加载，仅插件确实渲染 `select` 节点时才加载该 chunk；侧栏搜索结果已去掉 TDesign `List`，改成语义化 `button`（`type="button"`，保留 Enter/Space 原生键盘行为）；`VideoPlayer`（视频消息）、`MergeForwardCard`（合并转发）、`ImageLightbox`（点开大图）改为 `defineAsyncComponent`，登录页 `qrcode` 编码库改为点「扫码登录」时动态 import；插件宿主 `usePluginHost` 改为 `pluginHostLazy` 按需加载（先查 active 清单，无启用插件完全不下载宿主 chunk；插件消息经 `whenPluginHost()` 等待宿主就绪，不再永久标记失败）；插件消息的 `DeclarativeNodes` 也改为 `defineAsyncComponent`，只有渲染成功的插件消息才加载（含 TDesign 表单控件与 markdown 解析器，gzip 6.8 KB） | TDesign 主体不占首屏；`Select`、视频、合并转发、灯箱、二维码库、插件宿主、声明式渲染器均按需 |
+| 入口依赖 | `App.vue` 不再静态 import 会话状态机（`stores/conversations`）：标签页未读角标改由 `stores/badge` 承接，会话 store 加载后就地同步总数。TDesign `ConfigProvider` 也下沉到认证/后台视图内的 `TdConfig`，聊天/落地页入口不再预加载 TDesign core | 登录/首页少下 `conversations` chunk（gzip **-17.9 KB**）；首屏再省 TDesign core（gzip **-23.6 KB**）；登录页扫码库按需（gzip **-8.6 KB**） |
+| 插件宿主 | 聊天引导只拉 active 清单（小接口），**没有启用插件时完全不下载** `usePluginHost`（gzip 11.3 KB）；有插件、打开插件管理抽屉或插件页面时才动态 import，插件消息渲染经 `whenPluginHost()` 等待宿主就绪。「无启用插件」负结果缓存 30 秒，避免切会话/插件消息渲染反复拉清单；插件抽屉 force=true 绕过负缓存 | 无插件站点聊天首开少 **11.3 KB gzip**；无插件时不会反复请求 active 清单；插件功能不回归 |
+| TDesign 文案 | TDesign core 已内置 `zh_CN` 默认值，中文不再重复打包；只有英文界面才动态 `import('tdesign-vue-next/es/locale/en_US')`（2.3 KB gzip），切语言热更新。locale 由 `components/common/TdConfig.vue` 在认证/后台路由内加载 | 入口去掉两份静态 locale；`en_US` 独立 chunk |
+| 轮询与首屏请求 | `/api/site` 每 30 秒带 `If-None-Match`，304 时保留内存 config 与对象引用；登录/注册响应已带回 user，进入聊天页不再重复 `/api/me`；插件宿主与列表并行加载，仍等宿主就绪再绑帧监听 | 聊天首屏少 1 RTT；配置未变零响应体、零订阅重算 |
+| 分包 | `manualChunks` 只固定框架核心为 `vendor`；后台页按路由分包，不进首屏 | 首屏 **14 请求 / 269.0 KB**（gzip **90.7 KB**，2026-12-14 实测；初版基线 gzip 133.0 KB）；聊天路由 chunk **29.1 KB gzip**（拆视频/合并转发/灯箱/声明式渲染器前 33.6 KB）；登录页扫码库 **8.6 KB gzip**、插件宿主 **11.3 KB gzip**、声明式渲染器 **6.8 KB gzip** 均按需 |
+| 传输压缩 | 构建生成 `.gz` / `.br`，nginx `gzip_static on` 优先发预压缩文件 | 首屏 **269.0 KB → 90.7 KB gzip**（-66.3%） |
 | 长列表 | 消息流用 `vue-virtual-scroller`；实测 2000 条历史只渲染 21 个 DOM | 已在 `MessagePane` |
 | 图片 | 头像加 `loading="lazy" + decoding="async"`（100 个会话原本同时发 100 个请求）；消息图片**不能** lazy（与 DynamicScroller 测量冲突，见 §8.2） | 已处理 |
 | 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive` | 已处理 |
@@ -216,7 +220,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - 消息列表虚拟滚动后滚动 60 fps（p95 28.5 ms）；
 - 打开 2000 条历史有 115 ms 长任务，是纯 DOM 渲染（每条消息 27 个节点），优化需砍结构、样式回归风险高，**属一次性开销，不做**；
 - 会话列表加了 `content-visibility: auto` 会让 `scrollHeight` 从估算值跳到实测值（滚动条"跳一下"），**已回退**；
-- dev 环境测出的 112 MB 堆 / 55 MB 传输是 DevTools + 未压缩模块造成的假象，生产是 3.4 MB / 161 KB，**结论必须基于 `vite preview`**。
+- dev 环境测出的 112 MB 堆 / 55 MB 传输是 DevTools + 未压缩模块造成的假象，生产首屏是 269.0 KB（gzip 90.7 KB），**结论必须基于 `vite preview`**。
 
 > **踩坑提醒**：TDesign 组件并非都支持裸 `v-model`。
 > `Drawer` / `Dialog` / `Popup` 只有 `visible` prop，必须写 `v-model:visible="xxx"`；
@@ -422,7 +426,8 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 - 消息图片容器固定 4:3（`aspect-ratio: 4/3`，宽 `min(240px, 62vw)`），`object-fit: contain` 完整显示画面；**不再用 `min-height: 80px` 加自然高度**，否则图片到达时会把虚拟列表整段撑高。同理视频固定 16:9、贴纸固定 120×120。
 
 **代码分割 / Tree Shaking**：
-- 主 web：10 条路由全部 `() => import()`；框架核心固定 `vendor`，`tdesign-icons-vue-next` 独立 `icons` chunk 避免跨路由重复下载；TDesign 组件仍跟随引用它的路由分包（首屏登录页不下载后台 Table/Drawer）。
+- 主 web：10 条路由全部 `() => import()`；框架核心固定 `vendor`；`tdesign-icons-vue-next` 按名导入（不 `import *`），由 Rollup 合并进引用它的路由 chunk；TDesign 组件仍跟随引用它的路由分包（首屏登录页不下载后台 Table/Drawer）。
+- 2026-12-14 首屏优化：`App.vue` 不再静态引入会话状态机（未读角标改走轻量 `stores/badge`，少下 `conversations` chunk gzip 17.9 KB）；TDesign locale 中文复用组件库内置 `zh_CN`、英文才按需加载 2.3 KB gzip；侧栏搜索结果去掉 TDesign `List`；`ConfigProvider` 下沉到认证/后台视图内的 `TdConfig`，聊天/落地页入口不再加载 TDesign core（gzip 23.6 KB）；`VideoPlayer`/`MergeForwardCard`/`ImageLightbox` 改为异步组件，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主改为 `pluginHostLazy`（无启用插件不下载，gzip 11.3 KB）；插件消息的 `DeclarativeNodes` 改为异步组件（仅插件消息渲染时加载，gzip 6.8 KB）。首屏 14 请求、gzip 133.0→90.7 KB（-31.8%）。
 - 插件声明式渲染器的 `Select`（约 140 KB）原先经 `MessageRow` 静态引入被拉进聊天首屏，改为 `DeclarativeSelect.vue` 挂载时 `import('tdesign-vue-next/es/select')` 按需加载，仅插件渲染 `select` 节点时加载；实测 `select` chunk 从首屏关键路径移出，懒加载 chunk 104 KB（gzip 32 KB），首屏不再为罕见插件控件买单。
 - 官网：三个页面改路由懒加载；`marked` 动态 import 并模块级缓存；页面 CSS（home/docs/market）由各自 View import，首屏 CSS 只留令牌/基础/外壳。取消被抬高的 `chunkSizeWarningLimit: 900`，让大包重新暴露。
 - 实测：官网首屏 JS 244KB 单包 → `index 34KB + vue-vendor 151KB`（vendor 可长期缓存），`marked 37KB` 仅文档页加载；首屏 CSS 37.6KB → 22.2KB。

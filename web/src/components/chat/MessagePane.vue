@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { DynamicScroller, DynamicScrollerItem } from 'vue-virtual-scroller'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { ArrowLeftIcon, ChatIcon } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
-import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import MessageComposer from './MessageComposer.vue'
 import E2EEPanel from './E2EEPanel.vue'
 import { useE2EEStore } from '@/stores/e2ee'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
-import { usePluginHost } from '@/composables/usePluginHost'
+import { pluginHost, whenPluginHost } from '@/composables/pluginHostLazy'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatDateLabel, formatHm } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
@@ -38,12 +37,14 @@ const convStore = useConversationsStore()
 const favorites = useFavoritesStore()
 const layout = useLayoutStore()
 const prefs = usePrefsStore()
+
+/** 图片灯箱只在点开预览时使用，按需加载，不让所有聊天首屏为它买单 */
+const ImageLightbox = defineAsyncComponent(() => import('@/components/common/ImageLightbox.vue'))
 const ws = useWsStore()
 const siteStore = useSiteStore()
 const e2eePanelVisible = ref(false)
 const e2eeStore = useE2EEStore()
 const e2eeEnabled = computed(() => convStore.currentConvId != null && e2eeStore.isEnabled(convStore.currentConvId!))
-const host = usePluginHost()
 const { t, te } = useAppI18n()
 
 const scrollerRef = ref<{ $el: HTMLElement } | null>(null)
@@ -232,7 +233,7 @@ watch(
     stickToBottom.value = true
     unseenCount.value = 0
     scrollToBottom()
-    if (id !== undefined) host.notifyConvOpen(id)
+    if (id !== undefined) void whenPluginHost().then((h) => h?.notifyConvOpen(id))
   },
   { immediate: true },
 )
@@ -740,7 +741,7 @@ const PLUGIN_ACTION_PREFIX = 'plug:'
 
 function pluginActionItems(m: Message, dividerFirst: boolean): ContextMenuItem[] {
   if (m.isRecalled || m.id <= 0) return []
-  return host.pluginActions().map((a, i) => ({
+  return (pluginHost.value?.pluginActions() ?? []).map((a, i) => ({
     key: `${PLUGIN_ACTION_PREFIX}${a.pluginId}:${a.id}`,
     label: a.label,
     dividerBefore: i === 0 && dividerFirst,
@@ -798,14 +799,16 @@ function onMenuSelect(key: string) {
   // 插件动作：plug:<pluginId>:<actionId>，只投递给该插件
   if (key.startsWith(PLUGIN_ACTION_PREFIX)) {
     const [, pluginId, ...rest] = key.slice(PLUGIN_ACTION_PREFIX.length).split(':')
-    host.runMessageAction(Number(pluginId), rest.join(':'), {
-      id: m.id,
-      conversationId: m.conversationId,
-      senderId: m.senderId,
-      msgType: m.msgType,
-      content: m.content,
-      createdAt: m.createdAt,
-    })
+    void whenPluginHost().then((h) =>
+      h?.runMessageAction(Number(pluginId), rest.join(':'), {
+        id: m.id,
+        conversationId: m.conversationId,
+        senderId: m.senderId,
+        msgType: m.msgType,
+        content: m.content,
+        createdAt: m.createdAt,
+      }),
+    )
     return
   }
 

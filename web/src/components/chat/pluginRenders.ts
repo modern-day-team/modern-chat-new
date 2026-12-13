@@ -6,7 +6,7 @@
 import { reactive } from 'vue'
 
 import type { Message } from '@/types/proto'
-import { usePluginHost } from '@/composables/usePluginHost'
+import { whenPluginHost } from '@/composables/pluginHostLazy'
 import type { UIDescNode } from '@/types/proto'
 
 export interface RenderedDesc {
@@ -15,29 +15,38 @@ export interface RenderedDesc {
 
 export const renderedMap = reactive<Record<number, RenderedDesc | 'failed' | undefined>>({})
 
+/** 正在等待宿主/渲染的消息 id：防止宿主加载期间同一消息重复发起请求 */
+const pending = new Set<number>()
+
 export function ensureRendered(m: Message) {
   // chatcard 是内核类型，不走插件渲染管线
   if (m.msgType === 'text' || m.msgType === 'chatcard' || m.isRecalled) return
-  if (renderedMap[m.id] !== undefined) return
-  const host = usePluginHost()
-  if (!host.hasRenderer(m.msgType)) {
-    renderedMap[m.id] = 'failed'
-    return
-  }
-  let payload: unknown = m.content
-  try {
-    payload = JSON.parse(m.content)
-  } catch {
-    /* 非 JSON 原样传给插件 */
-  }
-  host
-    .requestRender(m.msgType, payload)
-    .then((panel) => {
+  if (renderedMap[m.id] !== undefined || pending.has(m.id)) return
+  pending.add(m.id)
+  void (async () => {
+    try {
+      // 宿主按需加载：没有启用插件时返回 null，按「无渲染器」处理；
+      // 宿主仍在加载时这里等待，期间渲染占位，而不是把消息永久标成失败。
+      const host = await whenPluginHost()
+      if (renderedMap[m.id] !== undefined) return
+      if (!host || !host.hasRenderer(m.msgType)) {
+        renderedMap[m.id] = 'failed'
+        return
+      }
+      let payload: unknown = m.content
+      try {
+        payload = JSON.parse(m.content)
+      } catch {
+        /* 非 JSON 原样传给插件 */
+      }
+      const panel = await host.requestRender(m.msgType, payload)
       renderedMap[m.id] = panel ? { nodes: panel.body } : 'failed'
-    })
-    .catch(() => {
+    } catch {
       renderedMap[m.id] = 'failed'
-    })
+    } finally {
+      pending.delete(m.id)
+    }
+  })()
 }
 
 export function isRenderedOk(m: Message): boolean {

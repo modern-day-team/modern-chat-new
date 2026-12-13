@@ -2,16 +2,17 @@
 import { computed } from 'vue'
 
 import DeclarativeNodes from '.'
-import { usePluginHost } from '@/composables/usePluginHost'
+import { pluginHost, whenPluginHost } from '@/composables/pluginHostLazy'
 import type { UIDescNode } from '@/types/proto'
-
-const host = usePluginHost()
 
 /** 面板稳定 id → 可变节点副本。host.state.panels 是 readonly 的响应式对象，
  * 模板里直接 JSON.parse(JSON.stringify(body)) 会随宿主每次重渲全量深拷贝、
  * DeclarativeNodes 也因 props 引用变化被整体重建；这里按面板引用缓存副本，
- * 仅在插件下发新面板（addSidePanel 更新）时重新拷贝。 */
+ * 仅在插件下发新面板（addSidePanel 更新）时重新拷贝。
+ * 宿主未加载（站点没有启用插件）时 panels 为空，也不会为此下载宿主 chunk。 */
 const mutablePanels = computed(() => {
+  const host = pluginHost.value
+  if (!host) return []
   const out: Array<{ pluginId: number; title: string; nodes: UIDescNode[] }> = []
   for (const [id, panel] of Object.entries(host.state.panels)) {
     out.push({
@@ -24,7 +25,9 @@ const mutablePanels = computed(() => {
 })
 
 function onPanelAction(pluginId: number) {
-  return (action: string, value?: unknown) => host.panelAction(pluginId, action, value)
+  return (action: string, value?: unknown) => {
+    void whenPluginHost().then((host) => host?.panelAction(pluginId, action, value))
+  }
 }
 </script>
 

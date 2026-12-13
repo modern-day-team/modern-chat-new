@@ -1,23 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
-import { ConfigProvider as TConfigProvider } from 'tdesign-vue-next'
-import type { GlobalConfigProvider } from 'tdesign-vue-next'
-import enConfig from 'tdesign-vue-next/es/locale/en_US'
-import zhConfig from 'tdesign-vue-next/es/locale/zh_CN'
 import { useRoute } from 'vue-router'
 
 import MaintenanceView from '@/views/auth/MaintenanceView.vue'
 import UiDialogHost from '@/components/ui/UiDialogHost.vue'
 import UiMessageHost from '@/components/ui/UiMessageHost.vue'
 import { useAuthStore } from '@/stores/auth'
-import { useConversationsStore } from '@/stores/conversations'
-import { usePrefsStore } from '@/stores/prefs'
+import { useBadgeStore } from '@/stores/badge'
 import { useSiteStore } from '@/stores/site'
 
-const prefs = usePrefsStore()
 const site = useSiteStore()
 const auth = useAuthStore()
-const conv = useConversationsStore()
+const badge = useBadgeStore()
 const route = useRoute()
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -57,9 +51,9 @@ const inMaintenance = computed(
 
 // 浏览器标签页标题：聊天页未读时加 `(N)` 前缀，切走后恢复站点名。
 // 免打扰会话不计入——标题是给用户看的提醒，要尊重免打扰。
-const unreadBadge = computed(() =>
-  conv.conversations.reduce((sum, c) => sum + (c.muted ? 0 : c.unreadCount), 0),
-)
+// 未读总数由会话 store 写入轻量 badge store：入口不再为了一个求和静态引入
+// 整个会话状态机（含 WS 帧处理 / E2EE / 分页），登录首屏少下一个 ~17KB gzip 的 chunk。
+const unreadBadge = computed(() => badge.unreadTotal)
 const docTitle = computed(() => {
   const base = site.config.name || 'ModernChat'
   if (route.path !== '/chat' || unreadBadge.value <= 0) return base
@@ -68,28 +62,20 @@ const docTitle = computed(() => {
 })
 
 watch(docTitle, (v) => (document.title = v), { immediate: true })
-
-// TDesign 组件内部文案（分页、空态等）跟随界面语言。
-// locale 包内的数组是只读字面量类型，与 GlobalConfigProvider 的可变类型不完全一致，此处按约定断言。
-const globalConfig = computed(
-  () => (prefs.lang === 'en-US' ? enConfig : zhConfig) as unknown as GlobalConfigProvider,
-)
 </script>
 
 <template>
-  <TConfigProvider :global-config="globalConfig">
-    <RouterView v-slot="{ Component }">
-      <Transition name="mc-route" mode="out-in">
-        <component :is="Component" />
-      </Transition>
-    </RouterView>
-    <!-- 维护页改为固定覆盖层：配置异步到达时不再把整棵 RouterView 换掉（整视口 CLS） -->
-    <div v-if="inMaintenance" class="mc-maintenance-layer">
-      <MaintenanceView />
-    </div>
-    <UiMessageHost />
-    <UiDialogHost />
-  </TConfigProvider>
+  <RouterView v-slot="{ Component }">
+    <Transition name="mc-route" mode="out-in">
+      <component :is="Component" />
+    </Transition>
+  </RouterView>
+  <!-- 维护页改为固定覆盖层：配置异步到达时不再把整棵 RouterView 换掉（整视口 CLS） -->
+  <div v-if="inMaintenance" class="mc-maintenance-layer">
+    <MaintenanceView />
+  </div>
+  <UiMessageHost />
+  <UiDialogHost />
 </template>
 
 <style scoped>

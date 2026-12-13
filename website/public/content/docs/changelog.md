@@ -26,6 +26,7 @@
 - **AI 审查升级到 Gatekeeper 0.7.9 并按「关不掉的思考」调优**：工作流固定 `gatekeeper==0.7.9`。0.7.9 新增全链路打点（生效参数、线路链含 key 序号、每次调用的耗时/思考字符数/finish_reason/tokens），实测发现 ovone 忽略 `thinking=disabled`（传了仍产生数千字符思考），压低 `MAX_TOKENS` 反而会被思考吃光导致空正文。因此改用「少轮次 + 小输入」：`GATEKEEPER_DEEP_REVIEW=0`（关第二遍专项审查，调用从 4 次降到 2–3 次）、`GATEKEEPER_MAX_CONTEXT_FILES=6`（原 8），不设 `MAX_TOKENS`（保持不限）。保留 `LLM_TOTAL_SECONDS=600` 整轮封顶。门禁口径不变（`--ci --fail-closed`）。
 - **AI 审查升级到 Gatekeeper 0.8.0 并恢复第二遍专项审查（按路径条件）**：工作流固定 `gatekeeper==0.8.0`，`GATEKEEPER_DEEP_REVIEW` 从 `0` 恢复为 `1`（回应此前「关闭第二遍削弱安全覆盖」的审查意见），同时新增 `GATEKEEPER_DEEP_REVIEW_PATHS` 按路径条件触发第二遍：仅当改动命中 `server/internal/api/**`、`server/internal/store/**`、`server/migrations/**`、`contracts/**`、`web/src/stores/e2ee.ts` 时才跑，未命中则跳过并在评论里标注，避免纯文案/样式 PR 白付双遍成本。其余沿用 0.7.9 的整轮封顶 600s、上下文 6 文件、不设 `MAX_TOKENS`。门禁口径不变（`--ci --fail-closed`）。
 - **AI 审查升级到 Gatekeeper 0.8.3 应对网关吞吐波动**：工作流固定 `gatekeeper==0.8.3`。实测 ovone 池同样 3 万输入耗时在 65s 与 541s 间波动 5 倍（两次 600s 零输出被预算掐断），故新增三项调优：`GATEKEEPER_LLM_CALL_SECONDS=240`（单次调用超时即换线，不让慢生成吃满整轮预算）、`GATEKEEPER_LLM_REASONING_EFFORT=low`（网关忽略 `thinking` 但认这个参数，压低思考长度）、`GATEKEEPER_FILE_CONTEXT=0`（不注入文件全文，输入从 31k 降到几千，替代原 `MAX_CONTEXT_FILES=6`）。保留 `TOTAL_SECONDS=600` 整轮封顶、按路径条件的第二遍审查与贵 key 故障转移；门禁口径不变（`--ci --fail-closed`）。
+- **AI 审查升级到 Gatekeeper 0.8.5**：工作流固定 `gatekeeper==0.8.5`，沿用 0.8.3 的 LLM 调优参数（`GATEKEEPER_LLM_CALL_SECONDS=240`、`GATEKEEPER_LLM_REASONING_EFFORT=low`、`GATEKEEPER_FILE_CONTEXT=0`、`GATEKEEPER_LLM_TOTAL_SECONDS=600`）与按路径条件的第二遍专项审查；门禁口径不变（`--ci --fail-closed`）。
 - **CodeQL 改用高级配置**：`server/go.mod` 位于子目录，默认设置的 autobuild 报「Go files were found but not processed」，Go 扫描实际为空。新增 `.github/workflows/codeql.yml`（`build-mode: manual` + `server/` 下 `go build ./...`），并停用仓库 default setup 避免重复分析；仍覆盖 `go` / `javascript-typescript` / `actions`。工作流声明 `workflow_dispatch`，可用 `gh workflow run codeql.yml --ref main` 立即刷新默认分支基线（auto-merge 用 `GITHUB_TOKEN` 的 push 不触发 `push` 工作流）。
 - **内核前端规则收敛与清理**：撤回提示的可见性/到期时刻统一到 `messageRules`（`recallNoticeVisible` / `recallNoticeDeadline`），消除 `MessagePane` 与会话 store 两处各自的 3 分钟 TTL；上传校验错误改用哨兵 + `errors.Is` 分类，不再靠错误文案字符串匹配。文件消息文件名复用下载层 `fileNameFromUrl`，修复带签名参数的预签名 URL 显示错误文件名；会话搜索加请求序号丢弃过期响应。清理 29 个中英文死 i18n 键（重复的 `auth.twofaDisable*` / `profile.uploading` 等）。
 - **E2EE 开关状态广播与关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员，关闭收紧到群主/管理员，防止普通成员把全群静默降级为明文；开关写 `admin_audits` 并向全体成员广播新增下行帧 `e2ee_state {convId, enabled, byUserId}`，其他端就地同步开关与密钥缓存。
@@ -34,6 +35,10 @@
 
 ### 修复
 
+- **`/api/site` 缓存不再让配置变更滞后**：序列化缓存命中新增「配置 revision 未变」条件，`SettingStore.Save / Invalidate` 递增版本后下一个请求立即重建；2 秒仅作为 TTL 上限，不再出现保存设置后仍返回旧文案/旧开关的窗口。构建（含 `HasUsers` 查询）移到互斥锁外，避免 DB 抖动时全站请求排队；构建失败返回 500 而不是把 `{"error":...}` 以 200 下发给前端。
+- **侧栏搜索结果恢复语义化按钮**：`div + role="button"` 改回原生 `<button type="button">`，Enter/Space 与读屏语义由浏览器提供，并补按钮样式重置（宽度/无边框/继承字体）。
+- **HEAD `/uploads` 确保不写 body**：`ServeContent` 之外再套一层丢弃 body 的 writer，HEAD 请求只返回头部（Content-Length/ETag 正常），并补 HEAD 回归测试。
+- **鉴权 singleflight 不再无界等待**：`Do` 接收请求 `context`，等待方在客户端断开/超时时立即返回；leader 查询使用独立 5 秒上限 context，避免一次数据库挂起拖住同 key 的所有并发请求。
 - **REST 客户端不再把异常响应当成功**：2xx 但响应体是 HTML/非 JSON/标量时抛 `502 服务返回了无法解析的响应`，避免 `{}` 被当作数组下发；会话列表与插件列表补 `Array.isArray` 兜底，接口异常时显示空列表而不是整栏白屏。
 - **官网文档站站内跳转恢复**：marked 会把中文文件名百分号编码，`resolveDocLink` 查表前未解码，导致 `docs/` 下约 40 条中文互链点击后被弹回首页；现在先 `decodeURIComponent` 再匹配 `LINK_MAP`。
 - **换绑邮箱再认证恢复**：`EmailCodeChange` 用中间件轻量行（`ByIDBasic` 省略 `password_hash`）做 bcrypt 比对，恒失败导致换绑链路死锁；改为先 `ByID` 重载整行。
@@ -44,6 +49,26 @@
 
 ### 性能
 
+- **插件宿主改为按需加载**：聊天引导只请求 active 清单（小接口），**没有启用插件时完全不下载** `usePluginHost`（gzip 11.3 KB）；有插件、打开插件管理抽屉或进入插件页面时才动态 import。插件消息渲染经 `whenPluginHost()` 等待宿主就绪，期间显示占位而不是永久标记失败；插件抽屉的启停/升级/卸载先确保宿主已启动，避免运行时未登记广播帧监听。「无启用插件」负结果缓存 30 秒，切会话/插件消息渲染不再反复拉清单；抽屉 force 绕过。无插件站点聊天首开少 **11.3 KB gzip**。
+- **WS 巡检一轮一查**：`sweepConns` 在一轮巡检内按 `(uid, sid, tv)` 复用 `loadConnState` 结果，同一账号最多 8 条连接不再把巡检查询放大 8 倍。
+- **登录页二维码库按需加载**：`qrcode` 从 `AuthView` 静态 import 改为点「扫码登录」时动态 import，登录路由少下约 **8.6 KB gzip**；账号密码登录流程不再加载二维码编码器。
+- **合并转发卡片按需加载**：`MergeForwardCard` 改为 `defineAsyncComponent`，聊天路由 chunk gzip 再降约 1.1 KB（30.1→29.0 KB）。
+- **会话活跃时间只写不读**：新增 `SessionStore.TouchOnly`，Auth 与 WS 握手的节流 Touch 不再回读整行（旧调用丢弃返回值，纯多一条 SELECT；10k 在线约省 167 次/秒）。
+- **WS 握手改为一次轻量 JOIN**：握手改用 `ByIDSession` 同时取「未撤销会话 + 用户轻量行」，不再 `ByID` 全行读取（旧实现每个握手都会读 `password_hash` 与 `avatar` MEDIUMTEXT）；失败路径才回查以保留原有错误提示。
+- **视频播放器与图片灯箱按需加载**：`VideoPlayer`（视频消息）与 `ImageLightbox`（点开大图）改为 `defineAsyncComponent`，聊天路由 chunk gzip 33.6→30.1 KB；文本/图片/语音用户不再下载视频播放逻辑。
+- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 `Auth` / `UploadAuth` 请求共享在途的「用户 + 会话」查询，查询结束立即删除条目不缓存结果（撤销仍逐请求生效）。每个调用方拿到 `*model.User` 的独立浅拷贝，避免同一可变 struct 进入多个 gin.Context；等待方受请求 `context` 约束，客户端断开/超时即返回；leader 查询用脱离单次请求取消的 5 秒上限 context，避免数据库挂起拖死所有等待者。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权从 N 次查询降为 1 次。
+- **上传静态文件去掉冗余 stat**：`/uploads` 改为一次 `os.Open` + `Stat` 后直接 `http.ServeContent`，Range/206、If-Modified-Since、If-None-Match/304 与 HEAD 全由标准库处理；HEAD 额外用丢弃 body 的 writer 兜底，保证任何包装层都不会给 HEAD 客户端写文件内容。旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）。新增 200/304/206/404/HEAD 回归测试。
+- **`/api/site` 轮询支持 ETag/304**：响应带强 ETag 并做 2 秒上限序列化缓存，但命中需同时满足配置版本（`SettingStore.Revision`）未变——后台保存设置后缓存立即失效，不再等 TTL；构建失败返回 `500 {"error":"站点配置读取失败"}`，不再以 200 下发错误体。匹配 `If-None-Match` 的轮询返回 304 无响应体，前端 304 时保留内存 config 对象引用。
+- **会话列表预览与删除标记一次查回**：本人「仅自己删除」与管理员删除的标记随预览内容用一条 `LEFT JOIN message_deletions` 查回；正常路径 `/api/conversations` 从 6 次查询降到 **4 次**（只有最后一条确实被删、需要回退时才补一次预览查询）。
+- **WS 成员/受众缓存 singleflight**：`MemberUserIDsCached` 与 `relatedUsers` 缓存 miss 时合并同 key 的在途查询（查询结束即删，不缓存已完成结果）；大群同帧扇出或缓存刚失效时，多连接不再重复打同一张成员表/好友表。
+- **鉴权热路径两次查询合并为一次**：启用会话表时，`Auth` / `UploadAuth` 用一条 `JOIN user_sessions ... AND revoked_at IS NULL` 同时取用户轻量行与会话状态，每个已登录 REST/附件请求少一次 DB 往返；撤销仍逐请求校验，失败路径才回查以保留「用户失效 / 封禁 / 会话撤销」的区分提示。`ByIDSession` 与 `ByIDBasic` 一样跳过密码哈希与头像大字段。
+- **WS 连接巡检同口径合并**：`loadConnState` 在会话表存在时改用一次 JOIN，10k 在线、每 45 秒一轮的巡检从约 444 QPS 降到约 222 QPS；账号删除/封禁/tv 失效/会话撤销的判定顺序与旧实现一致。
+- **聊天首屏少一次 RTT、插件与列表并行**：登录/注册/2FA 响应已带回完整 user，进入聊天页不再重复请求 `/api/me`（刷新后 user 为空仍会补拉）；插件宿主启动（拉清单与插件代码）与会话/好友/收藏列表并行，把串行等待降为两者较慢的一侧。
+- **Outbox 批量投递与全行领取**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（旧路径先查 id、更新、再按 id 回查事件），一次 `IN` 预取消息、一次引用摘要、一条 `DELETE ... IN` 确认；单批数据库往返从约 100–150 次降到 **4–5 次**。`DispatchNow` 复用已落库消息对象，不再按 id 回查。失败仍逐条指数退避，顺序与至少一次语义不变。
+- **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块统一查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询。
+- **REST 动态响应改用 1 级 gzip**：实测 29 KB JSON 压缩 126µs（默认 6 级 444µs，约 3.5× 快），压缩后仅多 558B；会话列表/消息页这类小体积高 QPS 接口显著降低 CPU。静态资源仍由 nginx 预压缩直接下发。
+- **`/api/site` 轮询不再逐次查库**：`hasUsers` 一旦探测到 `true` 就单向记忆化（该事实只会 false→true）。在线客户端每 30 秒轮询一次，此前 1 万在线约每分钟 2 万次 `EXISTS`，现在只在首个账号出现前查询。
+- **前端首屏 gzip 133.0 KB → 90.7 KB（-31.8%）**：`App.vue` 不再为了标签页未读角标静态引入整个会话状态机，改由 `stores/badge` 承接（登录/首页少下 `conversations` chunk 17.9 KB gzip）；TDesign `ConfigProvider` 下沉到认证/后台视图内的 `TdConfig`，聊天/落地页入口不再加载 TDesign core（23.6 KB gzip）；TDesign 中文复用组件库内置 `zh_CN`，英文 locale 改为按需加载（2.3 KB gzip）；侧栏搜索结果去掉 TDesign `List`；`VideoPlayer` / `MergeForwardCard` / `ImageLightbox` 改为 `defineAsyncComponent`，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主按需加载（无启用插件站点少下 11.3 KB gzip）；插件消息的 `DeclarativeNodes` 改为异步组件（仅插件消息渲染时加载，6.8 KB gzip）。首屏 14 请求（异步拆分多出极小共享 chunk）。
 - **消息分发改为落库即唤醒**：`message_outbox` 之前固定 500ms 轮询，接收端每条消息平均多 250ms 延迟、空载每秒 2 次事务；现在事务提交后 `NotifyOutbox` 非阻塞唤醒 worker，轮询降为 2s 兜底。
 - **收件箱单语句合并写**：原来先 upsert 200 行、再 UPDATE 同一批 200 行累加未读，一条群消息对 `user_conversations` 加两轮行锁；改为同一条 `ON DUPLICATE KEY UPDATE` 里用 `IF(...)` 递增未读，写放大与锁持有时间近似减半（公告写入同样合并）。
 - **会话列表预览不再读整列正文**：`previewMap` 改为 `LEFT(content, 80)`，20 个会话不再把最多 5000 字/条的正文整列拉回内存；保留 `enc1.` 前缀判断，E2EE 密文预览仍显示占位。

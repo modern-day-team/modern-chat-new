@@ -1,10 +1,11 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { convApi } from '@/core/network/endpoints'
 import { uuid } from '@/core/network/uuid'
 import type { Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
 import { useAuthStore } from './auth'
+import { useBadgeStore } from './badge'
 import { useE2EEStore } from './e2ee'
 import { isEncrypted as isCipher } from '@/core/crypto/message'
 import { recallNoticeVisible } from '@/components/chat/messageRules'
@@ -48,6 +49,16 @@ export const useConversationsStore = defineStore('conversations', () => {
   const convIdx = new Map<number, Conversation>() // convId -> conv
   /** 会话列表结构变化计数（整表拉取/增删/替换）：convById 的读取方据此重算 */
   const convListTick = ref(0)
+
+  // 浏览器标签页未读角标：写入轻量 badge store，App 入口不再依赖本模块。
+  // 免打扰会话不计入；会话对象上的 unreadCount 是原地修改，watch 的 getter
+  // 会跟踪到每个读数，列表整表替换同样会触发。
+  const badge = useBadgeStore()
+  watch(
+    () => conversations.value.reduce((sum, c) => sum + (c.muted ? 0 : c.unreadCount), 0),
+    (n) => badge.setUnreadTotal(n),
+    { immediate: true },
+  )
 
   function rebuildMsgIndex(convId: number) {
     const list = messagesByConv[convId]

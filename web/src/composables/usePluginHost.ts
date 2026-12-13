@@ -1195,10 +1195,12 @@ function createHost() {
     delete state.actions[pluginId]
   }
 
-  async function start() {
+  async function start(skipReload = false) {
     if (state.started) return
     const pluginsStore = usePluginsStore()
-    await pluginsStore.loadActive()
+    // 调用方（聊天引导）可能已拉过 active 清单并据此决定是否加载宿主，
+    // 此时跳过重复请求；手动启动 / 插件页启动仍按原样刷新清单。
+    if (!skipReload) await pluginsStore.loadActive()
     // 先订阅广播帧：单个插件代码拉取失败时，其余插件仍要能收到 message/recall/presence
     const ws = useWsStore()
     offFrame = ws.onFrame(handleBroadcastFrame)
@@ -1330,7 +1332,7 @@ function createHost() {
   }
 }
 
-type PluginHost = ReturnType<typeof createHost>
+export type PluginHost = ReturnType<typeof createHost>
 
 let host: PluginHost | null = null
 
