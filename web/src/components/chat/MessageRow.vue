@@ -16,7 +16,6 @@ import { ENC_PREFIX } from '@/core/crypto/message'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import VoiceMessage from './VoiceMessage.vue'
-import DeclarativeNodes from '@/components/declarative'
 import { FEATURES } from '@/config/features'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatHm } from '@/composables/format'
@@ -56,6 +55,13 @@ const VideoPlayer = defineAsyncComponent(() => import('./VideoPlayer.vue'))
 
 /** 合并转发卡片同样低频：只有 chatcard 消息才需要，按需加载。 */
 const MergeForwardCard = defineAsyncComponent(() => import('./MergeForwardCard.vue'))
+
+/**
+ * 插件消息的声明式 UI 渲染器：只有插件消息渲染成功后才需要。
+ * 它携带 TDesign 表单控件与 markdown 解析器，静态引入会让所有聊天用户
+ * 为「可能一条插件消息都没有」的运行时买单。
+ */
+const DeclarativeNodes = defineAsyncComponent(() => import('@/components/declarative'))
 
 /**
  * 图片加载淡入：骨架底色 → 原图，避免白块闪烁（稳定渲染）。

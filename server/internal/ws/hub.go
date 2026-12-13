@@ -122,6 +122,10 @@ type Hub struct {
 	// membersCache 会话成员 id 列表短 TTL 缓存（见 membercache.go），
 	// REST 侧成员变更经 Notifier.InvalidateMembers 失效。
 	membersCache sync.Map // convID -> *membersEntry
+	// memberFlights / relatedFlights 缓存 miss 时的在途查询合并，防止同一会话/用户在
+	// 冷启动或刚失效瞬间被多连接并发打穿（只合并进行中的查询，不缓存结果）。
+	memberFlights  *uintSliceFlight
+	relatedFlights *uintSliceFlight
 	// relatedCache 用户「相关受众」短 TTL 缓存（见 presence.go）：上下线广播
 	// 每次要取同会话全部成员 ∪ 好友，最热的高频查库路径之一。
 	relatedCache sync.Map // userID -> *relatedEntry
@@ -190,8 +194,10 @@ func newShard() *shard { return &shard{conns: make(map[uint]map[*Client]struct{}
 func NewHub(deps *Deps) *Hub {
 	h := &Hub{
 		deps: deps, done: make(chan struct{}), outboxWake: make(chan struct{}, 1),
-		calls:   newCallManager(),
-		ipConns: make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
+		calls:          newCallManager(),
+		memberFlights:  newUintSliceFlight(),
+		relatedFlights: newUintSliceFlight(),
+		ipConns:        make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
 	}
 	for i := range h.shards {
 		h.shards[i] = newShard()

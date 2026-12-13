@@ -34,7 +34,9 @@ func (h *Hub) MemberUserIDsCached(convID uint) ([]uint, error) {
 			return e.ids, nil
 		}
 	}
-	ids, err := h.deps.Convs.MemberUserIDs(convID)
+	ids, err := h.memberFlights.Do(convID, func() ([]uint, error) {
+		return h.deps.Convs.MemberUserIDs(convID)
+	})
 	if err != nil {
 		return nil, err
 	}

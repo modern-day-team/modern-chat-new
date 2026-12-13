@@ -364,8 +364,9 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - **会话活跃时间只写不读**：`SessionStore.TouchOnly` 只执行节流 UPSERT，不回读整行；Auth / WS 握手原本调用 `Touch` 并丢弃返回值，每次节流写库都白付一条 SELECT（10k 在线、60 秒节流约 167 次/秒）
 - **WS 握手一次轻量 JOIN**：握手改用 `ByIDSession` 一次取「未撤销会话 + 用户轻量行」，不再 `ByID` 全行读取（旧实现会读 `password_hash` 与 `avatar` MEDIUMTEXT）；失败路径才回查以保留登录失效/封禁/会话撤销的区分提示
 - **WS 巡检一轮一查**：`sweepConns` 在一轮巡检内按 `(uid, sid, tv)` 缓存 `loadConnState` 结果，同一账号的多端（最多 8 条）共享一次判定；单账号多标签页不再把巡检查询放大成 N 次
+- **WS 成员/受众缓存 singleflight**：`MemberUserIDsCached` 与 `relatedUsers` 在缓存 miss 时合并同 key 的在途查询（查询结束即删，不缓存结果）；大群同帧扇出或缓存刚失效时，多连接不再重复打同一张成员表/好友表
 - **上传静态文件零冗余 stat**：`/uploads` 由 `os.Open` + `Stat` 一次后直接交给 `http.ServeContent`，由标准库处理 Range/206、If-Modified-Since、If-None-Match/304 与 HEAD；旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）
-- **会话列表删除检测合并**：本人「仅自己删除」与管理员删除的消息用一条 `UNION` 查完，会话列表请求的数据库往返从 6 次降到 5 次
+- **会话列表删除检测合并**：本人「仅自己删除」与管理员删除的标记随预览内容一次 `LEFT JOIN message_deletions` 查回；正常路径会话列表从 6 次查询降到 **4 次**（只有最后一条确实被删、需要回退时才补一次预览查询）
 - **Outbox 批量投递**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（不再先查 id、更新、再按 id 回查事件）、一次 `IN` 预取全部消息、一次装配引用摘要、一条 `DELETE ... IN` 批量确认；单批数据库往返约 **4–5 次**。失败仍逐条退避，顺序保持 Claim 的 id 升序，语义仍为至少一次。`DispatchNow`（无 outbox 的降级/集成测试路径）复用调用方已落库的消息对象，不再按 id 回查；仅在消息带引用时补一次摘要查询
 - **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询
 - **配置读取**：`SettingStore.Ops()` 返回解析后的缓存快照（`atomic.Pointer`），`Save/Invalidate` 必须同时失效该缓存，否则配置改动不即时生效
