@@ -561,21 +561,32 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 	if err != nil {
 		return nil, err
 	}
+	// 「仅自己删除」回退：收齐需要回退的会话后一次查询，避免逐会话 LIMIT 1 的 N+1。
+	fallbackIDs := make([]uint, 0)
 	for i := range rows {
 		if rows[i].LastMessageID == nil || !deleted[*rows[i].LastMessageID] {
 			continue
 		}
-		id, at, err := s.latestVisible(userID, rows[i].ID)
-		if err != nil {
-			return nil, err
+		fallbackIDs = append(fallbackIDs, rows[i].ID)
+	}
+	fallback, err := s.latestVisibleMap(userID, fallbackIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].LastMessageID == nil || !deleted[*rows[i].LastMessageID] {
+			continue
 		}
-		if id == 0 {
+		f, ok := fallback[rows[i].ID]
+		if !ok {
 			rows[i].LastMessageID = nil
 			rows[i].LastMessageAt = nil
-		} else {
-			rows[i].LastMessageID = &id
-			rows[i].LastMessageAt = at
+			continue
 		}
+		id := f.id
+		at := f.at
+		rows[i].LastMessageID = &id
+		rows[i].LastMessageAt = &at
 	}
 
 	lastIDs := make([]uint64, 0, len(rows))
@@ -680,22 +691,38 @@ func (s *ConversationStore) deletedLastIDs(userID uint, ids []uint64) (map[uint6
 	return out, nil
 }
 
-// latestVisible 该用户在该会话仍可见的最近一条消息（已排除本人删除的消息）。
-func (s *ConversationStore) latestVisible(userID, convID uint) (uint64, *time.Time, error) {
-	var last struct {
-		ID        uint64
-		CreatedAt time.Time
+// latestVisibleMap 批量取每个会话里该用户仍可见的最近一条消息（排除本人/管理员删除的）。
+// 一次 IN 查询 + ROW_NUMBER 替代逐会话 LIMIT 1，避免会话列表的 N+1。
+func (s *ConversationStore) latestVisibleMap(userID uint, convIDs []uint) (map[uint]latestVisible, error) {
+	out := make(map[uint]latestVisible, len(convIDs))
+	if len(convIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ConversationID uint      `gorm:"column:conversation_id"`
+		ID             uint64    `gorm:"column:id"`
+		CreatedAt      time.Time `gorm:"column:created_at"`
 	}
 	err := s.db.Raw(`
-		SELECT m.id, m.created_at FROM messages m
-		LEFT JOIN message_deletions d ON d.message_id = m.id AND d.user_id = ?
-		WHERE m.conversation_id = ? AND d.message_id IS NULL AND m.admin_deleted_at IS NULL
-		ORDER BY m.id DESC LIMIT 1`, userID, convID).Scan(&last).Error
-	if err != nil || last.ID == 0 {
-		return 0, nil, err
+		SELECT conversation_id, id, created_at FROM (
+			SELECT m.conversation_id, m.id, m.created_at,
+			       ROW_NUMBER() OVER (PARTITION BY m.conversation_id ORDER BY m.id DESC) AS rn
+			FROM messages m
+			LEFT JOIN message_deletions d ON d.message_id = m.id AND d.user_id = ?
+			WHERE m.conversation_id IN ? AND d.message_id IS NULL AND m.admin_deleted_at IS NULL
+		) ranked WHERE rn = 1`, userID, convIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
 	}
-	at := last.CreatedAt
-	return last.ID, &at, nil
+	for _, r := range rows {
+		out[r.ConversationID] = latestVisible{id: r.ID, at: r.CreatedAt}
+	}
+	return out, nil
+}
+
+type latestVisible struct {
+	id uint64
+	at time.Time
 }
 
 // previewMap 消息预览（撤回显示固定文案）。
@@ -715,8 +742,10 @@ func (s *ConversationStore) previewMap(ids []uint64) (map[uint64]previewInfo, er
 		MsgType    string
 		IsRecalled bool
 	}
+	// 列表只需 80 字预览，不必把最长 5000 字的正文整列拉回内存；
+	// LEFT 保留 enc1. 前缀（5 字符），下方密文判断不受影响。
 	if err := s.db.Model(&model.Message{}).
-		Select("id, content, msg_type, is_recalled").
+		Select("id, LEFT(content, 80) AS content, msg_type, is_recalled").
 		Where("id IN ?", ids).
 		Scan(&rows).Error; err != nil {
 		return nil, err

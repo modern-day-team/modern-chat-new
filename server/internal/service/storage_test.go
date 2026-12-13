@@ -2,6 +2,8 @@ package service
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -315,6 +317,43 @@ func TestNewStorageFallsBackLocalWhenS3Incomplete(t *testing.T) {
 	}
 	if s.Kind() != "local" {
 		t.Fatalf("Kind = %q, want local", s.Kind())
+	}
+}
+
+// 上传校验错误必须能用 errors.Is 分类：handler 不再靠错误文案字符串匹配决定 400/500。
+// 同时确认包装后仍保留面向用户的中文提示（文案变化会被前端 i18n 映射感知）。
+func TestUploadSentinelErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"empty", ErrUploadEmpty, ErrUploadEmpty},
+		{"too large", fmt.Errorf("%w（30 MB）", ErrUploadTooLarge), ErrUploadTooLarge},
+		{"bad format", fmt.Errorf("%w（检测为 text/html）", ErrUploadFormat), ErrUploadFormat},
+		{"bad kind", ErrUploadKind, ErrUploadKind},
+	}
+	for _, c := range cases {
+		if !errors.Is(c.err, c.want) {
+			t.Fatalf("%s: errors.Is(%v, sentinel) = false", c.name, c.err)
+		}
+		if c.err.Error() == "" {
+			t.Fatalf("%s: 面向用户的文案为空", c.name)
+		}
+	}
+	// 无关错误不能被误判为上传校验失败（否则 500 会被吞成 400）。
+	if errors.Is(errors.New("disk full"), ErrUploadTooLarge) {
+		t.Fatal("无关错误不应匹配上传哨兵")
+	}
+
+	// detectType 返回的真实错误路径也要能被识别。
+	_, err := detectType("image", nil, 0)
+	if !errors.Is(err, ErrUploadEmpty) {
+		t.Fatalf("detectType 空文件应匹配 ErrUploadEmpty, got %v", err)
+	}
+	_, err = detectType("unknown", []byte("x"), 0)
+	if !errors.Is(err, ErrUploadKind) {
+		t.Fatalf("detectType 未知类型应匹配 ErrUploadKind, got %v", err)
 	}
 }
 
