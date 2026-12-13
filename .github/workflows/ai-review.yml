@@ -11,6 +11,7 @@ permissions:
   contents: write
   issues: write
   pull-requests: write
+  checks: write
 
 concurrency:
   group: ai-review-${{ github.event.pull_request.number }}
@@ -41,7 +42,7 @@ jobs:
 
       - name: 安装 Python 3.12
         if: steps.secret.outputs.enabled == 'true'
-        # gatekeeper 0.7.0 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
+        # Gatekeeper 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
@@ -51,7 +52,7 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.0
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.2
           gatekeeper review --ci --fail-closed --json
         env:
           GATEKEEPER_PLATFORM: github
@@ -60,8 +61,8 @@ jobs:
           GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
-          # 主线路连续 2 次上游 5xx 就切备用线路。0.7.0 默认 12 次，而一次 524 要等约 2 分钟，
-          # 默认值会耗尽 20 分钟的 job 超时，把所有 PR 卡在 Gatekeeper 上。
+          # 0.7.2 已切断慢失败，每条线路只试一次；这里保留 2 次作为保守阈值。
+          # 上游全线路失败时 --fail-closed 让 job 失败阻断合并，等恢复后重跑。
           GATEKEEPER_LLM_FAILOVER_AFTER: "2"
 
   auto-merge:
