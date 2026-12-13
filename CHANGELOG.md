@@ -14,6 +14,7 @@
 - **架构决策记录 ADR-0001**：明确生产只支持单个应用副本，消息投递语义为「数据库同事务 outbox 可靠 + WS 尽力投递 + 断线游标恢复」，不引入 Redis Streams / 状态外置；记录理由、接受的代价与重新评估触发条件。新增 `docs/architecture/adr/`，纳入官网文档映射与索引。
 - **消息可靠分发 Outbox**：`messages`、收件箱与 `message_outbox` 事件同事务写入；后台 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 消费，异步 fan-out `message` / `conv_change`、离线 Web Push 与 `message:new` 插件事件。进程崩溃不再出现「消息已入库但没广播」；失败按指数退避重试，超过 10 次保留 `failed` 行；租约过期可重新领取。消费语义为至少一次，前端按 message id / clientMsgId 去重。聊天与插件 `message.send` 两条链路统一走该队列。
 - **Outbox 可观测指标**：`/api/metrics` 新增 `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`；积压排障先看最老待投递事件年龄，指标沿用 60s TTL 缓存且不带高基标签。
+- **插件可渲染 Markdown 富文本消息**：描述式 UI 白名单新增 `markdown` 组件——插件把 Markdown 原文放进 `content`，宿主用安全子集解析器（标题/粗斜体/行内码/代码块/链接/列表/引用/分隔线）转成 `h()` 节点渲染；禁 `v-html`、链接仅 http(s)、正文 ≤20000 字符与块数上限，插件无法注入 HTML/脚本。新增示例插件 `markdown.plugin.js`（侧栏输入 + `md` 消息渲染器）并上架官网市场。9 项解析器单测。
 
 ### 变更
 

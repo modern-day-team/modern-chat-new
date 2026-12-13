@@ -13,7 +13,7 @@ Every plugin starts with a JSON comment block declaring `name`, `version`, `desc
 
 ## SDK
 
-The host object injected into user plugins is `api`. Bare `fetch` does not work inside the opaque-origin sandbox — use `api.request` instead. Responses are capped at 2 MB. SDK v5 adds conversation write operations, message history, file upload and declarative UI controls (`tabs`, `steps`, `empty`, `loading`, `upload`).
+The host object injected into user plugins is `api`. Bare `fetch` does not work inside the opaque-origin sandbox — use `api.request` instead. Responses are capped at 2 MB. SDK v5 adds conversation write operations, message history, file upload and declarative UI controls (`tabs`, `steps`, `empty`, `loading`, `upload`). A `markdown` component is also available: plugins supply plain Markdown text in `content` and the host parses it safely into rich text (no `v-html`, http(s)-only links, length/block caps), so plugins cannot inject HTML or scripts.
 
 ## Events
 
@@ -21,4 +21,4 @@ Plugins can subscribe to `message:new`, `message:recall` and `presence` (user pl
 
 ## Examples
 
-See `plugins/examples/` for user plugins (weather, search-kit, page-kit, ai-chat, power-kit) and `plugins/server-examples/` for WASM plugins. The website plugin market offers downloadable copies.
+See `plugins/examples/` for user plugins (weather, search-kit, page-kit, ai-chat, power-kit, markdown) and `plugins/server-examples/` for WASM plugins. The website plugin market offers downloadable copies.
