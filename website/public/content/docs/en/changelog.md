@@ -11,6 +11,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 ### Added
 
 - **End-to-end encryption E2EE (batch 1: crypto core and design)**: added `web/src/core/crypto/` (X25519 identity keys, passphrase-derived backup, ECDH/HKDF conversation-key wrapping, AES-256-GCM message envelope `enc1.`) with 12 unit tests covering round-trips, AAD binding and tamper detection. Threat model, key hierarchy and the server downgrade matrix are in the design doc §13.28. Protocol fields and golden contracts are unchanged (`enc1.` is a self-describing content prefix); conversation-level wiring and server endpoints land in later batches.
+- **Architecture decision record ADR-0001**: production officially supports a single application replica; message delivery is defined as "durable transactional outbox + best-effort WS + cursor recovery", with no Redis Streams or state externalization. Records rationale, accepted costs and reconsideration triggers. Adds `docs/architecture/adr/` and wires it into the docs site.
 
 ### Changed
 
