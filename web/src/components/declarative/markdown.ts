@@ -153,7 +153,7 @@ export function parseMarkdown(source: string): MdBlock[] {
     }
 
     // 标题：# / ## / ###
-    const heading = /^\s*(#{1,3})\s+(.+)$/.exec(line)
+    const heading = line.match(/^\s*(#{1,3})\s+(.+)$/)
     if (heading?.[1] && heading[2]) {
       blocks.push({ kind: 'heading', level: heading[1].length as 1 | 2 | 3, text: heading[2] })
       i += 1
@@ -172,14 +172,14 @@ export function parseMarkdown(source: string): MdBlock[] {
     }
 
     // 列表：- / * 无序，1. 有序；连续同类型行合并
-    const unordered = /^\s*[-*]\s+(.+)$/.exec(line)
-    const ordered = /^\s*\d+\.\s+(.+)$/.exec(line)
+    const unordered = line.match(/^\s*[-*]\s+(.+)$/)
+    const ordered = line.match(/^\s*\d+\.\s+(.+)$/)
     if (unordered || ordered) {
       const isOrdered = !!ordered
       const items: string[] = []
       const pattern = isOrdered ? /^\s*\d+\.\s+(.+)$/ : /^\s*[-*]\s+(.+)$/
       while (i < lines.length && blocks.length < MAX_BLOCKS) {
-        const match = pattern.exec(lines[i] ?? '')
+        const match = (lines[i] ?? '').match(pattern)
         if (!match?.[1]) break
         items.push(match[1])
         i += 1
