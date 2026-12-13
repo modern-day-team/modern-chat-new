@@ -52,21 +52,23 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.7
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.9
           gatekeeper review --ci --fail-closed --json
         env:
-          # 0.7.7 针对 ovone 524（单次约 125s）的成套治理：
-          # - 流式输出 + 慢失败超 30s 立即换线（内建默认），不再在慢线路上耗尽重试；
+          # 0.7.9：ovone 忽略 thinking 参数（传 disabled 仍产生数千字符思考），
+          # 所以靠「少轮次 + 小输入」控制耗时，而不是压 MAX_TOKENS（会被思考吃光导致空正文）：
           # - 整轮模型调用封顶 600s，避免叠加重试顶穿 job 的 20 分钟 timeout；
-          # - 单次请求超时 90s、上下文文件数 8，缩小 prompt 降低 prefill 撞超时概率。
+          # - DEEP_REVIEW=0 关掉第二遍专项审查，调用从 4 次压到 2–3 次；
+          # - 上下文文件数 6，输入更小、思考更短、prefill 更不易撞网关超时。
           GATEKEEPER_LLM_TOTAL_SECONDS: "600"
+          GATEKEEPER_DEEP_REVIEW: "0"
+          GATEKEEPER_MAX_CONTEXT_FILES: "6"
           GATEKEEPER_TIMEOUT_SECONDS: "90"
-          GATEKEEPER_MAX_CONTEXT_FILES: "8"
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
           GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
-          # 0.7.7 失败类型分维度：5xx/524/504 先换线路（慢失败超 30s 一次即换），
+          # 0.7.7+ 失败类型分维度：5xx/524/504 先换线路（慢失败超 30s 一次即换），
           # 只有 401/403/404/429 这类 key 问题才换 key。链为
           # .ai+便宜 → .cc+便宜 → .ai+贵 → .cc+贵；贵 key 是兜底，不在慢线路上空转烧钱。
           # GATEKEEPER_ACCESS_KEY 仍用于平台鉴权；LLM 走下面这组 key。
