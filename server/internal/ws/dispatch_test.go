@@ -106,3 +106,17 @@ func TestHubOnlineAndToUsersNoPanic(t *testing.T) {
 		t.Fatal("after unregister should be offline")
 	}
 }
+
+// E2EE 密文以 enc1. 前缀自描述；普通文本/其它前缀不得误判。
+func TestIsEncryptedContent(t *testing.T) {
+	for _, s := range []string{"enc1.AAAA", "enc1."} {
+		if !isEncryptedContent(s) {
+			t.Fatalf("应为密文: %q", s)
+		}
+	}
+	for _, s := range []string{"", "普通消息", "enc0.AAAA", "/uploads/a.png"} {
+		if isEncryptedContent(s) {
+			t.Fatalf("不应为密文: %q", s)
+		}
+	}
+}

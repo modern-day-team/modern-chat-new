@@ -82,6 +82,10 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.ConversationInvite{},
 		&model.PushSubscription{},
 		&model.EmailCode{},
+		// E2EE 会话级加密（生产由迁移 0042 建表）
+		&model.E2EEIdentity{},
+		&model.E2EEConvKey{},
+		&model.E2EEProtectedURL{},
 		&model.UserSession{},
 		&model.UserPluginData{},
 		&model.ServerPlugin{},

@@ -207,6 +207,23 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/version` | no auth | `{version, commit, buildTime}` (injected at build via ldflags; `go run` yields `dev/unknown`) |
 | GET `/api/metrics` | `Authorization: Bearer` required when `METRICS_TOKEN` is non-empty | Prometheus text format |
 
+#### 3.2.1 End-to-end encryption (opt-in per conversation)
+The server only relays public keys, passphrase-encrypted private-key backups and wrapped conversation keys; it never sees private keys or message bodies. Ciphertext is self-described by the `enc1.` content prefix, so **WS/REST field names and frame types are unchanged** (golden contracts need no edits).
+
+| Endpoint | Auth | Notes |
+|---|---|---|
+| PUT `/api/e2ee/identity` | login | `{publicKey, backup}`: base64url X25519 key (32 bytes decoded), backup ≤8KB |
+| GET `/api/e2ee/identity` | login | `{backup, registered}`: own private-key backup for cross-device restore |
+| GET `/api/e2ee/identities?userIds=1,2` | login | `{identities:{userId:publicKey}}` (≤500); unregistered users omitted |
+| GET `/api/e2ee/conversations/:id/key` | member | `{enabled, found, fromPublicKey?, wrappedKey?}` |
+| PUT `/api/e2ee/conversations/:id/keys` | member | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`; each target must be a member (≤500) |
+| PUT `/api/e2ee/conversations/:id` | member | `{enabled}`; disabling keeps keys so old ciphertext stays readable |
+| PUT `/api/e2ee/conversations/:id/protected-urls` | member | `{urls:[]}` of `/uploads/` paths (≤100) added to the orphan-GC protection set |
+
+- **Downgrade**: when `content` starts with `enc1.` the server skips profanity / chatcard deep checks / media URL ownership; `mentions` is cleared; length is checked on ciphertext bytes (≤48KB under the 64KB frame cap); previews are `{content:"", msgType:"encrypted"}`; search excludes `enc1.%`; orphan GC skips reported protected URLs.
+- **Key hierarchy**: X25519 identity key (private stays local); passphrase `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` backup; 32-byte conversation key wrapped per member via `ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM`; messages use `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`. See design doc §13.28.
+- **Limits**: no forward secrecy; membership changes need a re-wrap from a key-holding member; metadata (peers, time, `msgType`, ciphertext length) is visible; a lost passphrase cannot be recovered.
+
 ### 3.3 WebSocket (`/ws`)
 
 - Connection: `GET /ws?token=<JWT>`; the handshake validates signature, tv, session `sid` revocation and ban; failures close directly (401/403 responses)

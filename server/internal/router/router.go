@@ -142,6 +142,7 @@ func New(d Deps) *gin.Engine {
 	invites := store.NewInviteStore(d.DB)
 	loginAttempts := store.NewLoginAttemptStore(d.DB)
 	moderation := store.NewModerationStore(d.DB)
+	e2eeStore := store.NewE2EEStore(d.DB)
 	pushSubs := store.NewPushStore(d.DB)
 	plugins := store.NewPluginStore(d.DB)
 	pluginData := store.NewPluginDataStore(d.DB)
@@ -194,6 +195,7 @@ func New(d Deps) *gin.Engine {
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
 	convH := chatapi.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := chatapi.NewModerationHandler(users, convs, msgs, moderation)
+	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs)
 	stickerH := chatapi.NewStickerHandler(stickers, d.Storage)
 	fileH := chatapi.NewFileHandler(files, convs, d.Storage)
 	pluginH := plugapi.NewPluginHandler(d.Cfg, plugins, audits)
@@ -411,6 +413,15 @@ func New(d Deps) *gin.Engine {
 		authed.DELETE("/files/:id", fileH.Delete)
 		authed.GET("/favorites", convH.Favorites)
 		authed.GET("/search/messages", convH.SearchMessages)
+
+		// 端到端加密：身份公钥/备份、会话密钥封装、会话开关、GC 保护集
+		authed.PUT("/e2ee/identity", e2eeH.PutIdentity)
+		authed.GET("/e2ee/identity", e2eeH.GetIdentity)
+		authed.GET("/e2ee/identities", e2eeH.GetIdentities)
+		authed.GET("/e2ee/conversations/:id/key", e2eeH.GetConvKey)
+		authed.PUT("/e2ee/conversations/:id/keys", e2eeH.PutConvKeys)
+		authed.PUT("/e2ee/conversations/:id", e2eeH.SetEnabled)
+		authed.PUT("/e2ee/conversations/:id/protected-urls", e2eeH.PutProtectedURLs)
 
 		// 个人表情库（表情文件走 /api/upload?kind=sticker）
 		authed.GET("/stickers", stickerH.List)

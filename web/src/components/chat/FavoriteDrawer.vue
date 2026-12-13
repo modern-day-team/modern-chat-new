@@ -46,6 +46,7 @@ function convLabel(item: FavoriteItem): string {
 
 function previewText(item: FavoriteItem): string {
   if (item.isRecalled) return t('message.recalledPreview')
+  if (item.content.startsWith('enc1.')) return t('message.encryptedPreview')
   if (item.msgType === 'image') return t('chat.previewImage')
   if (item.msgType === 'audio') return t('chat.previewVoice')
   // 新增 sticker 类型后这里漏了一档，收藏的表情会显示成 /uploads/xxx.png

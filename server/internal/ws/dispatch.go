@@ -162,6 +162,11 @@ func (h *Hub) dispatchControl(c *Client, f *clientFrame) {
 }
 
 // handleChat 发消息链路（§9.1）。
+// isEncryptedContent 识别 content 内的 E2EE 信封（协议内自描述前缀，WS/REST 字段零变更）。
+func isEncryptedContent(s string) bool { return strings.HasPrefix(s, "enc1.") }
+
+const maxCipherContentBytes = 48 * 1024 // enc1. 信封 base64 上限，仍低于 64KB 帧上限
+
 func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	if h.deps == nil {
 		return
@@ -228,11 +233,19 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	if f.MsgType == "chatcard" {
 		maxLen = maxCardContentChars
 	}
-	content := []rune(f.Content)
-	if len(content) < 1 || len(content) > maxLen {
+	// E2EE 密文：content 是不可读的 enc1. 信封，敏感词/媒体归属/卡片深校验
+	// 全部无法在服务端进行，可信边界转移到客户端；仍保留结构校验与帧上限。
+	cipher := isEncryptedContent(f.Content)
+	if cipher {
+		if len(f.Content) < 5 || len(f.Content) > maxCipherContentBytes {
+			h.sendError(c, "加密消息内容不合法或过大", f.ClientMsgID)
+			return
+		}
+	} else if len([]rune(f.Content)) < 1 || len([]rune(f.Content)) > maxLen {
 		h.sendError(c, fmt.Sprintf("消息需为 1-%d 个字符", maxLen), f.ClientMsgID)
 		return
 	}
+	content := []rune(f.Content)
 	if f.MsgType == "chatcard" && len(f.Content) > maxCardContentBytes {
 		h.sendError(c, "聊天记录内容过大，请减少选中消息", f.ClientMsgID)
 		return
@@ -249,7 +262,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, "msgType 不合法", f.ClientMsgID)
 		return
 	}
-	if msgType == "text" && hitBlockedWord(ops.BlockedWords, string(content)) {
+	if !cipher && msgType == "text" && hitBlockedWord(ops.BlockedWords, string(content)) {
 		h.sendError(c, "消息包含敏感词，请修改后重发", f.ClientMsgID)
 		return
 	}
@@ -257,8 +270,10 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	// 这样换存储不用改校验逻辑。测试里未注入 Storage 时退回本地前缀判断。
 	// 归一化对象存储直连地址（历史客户端把预签名直传地址去参后写进了正文）：
 	// 必须放在归属校验之前，否则归一化后的地址会被 Owns 判成外链，整条消息被拒。
-	if n, ok := h.deps.Storage.(service.URLNormalizer); ok && n != nil {
-		content = []rune(n.NormalizeURL(string(content)))
+	if !cipher {
+		if n, ok := h.deps.Storage.(service.URLNormalizer); ok && n != nil {
+			content = []rune(n.NormalizeURL(string(content)))
+		}
 	}
 	ownsMedia := func(s string) bool {
 		if h.deps.Storage != nil {
@@ -268,14 +283,14 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	}
 	// 卡片的 content 是 JSON 快照：敏感词藏在 JSON 字段里，普通文本分支拦不到；
 	// 快照里的媒体 URL 也必须校验归属，否则可借卡片加载外部资源。
-	if msgType == "chatcard" && !validChatCard(string(content), ops.BlockedWords, ownsMedia) {
+	if !cipher && msgType == "chatcard" && !validChatCard(string(content), ops.BlockedWords, ownsMedia) {
 		h.sendError(c, "聊天记录内容不合法，请减少选中消息后重试", f.ClientMsgID)
 		return
 	}
 	// 媒体消息（图片/语音/表情/视频）的 content 必须是本站上传目录下的地址。
 	// 不校验的话用户可以塞 https://evil.com/x.mp4，接收方客户端会去加载外部资源
 	// （泄露 IP、可被打点统计），而消息看起来完全正常。
-	if msgType == "image" || msgType == "audio" || msgType == "sticker" || msgType == "video" || msgType == "file" {
+	if !cipher && (msgType == "image" || msgType == "audio" || msgType == "sticker" || msgType == "video" || msgType == "file") {
 		if !ownsMedia(string(content)) {
 			h.sendError(c, "媒体消息的内容必须是本站上传地址", f.ClientMsgID)
 			return
@@ -320,6 +335,9 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 
 	// @ 只保留「确实在群里」的 id，并去掉自己
 	mentions := resolveMentions(memberIDs, c.UserID, f.Mentions)
+	if cipher {
+		mentions = nil // 密文消息服务端看不到 @，强制清空
+	}
 
 	msg := &model.Message{
 		ConversationID: f.ConvID,
@@ -585,12 +603,18 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		ops = h.deps.Settings.Ops()
 	}
 	maxLen := ops.MaxMessageLength
-	content := []rune(f.Content)
-	if len(content) < 1 || len(content) > maxLen {
+	cipher := isEncryptedContent(f.Content)
+	if cipher {
+		if len(f.Content) < 5 || len(f.Content) > maxCipherContentBytes {
+			h.sendError(c, "加密消息内容不合法或过大")
+			return
+		}
+	} else if len([]rune(f.Content)) < 1 || len([]rune(f.Content)) > maxLen {
 		h.sendError(c, fmt.Sprintf("消息需为 1-%d 个字符", maxLen))
 		return
 	}
-	if hitBlockedWord(ops.BlockedWords, string(content)) {
+	content := []rune(f.Content)
+	if !cipher && hitBlockedWord(ops.BlockedWords, string(content)) {
 		h.sendError(c, "消息包含敏感词，请修改后重发")
 		return
 	}

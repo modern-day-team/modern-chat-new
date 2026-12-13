@@ -5,6 +5,8 @@ import { convApi } from '@/core/network/endpoints'
 import { uuid } from '@/core/network/uuid'
 import type { Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
 import { useAuthStore } from './auth'
+import { useE2EEStore } from './e2ee'
+import { isEncrypted as isCipher } from '@/core/crypto/message'
 import { useSiteStore } from './site'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
@@ -349,6 +351,8 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   async function openConversation(convId: number) {
     currentConvId.value = convId
+    // 同步本会话 E2EE 开关到 store，标题栏的加密状态按钮据此显示
+    void useE2EEStore().refreshEnabled(convId)
     // 切到别的会话时退出编辑态，避免把 A 会话的编辑内容发到 B
     if (editingMessage.value && editingMessage.value.conversationId !== convId) {
       editingMessage.value = null
@@ -590,7 +594,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /** 乐观插入 + 发帧。文本与媒体共用同一条链路，只是 msgType/content 不同。 */
-  function pushAndSend(convId: number, msgType: string, content: string, extra?: SendExtra) {
+  async function pushAndSend(convId: number, msgType: string, content: string, extra?: SendExtra) {
     // 必须用带兜底的 uuid：crypto.randomUUID 只在安全上下文可用，
     // 内网 http 访问时不存在，抛错会让发送链路整段静默中断。
     const clientMsgId = uuid()
@@ -617,12 +621,26 @@ export const useConversationsStore = defineStore('conversations', () => {
     pushList.push(optimistic)
     indexMsg(convId, pushList[pushList.length - 1])
     // 连接不可用时立即标记失败，避免消息永远停在"发送中"
+    // E2EE 会话：明文留在乐观气泡里展示，WS 帧发加密后的信封。
+    // 加密失败不发明文，直接把乐观消息标失败。
+    let wire: string
+    try {
+      wire = await wireContent(convId, content, 'msg')
+    } catch {
+      optimistic.pending = false
+      optimistic.failed = true
+      return
+    }
+    // E2EE 媒体消息：密文里的 /uploads/ 路径服务端抽不到，上报保护集防 GC 误删
+    if (isCipher(wire) && (msgType === 'image' || msgType === 'audio' || msgType === 'sticker' || msgType === 'video' || msgType === 'file')) {
+      void useE2EEStore().protectURLs(convId, [content])
+    }
     const sent = sendFrame({
       type: 'chat',
       convId,
       clientMsgId,
       msgType,
-      content,
+      content: wire,
       replyToId: extra?.replyToId,
       mentions: extra?.mentions,
       forwarded: extra?.forwarded,
@@ -671,7 +689,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     // 长度上限跟随后台配置（服务端会再校验一次，这里只是提前拦）
     const max = useSiteStore().config.maxMessageLength
     if (!trimmed || trimmed.length > max) return
-    pushAndSend(convId, 'text', trimmed, extra)
+    void pushAndSend(convId, 'text', trimmed, extra)
   }
 
   /**
@@ -685,7 +703,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     extra?: SendExtra,
   ) {
     if (!url) return
-    pushAndSend(convId, msgType, url, extra)
+    void pushAndSend(convId, msgType, url, extra)
   }
 
   /**
@@ -696,10 +714,10 @@ export const useConversationsStore = defineStore('conversations', () => {
   function sendCard(convId: number, payload: unknown) {
     const content = JSON.stringify(payload)
     if (!content) return
-    pushAndSend(convId, 'chatcard', content, { forwarded: true })
+    void pushAndSend(convId, 'chatcard', content, { forwarded: true })
   }
 
-  function resend(msg: Message) {
+  async function resend(msg: Message) {
     msg.pending = true
     msg.failed = false
     const sent = sendFrame({
@@ -709,7 +727,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       // 必须带上 msgType：否则重发图片/语音会被后端按默认 text 处理，
       // 变成一条内容是 URL 的文本消息
       msgType: msg.msgType,
-      content: msg.content,
+      content: await wireContent(msg.conversationId, msg.content, 'msg'),
       // 转发标记同理，丢了就变成普通消息
       forwarded: msg.forwarded,
       // 引用与 @ 同样要带上：否则重发后本地气泡仍挂引用块，
@@ -737,11 +755,19 @@ export const useConversationsStore = defineStore('conversations', () => {
    * 编辑自己的文本消息。服务端会再次校验发送者 / 时限，
    * 这里不做本地乐观更新：等 message_update 帧回来再改，避免服务端拒绝后本地显示错误内容。
    */
-  function editMessage(messageId: number, content: string): boolean {
+  async function editMessage(messageId: number, content: string): Promise<boolean> {
     const trimmed = content.trim()
     const max = useSiteStore().config.maxMessageLength
     if (!trimmed || trimmed.length > max) return false
-    return sendFrame({ type: 'edit', messageId, content: trimmed })
+    const msg = msgById(currentConvId.value ?? 0, messageId)
+    if (!msg) return false
+    let wire: string
+    try {
+      wire = await wireContent(msg.conversationId, trimmed, 'edit')
+    } catch {
+      return false
+    }
+    return sendFrame({ type: 'edit', messageId, content: wire })
   }
 
   /** 表情回应：set 表示设置/切换，remove 表示取消 */
@@ -812,12 +838,19 @@ export const useConversationsStore = defineStore('conversations', () => {
         // 服务端已落库：就地确认，避免重复气泡。
         // 注意服务端对象不含 pending/failed，必须显式清掉——否则 8 秒后
         // PENDING_TIMEOUT 会把一条其实已送达的消息改成「发送失败」
+        const priorPlain = !isCipher(local.content) ? local.content : null
         Object.assign(local, m)
+        // E2EE：乐观消息本地是明文，服务端分页返回密文时保留明文，避免闪烁
+        if (priorPlain !== null && isCipher(local.content)) local.content = priorPlain
         local.pending = false
         local.failed = false
         if (local.clientMsgId) clearPendingTimer(local.clientMsgId)
       } else {
         list.push(m)
+      }
+      // E2EE 历史消息：异步解密回填；解密前渲染层按密文占位。
+      if (isCipher(m.content)) {
+        decryptIncoming(convId, m.content, (plain) => { m.content = plain }, m.content)
       }
     }
     sortMessages(list)
@@ -946,6 +979,26 @@ export const useConversationsStore = defineStore('conversations', () => {
     return frameSender?.(frame) ?? false
   }
 
+  /**
+   * 发送消息正文：E2EE 会话先加密；乐观消息始终保留明文本地展示。
+   * 返回用于 WS 帧的 content（明文会话原样返回）。
+   */
+  async function wireContent(convId: number, content: string, purpose: 'msg' | 'edit'): Promise<string> {
+    const e2ee = useE2EEStore()
+    if (!e2ee.isEnabled(convId)) return content
+    const enc = await e2ee.encrypt(convId, content, purpose)
+    // 加密失败绝不降级发明文：宁可消息失败，也不能在加密会话里泄露正文
+    if (enc === null) throw new Error('加密失败，消息未发送')
+    return enc
+  }
+
+  /** 接收消息正文：E2EE 密文异步解密并回填；返回是否发生了异步回填。 */
+  function decryptIncoming(convId: number, content: string, apply: (plain: string) => void, fallback: string): void {
+    if (!isCipher(content)) return
+    const e2ee = useE2EEStore()
+    void e2ee.decrypt(convId, content, 'msg').then((plain) => apply(plain ?? fallback))
+  }
+
   // ===== 下行帧处理（ws store 转发） =====
 
   function handleServerFrame(frame: ServerFrame) {
@@ -987,12 +1040,22 @@ export const useConversationsStore = defineStore('conversations', () => {
         const list = messagesByConv[frame.convId]
         const msg = msgById(frame.convId, frame.id)
         if (msg) {
-          msg.content = frame.content
           msg.editedAt = frame.editedAt
-        }
-        // 引用它的消息：快照正文同步更新，避免引用块长期显示旧文本
-        for (const m of list ?? []) {
-          if (m.replyTo?.id === frame.id) m.replyTo.content = frame.content
+          if (isCipher(frame.content)) {
+            decryptIncoming(frame.convId, frame.content, (plain) => {
+              if (msg) msg.content = plain
+              for (const m of list ?? []) {
+                if (m.replyTo?.id === frame.id) m.replyTo.content = plain
+              }
+              const cv = convById(frame.convId)
+              if (cv && cv.lastMessageId === frame.id) cv.lastMessagePreview = isCipher(plain) ? '' : plain
+            }, frame.content)
+          } else {
+            msg.content = frame.content
+            for (const m of list ?? []) {
+              if (m.replyTo?.id === frame.id) m.replyTo.content = frame.content
+            }
+          }
         }
         if (editingMessage.value?.id === frame.id) {
           editingMessage.value.content = frame.content
@@ -1134,7 +1197,9 @@ export const useConversationsStore = defineStore('conversations', () => {
         senderId: frame.from.id,
         clientMsgId: frame.clientMsgId ?? '',
         msgType: frame.msgType,
-        content: frame.content,
+        // E2EE 命中乐观消息时保留本地明文（服务端回显的是密文），
+        // 避免自己发的消息先变密文再异步解开、或解密失败变空白
+        content: pending ? pending.content : frame.content,
         isRecalled: false,
         replyToId: frame.replyToId ?? null,
         replyTo: frame.replyTo ?? null,
@@ -1154,6 +1219,15 @@ export const useConversationsStore = defineStore('conversations', () => {
         indexMsg(convId, list[list.length - 1])
       }
       for (const m of trimMessages(list)) unindexMsg(m)
+      // E2EE：多端场景本端未发过、别的端发的消息回显为密文，异步解密回填；
+      // 本端刚发的乐观消息本就是明文，confirmed.content 是密文时也会在这里解开。
+      if (!pending && isCipher(confirmed.content)) {
+        decryptIncoming(convId, confirmed.content, (plain) => {
+          confirmed.content = plain
+          const cc = convById(convId)
+          if (cc && cc.lastMessageId === frame.id) cc.lastMessagePreview = isCipher(plain) ? '' : plain
+        }, '')
+      }
       // 发送者本端不会收到「纯新消息」的 conv_change，列表摘要只能在这里更新；
       // 漏更新会出现「消息已发出，但会话列表的预览与时间还是上一条」。
       const sentConv = convById(convId)
@@ -1186,6 +1260,14 @@ export const useConversationsStore = defineStore('conversations', () => {
       })
     indexMsg(convId, list[list.length - 1])
     for (const m of trimMessages(list)) unindexMsg(m)
+    const newMsg = list[list.length - 1]!
+    if (isCipher(newMsg.content)) {
+      decryptIncoming(convId, newMsg.content, (plain) => {
+        newMsg.content = plain
+        const c2 = convById(convId)
+        if (c2 && c2.lastMessageId === frame.id) c2.lastMessagePreview = isCipher(plain) ? '' : plain
+      }, '')
+    }
 
     const conv = convById(convId)
     // 只有「当前会话 + 页面可见 + 用户贴着最新消息」才自动已读：
@@ -1209,6 +1291,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   // ===== 清空（登出/被踢） =====
 
   function reset() {
+    useE2EEStore().resetRuntime()
     conversations.value = []
     currentConvId.value = null
     filter.value = 'all'

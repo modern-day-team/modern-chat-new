@@ -272,16 +272,33 @@ const (
 	MaxAvatarThumbLen = maxAvatarThumbLen
 )
 
-func Fail(c *gin.Context, status int, msg string)     { fail(c, status, msg) }
-func Internal(c *gin.Context, err error)              { internal(c, err) }
-func Bind(c *gin.Context, obj any) bool               { return bind(c, obj) }
-func NonNil[T any](s []T) []T                         { return nonNil(s) }
-func ClientErr(err error, fallback string) string     { return clientErr(err, fallback) }
-func ConvMetaFrame(convID uint) gin.H                 { return convMetaFrame(convID) }
-func ParseConvID(c *gin.Context) (uint, bool)         { return parseConvID(c) }
-func ParseMessageID(c *gin.Context) (uint, bool)      { return parseMessageID(c) }
-func ParseUserID(c *gin.Context) (uint, bool)         { return parseUserID(c) }
-func ParseUint64(s string) uint64                     { return parseUint64(s) }
+func Fail(c *gin.Context, status int, msg string) { fail(c, status, msg) }
+func Internal(c *gin.Context, err error)          { internal(c, err) }
+func Bind(c *gin.Context, obj any) bool           { return bind(c, obj) }
+func NonNil[T any](s []T) []T                     { return nonNil(s) }
+func ClientErr(err error, fallback string) string { return clientErr(err, fallback) }
+func ConvMetaFrame(convID uint) gin.H             { return convMetaFrame(convID) }
+func ParseConvID(c *gin.Context) (uint, bool)     { return parseConvID(c) }
+func ParseMessageID(c *gin.Context) (uint, bool)  { return parseMessageID(c) }
+func ParseUserID(c *gin.Context) (uint, bool)     { return parseUserID(c) }
+func ParseUint64(s string) uint64                 { return parseUint64(s) }
+
+// ParseUint32Slice 解析逗号分隔的 32 位无符号整数列表（非法项跳过）。
+func ParseUint32Slice(s string) ([]uint, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]uint, 0, len(parts))
+	for _, p := range parts {
+		n, err := strconv.ParseUint(strings.TrimSpace(p), 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, uint(n))
+	}
+	return out, nil
+}
 func ParseUint64Default(s string, def int) int        { return parseUint64Default(s, def) }
 func ParsePaging(c *gin.Context) (page, pageSize int) { return parsePaging(c) }
 func RandomToken(nBytes int) string                   { return randomToken(nBytes) }
