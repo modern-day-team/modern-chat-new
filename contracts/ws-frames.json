@@ -5,7 +5,7 @@
     "source": "web/src/types/proto.ts (ClientFrame / ServerFrame)",
     "protocolDoc": "docs/设计文档.md §7、docs/后端需求规格.md",
     "protocolVersion": 1,
-    "updated": "2026-11-26",
+    "updated": "2026-12-13",
     "notes": [
       "本文件是跨端契约的唯一真源；desktop / mobile 各持同步副本并用 *.sha256 校验，禁止直接改副本。",
       "金样本只增不改语义：变更已有字段属破坏性变更，须走版本协商并同步两端 CHANGELOG。",
@@ -63,6 +63,7 @@
     "presence": { "type": "presence", "userId": 7, "online": true },
     "user_change": { "type": "user_change", "userId": 7, "nickname": "小明", "avatar": "/uploads/avatar/7.png", "avatarColor": "#0052D9" },
     "conv_change": { "type": "conv_change", "convId": 1, "meta": false },
+    "e2ee_state": { "type": "e2ee_state", "convId": 1, "enabled": false, "byUserId": 3 },
     "kicked": { "type": "kicked", "reason": "账号在其他设备登录" },
     "call.incoming": { "type": "call.incoming", "callId": "c-3f2504e0", "fromUserId": 7, "fromSid": "sid-7-1", "nickname": "小明", "avatar": "", "mediaType": "audio" },
     "call.accepted": { "type": "call.accepted", "callId": "c-3f2504e0", "fromSid": "sid-7-1" },

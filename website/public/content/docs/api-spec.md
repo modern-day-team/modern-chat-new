@@ -228,16 +228,16 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
 #### 3.2.1 端到端加密（E2EE，会话级 opt-in）
-服务端只搬运公钥、口令加密的私钥备份与会话密钥封装，不接触私钥明文与消息正文。消息密文以 content 前缀 `enc1.` 自描述，**WS/REST 字段名与帧类型零变更**（金样本无需改动）。
+服务端只搬运公钥、口令加密的私钥备份与会话密钥封装，不接触私钥明文与消息正文。消息密文以 content 前缀 `enc1.` 自描述，**消息字段名零变更**；会话 E2EE 开关变化新增下行帧 `e2ee_state`，已同步金样本与两端副本。
 
 | 接口 | 鉴权 | 说明 |
 |---|---|---|
 | PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：公钥为 base64url X25519（解码恰 32 字节），backup 为口令加密的私钥 blob（≤8KB） |
-| GET `/api/e2ee/identity` | 登录 | `{backup, registered}`：取自己的私钥备份（跨设备恢复） |
+| GET `/api/e2ee/identity` | 登录 | `{backup, publicKey, registered}`：取自己的私钥备份与已注册公钥（跨设备恢复时校验备份解出的身份） |
 | GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`：批量取公钥（≤500），未注册的缺席 |
 | GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, found, fromPublicKey?, wrappedKey?}`：取当前用户的会话密钥封装 |
-| PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；逐个校验目标是本会话成员（≤500） |
-| PUT `/api/e2ee/conversations/:id` | 会话成员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解 |
+| PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；`fromPublicKey` 必须等于调用者已注册公钥，逐个校验目标是本会话成员（≤500） |
+| PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
 
 - **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话预览固定为 `{content:"", msgType:"encrypted"}`；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
@@ -264,6 +264,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - 引用与 @：`chat` 帧可带 `replyToId`（须同会话）与 `mentions`（群成员 id 数组）；下行 `message` 帧回带 `replyTo` 摘要与 `mentions`，接收方无需回查即可渲染引用块与高亮
 - 下线：tv 变化 / 封禁 / 站长重置密码 → 向该用户全部连接推 `{"type":"kicked","reason":"..."}` 后关闭
 - 资料变更：`PATCH /api/me` 修改昵称或头像（可选 `avatarThumb` 64×64 缩略图，≤16KB）后，向好友、同会话成员及本人其他连接推 `{"type":"user_change","userId","nickname","avatar","avatarColor"}`；前端就地更新会话列表、好友/申请列表与群成员头像，无需刷新。换主图而未带缩略图时清空旧缩略图，避免新旧混显
+- E2EE 状态：`PUT /api/e2ee/conversations/:id` 成功后向会话全体成员推 `{"type":"e2ee_state","convId","enabled","byUserId"}`；关闭只允许群主/管理员，其他端据此同步开关，避免继续按旧加密态收发。开关同时写 `admin_audits`（`action=e2ee_toggle`）
 
 #### 3.3.1 一对一通话信令（WebRTC）
 - **后端只做信令中继，不处理媒体流**：音视频由浏览器 `RTCPeerConnection` 端到端传输，服务端不落库、不解码、不记录通话内容；本功能不需要新增数据库表。

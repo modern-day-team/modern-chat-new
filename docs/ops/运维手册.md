@@ -461,7 +461,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 - 健康检查：`GET /api/health`（无需鉴权）
 - 版本信息：`GET /api/version`
-- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数与在线连接数
+- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
 
 ```bash
 # 看某个用户当天做了什么

@@ -882,16 +882,16 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Invariant: REST response shapes, error copy and published contracts are unchanged; only permissions and boundary checks were tightened.
 
 ### 13.28 End-to-end encryption E2EE (opt-in per conversation, 2026-12-13)
-**Threat model**: keeps message bodies away from the server / database leaks / operator snooping; it does **not** defend a compromised client (XSS or extensions can read localStorage, same as the existing JWT storage). E2EE is opt-in per conversation: off by default, only new messages after activation are encrypted, and past plaintext is never retroactively encrypted.
+**Threat model**: keeps message bodies away from the server / database leaks / operator snooping; it does **not** defend a compromised client (XSS can still read the in-memory key while unlocked). The local private key is no longer persisted in plaintext: it is stored as a passphrase-encrypted blob in IndexedDB, reducing at-rest theft and legacy `localStorage` exposure. E2EE is opt-in per conversation: off by default, only new messages after activation are encrypted, and past plaintext is never retroactively encrypted.
 
 **Key hierarchy (practical, not Signal double-ratchet)**
-- **Identity key IK**: one long-lived X25519 pair per user. `ik_priv` (32 bytes) stays in client localStorage; `ik_pub` (base64url) is uploaded for others to wrap keys. Cross-device recovery uses a passphrase: `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)`, uploaded as a blob the server cannot decrypt without the passphrase.
+- **Identity key IK**: one long-lived X25519 pair per user. `ik_priv` (32 bytes) lives only in memory after unlock; the persistent copy is `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` in IndexedDB (`modernchat-e2ee/identity`). The server keeps another encrypted copy for cross-device restore and cannot decrypt it without the passphrase. `ik_pub` (base64url) is uploaded for others to wrap keys; restore must compare the decrypted public key with the registered one.
 - **Conversation key CK**: one random 32-byte AES-256 key per E2EE conversation, stored locally as `mc_e2ee_ck_<convId>`. Distribution: `ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)` per member; the recipient derives the same wrapKey with the sender's public key and unwraps CK.
-- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelope is `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`). The `enc1.` prefix is a self-describing content flag, so no WS/REST field or golden contract changes are needed.
+- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelope is `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`). The `enc1.` prefix is a self-describing content flag, so message fields are unchanged; the toggle adds a downstream `e2ee_state` frame, which is covered by golden contracts.
 
 **Server downgrade matrix** (when `content` starts with `enc1.`): skip profanity / chatcard deep checks / media URL ownership; length checked on ciphertext under the 64KB frame cap; `mentions` cleared; preview fixed to `[Encrypted message]`; search excludes ciphertext; orphan GC skips media URLs reported by the client as protected.
 
-**Limits**: no forward secrecy (a leaked CK exposes the whole conversation); new members need a re-wrap from an existing member; metadata (peers, time, `msgType`, ciphertext length) stays visible; keys in localStorage are XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
+**Limits**: no forward secrecy (a leaked CK exposes the whole conversation); new members need a re-wrap from an existing member; metadata (peers, time, `msgType`, ciphertext length) stays visible; the unlocked key remains in memory and is XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
 
 ### 13.29 E2EE full-stack rollout (2026-12-13)
 - **Principle**: zero protocol-field changes. Ciphertext is self-described by the `enc1.` content prefix; golden contracts and desktop/mobile copies need no sync.
@@ -899,3 +899,14 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Frontend**: `core/crypto/` implements X25519/HKDF/AES-GCM; `stores/e2ee.ts` manages the keyring; send/edit async-encrypt and receive async-decrypt while preserving optimistic plaintext; `E2EEPanel.vue` offers passphrase setup, restore, toggle and key re-distribution; ciphertext shows placeholders in bubbles, previews and favorites.
 - **Validation**: Go build/vet/test all green (new public-key and cipher-detection tests); frontend vue-tsc/oxlint/eslint/vitest 169 passed; bilingual docs and CHANGELOG synced.
 - **Not done**: automatic key re-distribution (manual button for now), forward secrecy / double ratchet, GC reporting for URLs embedded in merged-forward cards (first version covers direct media only).
+
+### 13.30 E2EE hardening and message-pipeline observability (2026-12-13)
+- **Sender binding**: `fromPublicKey` on `PUT /e2ee/conversations/:id/keys` must equal the caller's `e2ee_identities.public_key`; unregistered or impersonated keys are rejected with 403.
+- **Disable gate**: enabling still requires membership, but disabling is restricted to `role in {owner,admin}` so a single member cannot silently downgrade the group to plaintext. Toggles write `admin_audits` (`e2ee_toggle`).
+- **State broadcast**: new downstream frame `e2ee_state {convId, enabled, byUserId}`, synced with `proto.ts`, golden contracts and desktop copies. Peers switch state in place and drop the cached conversation key.
+- **Restore verification**: `GET /e2ee/identity` now returns `publicKey`; the frontend must verify the key restored from the backup blob before storing it locally.
+- **Local storage**: the identity private key moved from plaintext `localStorage` to a passphrase-encrypted IndexedDB blob, unlocked per session; legacy plaintext copies are migrated and removed on unlock.
+- **Rate limit**: all seven E2EE REST endpoints share a per-UID `e2ee` limiter to throttle bulk identity enumeration.
+- **Outbox shutdown**: `RunOutbox` gets a cancellable context and WaitGroup; shutdown cancels dispatch and drains the current batch before closing the plugin runtime, Hub and DB.
+- **Outbox metrics**: `/api/metrics` adds `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` and `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`, reusing the 60s TTL cache with no high-cardinality labels.
+- **CI gate**: the `Auto Merge` job exits non-zero when `gh pr merge --auto` actually fails; a PR merged during retries still counts as success.

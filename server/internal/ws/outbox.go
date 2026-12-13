@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/metrics"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
 
@@ -59,7 +60,10 @@ func (h *Hub) drainOutbox() {
 			return
 		}
 		for i := range events {
-			if err := h.dispatchOutbox(&events[i]); err != nil {
+			started := time.Now()
+			err := h.dispatchOutbox(&events[i])
+			metrics.ObserveOutboxDispatch(time.Since(started), err != nil)
+			if err != nil {
 				slog.Warn("message outbox dispatch failed", "id", events[i].ID, "msg", events[i].MessageID, "err", err.Error())
 				if ferr := h.deps.Outbox.Fail(events[i].ID, events[i].Attempts+1, err.Error()); ferr != nil {
 					slog.Error("message outbox mark failed", "id", events[i].ID, "err", ferr.Error())

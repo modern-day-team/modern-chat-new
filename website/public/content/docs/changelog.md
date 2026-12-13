@@ -10,9 +10,10 @@
 
 ### 新增
 
-- **端到端加密 E2EE（会话级 opt-in）**：新增 `web/src/core/crypto/`（X25519 身份密钥 + 口令派生备份 + ECDH/HKDF 会话密钥包装 + AES-256-GCM 消息信封 `enc1.`），`stores/e2ee.ts` 管理密钥环与收发加解密；服务端迁移 0042 建三张 E2EE 表 + 七个 REST 接口（公钥/备份/会话密钥封装/开关/GC 保护集）。开启后服务端只存密文，敏感词/搜索/预览/@提醒对加密会话降级，消息预览与收藏显示占位；消息区标题栏提供设置口令、跨设备恢复、开关与补发密钥 UI。协议字段与金样本零变更（`enc1.` 为 content 内自描述前缀，无需同步 desktop/mobile 副本）。设计、威胁模型、降级矩阵见设计文档 §13.28，实施见 §13.29。限制：无前向保密，群成员变更需手动补发密钥，口令丢失不可恢复。
+- **端到端加密 E2EE（会话级 opt-in）**：新增 `web/src/core/crypto/`（X25519 身份密钥 + 口令派生备份 + ECDH/HKDF 会话密钥包装 + AES-256-GCM 消息信封 `enc1.`），`stores/e2ee.ts` 管理密钥环与收发加解密；服务端迁移 0042 建三张 E2EE 表 + 七个 REST 接口（公钥/备份/会话密钥封装/开关/GC 保护集）。开启后服务端只存密文，敏感词/搜索/预览/@提醒对加密会话降级，消息预览与收藏显示占位；消息区标题栏提供设置口令、跨设备恢复、开关与补发密钥 UI。消息字段零变更（`enc1.` 为 content 内自描述前缀）；开关状态另增下行帧 `e2ee_state`，已同步金样本与 desktop/mobile 副本。设计、威胁模型、降级矩阵见设计文档 §13.28，实施见 §13.29，安全加固见 §13.30。限制：无前向保密，群成员变更需手动补发密钥，口令丢失不可恢复。
 - **架构决策记录 ADR-0001**：明确生产只支持单个应用副本，消息投递语义为「数据库同事务 outbox 可靠 + WS 尽力投递 + 断线游标恢复」，不引入 Redis Streams / 状态外置；记录理由、接受的代价与重新评估触发条件。新增 `docs/architecture/adr/`，纳入官网文档映射与索引。
 - **消息可靠分发 Outbox**：`messages`、收件箱与 `message_outbox` 事件同事务写入；后台 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 消费，异步 fan-out `message` / `conv_change`、离线 Web Push 与 `message:new` 插件事件。进程崩溃不再出现「消息已入库但没广播」；失败按指数退避重试，超过 10 次保留 `failed` 行；租约过期可重新领取。消费语义为至少一次，前端按 message id / clientMsgId 去重。聊天与插件 `message.send` 两条链路统一走该队列。
+- **Outbox 可观测指标**：`/api/metrics` 新增 `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`；积压排障先看最老待投递事件年龄，指标沿用 60s TTL 缓存且不带高基标签。
 
 ### 变更
 
@@ -23,6 +24,9 @@
 - **AI 审查升级到 Gatekeeper 0.7.7 并加整轮超时兜底**：工作流固定 `gatekeeper==0.7.7`。针对 0.7.5 下 524 叠加重试仍会顶穿 20 分钟 job 上限的问题，新增 `GATEKEEPER_LLM_TOTAL_SECONDS=600`（整轮模型调用封顶，超时快速 degraded 而非挂住）；沿用 90s 单次超时与 8 文件上下文。0.7.7 内建流式输出、慢失败超 30s 立即换线、失败类型分维度（5xx/524 先换线路，401/403/429 才换 key），贵 key 由兜底顺序使用而非在慢线路上空转。门禁口径不变（`--ci --fail-closed`）。
 - **CodeQL 改用高级配置**：`server/go.mod` 位于子目录，默认设置的 autobuild 报「Go files were found but not processed」，Go 扫描实际为空。新增 `.github/workflows/codeql.yml`（`build-mode: manual` + `server/` 下 `go build ./...`），并停用仓库 default setup 避免重复分析；仍覆盖 `go` / `javascript-typescript` / `actions`。工作流声明 `workflow_dispatch`，可用 `gh workflow run codeql.yml --ref main` 立即刷新默认分支基线（auto-merge 用 `GITHUB_TOKEN` 的 push 不触发 `push` 工作流）。
 - **内核前端规则收敛与清理**：撤回提示的可见性/到期时刻统一到 `messageRules`（`recallNoticeVisible` / `recallNoticeDeadline`），消除 `MessagePane` 与会话 store 两处各自的 3 分钟 TTL；上传校验错误改用哨兵 + `errors.Is` 分类，不再靠错误文案字符串匹配。文件消息文件名复用下载层 `fileNameFromUrl`，修复带签名参数的预签名 URL 显示错误文件名；会话搜索加请求序号丢弃过期响应。清理 29 个中英文死 i18n 键（重复的 `auth.twofaDisable*` / `profile.uploading` 等）。
+- **E2EE 开关状态广播与关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员，关闭收紧到群主/管理员，防止普通成员把全群静默降级为明文；开关写 `admin_audits` 并向全体成员广播新增下行帧 `e2ee_state {convId, enabled, byUserId}`，其他端就地同步开关与密钥缓存。
+- **Outbox 优雅停机**：`RunOutbox` 改为独立可取消 ctx + WaitGroup；停机时先停投递并等本轮 drain 结束，再关闭插件 runtime、Hub 与 DB，消除 worker 在 DB 关闭后仍持有事务的竞态。
+- **破坏性变更（E2EE）**：普通成员关闭会话 E2EE 现在返回 403，须由群主/管理员操作；`fromPublicKey` 必须与调用者已注册公钥一致，未先创建加密身份的客户端不能再分发会话密钥。`GET /e2ee/identity` 新增 `publicKey` 字段与新增 `e2ee_state` 帧均为向后兼容增量。
 
 ### 修复
 
@@ -32,6 +36,7 @@
 - **附件 GC 不再误删合并转发媒体**：chatcard 正文是 JSON、媒体在 `items[].c`，不以 `/uploads/` 开头，原前缀匹配会把仍被引用的图片当孤儿删掉；改为匹配任意包含 `/uploads/` 的内容并抽取路径。
 - **撤回补成员校验**：退群/被踢成员仍可撤回并广播 `message_update`；与 edit/reaction 一致，先校验当前成员身份。
 - **`mc_auth` Secure 判定忽略大小写**：反代传 `X-Forwarded-Proto: HTTPS` 时 cookie 不置 Secure，与 `SetAuthCookie` 的忽略大小写判定口径统一。
+- **Auto Merge 开启失败不再静默成功**：`gh pr merge --auto` 连续失败后 job 现在以非 0 退出并打 error 注解；循环期间若 PR 已被合并则仍视为成功，避免「门禁全绿但 PR 永不合并」。
 
 ### 性能
 
@@ -42,6 +47,7 @@
 
 ### 安全加固
 
+- **E2EE 身份安全加固**：`PUT /e2ee/conversations/:id/keys` 的 `fromPublicKey` 必须等于调用者已注册公钥，杜绝成员冒用他人公钥分发会话密钥；`GET /e2ee/identity` 返回 `publicKey`，跨设备恢复必须比对解出的公钥一致才落本机；身份私钥由 `localStorage` 明文改为 IndexedDB 口令加密 blob，刷新后需重新解锁，旧明文副本在解锁流程中迁移并清除；E2EE 七个 REST 端点补按 UID 限流，压制批量枚举公钥。
 - **插件宿主与出站请求**：插件 `name` 限定字母/数字/空格与 `._-`（会进审计与前端渲染）；`fetch` 拒绝 URL userinfo 与 https→http 重定向降级；单插件 KV 键上限 5000（value 仍 ≤64KB）；`auth.qr.start` 按插件 10 次/分钟签发。
 - **上传与接口**：预签名校验 `kind` 与实际 MIME 一致（防止用 image 限额签发视频）；`/uploads` 拒绝点文件；CORS 始终发送 `Vary: Origin`；`/api/metrics` 空 token 时开发环境也只放行回环；邀请落地页按 IP 限流，被禁言/全员禁言期间的普通成员不能生成邀请链接。
 - **后台密钥回显**：`GET /api/admin/settings` 的 S3 `AccessKey` 只回显末 4 位（`****abcd`）；原样提交掩码视为“不修改”，避免前后端一轮保存把真实 key 覆盖成星号。
