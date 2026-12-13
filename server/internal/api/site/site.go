@@ -1,8 +1,14 @@
 package site
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -21,7 +27,23 @@ type SiteHandler struct {
 	mailer   *service.Mailer
 	users    *store.UserStore
 	call     config.CallConfig
+	// hasUsersSeen 单向记忆化「站点已有账号」：该事实只会 false→true，
+	// 一旦观测到 true 就不再查库。前端每 30 秒轮询 /api/site，在线用户越多
+	// 这条 EXISTS 查询越频繁；而首个账号之外的场景永远返回 true。
+	hasUsersSeen atomic.Bool
+
+	// 序列化结果短 TTL 缓存 + ETag：客户端每 30 秒轮询，绝大多数响应完全没变。
+	// 2 秒内复用同一份 JSON，并让带 If-None-Match 的请求直接 304，
+	// 省掉重复序列化与响应体（配置变更最多延迟 2 秒生效，远小于轮询间隔）。
+	cacheMu   sync.Mutex
+	cacheAt   time.Time
+	cacheETag string
+	cacheBody []byte
 }
+
+// siteCacheTTL 站点配置响应缓存窗口。只影响 /api/site 的可见延迟，
+// 后台保存设置后最多 2 秒生效，与前端 30 秒轮询相比可忽略。
+const siteCacheTTL = 2 * time.Second
 
 func NewSiteHandler(settings *store.SettingStore, mailer *service.Mailer, users *store.UserStore, call config.CallConfig) *SiteHandler {
 	return &SiteHandler{settings: settings, mailer: mailer, users: users, call: call}
@@ -29,6 +51,28 @@ func NewSiteHandler(settings *store.SettingStore, mailer *service.Mailer, users 
 
 // Get GET /api/site
 func (h *SiteHandler) Get(c *gin.Context) {
+	body, etag := h.payload()
+	if etag != "" && c.GetHeader("If-None-Match") == etag {
+		// 304 不带响应体；前端 store 保留原 config，只把 loaded 置真。
+		c.Status(http.StatusNotModified)
+		return
+	}
+	if etag != "" {
+		c.Header("ETag", etag)
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+}
+
+// payload 返回 /api/site 的 JSON 与强 ETag（2 秒内复用）。
+// 缓存键只需要「内容」：配置与 hasUsers 都在构建时取最新值，
+// 构建结果变化会自然生成新的 ETag。
+func (h *SiteHandler) payload() ([]byte, string) {
+	h.cacheMu.Lock()
+	defer h.cacheMu.Unlock()
+	if h.cacheBody != nil && time.Since(h.cacheAt) < siteCacheTTL {
+		return h.cacheBody, h.cacheETag
+	}
+
 	ops := store.DefaultOps()
 	if h.settings != nil {
 		ops = h.settings.Ops()
@@ -39,17 +83,22 @@ func (h *SiteHandler) Get(c *gin.Context) {
 	//                         首个账号豁免、未配 SMTP 也不强制，否则会把部署者锁在门外）
 	mailerReady := h.mailer != nil && h.mailer.Ready()
 	// 只需要「是否已有账号」这一个布尔值：用 EXISTS/ LIMIT 1，避免每 30 秒
-	// 每个在线客户端都触发一次 users 全表 COUNT
-	hasUsers := false
-	if h.users != nil {
+	// 每个在线客户端都触发一次 users 全表 COUNT。
+	// 一旦为 true 就永久记住（只会 false→true），轮询不再打库；查询失败不缓存，
+	// 仍按 false 兜底并留排查线索。
+	hasUsers := h.hasUsersSeen.Load()
+	if !hasUsers && h.users != nil {
 		if ok, err := h.users.HasUsers(); err == nil {
 			hasUsers = ok
+			if ok {
+				h.hasUsersSeen.Store(true)
+			}
 		} else {
 			// 查询失败按 false 兜底会让「邮箱验证」入口无声消失，得留排查线索
 			slog.Warn("site hasUsers lookup failed", "err", err.Error())
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
+	body, err := json.Marshal(gin.H{
 		"name":               ops.SiteName,
 		"allowRegister":      ops.AllowRegister,
 		"maintenanceMode":    ops.MaintenanceMode,
@@ -67,6 +116,15 @@ func (h *SiteHandler) Get(c *gin.Context) {
 		// 只暴露开关，TURN 凭据绝不进公开接口（需登录的 /api/call/config 才下发）
 		"call": gin.H{"enabled": ops.CallEnabled},
 	})
+	if err != nil {
+		// 纯标量 map 理论上不会失败；兜底返回 500 由上层日志记录。
+		slog.Error("site payload marshal failed", "err", err.Error())
+		return []byte(`{"error":"站点配置读取失败"}`), ""
+	}
+	sum := sha256.Sum256(body)
+	etag := fmt.Sprintf(`"%x"`, sum[:8])
+	h.cacheAt, h.cacheETag, h.cacheBody = time.Now(), etag, body
+	return body, etag
 }
 
 // CallConfig GET /api/call/config（需登录）。

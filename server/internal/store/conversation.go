@@ -663,29 +663,23 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 	return out, nil
 }
 
-// deletedLastIDs 返回这些消息里被该用户「仅自己删除」的集合。
+// deletedLastIDs 返回这些消息里被该用户「仅自己删除」或被管理员删除的集合。
+// 两类不可见消息用一条 UNION 查完（旧实现是两条独立 SELECT，每次会话列表
+// 多一次数据库往返）；UNION 天然去重，命中任一条件即需回退预览。
 func (s *ConversationStore) deletedLastIDs(userID uint, ids []uint64) (map[uint64]bool, error) {
 	out := make(map[uint64]bool, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
 	var found []uint64
-	if err := s.db.Model(&model.MessageDeletion{}).
-		Where("user_id = ? AND message_id IN ?", userID, ids).
-		Pluck("message_id", &found).Error; err != nil {
+	if err := s.db.Raw(`
+		SELECT message_id FROM message_deletions WHERE user_id = ? AND message_id IN ?
+		UNION
+		SELECT id FROM messages WHERE id IN ? AND admin_deleted_at IS NOT NULL`,
+		userID, ids, ids).Scan(&found).Error; err != nil {
 		return nil, err
 	}
 	for _, id := range found {
-		out[id] = true
-	}
-	// 管理员删除的消息对所有成员都不可见，同样需要回退列表预览
-	var adminDeleted []uint64
-	if err := s.db.Model(&model.Message{}).
-		Where("id IN ? AND admin_deleted_at IS NOT NULL", ids).
-		Pluck("id", &adminDeleted).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range adminDeleted {
 		out[id] = true
 	}
 	return out, nil

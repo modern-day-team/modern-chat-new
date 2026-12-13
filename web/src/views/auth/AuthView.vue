@@ -10,11 +10,11 @@ import { MessagePlugin } from '@/components/ui/feedback'
 import { Form as TForm, FormItem as TFormItem } from 'tdesign-vue-next'
 import type { FormInstanceFunctions, FormProps } from 'tdesign-vue-next'
 import { LockOnIcon, MailIcon, UserIcon } from 'tdesign-icons-vue-next'
-import QRCode from 'qrcode'
 
 import { authApi } from '@/core/network/endpoints'
 import AuthScene from '@/components/common/AuthScene.vue'
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
+import TdConfig from '@/components/common/TdConfig.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
@@ -347,6 +347,8 @@ async function openQrLogin() {
   try {
     const s = await authApi.qrStart()
     qrToken = s.token
+    // 二维码编码库只在用户真正点「扫码登录」时加载：登录首屏/账号密码流程不下载。
+    const { default: QRCode } = await import('qrcode')
     // 二维码内容 = 本站确认页地址：手机扫码后在该页用已登录会话确认
     qrImg.value = await QRCode.toDataURL(`${location.origin}${import.meta.env.BASE_URL}qr/${s.token}`, {
       width: 220,
@@ -420,6 +422,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="auth-page">
+    <TdConfig>
     <!-- 背景层：两段纯色（天 / 水）+ 地平线；放置 web/public/login-bg.jpg 可覆盖为自定义图片 -->
     <AuthScene />
 
@@ -750,6 +753,7 @@ onBeforeUnmount(() => {
         </template>
     </div>
     </main>
+    </TdConfig>
   </div>
 </template>
 

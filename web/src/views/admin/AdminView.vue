@@ -28,6 +28,7 @@ import {
 } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
+import TdConfig from '@/components/common/TdConfig.vue'
 import AdminGroupsPanel from '@/views/admin/AdminGroupsPanel.vue'
 import { ApiError } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -1310,6 +1311,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
 <template>
   <div class="mc-admin">
+  <TdConfig>
   <OwnerTransferPanel />
     <header class="mc-admin__header">
       <div class="mc-admin__brand">
@@ -2301,6 +2303,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
         </p>
       </div>
     </UiDialog>
+  </TdConfig>
   </div>
 </template>
 

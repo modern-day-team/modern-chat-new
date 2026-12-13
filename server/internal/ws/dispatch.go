@@ -378,13 +378,17 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	}
 }
 
-// notifyPush 给离线成员推送浏览器通知。失败只记日志，不影响消息投递。
-func (h *Hub) notifyPush(userIDs []uint, msg *model.Message) {
-	if h.deps == nil || h.deps.Push == nil || !h.deps.Push.Enabled() || h.deps.PushSubs == nil {
-		return
+// pushItem 一条消息的离线推送载荷与收件人（已剔除在线用户）。
+type pushItem struct {
+	payload ginH
+	users   []uint
+}
+
+// collectPush 只做内存过滤（在线判定），不发查询；无推送配置或无离线用户返回 nil。
+func (h *Hub) collectPush(userIDs []uint, msg *model.Message) *pushItem {
+	if h.deps == nil || h.deps.Push == nil || !h.deps.Push.Enabled() || h.deps.PushSubs == nil || msg == nil {
+		return nil
 	}
-	body := service.PushPreview(msg.Content, msg.MsgType)
-	payload := ginH{"title": "ModernChat", "body": body, "convId": msg.ConversationID, "url": "/chat"}
 	offline := make([]uint, 0, len(userIDs))
 	for _, uid := range userIDs {
 		if uid == 0 || h.IsOnline(uid) {
@@ -393,33 +397,81 @@ func (h *Hub) notifyPush(userIDs []uint, msg *model.Message) {
 		offline = append(offline, uid)
 	}
 	if len(offline) == 0 {
+		return nil
+	}
+	body := service.PushPreview(msg.Content, msg.MsgType)
+	return &pushItem{
+		payload: ginH{"title": "ModernChat", "body": body, "convId": msg.ConversationID, "url": "/chat"},
+		users:   offline,
+	}
+}
+
+// flushPush 对一批消息统一查一次订阅（分块），再按消息载荷分发。
+//
+// 旧实现每条消息一次 `ForUsers(offline)`：一批 50 条消息、每条都有离线成员时
+// 就是 50 次 IN 查询。推送是可选能力，但一旦启用，这条路径会与消息速率相乘。
+// 这里把整批收件人去重后分块查询，查询次数从 O(消息数) 降到 O(收件人块数)。
+func (h *Hub) flushPush(items []*pushItem) {
+	if len(items) == 0 || h.deps == nil || h.deps.PushSubs == nil {
 		return
 	}
-	// 一次 IN 查询取全部离线用户的订阅，替代「每离线用户一个 goroutine + 一次单查」：
-	// 大群多为离线时一条消息就是 N 次 RTT 与 N 个 goroutine，与消息速率相乘。
-	// goroutine 只为真正有订阅的用户创建（多数用户没有，数量骤减）；
-	// 发送并发仍由 service/push 内的信号量约束。
-	subs, err := h.deps.PushSubs.ForUsers(offline)
-	if err != nil {
-		slog.Warn("push subscriptions lookup failed", "count", len(offline), "err", err.Error())
+	seen := make(map[uint]struct{})
+	for _, it := range items {
+		for _, uid := range it.users {
+			seen[uid] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
 		return
+	}
+	ids := make([]uint, 0, len(seen))
+	for uid := range seen {
+		ids = append(ids, uid)
 	}
 	byUser := make(map[uint][]model.PushSubscription)
-	for i := range subs {
-		byUser[subs[i].UserID] = append(byUser[subs[i].UserID], subs[i])
+	const chunk = 1000
+	for start := 0; start < len(ids); start += chunk {
+		end := start + chunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		subs, err := h.deps.PushSubs.ForUsers(ids[start:end])
+		if err != nil {
+			slog.Warn("push subscriptions lookup failed", "count", end-start, "err", err.Error())
+			continue
+		}
+		for i := range subs {
+			byUser[subs[i].UserID] = append(byUser[subs[i].UserID], subs[i])
+		}
 	}
-	for _, list := range byUser {
-		go func(subs []model.PushSubscription) {
-			for i := range subs {
-				if err := h.deps.Push.Send(&subs[i], payload); err != nil {
-					if errors.Is(err, service.ErrPushGone) {
-						_ = h.deps.PushSubs.Remove(subs[i].Endpoint)
-					} else {
-						slog.Warn("push send failed", "uid", subs[i].UserID, "err", err.Error())
+	if len(byUser) == 0 {
+		return
+	}
+	for _, it := range items {
+		for _, uid := range it.users {
+			list, ok := byUser[uid]
+			if !ok || len(list) == 0 {
+				continue
+			}
+			go func(payload ginH, subs []model.PushSubscription) {
+				for i := range subs {
+					if err := h.deps.Push.Send(&subs[i], payload); err != nil {
+						if errors.Is(err, service.ErrPushGone) {
+							_ = h.deps.PushSubs.Remove(subs[i].Endpoint)
+						} else {
+							slog.Warn("push send failed", "uid", subs[i].UserID, "err", err.Error())
+						}
 					}
 				}
-			}
-		}(list)
+			}(it.payload, list)
+		}
+	}
+}
+
+// notifyPush 单条消息推送（DispatchNow / 未批量路径）：等价于 collect + flush。
+func (h *Hub) notifyPush(userIDs []uint, msg *model.Message) {
+	if it := h.collectPush(userIDs, msg); it != nil {
+		h.flushPush([]*pushItem{it})
 	}
 }
 
@@ -731,38 +783,79 @@ func (h *Hub) checkConnState(c *Client, convID uint) bool {
 // err 非 nil 表示查询失败、本次无法判定（调用方不应据此断连）。
 // 只读不发送，因此可安全地在分片锁外 / 定时巡检里调用。
 func (h *Hub) loadConnState(c *Client) (reason string, err error) {
-	if h.deps != nil && h.deps.Users != nil {
-		// 连接状态复核只判封禁 / token 版本，用 Basic 查询避开 avatar 读放大
-		u, uErr := h.deps.Users.ByIDBasic(c.UserID)
-		if uErr != nil {
-			return "", uErr
+	sessions := h.sessions.Load()
+	if h.deps == nil || h.deps.Users == nil {
+		if sessions != nil && c.sid != "" {
+			sess, sErr := sessions.ActiveBySID(c.sid)
+			if sErr != nil {
+				return "", sErr
+			}
+			if sess == nil {
+				return "该设备已退出登录，请重新登录", nil
+			}
+		}
+		return "", nil
+	}
+
+	// 启用会话表时，用一次 JOIN 同时校验「会话未撤销 + 用户轻量行」，
+	// 把每次巡检的两次查询压成一次。10k 在线 × 每 45 秒一轮时，
+	// 这条路径会放大到数百 QPS，省下的一半是实打实的连接池占用。
+	combined := sessions != nil && c.sid != ""
+	var u *model.User
+	if combined {
+		u, err = h.deps.Users.ByIDSession(c.UserID, c.sid)
+		if err != nil {
+			return "", err
+		}
+		if u == nil {
+			// 失败路径才回退区分原因（账号删除 / 封禁 / tv 失效 / 会话撤销）。
+			// 旧实现的判定顺序是用户 → 封禁 → tv → 会话，这里保持一致。
+			fallback, fErr := h.deps.Users.ByIDBasic(c.UserID)
+			if fErr != nil {
+				return "", fErr
+			}
+			if fallback == nil {
+				return "登录已失效，请重新登录", nil
+			}
+			if fallback.IsBanned() {
+				return "账号已被封禁", nil
+			}
+			if fallback.TokenVersion != c.tv {
+				return "登录已失效，请重新登录", nil
+			}
+			// 旧实现先判维护模式再判会话，这里保持同样顺序，避免「维护中 + 会话已撤销」
+			// 时提示从「站点正在维护」变成「已退出登录」。
+			ops := store.DefaultOps()
+			if h.deps.Settings != nil {
+				ops = h.deps.Settings.Ops()
+			}
+			if ops.MaintenanceMode && !fallback.IsOwner && fallback.Role != "admin" {
+				return "站点正在维护，请稍后再试", nil
+			}
+			return "该设备已退出登录，请重新登录", nil
+		}
+	} else {
+		u, err = h.deps.Users.ByIDBasic(c.UserID)
+		if err != nil {
+			return "", err
 		}
 		if u == nil {
 			// 账号已被删除：旧连接必须立即失效
 			return "登录已失效，请重新登录", nil
 		}
-		if u.IsBanned() {
-			return "账号已被封禁", nil
-		}
-		if u.TokenVersion != c.tv {
-			return "登录已失效，请重新登录", nil
-		}
-		ops := store.DefaultOps()
-		if h.deps.Settings != nil {
-			ops = h.deps.Settings.Ops()
-		}
-		if ops.MaintenanceMode && !u.IsOwner && u.Role != "admin" {
-			return "站点正在维护，请稍后再试", nil
-		}
 	}
-	if sessions := h.sessions.Load(); sessions != nil && c.sid != "" {
-		sess, sErr := sessions.ActiveBySID(c.sid)
-		if sErr != nil {
-			return "", sErr
-		}
-		if sess == nil {
-			return "该设备已退出登录，请重新登录", nil
-		}
+	if u.IsBanned() {
+		return "账号已被封禁", nil
+	}
+	if u.TokenVersion != c.tv {
+		return "登录已失效，请重新登录", nil
+	}
+	ops := store.DefaultOps()
+	if h.deps.Settings != nil {
+		ops = h.deps.Settings.Ops()
+	}
+	if ops.MaintenanceMode && !u.IsOwner && u.Role != "admin" {
+		return "站点正在维护，请稍后再试", nil
 	}
 	return "", nil
 }

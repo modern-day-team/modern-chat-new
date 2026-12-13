@@ -286,6 +286,18 @@ func (h *Hub) evictIdleIPs() {
 	}
 }
 
+// connStateKey / connStateResult 供一轮巡检内复用同一账号+会话+token 版本的查询结果。
+type connStateKey struct {
+	uid uint
+	sid string
+	tv  int64
+}
+
+type connStateResult struct {
+	reason string
+	err    error
+}
+
 // sweepConns 定时复核全部既有连接（见 connSweepInterval）。
 // 只收集指针、在分片锁外判定：loadConnState 会查库，不能持锁；失效连接只用
 // requestKick 关闭，不投递 error 帧 —— Unregister 会并发关闭 c.send，
@@ -302,20 +314,32 @@ func (h *Hub) sweepConns() {
 		}
 		s.mu.RUnlock()
 	}
+	// 同一账号的多端（最多 maxConnsPerUser 条）共享同一 uid/sid/tv 的判定结果：
+	// 一轮巡检只查一次库，避免 8 个标签页放大成 8 次查询。
+	cache := make(map[connStateKey]connStateResult)
 	for _, c := range conns {
 		if time.Since(time.Unix(0, c.connStateAt.Load())) < connStateTTL {
 			continue // 刚由上行帧复核过
 		}
-		reason, err := h.loadConnState(c)
-		if err != nil {
-			slog.Warn("ws conn sweep lookup failed, skip", "uid", c.UserID, "err", err.Error())
+		key := connStateKey{uid: c.UserID, sid: c.sid, tv: c.tv}
+		res, ok := cache[key]
+		if !ok {
+			res.reason, res.err = h.loadConnState(c)
+			cache[key] = res
+			if res.err != nil {
+				slog.Warn("ws conn sweep lookup failed, skip", "uid", c.UserID, "err", res.err.Error())
+			}
+			if res.reason != "" {
+				slog.Warn("ws conn swept: state changed", "uid", c.UserID, "sid", c.sid, "reason", res.reason)
+			}
+		}
+		if res.err != nil {
 			continue
 		}
-		if reason == "" {
+		if res.reason == "" {
 			c.connStateAt.Store(time.Now().UnixNano())
 			continue
 		}
-		slog.Warn("ws conn swept: state changed", "uid", c.UserID, "sid", c.sid, "reason", reason)
 		c.requestKick(true)
 	}
 }

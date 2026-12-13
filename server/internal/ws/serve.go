@@ -136,17 +136,6 @@ func Serve(
 		http.Error(w, `{"error":"登录已失效，请重新登录"}`, http.StatusUnauthorized)
 		return
 	}
-	u, err := users.ByID(cl.UID)
-	if err != nil || u == nil || u.TokenVersion != cl.TV {
-		slog.Warn("ws handshake rejected: stale token", "uid", cl.UID, "remote", r.RemoteAddr)
-		http.Error(w, `{"error":"登录已失效，请重新登录"}`, http.StatusUnauthorized)
-		return
-	}
-	if u.IsBanned() {
-		slog.Warn("ws handshake rejected: banned", "uid", u.ID, "remote", r.RemoteAddr)
-		http.Error(w, `{"error":"账号已被封禁"}`, http.StatusForbidden)
-		return
-	}
 	// 会话校验与 lazy 登记：与 REST Auth 同一套口径。
 	// 二维码登录常见的顺序是「先拿到 token、再带 platform 参数握手」，
 	// 因此客户端标识同时接受 query 与请求头。
@@ -157,26 +146,62 @@ func Serve(
 		http.Error(w, `{"error":"登录态需要更新，请重新登录"}`, http.StatusUnauthorized)
 		return
 	}
+	// 握手只需要身份 / 封禁 / token_version / 角色，不需要 password_hash 与
+	// avatar MEDIUMTEXT 大字段；旧实现用 ByID 全行读取，头像越大握手越慢。
+	var u *model.User
 	if sessionStore != nil {
 		q := r.URL.Query()
 		platform := middleware.ClientPlatform(firstNonEmpty(q.Get("platform"), r.Header.Get("X-Client-Platform")))
 		clientType := middleware.SanitizeHeader(firstNonEmpty(q.Get("clientType"), r.Header.Get("X-Client-Type")))
 		appVersion := middleware.SanitizeHeader(firstNonEmpty(q.Get("appVersion"), r.Header.Get("X-Client-Version")))
-		// 与 REST Auth 同口径：先 lazy 登记，再校验未撤销状态。
-		// 新登录 token 首次 WS 握手不应被会话表空行误判为"已退出登录"。
-		if _, err := sessionStore.Touch(u.ID, sid, platform, clientType, appVersion, r.RemoteAddr); err != nil {
+		// 与 REST Auth 同口径：先 lazy 登记，再做一次 JOIN 校验未撤销状态。
+		if err := sessionStore.TouchOnly(cl.UID, sid, platform, clientType, appVersion, r.RemoteAddr); err != nil {
 			slog.Warn("ws touch session failed", "err", err.Error())
 		}
-		sess, err := sessionStore.ActiveBySID(sid)
+		u, err = users.ByIDSession(cl.UID, sid)
 		if err != nil {
-			slog.Error("ws load session", "err", err.Error())
+			slog.Error("ws load user+session", "err", err.Error())
 			http.Error(w, `{"error":"服务暂时不可用"}`, http.StatusServiceUnavailable)
 			return
 		}
-		if sess == nil {
+		if u == nil {
+			// 失败路径回查以保留区分：先判 token/封禁，再判会话撤销。
+			fallback, ferr := users.ByIDBasic(cl.UID)
+			if ferr != nil {
+				slog.Error("ws load user", "err", ferr.Error())
+				http.Error(w, `{"error":"服务暂时不可用"}`, http.StatusServiceUnavailable)
+				return
+			}
+			if fallback == nil || fallback.TokenVersion != cl.TV {
+				slog.Warn("ws handshake rejected: stale token", "uid", cl.UID, "remote", r.RemoteAddr)
+				http.Error(w, `{"error":"登录已失效，请重新登录"}`, http.StatusUnauthorized)
+				return
+			}
+			if fallback.IsBanned() {
+				slog.Warn("ws handshake rejected: banned", "uid", fallback.ID, "remote", r.RemoteAddr)
+				http.Error(w, `{"error":"账号已被封禁"}`, http.StatusForbidden)
+				return
+			}
 			http.Error(w, `{"error":"该设备已退出登录，请重新登录"}`, http.StatusUnauthorized)
 			return
 		}
+	} else {
+		u, err = users.ByIDBasic(cl.UID)
+		if err != nil {
+			slog.Error("ws load user", "err", err.Error())
+			http.Error(w, `{"error":"服务暂时不可用"}`, http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if u == nil || u.TokenVersion != cl.TV {
+		slog.Warn("ws handshake rejected: stale token", "uid", cl.UID, "remote", r.RemoteAddr)
+		http.Error(w, `{"error":"登录已失效，请重新登录"}`, http.StatusUnauthorized)
+		return
+	}
+	if u.IsBanned() {
+		slog.Warn("ws handshake rejected: banned", "uid", u.ID, "remote", r.RemoteAddr)
+		http.Error(w, `{"error":"账号已被封禁"}`, http.StatusForbidden)
+		return
 	}
 	// 维护模式下非管理员不许建连：REST 已经被中间件挡住，
 	// 这里不挡的话页面虽然显示维护页，已有连接仍能继续收发消息

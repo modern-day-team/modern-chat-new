@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
+import { loadTDesignLocale } from './i18n/tdesign'
 import { usePrefsStore } from './stores/prefs'
 
 // 样式全量引入（体积仅数十 KB，且避免漏样式）；
@@ -23,7 +24,11 @@ app.use(i18n)
 app.use(router)
 
 // 外观偏好：先应用主题与 <html lang>，避免首屏闪烁
-usePrefsStore(pinia).init()
+const prefs = usePrefsStore(pinia)
+prefs.init()
+// 英文界面在挂载前取回 TDesign 语言包（约 5KB gzip），避免表格/表单文案
+// 先按内置中文渲染再切英文；中文直接命中组件库内置默认，无额外请求。
+await loadTDesignLocale(prefs.lang)
 
 app.mount('#app')
 

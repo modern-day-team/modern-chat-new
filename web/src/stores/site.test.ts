@@ -7,7 +7,12 @@ import type { SiteConfig } from '@/core/network/endpoints'
 const mocks = vi.hoisted(() => ({ get: vi.fn() }))
 
 vi.mock('@/core/network/endpoints', () => ({
-  siteApi: { get: mocks.get },
+  siteApi: {
+    get: mocks.get,
+    // 测试关注「值变化是否替换 config」；ETag/304 分支由服务端与 http 层测试覆盖，
+    // 这里统一当作「未命中缓存」返回完整配置。
+    getWithEtag: async () => ({ notModified: false, config: await mocks.get(), etag: '"test"' }),
+  },
 }))
 
 import { useSiteStore } from './site'

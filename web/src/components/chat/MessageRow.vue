@@ -10,14 +10,12 @@
  * 宿主的成员昵称缓存 / 已读回执等经 inject 的稳定函数读取（见
  * messageRowContext.ts，依赖跟踪发生在本组件作用域）。
  */
-import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ENC_PREFIX } from '@/core/crypto/message'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { MessagePlugin } from '@/components/ui/feedback'
-import VideoPlayer from './VideoPlayer.vue'
 import VoiceMessage from './VoiceMessage.vue'
-import MergeForwardCard from './MergeForwardCard.vue'
 import DeclarativeNodes from '@/components/declarative'
 import { FEATURES } from '@/config/features'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -48,6 +46,16 @@ const props = defineProps<{
 
 const ctx = inject(messageRowKey)
 if (!ctx) throw new Error('MessageRow 必须在 MessagePane 内使用（缺 messageRowCtx）')
+
+/**
+ * 视频播放器按需加载：视频消息占比低、组件含自定义进度条/音量/全屏逻辑，
+ * 静态引入会让所有聊天用户为它买单。首次遇到视频消息时再拉该 chunk，
+ * 其余消息（文本/图片/语音）首屏不再下载。
+ */
+const VideoPlayer = defineAsyncComponent(() => import('./VideoPlayer.vue'))
+
+/** 合并转发卡片同样低频：只有 chatcard 消息才需要，按需加载。 */
+const MergeForwardCard = defineAsyncComponent(() => import('./MergeForwardCard.vue'))
 
 /**
  * 图片加载淡入：骨架底色 → 原图，避免白块闪烁（稳定渲染）。

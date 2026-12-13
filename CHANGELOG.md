@@ -44,6 +44,25 @@
 
 ### 性能
 
+- **插件宿主改为按需加载**：聊天引导只请求 active 清单（小接口），**没有启用插件时完全不下载** `usePluginHost`（gzip 11.3 KB）；有插件、打开插件管理抽屉或进入插件页面时才动态 import。插件消息渲染经 `whenPluginHost()` 等待宿主就绪，期间显示占位而不是永久标记失败；插件抽屉的启停/升级/卸载先确保宿主已启动，避免运行时未登记广播帧监听。无插件站点聊天首开少 **11.3 KB gzip**。
+- **WS 巡检一轮一查**：`sweepConns` 在一轮巡检内按 `(uid, sid, tv)` 复用 `loadConnState` 结果，同一账号最多 8 条连接不再把巡检查询放大 8 倍。
+- **登录页二维码库按需加载**：`qrcode` 从 `AuthView` 静态 import 改为点「扫码登录」时动态 import，登录路由少下约 **8.6 KB gzip**；账号密码登录流程不再加载二维码编码器。
+- **合并转发卡片按需加载**：`MergeForwardCard` 改为 `defineAsyncComponent`，聊天路由 chunk gzip 再降约 1.1 KB（30.1→29.0 KB）。
+- **会话活跃时间只写不读**：新增 `SessionStore.TouchOnly`，Auth 与 WS 握手的节流 Touch 不再回读整行（旧调用丢弃返回值，纯多一条 SELECT；10k 在线约省 167 次/秒）。
+- **WS 握手改为一次轻量 JOIN**：握手改用 `ByIDSession` 同时取「未撤销会话 + 用户轻量行」，不再 `ByID` 全行读取（旧实现每个握手都会读 `password_hash` 与 `avatar` MEDIUMTEXT）；失败路径才回查以保留原有错误提示。
+- **视频播放器与图片灯箱按需加载**：`VideoPlayer`（视频消息）与 `ImageLightbox`（点开大图）改为 `defineAsyncComponent`，聊天路由 chunk gzip 33.6→30.1 KB；文本/图片/语音用户不再下载视频播放逻辑。
+- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 `Auth` / `UploadAuth` 请求共享在途的「用户 + 会话」查询，查询结束立即删除条目不缓存结果（撤销仍逐请求生效）。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权从 N 次查询降为 1 次。
+- **上传静态文件去掉冗余 stat**：`/uploads` 改为一次 `os.Open` + `Stat` 后直接 `http.ServeContent`，Range/206、If-Modified-Since、If-None-Match/304 与 HEAD 全由标准库处理；旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）。新增 200/304/206/404 回归测试。
+- **会话列表删除检测合并为一条 UNION**：本人「仅自己删除」与管理员删除的消息一次查完，`/api/conversations` 的数据库往返从 6 次降到 5 次。
+- **鉴权热路径两次查询合并为一次**：启用会话表时，`Auth` / `UploadAuth` 用一条 `JOIN user_sessions ... AND revoked_at IS NULL` 同时取用户轻量行与会话状态，每个已登录 REST/附件请求少一次 DB 往返；撤销仍逐请求校验，失败路径才回查以保留「用户失效 / 封禁 / 会话撤销」的区分提示。`ByIDSession` 与 `ByIDBasic` 一样跳过密码哈希与头像大字段。
+- **WS 连接巡检同口径合并**：`loadConnState` 在会话表存在时改用一次 JOIN，10k 在线、每 45 秒一轮的巡检从约 444 QPS 降到约 222 QPS；账号删除/封禁/tv 失效/会话撤销的判定顺序与旧实现一致。
+- **`/api/site` 轮询支持 ETag/304**：响应带强 ETag 并做 2 秒序列化缓存，匹配 `If-None-Match` 的轮询返回 304 无响应体；前端 304 时保留内存 config 对象引用，不再触发输入区/消息菜单重算。
+- **聊天首屏少一次 RTT、插件与列表并行**：登录/注册/2FA 响应已带回完整 user，进入聊天页不再重复请求 `/api/me`（刷新后 user 为空仍会补拉）；插件宿主启动（拉清单与插件代码）与会话/好友/收藏列表并行，把串行等待降为两者较慢的一侧。
+- **Outbox 批量投递与全行领取**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（旧路径先查 id、更新、再按 id 回查事件），一次 `IN` 预取消息、一次引用摘要、一条 `DELETE ... IN` 确认；单批数据库往返从约 100–150 次降到 **4–5 次**。`DispatchNow` 复用已落库消息对象，不再按 id 回查。失败仍逐条指数退避，顺序与至少一次语义不变。
+- **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块统一查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询。
+- **REST 动态响应改用 1 级 gzip**：实测 29 KB JSON 压缩 126µs（默认 6 级 444µs，约 3.5× 快），压缩后仅多 558B；会话列表/消息页这类小体积高 QPS 接口显著降低 CPU。静态资源仍由 nginx 预压缩直接下发。
+- **`/api/site` 轮询不再逐次查库**：`hasUsers` 一旦探测到 `true` 就单向记忆化（该事实只会 false→true）。在线客户端每 30 秒轮询一次，此前 1 万在线约每分钟 2 万次 `EXISTS`，现在只在首个账号出现前查询。
+- **前端首屏 gzip 133.0 KB → 90.5 KB（-32.0%）**：`App.vue` 不再为了标签页未读角标静态引入整个会话状态机，改由 `stores/badge` 承接（登录/首页少下 `conversations` chunk 17.9 KB gzip）；TDesign `ConfigProvider` 下沉到认证/后台视图内的 `TdConfig`，聊天/落地页入口不再加载 TDesign core（23.6 KB gzip）；TDesign 中文复用组件库内置 `zh_CN`，英文 locale 改为按需加载（2.3 KB gzip）；侧栏搜索结果去掉 TDesign `List`；`VideoPlayer` / `MergeForwardCard` / `ImageLightbox` 改为 `defineAsyncComponent`，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主改为按需加载（无启用插件站点少下 11.3 KB gzip）。首屏 13 请求（异步拆分多出 2 个极小共享 chunk）。
 - **消息分发改为落库即唤醒**：`message_outbox` 之前固定 500ms 轮询，接收端每条消息平均多 250ms 延迟、空载每秒 2 次事务；现在事务提交后 `NotifyOutbox` 非阻塞唤醒 worker，轮询降为 2s 兜底。
 - **收件箱单语句合并写**：原来先 upsert 200 行、再 UPDATE 同一批 200 行累加未读，一条群消息对 `user_conversations` 加两轮行锁；改为同一条 `ON DUPLICATE KEY UPDATE` 里用 `IF(...)` 递增未读，写放大与锁持有时间近似减半（公告写入同样合并）。
 - **会话列表预览不再读整列正文**：`previewMap` 改为 `LEFT(content, 80)`，20 个会话不再把最多 5000 字/条的正文整列拉回内存；保留 `enc1.` 前缀判断，E2EE 密文预览仍显示占位。

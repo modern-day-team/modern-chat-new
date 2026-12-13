@@ -27,16 +27,28 @@ func NewMessageOutboxStore(db *gorm.DB) *MessageOutboxStore {
 
 // Claim 以 SKIP LOCKED 领取一批待分发事件，避免多 worker / 多实例重复消费。
 // pending 到期事件与租约过期的 processing 事件都可领取。
+//
+// 领取时直接 SELECT 全行（而不再先查 id、更新、再按 id 回查一次）：
+// 每批少一条 SQL，50 条一批的分发路径从「3 条领取查询 + 1 条消息预取 + 1 条确认」
+// 降到 4 条。扫描完必须先关闭游标再发 UPDATE（MySQL 驱动不允许同连接未读完结果集）。
 func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	now := time.Now()
 	stale := now.Add(-outboxLease)
+	var events []model.MessageOutbox
 	var ids []uint64
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		rows, err := tx.Raw(
-			`SELECT id FROM message_outbox
+			`SELECT id, message_id, conversation_id, sender_id,
+			        COALESCE(client_msg_id, '') AS client_msg_id,
+			        recipients_json,
+			        COALESCE(plugin_payload, '') AS plugin_payload,
+			        status, attempts, next_attempt_at, claimed_at,
+			        COALESCE(last_error, '') AS last_error,
+			        created_at, updated_at
+			 FROM message_outbox
 			 WHERE (status = ? AND next_attempt_at <= ?)
 			    OR (status = ? AND claimed_at IS NOT NULL AND claimed_at < ?)
 			 ORDER BY id LIMIT ? FOR UPDATE SKIP LOCKED`,
@@ -46,13 +58,21 @@ func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
 			return err
 		}
 		for rows.Next() {
-			var id uint64
-			if err := rows.Scan(&id); err != nil {
+			var ev model.MessageOutbox
+			if err := rows.Scan(
+				&ev.ID, &ev.MessageID, &ev.ConversationID, &ev.SenderID,
+				&ev.ClientMsgID, &ev.RecipientsJSON, &ev.PluginPayload,
+				&ev.Status, &ev.Attempts, &ev.NextAttemptAt, &ev.ClaimedAt,
+				&ev.LastError, &ev.CreatedAt, &ev.UpdatedAt,
+			); err != nil {
+				_ = rows.Close()
 				return err
 			}
-			ids = append(ids, id)
+			ids = append(ids, ev.ID)
+			events = append(events, ev)
 		}
 		if err := rows.Err(); err != nil {
+			_ = rows.Close()
 			return err
 		}
 		// 必须先关闭游标再发 UPDATE：MySQL 驱动不允许同一连接上还有未读完的结果集。
@@ -73,19 +93,22 @@ func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var events []model.MessageOutbox
-	if err := s.db.Where("id IN ?", ids).Order("id").Find(&events).Error; err != nil {
-		return nil, err
-	}
 	return events, nil
 }
 
 // Done 删除已完成事件；outbox 只承担投递中转，不保留历史。
 func (s *MessageOutboxStore) Done(id uint64) error {
 	return s.db.Where("id = ?", id).Delete(&model.MessageOutbox{}).Error
+}
+
+// DoneBatch 批量删除已完成事件（一批一次 DELETE，替代逐条往返）。
+// 删除失败不影响正确性：行会停留在 processing，租约（2 分钟）到期后被重新领取，
+// 分发语义仍是至少一次，前端按 message id / clientMsgId 去重。
+func (s *MessageOutboxStore) DoneBatch(ids []uint64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.db.Where("id IN ?", ids).Delete(&model.MessageOutbox{}).Error
 }
 
 // Fail 记录失败并按退避时间重试；超过上限转为 failed 不再自动领取。

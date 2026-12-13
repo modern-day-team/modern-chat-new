@@ -15,7 +15,7 @@ import PaneResizer from '@/components/common/PaneResizer.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { lastSeenAnnouncementId, markAnnouncementSeen } from '@/composables/announcement'
 import { showMessageNotification } from '@/composables/notifications'
-import { usePluginHost } from '@/composables/usePluginHost'
+import { startPluginHost, stopPluginHost } from '@/composables/pluginHostLazy'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { convApi } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -46,7 +46,6 @@ const friendsStore = useFriendsStore()
 const favoritesStore = useFavoritesStore()
 const pluginsStore = usePluginsStore()
 const site = useSiteStore()
-const host = usePluginHost()
 const ws = useWsStore()
 const { t, te } = useAppI18n()
 
@@ -56,6 +55,11 @@ const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
 /** 第二栏视图：会话列表 / 联系人（由图标栏驱动） */
 const paneView = ref<'chats' | 'contacts'>('chats')
 const pluginDrawerVisible = ref(false)
+// 打开插件抽屉（含市场深链预填）时才加载宿主：安装/启停需要它挂载运行时。
+// force=true：即使当前没有启用插件，管理抽屉也要拿到宿主来启停已安装插件。
+watch(pluginDrawerVisible, (v) => {
+  if (v) void startPluginHost(true)
+})
 /** 市场深链预填：URL 预填直到安装成功，名称只做提示横幅 */
 const presetInstallUrl = ref('')
 const presetInstallName = ref('')
@@ -229,7 +233,10 @@ async function bootstrap() {
   }
   bootError.value = false
   try {
-    await auth.fetchMe()
+    // 登录/注册/2FA 的响应已经带回完整 user，SPA 内从设置页切回聊天页也有内存态；
+    // 只有刷新后 user 为空才需要补拉 /api/me。省掉登录后进聊天页的一次额外 RTT
+    //（移动网络下通常 100–300ms），令牌失效仍由后续请求的 401 统一处理。
+    if (!auth.user) await auth.fetchMe()
   } catch (e) {
     // 非 401 失败（断网 / 502 / 超时）：fetchMe 会直接 throw。若放在 onMounted 里，
     // 后面的会话列表、通知监听、插件宿主都不会初始化，页面会停在半死状态且只能刷新
@@ -247,8 +254,10 @@ async function bootstrap() {
       friendsStore.loadAll(),
       // 收藏 id 供消息菜单判断「收藏 / 取消收藏」，拉取失败不阻断进入聊天
       favoritesStore.load().catch(() => undefined),
+      // 插件宿主按需加载（站点没有启用插件时不下载宿主 chunk）；
+      // 只启动、不阻塞首屏。插件消息渲染会通过 whenPluginHost() 等待宿主就绪。
+      void startPluginHost(),
     ])
-    await host.start().catch((e) => console.warn('[plugin host] start failed:', e))
   } catch (e) {
     void MessagePlugin.error(te(e))
   }
@@ -282,7 +291,7 @@ onUnmounted(() => {
   offCall?.()
   offCall = null
   callRef.value?.onWsDisconnect()
-  host.stop()
+  stopPluginHost()
   pluginsStore.reset()
   favoritesStore.reset()
   window.removeEventListener('keydown', onKeydown)

@@ -2,29 +2,72 @@ package router
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
 
-// 回归：上传目录不能被列目录。
-// http.FileServer 对目录会输出文件列表，等于把全站附件公开。
-func TestOnlyFilesFSHidesDirectories(t *testing.T) {
+// TestServeUploadFile 上传文件由 ServeContent 直接发送：
+// 目录/不存在/越界一律 404，普通文件带 ETag、支持 304 与 Range。
+func TestServeUploadFile(t *testing.T) {
+	gin.SetMode(gin.TestMode)
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.jpg"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "a.jpg"), []byte("0123456789"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fs := onlyFilesFS{http.Dir(root)}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
-	if _, err := fs.Open("/"); err == nil {
-		t.Fatal("directory should not be openable")
+	serve := func(rel string, hdr map[string]string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/uploads/"+rel, nil)
+		for k, v := range hdr {
+			c.Request.Header.Set(k, v)
+		}
+		serveUploadFile(c, root, rel)
+		return w
 	}
-	if _, err := fs.Open("/sub"); err == nil {
-		t.Fatal("missing directory should not be openable")
+
+	first := serve("a.jpg", nil)
+	if first.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", first.Code)
 	}
-	f, err := fs.Open("/a.jpg")
-	if err != nil {
-		t.Fatalf("regular file should be openable: %v", err)
+	if first.Body.String() != "0123456789" {
+		t.Fatalf("body = %q", first.Body.String())
 	}
-	_ = f.Close()
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag")
+	}
+	if cc := first.Header().Get("Cache-Control"); cc == "" {
+		t.Fatal("missing Cache-Control")
+	}
+
+	notModified := serve("a.jpg", map[string]string{"If-None-Match": etag})
+	if notModified.Code != http.StatusNotModified {
+		t.Fatalf("If-None-Match status = %d, want 304", notModified.Code)
+	}
+	if notModified.Body.Len() != 0 {
+		t.Fatalf("304 must not carry a body, got %q", notModified.Body.String())
+	}
+
+	ranged := serve("a.jpg", map[string]string{"Range": "bytes=0-0"})
+	if ranged.Code != http.StatusPartialContent {
+		t.Fatalf("Range status = %d, want 206", ranged.Code)
+	}
+	if ranged.Body.String() != "0" {
+		t.Fatalf("Range body = %q", ranged.Body.String())
+	}
+
+	// 目录不能被列出，缺失文件与越界路径一律 404。
+	for _, rel := range []string{"sub", "missing.jpg", "../a.jpg"} {
+		if w := serve(rel, nil); w.Code != http.StatusNotFound {
+			t.Fatalf("serve(%q) status = %d, want 404", rel, w.Code)
+		}
+	}
 }

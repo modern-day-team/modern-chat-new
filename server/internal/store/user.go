@@ -175,6 +175,33 @@ func (s *UserStore) ByIDBasic(id uint) (*model.User, error) {
 	return &u, nil
 }
 
+// ByIDSession 鉴权热路径：把「用户轻量行 + 会话未撤销」合并成一次 JOIN。
+//
+// Auth / UploadAuth 原本每请求两条 SELECT（ByIDBasic + ActiveBySID），
+// 对每个已登录 REST 请求与每个附件请求都固定放大成两次往返。这里用
+// `JOIN user_sessions ON ... AND revoked_at IS NULL` 让「会话已撤销」直接
+// 表现为查不到行——撤销仍逐请求校验，语义不变，只是少一次往返。
+// 半缺字段与 ByIDBasic 相同（跳过 password_hash / avatar / avatar_thumb），
+// 同样不可用于 Save 或密码校验。用户不存在或会话已撤销都返回 (nil, nil)，
+// 调用方需要区分提示时可回退 ByIDBasic + ActiveBySID（仅失败路径）。
+func (s *UserStore) ByIDSession(id uint, sid string) (*model.User, error) {
+	if sid == "" {
+		return nil, nil
+	}
+	var u model.User
+	err := s.db.Omit("password_hash", "avatar", "avatar_thumb").
+		Joins("JOIN user_sessions ON user_sessions.user_id = users.id AND user_sessions.sid = ? AND user_sessions.revoked_at IS NULL", sid).
+		Where("users.id = ?", id).
+		Take(&u).Error
+	if err == gorm.ErrRecordNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 func (s *UserStore) ByEmail(email string) (*model.User, error) {
 	var u model.User
 	err := s.db.Where("email = ?", email).First(&u).Error

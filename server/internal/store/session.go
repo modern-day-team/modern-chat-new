@@ -44,6 +44,26 @@ func (s *SessionStore) Touch(uid uint, sid, platform, clientType, appVersion, ip
 	return &row, nil
 }
 
+// TouchOnly 同 Touch，但不回读整行：Auth / WS 握手只关心写是否成功，
+// 丢弃返回值。旧调用走 Touch 时每次节流写库后还要多一条 SELECT，
+// 10k 在线、60 秒节流下约 167 次/秒的无谓读取。
+func (s *SessionStore) TouchOnly(uid uint, sid, platform, clientType, appVersion, ip string) error {
+	if sid == "" {
+		return nil
+	}
+	now := time.Now()
+	// 与 Touch 相同：只更新已存在的会话，绝不补建。
+	return s.db.Model(&model.UserSession{}).
+		Where("sid = ? AND user_id = ?", sid, uid).
+		Updates(map[string]any{
+			"last_seen_at": now,
+			"platform":     platform,
+			"client_type":  clientType,
+			"app_version":  appVersion,
+			"ip":           ip,
+		}).Error
+}
+
 // Activate 登录时按 sid 复用/新建会话行并清除撤销标记。
 // 与 Touch 的区别：Touch 只更新已登录请求，不能复活被撤销的会话；
 // Activate 只在登录成功、重新签发 JWT 前调用。

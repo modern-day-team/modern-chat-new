@@ -11,6 +11,7 @@ import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { pluginApi, serverPluginApi, type ServerPluginPage } from '@/core/network/endpoints'
 import { usePluginHost } from '@/composables/usePluginHost'
+import { whenPluginHost } from '@/composables/pluginHostLazy'
 import { useAuthStore } from '@/stores/auth'
 import { usePluginsStore } from '@/stores/plugins'
 import type { PageDesc, Plugin } from '@/types/proto'
@@ -26,6 +27,15 @@ const auth = useAuthStore()
 const pluginsStore = usePluginsStore()
 const host = usePluginHost()
 const { t, te } = useAppI18n()
+
+/**
+ * 启停/升级/卸载前确保宿主已启动：抽屉可能先于 startPluginHost(true) 的动态
+ * import 完成就被操作；直接调未启动的宿主会挂载运行时但不登记广播帧监听。
+ */
+async function reloadHost(plugin: Plugin) {
+  const h = await whenPluginHost()
+  if (h) await h.reloadPlugin(plugin)
+}
 
 const urlInput = ref('')
 const installing = ref(false)
@@ -172,7 +182,7 @@ async function installConfirm(action: () => Promise<{ plugin: Plugin; updated: b
     declined = true
     try {
       await pluginsStore.setEnabled(plugin.id, false)
-      await host.reloadPlugin({ ...plugin, enabled: false })
+      await reloadHost({ ...plugin, enabled: false })
       void MessagePlugin.warning(t('plugin.declinedDisabled', { name: plugin.name }))
     } catch (e) {
       void MessagePlugin.error(te(e))
@@ -219,7 +229,7 @@ async function installConfirm(action: () => Promise<{ plugin: Plugin; updated: b
         if (updated) {
           // 升级：保持原启停状态；已启用则立即重载新代码
           if (plugin.enabled) {
-            await host.reloadPlugin(plugin)
+            await reloadHost(plugin)
             void MessagePlugin.success(t('plugin.updatedReloadOk'))
           } else {
             void MessagePlugin.success(t('plugin.updatedSavedOk'))
@@ -230,7 +240,7 @@ async function installConfirm(action: () => Promise<{ plugin: Plugin; updated: b
             void MessagePlugin.warning(t('plugin.depInstalledLater', { list: depListText(plugin) }))
           } else {
             await pluginsStore.setEnabled(plugin.id, true)
-            await host.reloadPlugin({ ...plugin, enabled: true })
+            await reloadHost({ ...plugin, enabled: true })
             void MessagePlugin.success(t('plugin.enabledOk'))
           }
         }
@@ -282,7 +292,7 @@ async function toggle(plugin: Plugin, enabled: boolean) {
   }
   try {
     await pluginsStore.setEnabled(plugin.id, enabled)
-    await host.reloadPlugin({ ...plugin, enabled })
+    await reloadHost({ ...plugin, enabled })
   } catch (e) {
     void MessagePlugin.error(te(e))
   }
@@ -299,7 +309,7 @@ async function uninstall(plugin: Plugin) {
     onConfirm: async () => {
       try {
         await pluginsStore.remove(plugin.id)
-        await host.reloadPlugin({ ...plugin, enabled: false })
+        await reloadHost({ ...plugin, enabled: false })
         void MessagePlugin.success(t('plugin.uninstallOk'))
       } catch (e) {
         void MessagePlugin.error(te(e))
