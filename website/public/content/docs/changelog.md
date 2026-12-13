@@ -34,7 +34,8 @@
 
 ### 修复
 
-- **`/api/site` 缓存不再让配置变更滞后**：序列化缓存命中新增「配置 revision 未变」条件，`SettingStore.Save / Invalidate` 递增版本后下一个请求立即重建；2 秒仅作为 TTL 上限，不再出现保存设置后仍返回旧文案/旧开关的窗口。
+- **`/api/site` 缓存不再让配置变更滞后**：序列化缓存命中新增「配置 revision 未变」条件，`SettingStore.Save / Invalidate` 递增版本后下一个请求立即重建；2 秒仅作为 TTL 上限，不再出现保存设置后仍返回旧文案/旧开关的窗口。构建（含 `HasUsers` 查询）移到互斥锁外，避免 DB 抖动时全站请求排队；构建失败返回 500 而不是把 `{"error":...}` 以 200 下发给前端。
+- **侧栏搜索结果恢复语义化按钮**：`div + role="button"` 改回原生 `<button type="button">`，Enter/Space 与读屏语义由浏览器提供，并补按钮样式重置（宽度/无边框/继承字体）。
 - **HEAD `/uploads` 确保不写 body**：`ServeContent` 之外再套一层丢弃 body 的 writer，HEAD 请求只返回头部（Content-Length/ETag 正常），并补 HEAD 回归测试。
 - **鉴权 singleflight 不再无界等待**：`Do` 接收请求 `context`，等待方在客户端断开/超时时立即返回；leader 查询使用独立 5 秒上限 context，避免一次数据库挂起拖住同 key 的所有并发请求。
 - **REST 客户端不再把异常响应当成功**：2xx 但响应体是 HTML/非 JSON/标量时抛 `502 服务返回了无法解析的响应`，避免 `{}` 被当作数组下发；会话列表与插件列表补 `Array.isArray` 兜底，接口异常时显示空列表而不是整栏白屏。
@@ -47,21 +48,20 @@
 
 ### 性能
 
-- **插件宿主改为按需加载**：聊天引导只请求 active 清单（小接口），**没有启用插件时完全不下载** `usePluginHost`（gzip 11.3 KB）；有插件、打开插件管理抽屉或进入插件页面时才动态 import。插件消息渲染经 `whenPluginHost()` 等待宿主就绪，期间显示占位而不是永久标记失败；插件抽屉的启停/升级/卸载先确保宿主已启动，避免运行时未登记广播帧监听。无插件站点聊天首开少 **11.3 KB gzip**。
+- **插件宿主改为按需加载**：聊天引导只请求 active 清单（小接口），**没有启用插件时完全不下载** `usePluginHost`（gzip 11.3 KB）；有插件、打开插件管理抽屉或进入插件页面时才动态 import。插件消息渲染经 `whenPluginHost()` 等待宿主就绪，期间显示占位而不是永久标记失败；插件抽屉的启停/升级/卸载先确保宿主已启动，避免运行时未登记广播帧监听。「无启用插件」负结果缓存 30 秒，切会话/插件消息渲染不再反复拉清单；抽屉 force 绕过。无插件站点聊天首开少 **11.3 KB gzip**。
 - **WS 巡检一轮一查**：`sweepConns` 在一轮巡检内按 `(uid, sid, tv)` 复用 `loadConnState` 结果，同一账号最多 8 条连接不再把巡检查询放大 8 倍。
 - **登录页二维码库按需加载**：`qrcode` 从 `AuthView` 静态 import 改为点「扫码登录」时动态 import，登录路由少下约 **8.6 KB gzip**；账号密码登录流程不再加载二维码编码器。
 - **合并转发卡片按需加载**：`MergeForwardCard` 改为 `defineAsyncComponent`，聊天路由 chunk gzip 再降约 1.1 KB（30.1→29.0 KB）。
 - **会话活跃时间只写不读**：新增 `SessionStore.TouchOnly`，Auth 与 WS 握手的节流 Touch 不再回读整行（旧调用丢弃返回值，纯多一条 SELECT；10k 在线约省 167 次/秒）。
 - **WS 握手改为一次轻量 JOIN**：握手改用 `ByIDSession` 同时取「未撤销会话 + 用户轻量行」，不再 `ByID` 全行读取（旧实现每个握手都会读 `password_hash` 与 `avatar` MEDIUMTEXT）；失败路径才回查以保留原有错误提示。
 - **视频播放器与图片灯箱按需加载**：`VideoPlayer`（视频消息）与 `ImageLightbox`（点开大图）改为 `defineAsyncComponent`，聊天路由 chunk gzip 33.6→30.1 KB；文本/图片/语音用户不再下载视频播放逻辑。
-- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 `Auth` / `UploadAuth` 请求共享在途的「用户 + 会话」查询，查询结束立即删除条目不缓存结果（撤销仍逐请求生效）。等待方受请求 `context` 约束，客户端断开/超时即返回；leader 查询用脱离单次请求取消的 5 秒上限 context，避免数据库挂起拖死所有等待者。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权从 N 次查询降为 1 次。
+- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 `Auth` / `UploadAuth` 请求共享在途的「用户 + 会话」查询，查询结束立即删除条目不缓存结果（撤销仍逐请求生效）。每个调用方拿到 `*model.User` 的独立浅拷贝，避免同一可变 struct 进入多个 gin.Context；等待方受请求 `context` 约束，客户端断开/超时即返回；leader 查询用脱离单次请求取消的 5 秒上限 context，避免数据库挂起拖死所有等待者。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权从 N 次查询降为 1 次。
 - **上传静态文件去掉冗余 stat**：`/uploads` 改为一次 `os.Open` + `Stat` 后直接 `http.ServeContent`，Range/206、If-Modified-Since、If-None-Match/304 与 HEAD 全由标准库处理；HEAD 额外用丢弃 body 的 writer 兜底，保证任何包装层都不会给 HEAD 客户端写文件内容。旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）。新增 200/304/206/404/HEAD 回归测试。
-- **`/api/site` 轮询支持 ETag/304**：响应带强 ETag 并做 2 秒上限序列化缓存，但命中需同时满足配置版本（`SettingStore.Revision`）未变——后台保存设置后缓存立即失效，不再等 TTL；匹配 `If-None-Match` 的轮询返回 304 无响应体，前端 304 时保留内存 config 对象引用。
+- **`/api/site` 轮询支持 ETag/304**：响应带强 ETag 并做 2 秒上限序列化缓存，但命中需同时满足配置版本（`SettingStore.Revision`）未变——后台保存设置后缓存立即失效，不再等 TTL；构建失败返回 `500 {"error":"站点配置读取失败"}`，不再以 200 下发错误体。匹配 `If-None-Match` 的轮询返回 304 无响应体，前端 304 时保留内存 config 对象引用。
 - **会话列表预览与删除标记一次查回**：本人「仅自己删除」与管理员删除的标记随预览内容用一条 `LEFT JOIN message_deletions` 查回；正常路径 `/api/conversations` 从 6 次查询降到 **4 次**（只有最后一条确实被删、需要回退时才补一次预览查询）。
 - **WS 成员/受众缓存 singleflight**：`MemberUserIDsCached` 与 `relatedUsers` 缓存 miss 时合并同 key 的在途查询（查询结束即删，不缓存已完成结果）；大群同帧扇出或缓存刚失效时，多连接不再重复打同一张成员表/好友表。
 - **鉴权热路径两次查询合并为一次**：启用会话表时，`Auth` / `UploadAuth` 用一条 `JOIN user_sessions ... AND revoked_at IS NULL` 同时取用户轻量行与会话状态，每个已登录 REST/附件请求少一次 DB 往返；撤销仍逐请求校验，失败路径才回查以保留「用户失效 / 封禁 / 会话撤销」的区分提示。`ByIDSession` 与 `ByIDBasic` 一样跳过密码哈希与头像大字段。
 - **WS 连接巡检同口径合并**：`loadConnState` 在会话表存在时改用一次 JOIN，10k 在线、每 45 秒一轮的巡检从约 444 QPS 降到约 222 QPS；账号删除/封禁/tv 失效/会话撤销的判定顺序与旧实现一致。
-- **`/api/site` 轮询支持 ETag/304**：响应带强 ETag 并做 2 秒序列化缓存，匹配 `If-None-Match` 的轮询返回 304 无响应体；前端 304 时保留内存 config 对象引用，不再触发输入区/消息菜单重算。
 - **聊天首屏少一次 RTT、插件与列表并行**：登录/注册/2FA 响应已带回完整 user，进入聊天页不再重复请求 `/api/me`（刷新后 user 为空仍会补拉）；插件宿主启动（拉清单与插件代码）与会话/好友/收藏列表并行，把串行等待降为两者较慢的一侧。
 - **Outbox 批量投递与全行领取**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（旧路径先查 id、更新、再按 id 回查事件），一次 `IN` 预取消息、一次引用摘要、一条 `DELETE ... IN` 确认；单批数据库往返从约 100–150 次降到 **4–5 次**。`DispatchNow` 复用已落库消息对象，不再按 id 回查。失败仍逐条指数退避，顺序与至少一次语义不变。
 - **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块统一查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询。

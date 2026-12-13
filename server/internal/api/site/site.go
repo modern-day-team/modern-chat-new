@@ -52,7 +52,14 @@ func NewSiteHandler(settings *store.SettingStore, mailer *service.Mailer, users 
 
 // Get GET /api/site
 func (h *SiteHandler) Get(c *gin.Context) {
-	body, etag := h.payload()
+	body, etag, err := h.payload()
+	if err != nil {
+		// 序列化/构建失败必须是 5xx：前端 getWithEtag 只把 2xx 对象当 SiteConfig，
+		// 200 + {"error":...} 会把错误体直接当成配置，导致字段全部 undefined。
+		slog.Error("site payload build failed", "err", err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "站点配置读取失败"})
+		return
+	}
 	if etag != "" && c.GetHeader("If-None-Match") == etag {
 		// 304 不带响应体；前端 store 保留原 config，只把 loaded 置真。
 		c.Status(http.StatusNotModified)
@@ -64,19 +71,43 @@ func (h *SiteHandler) Get(c *gin.Context) {
 	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 }
 
-// payload 返回 /api/site 的 JSON 与强 ETag（2 秒内复用）。
-// 缓存键只需要「内容」：配置与 hasUsers 都在构建时取最新值，
-// 构建结果变化会自然生成新的 ETag。
-func (h *SiteHandler) payload() ([]byte, string) {
-	h.cacheMu.Lock()
-	defer h.cacheMu.Unlock()
+// payload 返回 /api/site 的 JSON 与强 ETag。缓存命中要求
+// 「配置 revision 未变 + 2 秒 TTL 内」；未命中时锁外构建，避免把
+// 数据库查询（HasUsers）放进互斥临界区。
+func (h *SiteHandler) payload() ([]byte, string, error) {
 	rev := uint64(0)
 	if h.settings != nil {
 		rev = h.settings.Revision()
 	}
+	h.cacheMu.Lock()
 	if h.cacheBody != nil && h.cacheRev == rev && time.Since(h.cacheAt) < siteCacheTTL {
-		return h.cacheBody, h.cacheETag
+		body, etag := h.cacheBody, h.cacheETag
+		h.cacheMu.Unlock()
+		return body, etag, nil
 	}
+	h.cacheMu.Unlock()
+
+	body, etag, err := h.build()
+	if err != nil {
+		return nil, "", err
+	}
+
+	// 构建期间配置若变化，不把它挂到新 revision 上；本次仍返回构建结果，
+	// 下一次请求会重新构建（避免旧内容以新 revision 缓存 2 秒）。
+	revNow := rev
+	if h.settings != nil {
+		revNow = h.settings.Revision()
+	}
+	if revNow == rev {
+		h.cacheMu.Lock()
+		h.cacheAt, h.cacheRev, h.cacheETag, h.cacheBody = time.Now(), revNow, etag, body
+		h.cacheMu.Unlock()
+	}
+	return body, etag, nil
+}
+
+// build 在锁外构建 JSON（含 hasUsers 的 DB 查询），调用方负责缓存写入。
+func (h *SiteHandler) build() ([]byte, string, error) {
 
 	ops := store.DefaultOps()
 	if h.settings != nil {
@@ -122,14 +153,11 @@ func (h *SiteHandler) payload() ([]byte, string) {
 		"call": gin.H{"enabled": ops.CallEnabled},
 	})
 	if err != nil {
-		// 纯标量 map 理论上不会失败；兜底返回 500 由上层日志记录。
-		slog.Error("site payload marshal failed", "err", err.Error())
-		return []byte(`{"error":"站点配置读取失败"}`), ""
+		return nil, "", err
 	}
 	sum := sha256.Sum256(body)
 	etag := fmt.Sprintf(`"%x"`, sum[:8])
-	h.cacheAt, h.cacheRev, h.cacheETag, h.cacheBody = time.Now(), rev, etag, body
-	return body, etag
+	return body, etag, nil
 }
 
 // CallConfig GET /api/call/config（需登录）。

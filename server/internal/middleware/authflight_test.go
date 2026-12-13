@@ -48,11 +48,19 @@ func TestUserFlightGroupCoalescesConcurrentCalls(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	close(release)
 	wg.Wait()
-	if u := <-leader; u == nil || u.ID != 7 {
-		t.Fatalf("leader result = %#v", u)
+	leaderUser := <-leader
+	if leaderUser == nil || leaderUser.ID != 7 {
+		t.Fatalf("leader result = %#v", leaderUser)
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("fn calls = %d, want 1", got)
+	}
+	// singleflight 只共享查询结果，不能把同一个可变指针交给多个请求。
+	if results[0] == nil {
+		t.Fatalf("waiter result is nil")
+	}
+	if results[0] == leaderUser {
+		t.Fatal("leader and waiter must receive distinct *model.User copies")
 	}
 	for i, u := range results {
 		if u == nil || u.ID != 7 {

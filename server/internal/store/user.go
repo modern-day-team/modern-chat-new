@@ -178,7 +178,7 @@ func (s *UserStore) ByIDBasic(id uint) (*model.User, error) {
 
 // ByIDSession 鉴权热路径：把「用户轻量行 + 会话未撤销」合并成一次 JOIN。
 //
-// Auth / UploadAuth 原本每请求两条 SELECT（ByIDBasic + ActiveBySID），
+// Auth / UploadAuth 原本每请求两次查询（ByIDBasic + ActiveBySID），
 // 对每个已登录 REST 请求与每个附件请求都固定放大成两次往返。这里用
 // `JOIN user_sessions ON ... AND revoked_at IS NULL` 让「会话已撤销」直接
 // 表现为查不到行——撤销仍逐请求校验，语义不变，只是少一次往返。

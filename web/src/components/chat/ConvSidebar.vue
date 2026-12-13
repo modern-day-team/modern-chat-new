@@ -434,32 +434,28 @@ const sortedConvs = computed(() => {
     <div v-if="kw.trim()" class="mc-sidebar__results">
       <div v-if="userResults.length" class="mc-sidebar__group-label">{{ t('chat.groupUsers') }}</div>
       <div v-if="userResults.length" class="mc-sidebar__result-list">
-        <div
+        <button
           v-for="u in userResults"
           :key="u.id"
+          type="button"
           class="mc-sidebar__result-item"
           :class="{ 'is-busy': busyKey === `single-${u.id}` }"
-          role="button"
-          tabindex="0"
           @click="startSingle(u)"
-          @keydown.enter.prevent="startSingle(u)"
         >
           <AvatarBadge :name="u.nickname" :src="u.avatarThumb || u.avatar" :color="u.avatarColor" :size="32" />
           <span class="mc-sidebar__result-name">{{ u.nickname }}</span>
           <span class="text-placeholder">@{{ u.username }}</span>
-        </div>
+        </button>
       </div>
       <div v-if="groupResults.length" class="mc-sidebar__group-label">{{ t('chat.groupChats') }}</div>
       <div v-if="groupResults.length" class="mc-sidebar__result-list">
-        <div
+        <button
           v-for="g in groupResults"
           :key="g.id"
+          type="button"
           class="mc-sidebar__result-item"
           :class="{ 'is-busy': busyKey === `join-${g.id}` }"
-          role="button"
-          tabindex="0"
           @click="joinGroup(g)"
-          @keydown.enter.prevent="joinGroup(g)"
         >
           <AvatarBadge
             :name="g.name ?? '#'"
@@ -469,7 +465,7 @@ const sortedConvs = computed(() => {
           />
           <span class="mc-sidebar__result-name">{{ g.name }}</span>
           <span class="text-placeholder num">{{ t('chat.membersCount', { n: g.memberCount }) }}</span>
-        </div>
+        </button>
       </div>
       <div v-if="messageResults.length" class="mc-sidebar__group-label">{{ t('chat.groupMessages') }}</div>
       <button
@@ -745,6 +741,12 @@ const sortedConvs = computed(() => {
 
 .mc-sidebar__result-item {
   cursor: pointer;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   border-radius: var(--mc-radius-sm);
   display: flex;
   align-items: center;

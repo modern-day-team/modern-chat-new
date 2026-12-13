@@ -11,7 +11,7 @@ import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { pluginApi, serverPluginApi, type ServerPluginPage } from '@/core/network/endpoints'
 import { usePluginHost } from '@/composables/usePluginHost'
-import { whenPluginHost } from '@/composables/pluginHostLazy'
+import { startPluginHost } from '@/composables/pluginHostLazy'
 import { useAuthStore } from '@/stores/auth'
 import { usePluginsStore } from '@/stores/plugins'
 import type { PageDesc, Plugin } from '@/types/proto'
@@ -31,9 +31,10 @@ const { t, te } = useAppI18n()
 /**
  * 启停/升级/卸载前确保宿主已启动：抽屉可能先于 startPluginHost(true) 的动态
  * import 完成就被操作；直接调未启动的宿主会挂载运行时但不登记广播帧监听。
+ * 用 force=true 绕过「无启用插件」的负缓存——刚启用的插件可能还不在缓存清单里。
  */
 async function reloadHost(plugin: Plugin) {
-  const h = await whenPluginHost()
+  const h = await startPluginHost(true)
   if (h) await h.reloadPlugin(plugin)
 }
 
