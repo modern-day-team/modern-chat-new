@@ -46,6 +46,18 @@ func TestOpsFromCallEnabled(t *testing.T) {
 	}
 }
 
+// Invalidate 必须同时推进配置版本，供 /api/site 等响应缓存立即失效。
+// （Save 需要 DB，这里只验证不依赖 DB 的 Invalidate 路径。）
+func TestSettingStoreRevisionInvalidate(t *testing.T) {
+	s := &SettingStore{}
+	before := s.Revision()
+	s.Invalidate()
+	s.Invalidate()
+	if got := s.Revision(); got != before+2 {
+		t.Fatalf("revision = %d, want %d", got, before+2)
+	}
+}
+
 // 邀请码开关方向相反：默认关、只有显式 "true" 才打开。
 func TestOpsFromRequireInviteCode(t *testing.T) {
 	if OpsFrom(map[string]string{}).RequireInviteCode {

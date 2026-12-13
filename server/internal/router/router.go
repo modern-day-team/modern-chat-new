@@ -578,6 +578,13 @@ func New(d Deps) *gin.Engine {
 	return r
 }
 
+// headOnlyWriter 在 HEAD 请求下丢弃任何 body 写入。
+// http.ServeContent 本身已按 r.Method == HEAD 只写头部，这里再兜一层：
+// 将来若替换发送实现或包装层误写 body，也不会把文件内容发给 HEAD 客户端。
+type headOnlyWriter struct{ http.ResponseWriter }
+
+func (w headOnlyWriter) Write(p []byte) (int, error) { return len(p), nil }
+
 // serveUploadFile 发送上传目录内的单个文件。
 //
 // 旧实现每个请求至少 3 次 stat + 1 次 open（handler 算 ETag 一次、
@@ -611,6 +618,11 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	// 强 ETag（mtime+size）：ServeContent 据此处理 If-None-Match 304。
 	c.Header("ETag", `"`+strconv.FormatInt(st.ModTime().UnixNano(), 36)+`-`+strconv.FormatInt(st.Size(), 36)+`"`)
+	if c.Request.Method == http.MethodHead {
+		http.ServeContent(headOnlyWriter{c.Writer}, c.Request, st.Name(), st.ModTime(), f)
+		c.Writer.WriteHeaderNow()
+		return
+	}
 	http.ServeContent(c.Writer, c.Request, st.Name(), st.ModTime(), f)
 	// ServeContent 命中 If-None-Match 时只调用 WriteHeader(304)、不写 body；
 	// Gin 的 ResponseWriter 把状态码延迟到 Write/WriteHeaderNow 才下发，

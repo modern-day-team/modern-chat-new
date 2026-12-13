@@ -1,8 +1,10 @@
 package middleware
 
 import (
+	"context"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
@@ -28,22 +30,39 @@ func newUserFlightGroup() *userFlightGroup {
 	return &userFlightGroup{calls: make(map[string]*userFlightCall)}
 }
 
+// authQueryTimeout 合并后的共享查询上限：单个请求断开不应让等待者永久挂起，
+// 也不能让一次数据库抖动无限拖住同 key 的所有并发请求。
+const authQueryTimeout = 5 * time.Second
+
 // Do 执行 fn；同 key 的并发调用等待第一个调用完成并复用其结果。
-// key 由调用方保证唯一（当前为 uid + sid，sid 每次登录随机）。
-func (g *userFlightGroup) Do(uid uint, sid string, fn func() (*model.User, error)) (*model.User, error) {
+// 等待方受调用方 ctx 约束：客户端断开/超时后立即返回，不再无界阻塞。
+// leader 使用脱离单次请求取消的独立超时 ctx，避免「首个请求断开 → 所有等待者一起失败」，
+// 同时给数据库查询一个硬上限。
+func (g *userFlightGroup) Do(
+	ctx context.Context,
+	uid uint,
+	sid string,
+	fn func(context.Context) (*model.User, error),
+) (*model.User, error) {
 	key := strconv.FormatUint(uint64(uid), 10) + "/" + sid
 
 	g.mu.Lock()
 	if c, ok := g.calls[key]; ok {
 		g.mu.Unlock()
-		<-c.done // 等 leader 完成；结果通过 channel close 建立 happens-before
-		return c.user, c.err
+		select {
+		case <-c.done: // 结果通过 channel close 建立 happens-before
+			return c.user, c.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	c := &userFlightCall{done: make(chan struct{})}
 	g.calls[key] = c
 	g.mu.Unlock()
 
-	c.user, c.err = fn()
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authQueryTimeout)
+	c.user, c.err = fn(qctx)
+	cancel()
 
 	g.mu.Lock()
 	delete(g.calls, key)

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -167,8 +168,8 @@ func Auth(users *store.UserStore, secret string, sessions ...*store.SessionStore
 			// 并发到达的同 token 请求（媒体页 N 张图 / 首屏并行 REST）合并为一次查询；
 			// 结果不缓存，撤销仍由下一次请求重新校验。
 			// 撤销/用户不存在都返回 nil：失败路径再回查一次，仅为保留区分提示。
-			u, err = authUserFlights.Do(cl.UID, cl.SID, func() (*model.User, error) {
-				return users.ByIDSession(cl.UID, cl.SID)
+			u, err = authUserFlights.Do(c.Request.Context(), cl.UID, cl.SID, func(ctx context.Context) (*model.User, error) {
+				return users.ByIDSessionCtx(ctx, cl.UID, cl.SID)
 			})
 			if err != nil {
 				slog.Error("auth load user+session", "err", err.Error())
@@ -249,8 +250,8 @@ func UploadAuth(users *store.UserStore, secret string, sessions ...*store.Sessio
 				abort401With(c, "登录态需要更新，请重新登录")
 				return
 			}
-			u, err = authUserFlights.Do(cl.UID, cl.SID, func() (*model.User, error) {
-				return users.ByIDSession(cl.UID, cl.SID)
+			u, err = authUserFlights.Do(c.Request.Context(), cl.UID, cl.SID, func(ctx context.Context) (*model.User, error) {
+				return users.ByIDSessionCtx(ctx, cl.UID, cl.SID)
 			})
 			if err != nil {
 				slog.Error("upload auth load user+session", "err", err)

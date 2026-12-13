@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -20,7 +21,7 @@ func TestUserFlightGroupCoalescesConcurrentCalls(t *testing.T) {
 
 	leader := make(chan *model.User, 1)
 	go func() {
-		u, _ := g.Do(7, "sid-1", func() (*model.User, error) {
+		u, _ := g.Do(context.Background(), 7, "sid-1", func(context.Context) (*model.User, error) {
 			calls.Add(1)
 			close(started)
 			<-release
@@ -37,7 +38,7 @@ func TestUserFlightGroupCoalescesConcurrentCalls(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i], _ = g.Do(7, "sid-1", func() (*model.User, error) {
+			results[i], _ = g.Do(context.Background(), 7, "sid-1", func(context.Context) (*model.User, error) {
 				t.Errorf("waiter must not run fn")
 				return nil, nil
 			})
@@ -62,11 +63,11 @@ func TestUserFlightGroupCoalescesConcurrentCalls(t *testing.T) {
 	// 不同 key 必须各查一次；错误也原样返回。
 	var calls2 atomic.Int64
 	boom := errors.New("db down")
-	_, err1 := g.Do(8, "sid-2", func() (*model.User, error) {
+	_, err1 := g.Do(context.Background(), 8, "sid-2", func(context.Context) (*model.User, error) {
 		calls2.Add(1)
 		return nil, boom
 	})
-	_, err2 := g.Do(9, "sid-3", func() (*model.User, error) {
+	_, err2 := g.Do(context.Background(), 9, "sid-3", func(context.Context) (*model.User, error) {
 		calls2.Add(1)
 		return nil, boom
 	})
@@ -77,11 +78,42 @@ func TestUserFlightGroupCoalescesConcurrentCalls(t *testing.T) {
 		t.Fatalf("errors = %v, %v", err1, err2)
 	}
 	// 条目在完成后立即删除：下一次同 key 调用重新执行。
-	_, _ = g.Do(7, "sid-1", func() (*model.User, error) {
+	_, _ = g.Do(context.Background(), 7, "sid-1", func(context.Context) (*model.User, error) {
 		calls.Add(1)
 		return &model.User{ID: 7}, nil
 	})
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("after completion calls = %d, want 2", got)
 	}
+}
+
+// TestUserFlightGroupWaiterHonorsContext 等待方 ctx 取消后必须立即返回，
+// 不能因为 leader 未完成而无限挂起。
+func TestUserFlightGroupWaiterHonorsContext(t *testing.T) {
+	g := newUserFlightGroup()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		_, _ = g.Do(context.Background(), 1, "sid-x", func(context.Context) (*model.User, error) {
+			close(started)
+			<-release
+			return &model.User{ID: 1}, nil
+		})
+	}()
+	<-started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	_, err := g.Do(ctx, 1, "sid-x", func(context.Context) (*model.User, error) {
+		t.Error("waiter must not run fn")
+		return nil, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("waiter blocked for %v after ctx cancellation", elapsed)
+	}
+	close(release)
 }

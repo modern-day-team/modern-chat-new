@@ -33,16 +33,17 @@ type SiteHandler struct {
 	hasUsersSeen atomic.Bool
 
 	// 序列化结果短 TTL 缓存 + ETag：客户端每 30 秒轮询，绝大多数响应完全没变。
-	// 2 秒内复用同一份 JSON，并让带 If-None-Match 的请求直接 304，
-	// 省掉重复序列化与响应体（配置变更最多延迟 2 秒生效，远小于轮询间隔）。
+	// 命中条件同时要求配置版本未变：SettingStore.Save/Invalidate 会递增 revision，
+	// 后台改完配置的下一个请求立即重建，而不是等 TTL 到期。
 	cacheMu   sync.Mutex
 	cacheAt   time.Time
+	cacheRev  uint64
 	cacheETag string
 	cacheBody []byte
 }
 
-// siteCacheTTL 站点配置响应缓存窗口。只影响 /api/site 的可见延迟，
-// 后台保存设置后最多 2 秒生效，与前端 30 秒轮询相比可忽略。
+// siteCacheTTL 站点配置响应的 TTL 上限。配置变更由 SettingStore.Revision
+// 立即失效；TTL 只兜 hasUsers / SMTP 就绪这类非配置字段的短期变化。
 const siteCacheTTL = 2 * time.Second
 
 func NewSiteHandler(settings *store.SettingStore, mailer *service.Mailer, users *store.UserStore, call config.CallConfig) *SiteHandler {
@@ -69,7 +70,11 @@ func (h *SiteHandler) Get(c *gin.Context) {
 func (h *SiteHandler) payload() ([]byte, string) {
 	h.cacheMu.Lock()
 	defer h.cacheMu.Unlock()
-	if h.cacheBody != nil && time.Since(h.cacheAt) < siteCacheTTL {
+	rev := uint64(0)
+	if h.settings != nil {
+		rev = h.settings.Revision()
+	}
+	if h.cacheBody != nil && h.cacheRev == rev && time.Since(h.cacheAt) < siteCacheTTL {
 		return h.cacheBody, h.cacheETag
 	}
 
@@ -123,7 +128,7 @@ func (h *SiteHandler) payload() ([]byte, string) {
 	}
 	sum := sha256.Sum256(body)
 	etag := fmt.Sprintf(`"%x"`, sum[:8])
-	h.cacheAt, h.cacheETag, h.cacheBody = time.Now(), etag, body
+	h.cacheAt, h.cacheRev, h.cacheETag, h.cacheBody = time.Now(), rev, etag, body
 	return body, etag
 }
 

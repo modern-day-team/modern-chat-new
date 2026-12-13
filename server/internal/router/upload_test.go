@@ -22,15 +22,18 @@ func TestServeUploadFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	serve := func(rel string, hdr map[string]string) *httptest.ResponseRecorder {
+	serveMethod := func(rel string, hdr map[string]string, method string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequest(http.MethodGet, "/uploads/"+rel, nil)
+		c.Request = httptest.NewRequest(method, "/uploads/"+rel, nil)
 		for k, v := range hdr {
 			c.Request.Header.Set(k, v)
 		}
 		serveUploadFile(c, root, rel)
 		return w
+	}
+	serve := func(rel string, hdr map[string]string) *httptest.ResponseRecorder {
+		return serveMethod(rel, hdr, http.MethodGet)
 	}
 
 	first := serve("a.jpg", nil)
@@ -46,6 +49,18 @@ func TestServeUploadFile(t *testing.T) {
 	}
 	if cc := first.Header().Get("Cache-Control"); cc == "" {
 		t.Fatal("missing Cache-Control")
+	}
+
+	// HEAD 只允许响应头，绝不能写 body。
+	head := serveMethod("a.jpg", nil, http.MethodHead)
+	if head.Code != http.StatusOK {
+		t.Fatalf("HEAD status = %d, want 200", head.Code)
+	}
+	if head.Body.Len() != 0 {
+		t.Fatalf("HEAD must not write a body, got %d bytes", head.Body.Len())
+	}
+	if cl := head.Header().Get("Content-Length"); cl != "10" {
+		t.Fatalf("HEAD Content-Length = %q, want 10", cl)
 	}
 
 	notModified := serve("a.jpg", map[string]string{"If-None-Match": etag})

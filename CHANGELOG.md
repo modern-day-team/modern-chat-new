@@ -34,6 +34,9 @@
 
 ### 修复
 
+- **`/api/site` 缓存不再让配置变更滞后**：序列化缓存命中新增「配置 revision 未变」条件，`SettingStore.Save / Invalidate` 递增版本后下一个请求立即重建；2 秒仅作为 TTL 上限，不再出现保存设置后仍返回旧文案/旧开关的窗口。
+- **HEAD `/uploads` 确保不写 body**：`ServeContent` 之外再套一层丢弃 body 的 writer，HEAD 请求只返回头部（Content-Length/ETag 正常），并补 HEAD 回归测试。
+- **鉴权 singleflight 不再无界等待**：`Do` 接收请求 `context`，等待方在客户端断开/超时时立即返回；leader 查询使用独立 5 秒上限 context，避免一次数据库挂起拖住同 key 的所有并发请求。
 - **REST 客户端不再把异常响应当成功**：2xx 但响应体是 HTML/非 JSON/标量时抛 `502 服务返回了无法解析的响应`，避免 `{}` 被当作数组下发；会话列表与插件列表补 `Array.isArray` 兜底，接口异常时显示空列表而不是整栏白屏。
 - **官网文档站站内跳转恢复**：marked 会把中文文件名百分号编码，`resolveDocLink` 查表前未解码，导致 `docs/` 下约 40 条中文互链点击后被弹回首页；现在先 `decodeURIComponent` 再匹配 `LINK_MAP`。
 - **换绑邮箱再认证恢复**：`EmailCodeChange` 用中间件轻量行（`ByIDBasic` 省略 `password_hash`）做 bcrypt 比对，恒失败导致换绑链路死锁；改为先 `ByID` 重载整行。
@@ -51,8 +54,9 @@
 - **会话活跃时间只写不读**：新增 `SessionStore.TouchOnly`，Auth 与 WS 握手的节流 Touch 不再回读整行（旧调用丢弃返回值，纯多一条 SELECT；10k 在线约省 167 次/秒）。
 - **WS 握手改为一次轻量 JOIN**：握手改用 `ByIDSession` 同时取「未撤销会话 + 用户轻量行」，不再 `ByID` 全行读取（旧实现每个握手都会读 `password_hash` 与 `avatar` MEDIUMTEXT）；失败路径才回查以保留原有错误提示。
 - **视频播放器与图片灯箱按需加载**：`VideoPlayer`（视频消息）与 `ImageLightbox`（点开大图）改为 `defineAsyncComponent`，聊天路由 chunk gzip 33.6→30.1 KB；文本/图片/语音用户不再下载视频播放逻辑。
-- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 `Auth` / `UploadAuth` 请求共享在途的「用户 + 会话」查询，查询结束立即删除条目不缓存结果（撤销仍逐请求生效）。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权从 N 次查询降为 1 次。
-- **上传静态文件去掉冗余 stat**：`/uploads` 改为一次 `os.Open` + `Stat` 后直接 `http.ServeContent`，Range/206、If-Modified-Since、If-None-Match/304 与 HEAD 全由标准库处理；旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）。新增 200/304/206/404 回归测试。
+- **鉴权并发合并（singleflight）**：同一 `uid/sid` 的并发 `Auth` / `UploadAuth` 请求共享在途的「用户 + 会话」查询，查询结束立即删除条目不缓存结果（撤销仍逐请求生效）。等待方受请求 `context` 约束，客户端断开/超时即返回；leader 查询用脱离单次请求取消的 5 秒上限 context，避免数据库挂起拖死所有等待者。打开一页图片/视频时，浏览器并行发出的 N 个 `/uploads` 鉴权从 N 次查询降为 1 次。
+- **上传静态文件去掉冗余 stat**：`/uploads` 改为一次 `os.Open` + `Stat` 后直接 `http.ServeContent`，Range/206、If-Modified-Since、If-None-Match/304 与 HEAD 全由标准库处理；HEAD 额外用丢弃 body 的 writer 兜底，保证任何包装层都不会给 HEAD 客户端写文件内容。旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）。新增 200/304/206/404/HEAD 回归测试。
+- **`/api/site` 轮询支持 ETag/304**：响应带强 ETag 并做 2 秒上限序列化缓存，但命中需同时满足配置版本（`SettingStore.Revision`）未变——后台保存设置后缓存立即失效，不再等 TTL；匹配 `If-None-Match` 的轮询返回 304 无响应体，前端 304 时保留内存 config 对象引用。
 - **会话列表预览与删除标记一次查回**：本人「仅自己删除」与管理员删除的标记随预览内容用一条 `LEFT JOIN message_deletions` 查回；正常路径 `/api/conversations` 从 6 次查询降到 **4 次**（只有最后一条确实被删、需要回退时才补一次预览查询）。
 - **WS 成员/受众缓存 singleflight**：`MemberUserIDsCached` 与 `relatedUsers` 缓存 miss 时合并同 key 的在途查询（查询结束即删，不缓存已完成结果）；大群同帧扇出或缓存刚失效时，多连接不再重复打同一张成员表/好友表。
 - **鉴权热路径两次查询合并为一次**：启用会话表时，`Auth` / `UploadAuth` 用一条 `JOIN user_sessions ... AND revoked_at IS NULL` 同时取用户轻量行与会话状态，每个已登录 REST/附件请求少一次 DB 往返；撤销仍逐请求校验，失败路径才回查以保留「用户失效 / 封禁 / 会话撤销」的区分提示。`ByIDSession` 与 `ByIDBasic` 一样跳过密码哈希与头像大字段。

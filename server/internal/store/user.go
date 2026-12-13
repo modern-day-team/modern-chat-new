@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"time"
@@ -185,11 +186,17 @@ func (s *UserStore) ByIDBasic(id uint) (*model.User, error) {
 // 同样不可用于 Save 或密码校验。用户不存在或会话已撤销都返回 (nil, nil)，
 // 调用方需要区分提示时可回退 ByIDBasic + ActiveBySID（仅失败路径）。
 func (s *UserStore) ByIDSession(id uint, sid string) (*model.User, error) {
+	return s.ByIDSessionCtx(context.Background(), id, sid)
+}
+
+// ByIDSessionCtx 带 context 的 ByIDSession：客户端断开/超时后数据库查询可被取消，
+// 避免鉴权 singleflight 的 leader 请求在连接已断后仍占着查询。
+func (s *UserStore) ByIDSessionCtx(ctx context.Context, id uint, sid string) (*model.User, error) {
 	if sid == "" {
 		return nil, nil
 	}
 	var u model.User
-	err := s.db.Omit("password_hash", "avatar", "avatar_thumb").
+	err := s.db.WithContext(ctx).Omit("password_hash", "avatar", "avatar_thumb").
 		Joins("JOIN user_sessions ON user_sessions.user_id = users.id AND user_sessions.sid = ? AND user_sessions.revoked_at IS NULL", sid).
 		Where("users.id = ?", id).
 		Take(&u).Error
