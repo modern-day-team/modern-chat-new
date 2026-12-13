@@ -19,6 +19,7 @@ import {
 import i18n from '@/i18n'
 import type { UIDescNode } from '@/types/proto'
 import DeclarativeSelect from './DeclarativeSelect.vue'
+import { parseInline, parseMarkdown, type MdBlock, type MdInline } from './markdown'
 
 function safeProps(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -31,6 +32,53 @@ function safeProps(raw: Record<string, unknown>): Record<string, unknown> {
 function httpUrl(v: unknown, fallback: string): string {
   const s = typeof v === 'string' ? v : ''
   return /^https?:\/\//i.test(s) ? s : fallback
+}
+
+/** markdown 行内 token → VNode：全部走 h()，绝不拼 HTML；链接再校验一次协议 */
+function renderInline(tokens: MdInline[]): VNode[] {
+  return tokens.map((t, i) => {
+    switch (t.kind) {
+      case 'strong':
+        return h('strong', { key: i }, t.text)
+      case 'em':
+        return h('em', { key: i }, t.text)
+      case 'code':
+        return h('code', { key: i, class: 'mc-dmd__code' }, t.text)
+      case 'link':
+        return h(
+          'a',
+          { key: i, href: httpUrl(t.href, '#'), target: '_blank', rel: 'noopener noreferrer' },
+          t.text,
+        )
+      default:
+        return h('span', { key: i }, t.text)
+    }
+  })
+}
+
+/** markdown 块 token → VNode：标题/段落/列表/引用/代码块/分隔线 */
+function renderBlocks(blocks: MdBlock[]): VNode[] {
+  return blocks.map((b, i) => {
+    switch (b.kind) {
+      case 'heading':
+        return h(`h${b.level}`, { key: i, class: `mc-dmd__h mc-dmd__h${b.level}` }, renderInline(parseInline(b.text)))
+      case 'paragraph':
+        return h('p', { key: i, class: 'mc-dmd__p' }, renderInline(parseInline(b.text)))
+      case 'codeblock':
+        return h('pre', { key: i, class: 'mc-dmd__pre' }, [
+          b.lang ? h('span', { class: 'mc-dmd__lang' }, b.lang) : null,
+          h('code', { class: 'mc-dmd__codeblock' }, b.code),
+        ])
+      case 'list': {
+        const tag = b.ordered ? 'ol' : 'ul'
+        return h(tag, { key: i, class: 'mc-dmd__list' }, b.items.map((item, j) => h('li', { key: j }, renderInline(parseInline(item)))))
+      }
+      case 'quote':
+        return h('blockquote', { key: i, class: 'mc-dmd__quote' }, renderInline(parseInline(b.text)))
+      case 'hr':
+        return h('hr', { key: i, class: 'mc-dmd__hr' })
+    }
+  })
 }
 
 type ActionFn = (action: string, value?: unknown) => void
@@ -346,6 +394,10 @@ export const DeclarativeNodes = defineComponent({
             }),
             h('span', { class: 'mc-dupload__hint num' }, `≤ ${Math.round(maxSize / 1024)} KB`),
           ])
+        }
+        case 'markdown': {
+          // 原文纯文本 → 宿主安全解析 → h() 渲染；不读 children，不接受 action。
+          return h('div', { class: 'mc-dmd' }, renderBlocks(parseMarkdown(str('content'))))
         }
         default:
           // 白名单外：拒绝渲染
