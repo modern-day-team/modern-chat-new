@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,14 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+)
+
+// 上传校验失败的哨兵错误：handler 用 errors.Is 判定 400，避免靠错误文案字符串匹配。
+var (
+	ErrUploadEmpty    = errors.New("文件为空")
+	ErrUploadTooLarge = errors.New("文件超过大小上限")
+	ErrUploadFormat   = errors.New("不支持的文件格式")
+	ErrUploadKind     = errors.New("不支持的文件类型")
 )
 
 // 上传限制。
@@ -198,12 +207,12 @@ func (s *LocalStorage) SaveStream(kind string, r io.Reader, maxBytes int64) (str
 	}
 	head = head[:hn]
 	if hn == 0 {
-		return "", fmt.Errorf("文件为空")
+		return "", ErrUploadEmpty
 	}
 	mime := sniffMime(head)
 	ext, ok := extFor(kind, mime, head)
 	if !ok {
-		return "", fmt.Errorf("不支持的文件格式（检测为 %s）", mime)
+		return "", fmt.Errorf("%w（检测为 %s）", ErrUploadFormat, mime)
 	}
 
 	rel := path.Join(time.Now().Format("2006"), time.Now().Format("01"))
@@ -239,11 +248,11 @@ func (s *LocalStorage) SaveStream(kind string, r io.Reader, maxBytes int64) (str
 	total := int64(hn) + n
 	if total == 0 {
 		cleanup()
-		return "", fmt.Errorf("文件为空")
+		return "", ErrUploadEmpty
 	}
 	if total > maxBytes {
 		cleanup()
-		return "", fmt.Errorf("文件超过 %d MB", maxBytes>>20)
+		return "", fmt.Errorf("%w（%d MB）", ErrUploadTooLarge, maxBytes>>20)
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
@@ -423,12 +432,12 @@ func (s *S3Storage) SaveStream(kind string, r io.Reader, maxBytes int64) (string
 	}
 	head = head[:hn]
 	if hn == 0 {
-		return "", fmt.Errorf("文件为空")
+		return "", ErrUploadEmpty
 	}
 	mime := sniffMime(head)
 	ext, ok := extFor(kind, mime, head)
 	if !ok {
-		return "", fmt.Errorf("不支持的文件格式（检测为 %s）", mime)
+		return "", fmt.Errorf("%w（检测为 %s）", ErrUploadFormat, mime)
 	}
 
 	tmp, err := os.CreateTemp("", "mc-upload-*")
@@ -457,11 +466,11 @@ func (s *S3Storage) SaveStream(kind string, r io.Reader, maxBytes int64) (string
 	total := int64(hn) + n
 	if total == 0 {
 		cleanup()
-		return "", fmt.Errorf("文件为空")
+		return "", ErrUploadEmpty
 	}
 	if total > maxBytes {
 		cleanup()
-		return "", fmt.Errorf("文件超过 %d MB", maxBytes>>20)
+		return "", fmt.Errorf("%w（%d MB）", ErrUploadTooLarge, maxBytes>>20)
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)
@@ -633,7 +642,7 @@ func detectType(kind string, data []byte, maxOverride int64) (string, error) {
 	case "video":
 		maxBytes = MaxVideoBytes
 	default:
-		return "", fmt.Errorf("不支持的文件类型")
+		return "", ErrUploadKind
 	}
 	// 调用方（上传接口）按后台配置传上限；0 表示用内置默认值。
 	// 这样「体积上限」是业务策略，不必写死在存储层。
@@ -641,10 +650,10 @@ func detectType(kind string, data []byte, maxOverride int64) (string, error) {
 		maxBytes = int(maxOverride)
 	}
 	if len(data) == 0 {
-		return "", fmt.Errorf("文件为空")
+		return "", ErrUploadEmpty
 	}
 	if len(data) > maxBytes {
-		return "", fmt.Errorf("文件超过 %d MB", maxBytes>>20)
+		return "", fmt.Errorf("%w（%d MB）", ErrUploadTooLarge, maxBytes>>20)
 	}
 
 	sniff := data

@@ -20,6 +20,7 @@
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。
 - **AI 审查升级到 Gatekeeper 0.7.2**：工作流固定 `gatekeeper==0.7.2`，并用 `actions/setup-python`（固定到提交 SHA）显式指定 Python 3.12（Gatekeeper 要求 ≥3.12，不依赖 runner 默认解释器）。0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等；0.7.2 记录每次线路尝试（url / error / status / elapsed）并在异常路径写入 `degraded_reason`，上游 524/504 时无需翻 traceback 即可定位线路与耗时，同时切断慢失败、每条线路只试一次，避免 20 分钟 job 超时。顶层 `permissions` 补 `checks: write`，修复门禁读取 check-runs 的 403。门禁保持 `--ci --fail-closed`：只有「审查完成且无 critical」才算绿，上游故障或执行异常时 job 失败阻断合并，不再降级放行后在未审查的情况下自动合并；`GATEKEEPER_LLM_FAILOVER_AFTER=2` 暂保留为保守阈值。
 - **CodeQL 改用高级配置**：`server/go.mod` 位于子目录，默认设置的 autobuild 报「Go files were found but not processed」，Go 扫描实际为空。新增 `.github/workflows/codeql.yml`（`build-mode: manual` + `server/` 下 `go build ./...`），并停用仓库 default setup 避免重复分析；仍覆盖 `go` / `javascript-typescript` / `actions`。工作流声明 `workflow_dispatch`，可用 `gh workflow run codeql.yml --ref main` 立即刷新默认分支基线（auto-merge 用 `GITHUB_TOKEN` 的 push 不触发 `push` 工作流）。
+- **内核前端规则收敛与清理**：撤回提示的可见性/到期时刻统一到 `messageRules`（`recallNoticeVisible` / `recallNoticeDeadline`），消除 `MessagePane` 与会话 store 两处各自的 3 分钟 TTL；上传校验错误改用哨兵 + `errors.Is` 分类，不再靠错误文案字符串匹配。文件消息文件名复用下载层 `fileNameFromUrl`，修复带签名参数的预签名 URL 显示错误文件名；会话搜索加请求序号丢弃过期响应。清理 29 个中英文死 i18n 键（重复的 `auth.twofaDisable*` / `profile.uploading` 等）。
 
 ### 修复
 
@@ -34,6 +35,8 @@
 
 - **消息分发改为落库即唤醒**：`message_outbox` 之前固定 500ms 轮询，接收端每条消息平均多 250ms 延迟、空载每秒 2 次事务；现在事务提交后 `NotifyOutbox` 非阻塞唤醒 worker，轮询降为 2s 兜底。
 - **收件箱单语句合并写**：原来先 upsert 200 行、再 UPDATE 同一批 200 行累加未读，一条群消息对 `user_conversations` 加两轮行锁；改为同一条 `ON DUPLICATE KEY UPDATE` 里用 `IF(...)` 递增未读，写放大与锁持有时间近似减半（公告写入同样合并）。
+- **会话列表预览不再读整列正文**：`previewMap` 改为 `LEFT(content, 80)`，20 个会话不再把最多 5000 字/条的正文整列拉回内存；保留 `enc1.` 前缀判断，E2EE 密文预览仍显示占位。
+- **仅自己删除的列表回退批量化**：原来逐会话跑一次 `LIMIT 1` 查最近可见消息（N+1），改为一次 `IN` + `ROW_NUMBER()` 窗口查询取全部会话的回退消息。
 
 ### 安全加固
 

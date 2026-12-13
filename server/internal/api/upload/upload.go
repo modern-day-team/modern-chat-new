@@ -156,7 +156,7 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 		var data []byte
 		data, err = io.ReadAll(io.LimitReader(cr, maxBytes+1))
 		if err == nil && int64(len(data)) > maxBytes {
-			err = fmt.Errorf("文件超过 %d MB", maxBytes>>20)
+			err = fmt.Errorf("%w（%d MB）", service.ErrUploadTooLarge, maxBytes>>20)
 		}
 		if err == nil {
 			url, err = h.storage.Save(kind, data, maxBytes)
@@ -170,8 +170,8 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 				fmt.Sprintf("文件过大（%s 上限 %d MB）", kind, maxBytes>>20))
 			return
 		}
-		if strings.Contains(err.Error(), "超过") || strings.Contains(err.Error(), "文件为空") ||
-			strings.Contains(err.Error(), "不支持的文件格式") || strings.Contains(err.Error(), "不支持的文件类型") {
+		if errors.Is(err, service.ErrUploadEmpty) || errors.Is(err, service.ErrUploadTooLarge) ||
+			errors.Is(err, service.ErrUploadFormat) || errors.Is(err, service.ErrUploadKind) {
 			httpx.Fail(c, http.StatusBadRequest, err.Error())
 			return
 		}

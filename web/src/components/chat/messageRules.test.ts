@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Message } from '@/types/proto'
-import { canRecallMessage } from './messageRules'
+import { canRecallMessage, recallNoticeDeadline, recallNoticeVisible, RECALL_NOTICE_TTL } from './messageRules'
 
 function msg(over: Partial<Message> = {}): Message {
   return {
@@ -38,5 +38,34 @@ describe('canRecallMessage', () => {
     const atLimit = new Date('2026-01-01T00:02:00.000Z').getTime()
     expect(canRecallMessage(msg(), 7, 2, atLimit - 1)).toBe(true)
     expect(canRecallMessage(msg(), 7, 2, atLimit)).toBe(false)
+  })
+})
+
+describe('recallNoticeVisible', () => {
+  const recalledAt = '2026-01-01T00:00:00.000Z'
+  const base = new Date(recalledAt).getTime()
+
+  it('未撤回的消息始终可见', () => {
+    expect(recallNoticeVisible(msg(), NOW)).toBe(true)
+  })
+
+  it('撤回提示 3 分钟内可见，到点移除', () => {
+    const m = msg({ isRecalled: true, recalledAt })
+    expect(recallNoticeVisible(m, base + RECALL_NOTICE_TTL - 1)).toBe(true)
+    expect(recallNoticeVisible(m, base + RECALL_NOTICE_TTL)).toBe(false)
+  })
+
+  it('无 recalledAt 的历史数据按已过期处理', () => {
+    expect(recallNoticeVisible(msg({ isRecalled: true }), NOW)).toBe(false)
+  })
+})
+
+describe('recallNoticeDeadline', () => {
+  it('给出撤回提示的到期时刻，供精确调度定时器', () => {
+    const recalledAt = '2026-01-01T00:00:00.000Z'
+    expect(recallNoticeDeadline(msg({ isRecalled: true, recalledAt }))).toBe(
+      new Date(recalledAt).getTime() + RECALL_NOTICE_TTL,
+    )
+    expect(recallNoticeDeadline(msg())).toBe(0)
   })
 })

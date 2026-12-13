@@ -22,7 +22,7 @@ import DeclarativeNodes from '@/components/declarative'
 import { FEATURES } from '@/config/features'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatHm } from '@/composables/format'
-import { downloadFile } from '@/composables/download'
+import { downloadFile, fileNameFromUrl } from '@/composables/download'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
 import { useConversationsStore } from '@/stores/conversations'
@@ -96,18 +96,9 @@ function canRecall(m: Message): boolean {
   return canRecallMessage(m, auth.user?.id, siteStore.config.recallMinutes)
 }
 
-/** 文件消息显示的原始文件名：上传时塞在 content 的 ?name= 里（URL 编码） */
+/** 文件消息显示的原始文件名：复用下载层的解析（正确处理 ?X-Signature=...&name= 的预签名地址） */
 function fileName(content: string): string {
-  const i = content.indexOf('?name=')
-  if (i >= 0) {
-    try {
-      return decodeURIComponent(content.slice(i + 6))
-    } catch {
-      return t('message.fileFallbackName')
-    }
-  }
-  const base = (content.split('?')[0] ?? '').split('/').pop() || ''
-  return base || t('message.fileFallbackName')
+  return fileNameFromUrl(content, t('message.fileFallbackName'))
 }
 
 /** 下载中：按钮转「下载中…」，同时挡住重复点击（工具层也有一道按 URL 的去重） */
