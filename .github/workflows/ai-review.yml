@@ -52,25 +52,29 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.5
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.7
           gatekeeper review --ci --fail-closed --json
         env:
-          # 0.7.5：单次 LLM 请求超时收紧到 90s（此前网关 524 单次耗时 125s 拖垮整轮审查），
-          # 上下文文件数限制到 8，减少大 PR 的提示体积与耗时。
+          # 0.7.7 针对 ovone 524（单次约 125s）的成套治理：
+          # - 流式输出 + 慢失败超 30s 立即换线（内建默认），不再在慢线路上耗尽重试；
+          # - 整轮模型调用封顶 600s，避免叠加重试顶穿 job 的 20 分钟 timeout；
+          # - 单次请求超时 90s、上下文文件数 8，缩小 prompt 降低 prefill 撞超时概率。
+          GATEKEEPER_LLM_TOTAL_SECONDS: "600"
           GATEKEEPER_TIMEOUT_SECONDS: "90"
           GATEKEEPER_MAX_CONTEXT_FILES: "8"
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
           GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
-          # 故障转移链（线路优先，line-major）：.ai+便宜 → .ai+贵 → .cc+便宜。
-          # GATEKEEPER_ACCESS_KEY 仅用于鉴权；LLM 走下面这组 key，网关 524/504 时
-          # 先在同一条快线路上换贵 key，贵 key 也超时才退到备用线路。
+          # 0.7.7 失败类型分维度：5xx/524/504 先换线路（慢失败超 30s 一次即换），
+          # 只有 401/403/404/429 这类 key 问题才换 key。链为
+          # .ai+便宜 → .cc+便宜 → .ai+贵 → .cc+贵；贵 key 是兜底，不在慢线路上空转烧钱。
+          # GATEKEEPER_ACCESS_KEY 仍用于平台鉴权；LLM 走下面这组 key。
           GATEKEEPER_LLM_API_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }},${{ secrets.GATEKEEPER_EXPENSIVE_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
-          # 0.7.2+ 已切断慢失败，每条线路只试一次；这里保留 2 次作为保守阈值。
-          # 上游全线路失败时 --fail-closed 让 job 失败阻断合并，等恢复后重跑。
+          # 上游连续失败阈值；百秒级 524 由慢失败快切先行处理，不等这个阈值。
+          # 全线路失败时 --fail-closed 阻断合并，等恢复后重跑。
           GATEKEEPER_LLM_FAILOVER_AFTER: "2"
 
   auto-merge:
