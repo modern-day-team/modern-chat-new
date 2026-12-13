@@ -360,6 +360,8 @@ export type DeclarativeComponent =
   | 'empty'
   | 'loading'
   | 'upload'
+  // 富文本：宿主用安全解析器渲染 markdown 原文（禁 v-html，链接仅 http(s)）
+  | 'markdown'
 
 export interface UIDescNode {
   component: DeclarativeComponent

@@ -219,8 +219,11 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
 | `empty` | `text`、`icon`；空态 |
 | `loading` | `text`；加载态 |
 | `upload` | `accept`、`maxSize`（字节，默认 256KB、上限 1MB）；选择后由**宿主**读取文件，回传 `{name,size,type,dataUrl}` 或 `action:error` |
+| `markdown` | `content`（Markdown 原文，≤20000 字符）；由**宿主**安全解析成富文本，支持标题/粗斜体/行内码/代码块/链接/列表/引用/分隔线；链接仅 http(s)，不解析 HTML |
 
 约束：嵌套深度 ≤8（超出部分被截断）；`props` 只接受字符串/数字/布尔/null，非原始值会被丢弃；出现白名单外组件整段拒绝渲染。
+
+`markdown` 组件只接受纯文本原文，解析与渲染都在宿主侧完成（禁 `v-html`、链接协议白名单、超长输入截断），插件无法借此注入 HTML 或脚本。典型用法见 `plugins/examples/markdown.plugin.js`：注册 `md` 消息类型渲染器，把原文放进 `markdown` 节点的 `content`。
 
 ## 7. 调试与进阶
 

@@ -37,6 +37,8 @@ const ALLOWED_COMPONENTS = new Set([
   'empty',
   'loading',
   'upload',
+  // 富文本：宿主侧安全解析 markdown 原文，插件只能给纯文本 props
+  'markdown',
 ])
 
 /** 校验 UI 描述：白名单外组件、javascript: 链接、非 plain props 一律拒绝 */
@@ -58,6 +60,10 @@ export function validateUIDesc(node: unknown, depth = 0): UIDescNode | null {
   }
   if (n.component === 'image' && typeof props.src === 'string') {
     if (!/^https?:\/\//i.test(props.src)) return null
+  }
+  // markdown 只接受纯文本原文，且限制长度：插件不能靠超长正文把解析/渲染拖死
+  if (n.component === 'markdown' && typeof props.content === 'string') {
+    if (props.content.length > 20000) return null
   }
   const children = Array.isArray(n.children)
     ? n.children.map((c) => validateUIDesc(c, depth + 1)).filter((c): c is UIDescNode => !!c)

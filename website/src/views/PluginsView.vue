@@ -117,6 +117,15 @@ const PLUGINS: MarketPlugin[] = [
     en: 'SDK v5 demo: conversation management, message history, file upload and tabs/steps/empty/loading/upload controls.',
     perms: ['ui:panel', 'ui:page', 'conv:read', 'conv:write', 'message:send', 'file:upload'],
   },
+  {
+    file: 'markdown.plugin.js',
+    name: 'markdown-demo',
+    version: '1.0.0',
+    cat: 'demo',
+    zh: 'Markdown 示例：侧栏输入 Markdown，以 md 消息发送，由宿主安全渲染成富文本气泡（禁 HTML 注入）。',
+    en: 'Markdown demo: write Markdown in a side panel and send it as an md message, safely rendered into a rich-text bubble by the host (no HTML injection).',
+    perms: ['conv:read', 'message:send', 'message:render', 'ui:panel'],
+  },
 ]
 
 const keyword = ref('')

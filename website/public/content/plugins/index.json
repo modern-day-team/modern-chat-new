@@ -47,6 +47,22 @@
       "lang": "js"
     },
     {
+      "file": "markdown.plugin.js",
+      "name": "markdown-demo",
+      "version": "1.0.0",
+      "description": "示例插件：把 Markdown 原文作为 md 消息发送，由宿主安全渲染成富文本气泡",
+      "permissions": [
+        "conv:read",
+        "message:send",
+        "message:render",
+        "ui:panel"
+      ],
+      "allowedHosts": [],
+      "engines": {},
+      "dependencies": [],
+      "lang": "js"
+    },
+    {
       "file": "page-kit.plugin.js",
       "name": "page-kit",
       "version": "1.0.0",
