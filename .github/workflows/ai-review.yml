@@ -52,16 +52,22 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.9
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.8.0
           gatekeeper review --ci --fail-closed --json
         env:
-          # 0.7.9：ovone 忽略 thinking 参数（传 disabled 仍产生数千字符思考），
-          # 所以靠「少轮次 + 小输入」控制耗时，而不是压 MAX_TOKENS（会被思考吃光导致空正文）：
-          # - 整轮模型调用封顶 600s，避免叠加重试顶穿 job 的 20 分钟 timeout；
-          # - DEEP_REVIEW=0 关掉第二遍专项审查，调用从 4 次压到 2–3 次；
-          # - 上下文文件数 6，输入更小、思考更短、prefill 更不易撞网关超时。
+          # 0.8.0：第二遍专项审查按路径条件开启——只在安全敏感改动上付双遍成本，
+          # 纯前端文案/样式 PR 跳过（评论会标注「未命中…跳过第二遍」，不与「跑过没问题」混淆）。
+          # DEEP_REVIEW=1 总开关开启；DEEP_REVIEW_PATHS 命中下列任一路径才跑第二遍。
+          # 其余沿用 0.7.9：整轮封顶 600s、上下文 6 文件、单次超时 90s；不设 MAX_TOKENS
+          #（ovone 忽略 thinking=disabled，压低上限会被思考吃光导致空正文）。
           GATEKEEPER_LLM_TOTAL_SECONDS: "600"
-          GATEKEEPER_DEEP_REVIEW: "0"
+          GATEKEEPER_DEEP_REVIEW: "1"
+          GATEKEEPER_DEEP_REVIEW_PATHS: >-
+            server/internal/api/**,
+            server/internal/store/**,
+            server/migrations/**,
+            contracts/**,
+            web/src/stores/e2ee.ts
           GATEKEEPER_MAX_CONTEXT_FILES: "6"
           GATEKEEPER_TIMEOUT_SECONDS: "90"
           GATEKEEPER_PLATFORM: github
