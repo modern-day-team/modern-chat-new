@@ -26,7 +26,7 @@ import { useFavoritesStore } from '@/stores/favorites'
 import MessageRow from './MessageRow.vue'
 import { messageRowKey, type MessageRowCtx } from './messageRowContext'
 import { buildMergeCard, MERGE_MAX_ITEMS } from './mergeCard'
-import { canRecallMessage } from './messageRules'
+import { canRecallMessage, recallNoticeDeadline, recallNoticeVisible } from './messageRules'
 import { ensureRendered } from './pluginRenders'
 import { useLayoutStore } from '@/stores/layout'
 import { usePrefsStore } from '@/stores/prefs'
@@ -66,15 +66,11 @@ interface DisplayItem {
 // 撤回后先显示「XXX 撤回了一条消息」，满 3 分钟把整条提示从聊天记录移除。
 // 撤回时间由服务端下发并落库（recalledAt），跨刷新/跨设备一致；
 // 历史遗留的撤回消息没有时间信息，按「已过期」处理（不再显示）。
-const RECALL_TTL = 3 * 60 * 1000
 const nowTick = ref(Date.now())
 let recallTimer: ReturnType<typeof setTimeout> | undefined
 
 function recallVisible(m: Message): boolean {
-  if (!m.isRecalled) return true
-  if (!m.recalledAt) return false
-  const at = new Date(m.recalledAt).getTime()
-  return Number.isFinite(at) && nowTick.value < at + RECALL_TTL
+  return recallNoticeVisible(m, nowTick.value)
 }
 
 // 精确调度到最近的到期时刻，不做每秒轮询（有 2000 条历史的会话也不该空转）。
@@ -86,10 +82,8 @@ watch(
     const now = Date.now()
     let min = 0
     for (const m of messages.value) {
-      if (!m.isRecalled || !m.recalledAt) continue
-      const at = new Date(m.recalledAt).getTime()
-      if (!Number.isFinite(at) || at + RECALL_TTL <= now) continue
-      const dl = at + RECALL_TTL
+      const dl = recallNoticeDeadline(m)
+      if (dl <= now) continue
       if (min === 0 || dl < min) min = dl
     }
     return min
@@ -586,6 +580,7 @@ function doForward(convId: number) {
 
 /** 被点中的引用目标，短暂高亮一下，否则跳过去也找不到是哪条 */
 const flashId = ref(0)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
 
 function jumpToMessage(id: number) {
   const idx = displayItems.value.findIndex((it) => it.kind === 'msg' && it.msg?.id === id)
@@ -593,7 +588,8 @@ function jumpToMessage(id: number) {
   const sc = scrollerRef.value as unknown as { scrollToItem?: (i: number) => void } | null
   sc?.scrollToItem?.(idx)
   flashId.value = id
-  window.setTimeout(() => {
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => {
     if (flashId.value === id) flashId.value = 0
   }, 1200)
 }
@@ -646,6 +642,7 @@ onBeforeUnmount(() => {
   convStore.setAutoReadPaused(false)
   clearTimeout(recallTimer)
   clearTimeout(typingTimer)
+  clearTimeout(flashTimer)
   window.clearTimeout(jumpTimer)
   if (scrollRaf) cancelAnimationFrame(scrollRaf)
 })

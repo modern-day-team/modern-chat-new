@@ -22,3 +22,26 @@ export function canRecallMessage(
   if (recallMinutes <= 0) return false
   return now - new Date(m.createdAt).getTime() < recallMinutes * 60 * 1000
 }
+
+/** 撤回提示在聊天记录里保留多久（3 分钟），到点整条移除。 */
+export const RECALL_NOTICE_TTL = 3 * 60 * 1000
+
+/**
+ * 撤回提示当前是否仍应显示（列表消息过滤 / 搜索跳转定位共用）。
+ * recalledAt 缺失的历史遗留数据按已过期处理。
+ * 注意与 canRecallMessage 的时限不同：那是「能否发起撤回」（后台 recallMinutes 可配），
+ * 这是「撤回提示展示多久」（固定 3 分钟），两者互不相干。
+ */
+export function recallNoticeVisible(m: Message, now = Date.now()): boolean {
+  if (!m.isRecalled) return true
+  if (!m.recalledAt) return false
+  const at = new Date(m.recalledAt).getTime()
+  return Number.isFinite(at) && now < at + RECALL_NOTICE_TTL
+}
+
+/** 撤回提示的到期时间戳（用于精确调度下一个定时器）；已过期或无时间返回 0。 */
+export function recallNoticeDeadline(m: Message): number {
+  if (!m.isRecalled || !m.recalledAt) return 0
+  const at = new Date(m.recalledAt).getTime()
+  return Number.isFinite(at) ? at + RECALL_NOTICE_TTL : 0
+}

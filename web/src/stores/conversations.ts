@@ -7,6 +7,7 @@ import type { Conversation, ConversationMember, Message, ReplyBrief } from '@/ty
 import { useAuthStore } from './auth'
 import { useE2EEStore } from './e2ee'
 import { isEncrypted as isCipher } from '@/core/crypto/message'
+import { recallNoticeVisible } from '@/components/chat/messageRules'
 import { useSiteStore } from './site'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
@@ -432,17 +433,10 @@ export const useConversationsStore = defineStore('conversations', () => {
    * 目标可能在尚未加载的早期历史里：最多向前翻 10 页，避免超大群为了
    * 一条旧消息把全部历史拉下来。找到后写入 pendingJumpId，由 MessagePane 滚动高亮。
    */
-  /**
-   * 撤回提示在聊天记录里只保留 3 分钟（与 MessagePane 的 RECALL_TTL 一致），
-   * 之后整条移除。这里用于判断「跳转过去还能不能看到东西」。
-   */
-  const RECALL_TTL_MS = 3 * 60 * 1000
-
+  // 撤回提示只保留 3 分钟后整条移除，规则与 MessagePane 共用（见 messageRules）。
+  // 这里用于判断「跳转过去还能不能看到东西」。
   function isVisibleMessage(m: Message): boolean {
-    if (!m.isRecalled) return true
-    if (!m.recalledAt) return false // 无时间的历史遗留数据：按已过期处理
-    const at = new Date(m.recalledAt).getTime()
-    return Number.isFinite(at) && Date.now() < at + RECALL_TTL_MS
+    return recallNoticeVisible(m)
   }
 
   async function openConversationAtMessage(convId: number, messageId: number): Promise<boolean> {
@@ -451,11 +445,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     // 只有「列表里真的会渲染出来」的消息才算找到：
     // 撤回超过 3 分钟的提示会被 MessagePane 整条移除，那时定位过去只剩空白，
     // pendingJumpId 也会永远清不掉（后续跳转带着脏状态）
-    const has = () =>
-      (() => {
-        const m = msgById(convId, messageId)
-        return !!m && isVisibleMessage(m)
-      })()
+    const has = () => {
+      const m = msgById(convId, messageId)
+      return !!m && isVisibleMessage(m)
+    }
     if (has()) {
       pendingJumpId.value = messageId
       return true

@@ -39,15 +39,19 @@ const searching = ref(false)
 const userResults = ref<User[]>([])
 const groupResults = ref<Conversation[]>([])
 const messageResults = ref<SearchHit[]>([])
+/** 搜索请求序号：快速改词/连续回车时，只接受最后一次请求的结果 */
+let searchSeq = 0
 
 async function onSearch() {
   const k = kw.value.trim()
   if (!k) {
+    searchSeq += 1
     userResults.value = []
     groupResults.value = []
     messageResults.value = []
     return
   }
+  const seq = ++searchSeq
   searching.value = true
   try {
     const [users, groups, messages] = await Promise.all([
@@ -55,13 +59,15 @@ async function onSearch() {
       convApi.searchGroups(k),
       searchApi.messages(k, undefined, 20),
     ])
+    // 已有更新的请求发出，丢弃本次过期结果（否则旧关键词覆盖新结果）
+    if (seq !== searchSeq) return
     userResults.value = users.filter((u) => u.id !== auth.user?.id)
     groupResults.value = groups
     messageResults.value = Array.isArray(messages) ? messages : []
   } catch (e) {
     void MessagePlugin.error(te(e))
   } finally {
-    searching.value = false
+    if (seq === searchSeq) searching.value = false
   }
 }
 
