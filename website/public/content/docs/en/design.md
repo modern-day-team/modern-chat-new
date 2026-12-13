@@ -880,3 +880,15 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Metrics endpoint**: `metrics.Handler(token, allowEmpty)` returns 401 in production (`GIN_MODE=release`) when the token is empty; development keeps anonymous scraping. `metrics/handler_test.go` covers five auth combinations.
 - **Presigned upload length**: `Presigner` gained `PresignPost`, which signs a MinIO `PostPolicy` with `SetContentLengthRange(1, kind limit)`. The handler keeps the legacy PUT `uploadUrl` and additionally returns `postUrl` / `postFields`; the frontend prefers POST multipart and falls back to multipart (not unbounded PUT) if signing fails. Legacy clients still use PUT, but new frontend + server close the issue.
 - Invariant: REST response shapes, error copy and published contracts are unchanged; only permissions and boundary checks were tightened.
+
+### 13.28 End-to-end encryption E2EE (opt-in per conversation, 2026-12-13)
+**Threat model**: keeps message bodies away from the server / database leaks / operator snooping; it does **not** defend a compromised client (XSS or extensions can read localStorage, same as the existing JWT storage). E2EE is opt-in per conversation: off by default, only new messages after activation are encrypted, and past plaintext is never retroactively encrypted.
+
+**Key hierarchy (practical, not Signal double-ratchet)**
+- **Identity key IK**: one long-lived X25519 pair per user. `ik_priv` (32 bytes) stays in client localStorage; `ik_pub` (base64url) is uploaded for others to wrap keys. Cross-device recovery uses a passphrase: `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)`, uploaded as a blob the server cannot decrypt without the passphrase.
+- **Conversation key CK**: one random 32-byte AES-256 key per E2EE conversation, stored locally as `mc_e2ee_ck_<convId>`. Distribution: `ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)` per member; the recipient derives the same wrapKey with the sender's public key and unwraps CK.
+- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelope is `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`). The `enc1.` prefix is a self-describing content flag, so no WS/REST field or golden contract changes are needed.
+
+**Server downgrade matrix** (when `content` starts with `enc1.`): skip profanity / chatcard deep checks / media URL ownership; length checked on ciphertext under the 64KB frame cap; `mentions` cleared; preview fixed to `[Encrypted message]`; search excludes ciphertext; orphan GC skips media URLs reported by the client as protected.
+
+**Limits**: no forward secrecy (a leaked CK exposes the whole conversation); new members need a re-wrap from an existing member; metadata (peers, time, `msgType`, ciphertext length) stays visible; keys in localStorage are XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).

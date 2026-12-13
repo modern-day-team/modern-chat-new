@@ -8,6 +8,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **End-to-end encryption E2EE (batch 1: crypto core and design)**: added `web/src/core/crypto/` (X25519 identity keys, passphrase-derived backup, ECDH/HKDF conversation-key wrapping, AES-256-GCM message envelope `enc1.`) with 12 unit tests covering round-trips, AAD binding and tamper detection. Threat model, key hierarchy and the server downgrade matrix are in the design doc §13.28. Protocol fields and golden contracts are unchanged (`enc1.` is a self-describing content prefix); conversation-level wiring and server endpoints land in later batches.
+
 ### Changed
 
 - **Multi-instance covers rate limiting and kicks only**: `message_outbox` consumption and `message` / `conv_change` fan-out happen inside the local Hub; Redis does not deliver messages across instances. README, the design doc and the ops guide now state that replicas drop cross-instance messages, so production must stay single-instance or route by conversation/user stickiness.
