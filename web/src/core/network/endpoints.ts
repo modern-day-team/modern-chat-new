@@ -288,6 +288,23 @@ export const inviteApi = {
 
 // ===== 消息搜索 =====
 
+/** ===== 端到端加密：公钥/备份、会话密钥封装、开关、GC 保护集 ===== */
+export const e2eeApi = {
+  putIdentity: (publicKey: string, backup: string) =>
+    http.put<{ ok: true }>('/e2ee/identity', { publicKey, backup }),
+  getIdentity: () => http.get<{ backup: string; registered: boolean }>('/e2ee/identity'),
+  getIdentities: (userIds: number[]) =>
+    http.get<{ identities: Record<string, string> }>(`/e2ee/identities?userIds=${userIds.join(',')}`),
+  getConvKey: (convId: number) =>
+    http.get<{ enabled: boolean; found: boolean; fromPublicKey?: string; wrappedKey?: string }>(`/e2ee/conversations/${convId}/key`),
+  putConvKeys: (convId: number, fromPublicKey: string, keys: { toUserId: number; wrappedKey: string }[]) =>
+    http.put<{ ok: true }>(`/e2ee/conversations/${convId}/keys`, { fromPublicKey, keys }),
+  setEnabled: (convId: number, enabled: boolean) =>
+    http.put<{ ok: true; enabled: boolean }>(`/e2ee/conversations/${convId}`, { enabled }),
+  addProtectedURLs: (convId: number, urls: string[]) =>
+    http.put<{ ok: true }>(`/e2ee/conversations/${convId}/protected-urls`, { urls }),
+}
+
 export const searchApi = {
   /** convId 省略时为全局搜索；只返回当前用户已加入的会话 */
   messages: (kw: string, convId?: number, limit = 30) =>

@@ -9,6 +9,8 @@ import { ArrowLeftIcon, ChatIcon } from 'tdesign-icons-vue-next'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ImageLightbox from '@/components/common/ImageLightbox.vue'
 import MessageComposer from './MessageComposer.vue'
+import E2EEPanel from './E2EEPanel.vue'
+import { useE2EEStore } from '@/stores/e2ee'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { usePluginHost } from '@/composables/usePluginHost'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -38,6 +40,9 @@ const layout = useLayoutStore()
 const prefs = usePrefsStore()
 const ws = useWsStore()
 const siteStore = useSiteStore()
+const e2eePanelVisible = ref(false)
+const e2eeStore = useE2EEStore()
+const e2eeEnabled = computed(() => convStore.currentConvId != null && e2eeStore.isEnabled(convStore.currentConvId!))
 const host = usePluginHost()
 const { t, te } = useAppI18n()
 
@@ -1059,6 +1064,16 @@ provide(messageRowKey, {
           </span>
         </div>
       </div>
+      <UiButton
+        class="mc-msgpane__e2ee"
+        variant="text"
+        shape="square"
+        size="small"
+        :theme="e2eeEnabled ? 'primary' : 'default'"
+        :aria-label="t('e2ee.title')"
+        :title="t('e2ee.title')"
+        @click="e2eePanelVisible = true"
+      >{{ e2eeEnabled ? 'E2EE' : 'OFF' }}</UiButton>
     </header>
 
     <!-- 群公告：折叠时一行摘要，展开看全文与发布者 -->
@@ -1300,6 +1315,7 @@ provide(messageRowKey, {
         </div>
       </div>
     </Teleport>
+    <E2EEPanel v-model:visible="e2eePanelVisible" />
   </section>
 </template>
 

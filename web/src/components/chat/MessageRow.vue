@@ -11,6 +11,7 @@
  * messageRowContext.ts，依赖跟踪发生在本组件作用域）。
  */
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ENC_PREFIX } from '@/core/crypto/message'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { MessagePlugin } from '@/components/ui/feedback'
@@ -157,6 +158,7 @@ function escapeRe(s: string): string {
  * 只在消息确实带 mentions 时才做，普通文本走原样渲染，不额外开销。
  */
 function textParts(m: Message): { t: string; at: boolean }[] {
+  if (m.content.startsWith(ENC_PREFIX)) return [{ t: t('message.decrypting'), at: false }]
   if (m.msgType !== 'text' || !m.mentions?.length) return [{ t: m.content, at: false }]
   const names = m.mentions.map((id) => ctx!.memberName(id)).filter(Boolean)
   if (!names.length) return [{ t: m.content, at: false }]

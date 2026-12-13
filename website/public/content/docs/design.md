@@ -940,3 +940,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
 - 密钥存 localStorage，XSS 可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。
 - 备份 blob 仅恢复时用，口令离线派生，服务端无口令无法解密；口令丢失不可恢复。
+
+### 13.29 E2EE 全链路落地（2026-12-13）
+- **原则**：协议字段零变更。密文以 content 内 `enc1.` 前缀自描述，服务端按前缀降级，金样本/desktop/mobile 副本无需同步。
+- **服务端**：迁移 0042 建 `e2ee_identities` / `e2ee_conv_keys` / `e2ee_protected_urls` 并给 `conversations` 加 `e2ee_enabled`（ExpectedVersion 41→42，AutoMigrate 同步）；新增 `store/e2ee.go` 与 `api/chat/e2ee.go` 七个 REST 接口（成员校验、公钥严格 base64url 32B、封装目标成员归属校验）；`ws/dispatch.go` 的 handleChat/handleEdit 对密文跳过敏感词/卡片深校验/媒体归属、清空 mentions、长度按密文字节；`previewMap` 与单聊视图把密文预览合成 `msgType=encrypted`；消息搜索排除 `enc1.%`；孤儿 GC 跳过客户端上报的受保护 URL。
+- **前端**：`core/crypto/` 落地 X25519/HKDF/AES-GCM（TS 6 类型用 `buf()` 兼容）；`stores/e2ee.ts` 管理密钥环与加解密；`conversations.ts` 的 pushAndSend/resend/editMessage 异步加密、接收点异步解密回填并保留乐观明文；`E2EEPanel.vue` 提供设置口令/恢复/开关/补发密钥 UI；密文在气泡/预览/收藏显示占位。
+- **验证**：后端 `go build`/`go vet`/`go test ./...` 全绿（新增公钥解码、密文判定单测）；前端 `vue-tsc`、`oxlint`、`eslint`、`vitest` 169 通过（crypto 12 项）；中英文档与 CHANGELOG 同步。
+- **未做**：自动补发密钥（现为手动按钮）、前向保密/双棘轮、合并转发卡片内嵌 URL 的 GC 上报（首版仅直接媒体消息）。

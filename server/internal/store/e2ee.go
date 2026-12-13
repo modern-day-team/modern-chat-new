@@ -1,0 +1,135 @@
+package store
+
+import (
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+)
+
+// E2EEStore 端到端加密的服务端元数据：只存公钥、密文备份与密文信封的路由信息，
+// 永远接触不到私钥明文、会话密钥明文或消息正文。
+type E2EEStore struct {
+	db *gorm.DB
+}
+
+func NewE2EEStore(db *gorm.DB) *E2EEStore { return &E2EEStore{db: db} }
+
+// PutIdentity  upsert 用户身份公钥与口令加密的私钥备份。
+func (s *E2EEStore) PutIdentity(userID uint, publicKey, backup string) error {
+	row := model.E2EEIdentity{UserID: userID, PublicKey: publicKey, Backup: backup, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	return s.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"public_key", "backup", "updated_at"}),
+	}).Create(&row).Error
+}
+
+// GetIdentities 批量取公钥（未注册的用户不出现在结果里）。
+func (s *E2EEStore) GetIdentities(userIDs []uint) (map[uint]string, error) {
+	out := make(map[uint]string, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	var rows []model.E2EEIdentity
+	if err := s.db.Select("user_id, public_key").Where("user_id IN ?", userIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.UserID] = r.PublicKey
+	}
+	return out, nil
+}
+
+// GetBackup 取用户的私钥备份 blob（供跨设备恢复）。
+func (s *E2EEStore) GetBackup(userID uint) (string, bool, error) {
+	var row model.E2EEIdentity
+	err := s.db.Select("backup").Where("user_id = ?", userID).First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return row.Backup, true, nil
+}
+
+// PutConvKeys 写入/替换某会话对某成员的会话密钥封装（先删后插，保证唯一）。
+func (s *E2EEStore) PutConvKeys(convID uint, fromPublic string, entries []E2EEKeyEntry) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		ids := make([]uint, 0, len(entries))
+		for _, e := range entries {
+			ids = append(ids, e.ToUserID)
+		}
+		if len(ids) > 0 {
+			if err := tx.Where("conversation_id = ? AND to_user_id IN ?", convID, ids).Delete(&model.E2EEConvKey{}).Error; err != nil {
+				return err
+			}
+		}
+		rows := make([]model.E2EEConvKey, 0, len(entries))
+		for _, e := range entries {
+			rows = append(rows, model.E2EEConvKey{
+				ConversationID: convID, ToUserID: e.ToUserID,
+				FromPublicKey: fromPublic, WrappedKey: e.WrappedKey, CreatedAt: time.Now(),
+			})
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.Create(&rows).Error
+	})
+}
+
+// E2EEKeyEntry 单成员的会话密钥封装。
+type E2EEKeyEntry struct {
+	ToUserID   uint
+	WrappedKey string
+}
+
+// GetConvKeyFor 取当前用户在某会话的会话密钥封装。
+func (s *E2EEStore) GetConvKeyFor(convID, userID uint) (*model.E2EEConvKey, error) {
+	var row model.E2EEConvKey
+	err := s.db.Where("conversation_id = ? AND to_user_id = ?", convID, userID).First(&row).Error
+	if err == gorm.ErrRecordNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// SetEnabled 开启/关闭会话 E2EE。
+func (s *E2EEStore) SetEnabled(convID uint, enabled bool) error {
+	return s.db.Model(&model.Conversation{}).Where("id = ?", convID).Update("e2ee_enabled", enabled).Error
+}
+
+// IsEnabled 会话是否启用 E2EE。
+func (s *E2EEStore) IsEnabled(convID uint) (bool, error) {
+	var conv model.Conversation
+	err := s.db.Select("e2ee_enabled").Where("id = ?", convID).First(&conv).Error
+	if err != nil {
+		return false, err
+	}
+	return conv.E2EEEnabled, nil
+}
+
+// AddProtectedURLs 记录加密会话引用的媒体 URL（GC 保护集）。
+func (s *E2EEStore) AddProtectedURLs(convID uint, urls []string) error {
+	rows := make([]model.E2EEProtectedURL, 0, len(urls))
+	for _, u := range urls {
+		rows = append(rows, model.E2EEProtectedURL{URL: u, ConversationID: convID, CreatedAt: time.Now()})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+}
+
+// ProtectedURLs 全部受保护 URL（GC 用）。
+func (s *E2EEStore) ProtectedURLs() ([]string, error) {
+	var urls []string
+	err := s.db.Model(&model.E2EEProtectedURL{}).Pluck("url", &urls).Error
+	return urls, err
+}

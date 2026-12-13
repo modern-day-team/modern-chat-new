@@ -892,3 +892,10 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 **Server downgrade matrix** (when `content` starts with `enc1.`): skip profanity / chatcard deep checks / media URL ownership; length checked on ciphertext under the 64KB frame cap; `mentions` cleared; preview fixed to `[Encrypted message]`; search excludes ciphertext; orphan GC skips media URLs reported by the client as protected.
 
 **Limits**: no forward secrecy (a leaked CK exposes the whole conversation); new members need a re-wrap from an existing member; metadata (peers, time, `msgType`, ciphertext length) stays visible; keys in localStorage are XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
+
+### 13.29 E2EE full-stack rollout (2026-12-13)
+- **Principle**: zero protocol-field changes. Ciphertext is self-described by the `enc1.` content prefix; golden contracts and desktop/mobile copies need no sync.
+- **Server**: migration 0042 creates `e2ee_identities` / `e2ee_conv_keys` / `e2ee_protected_urls` and adds `e2ee_enabled` to `conversations` (ExpectedVersion 41→42); seven REST endpoints with membership checks and strict public-key validation; WS handleChat/handleEdit skip profanity/card/media checks for ciphertext, clear mentions, cap length by bytes; encrypted previews are synthesized as `msgType=encrypted`; search excludes `enc1.%`; orphan GC skips client-reported protected URLs.
+- **Frontend**: `core/crypto/` implements X25519/HKDF/AES-GCM; `stores/e2ee.ts` manages the keyring; send/edit async-encrypt and receive async-decrypt while preserving optimistic plaintext; `E2EEPanel.vue` offers passphrase setup, restore, toggle and key re-distribution; ciphertext shows placeholders in bubbles, previews and favorites.
+- **Validation**: Go build/vet/test all green (new public-key and cipher-detection tests); frontend vue-tsc/oxlint/eslint/vitest 169 passed; bilingual docs and CHANGELOG synced.
+- **Not done**: automatic key re-distribution (manual button for now), forward secrecy / double ratchet, GC reporting for URLs embedded in merged-forward cards (first version covers direct media only).

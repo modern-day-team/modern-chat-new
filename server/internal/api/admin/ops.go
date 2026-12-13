@@ -198,6 +198,14 @@ func (h *OpsHandler) referencedUploads() (map[string]bool, error) {
 			out[ref] = true
 		}
 	}
+	// E2EE 加密会话的媒体 URL 藏在密文里，服务端抽不到；客户端已上报到保护集，
+	// GC 一并保留，避免加密会话的图片/文件在孤儿清理时被误删。
+	var protected []string
+	if err := h.db.Model(&model.E2EEProtectedURL{}).Pluck("url", &protected).Error; err == nil {
+		for _, u := range protected {
+			out[u] = true
+		}
+	}
 	return out, nil
 }
 

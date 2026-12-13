@@ -227,6 +227,23 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
+#### 3.2.1 端到端加密（E2EE，会话级 opt-in）
+服务端只搬运公钥、口令加密的私钥备份与会话密钥封装，不接触私钥明文与消息正文。消息密文以 content 前缀 `enc1.` 自描述，**WS/REST 字段名与帧类型零变更**（金样本无需改动）。
+
+| 接口 | 鉴权 | 说明 |
+|---|---|---|
+| PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：公钥为 base64url X25519（解码恰 32 字节），backup 为口令加密的私钥 blob（≤8KB） |
+| GET `/api/e2ee/identity` | 登录 | `{backup, registered}`：取自己的私钥备份（跨设备恢复） |
+| GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`：批量取公钥（≤500），未注册的缺席 |
+| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, found, fromPublicKey?, wrappedKey?}`：取当前用户的会话密钥封装 |
+| PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；逐个校验目标是本会话成员（≤500） |
+| PUT `/api/e2ee/conversations/:id` | 会话成员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解 |
+| PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
+
+- **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话预览固定为 `{content:"", msgType:"encrypted"}`；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
+- **密钥体系**：X25519 身份密钥（私钥仅本地）；口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 加密备份；会话密钥 32B，`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装；消息 `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`。详见设计文档 §13.28。
+- **限制**：无前向保密；群成员变更需持有 CK 的成员重新分发；元数据（成员/时间/msgType/密文长度）对服务端可见；口令丢失不可恢复。
+
 ### 3.3 WebSocket（`/ws`）
 
 - 连接：`GET /ws?token=<JWT>`，握手时校验签名、tv、会话 `sid` 是否撤销、封禁；失败直接关闭（401/403 响应码）
