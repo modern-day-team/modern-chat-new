@@ -1114,6 +1114,11 @@ export const useConversationsStore = defineStore('conversations', () => {
         ;(typingByConv[frame.convId] ??= {})[frame.userId] = Date.now() + 3000
         break
       }
+      case 'e2ee_state': {
+        // 群主/管理员切换会话加密时，其他端就地同步开关，避免继续按旧加密态收发。
+        useE2EEStore().applyRemoteState(frame.convId, frame.enabled)
+        break
+      }
       case 'conv_change': {
         // meta 帧 = 成员/群名/公告变了：清成员缓存并通知详情面板重拉，
         // 列表里的群名/头像/成员数也可能变了，需要重拉一次。

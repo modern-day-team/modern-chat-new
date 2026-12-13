@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -8,32 +10,34 @@ import (
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // E2EEHandler 端到端加密元数据接口。服务端只搬运公钥与密文，无法解密。
 type E2EEHandler struct {
-	e2ee  *store.E2EEStore
-	convs *store.ConversationStore
+	e2ee   *store.E2EEStore
+	convs  *store.ConversationStore
+	audits *store.AuditStore
 }
 
-func NewE2EEHandler(e2ee *store.E2EEStore, convs *store.ConversationStore) *E2EEHandler {
-	return &E2EEHandler{e2ee: e2ee, convs: convs}
+func NewE2EEHandler(e2ee *store.E2EEStore, convs *store.ConversationStore, audits *store.AuditStore) *E2EEHandler {
+	return &E2EEHandler{e2ee: e2ee, convs: convs, audits: audits}
 }
 
-// requireMemberE2EE 校验当前用户是会话成员；返回会话 id 与错误响应。
-func (h *E2EEHandler) requireMemberE2EE(c *gin.Context, convID uint) bool {
+// requireMemberE2EE 校验当前用户是会话成员，并返回成员记录（含角色）。
+func (h *E2EEHandler) requireMemberE2EE(c *gin.Context, convID uint) (*model.ConversationMember, bool) {
 	me := middleware.UserFrom(c)
 	if me == nil {
 		httpx.Fail(c, http.StatusUnauthorized, "请先登录")
-		return false
+		return nil, false
 	}
 	member, err := h.convs.MemberOf(convID, me.ID)
 	if err != nil || member == nil {
 		httpx.Fail(c, http.StatusForbidden, "你不是该会话成员")
-		return false
+		return nil, false
 	}
-	return true
+	return member, true
 }
 
 // PutIdentity 上传身份公钥与口令加密的私钥备份。
@@ -103,10 +107,16 @@ func (h *E2EEHandler) GetIdentity(c *gin.Context) {
 		return
 	}
 	if !ok {
-		c.JSON(http.StatusOK, gin.H{"backup": "", "registered": false})
+		c.JSON(http.StatusOK, gin.H{"backup": "", "publicKey": "", "registered": false})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"backup": backup, "registered": true})
+	// 一并返回已注册公钥，供跨设备恢复时校验备份解出的身份是否一致。
+	pubs, err := h.e2ee.GetIdentities([]uint{me.ID})
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"backup": backup, "publicKey": pubs[me.ID], "registered": true})
 }
 
 // GetIdentities 批量取成员公钥。
@@ -127,7 +137,7 @@ func (h *E2EEHandler) GetIdentities(c *gin.Context) {
 // PutConvKeys 分发会话密钥封装（会话成员可调用；校验每个目标成员都真实在会话里）。
 func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
-	if !ok || !h.requireMemberE2EE(c, convID) {
+	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -147,6 +157,16 @@ func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 	}
 	if pk, valid := decodePublicKey(req.FromPublicKey); !valid || len(pk) != 32 {
 		httpx.Fail(c, http.StatusBadRequest, "包装方公钥格式错误")
+		return
+	}
+	// 来源公钥必须绑定到调用者已注册的加密身份，否则成员可冒充他人分发会话密钥。
+	registered, err := h.e2ee.GetIdentities([]uint{me.ID})
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if registered[me.ID] != req.FromPublicKey {
+		httpx.Fail(c, http.StatusForbidden, "包装方公钥与已注册加密身份不一致")
 		return
 	}
 	memberIDs, err := h.convs.MemberUserIDs(convID)
@@ -172,14 +192,13 @@ func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	_ = me
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // GetConvKey 取当前用户在某会话的会话密钥封装。
 func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
-	if !ok || !h.requireMemberE2EE(c, convID) {
+	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
 		return
 	}
 	me := middleware.UserFrom(c)
@@ -203,10 +222,11 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	})
 }
 
-// SetEnabled 开启/关闭会话 E2EE（仅成员；关闭不删除已存密钥）。
+// SetEnabled 开启/关闭会话 E2EE（开启限成员，关闭限群主/管理员；关闭不删除已存密钥）。
 func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
-	if !ok || !h.requireMemberE2EE(c, convID) {
+	member, okMember := h.requireMemberE2EE(c, convID)
+	if !ok || !okMember {
 		return
 	}
 	var req struct {
@@ -215,9 +235,32 @@ func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
+	// 关闭会让全会话回落到明文，不能由普通成员单方面触发。
+	if !req.Enabled && member.Role != "owner" && member.Role != "admin" {
+		httpx.Fail(c, http.StatusForbidden, "仅群主或管理员可关闭端到端加密")
+		return
+	}
+	me := middleware.UserFrom(c)
 	if err := h.e2ee.SetEnabled(convID, req.Enabled); err != nil {
 		httpx.Internal(c, err)
 		return
+	}
+	// 状态变化必须广播：否则其他成员继续按加密态发送，服务端却已开始明文处理。
+	ids, err := h.convs.MemberUserIDs(convID)
+	if err != nil {
+		slog.Warn("e2ee state broadcast: load members failed", "conv", convID, "err", err.Error())
+	} else {
+		httpx.NotifyFor(c).ToUsers(ids, gin.H{
+			"type": "e2ee_state", "convId": convID, "enabled": req.Enabled, "byUserId": me.ID,
+		})
+	}
+	if h.audits != nil {
+		if err := h.audits.Record(store.AuditEntry{
+			AdminID: me.ID, Action: "e2ee_toggle", TargetType: "conversation",
+			TargetID: convID, Detail: fmt.Sprintf("enabled=%t by=%d", req.Enabled, me.ID), IP: c.ClientIP(),
+		}); err != nil {
+			slog.Warn("e2ee toggle audit write failed", "conv", convID, "err", err.Error())
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "enabled": req.Enabled})
 }
@@ -225,7 +268,7 @@ func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 // PutProtectedURLs 上报加密会话引用的媒体 URL，加入 GC 保护集。
 func (h *E2EEHandler) PutProtectedURLs(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
-	if !ok || !h.requireMemberE2EE(c, convID) {
+	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
 		return
 	}
 	var req struct {

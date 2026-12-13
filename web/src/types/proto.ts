@@ -321,6 +321,8 @@ export type ServerFrame =
     }
   /** meta=true 表示成员/群名/公告等元信息变更（需重拉成员与群文件）；纯新消息不带 */
   | { type: 'conv_change'; convId: number; meta?: boolean }
+  /** 会话 E2EE 开关变化：关闭只允许群主/管理员，其他端据此同步加密态 */
+  | { type: 'e2ee_state'; convId: number; enabled: boolean; byUserId: number }
   | { type: 'kicked'; reason: string }
   | { type: 'call.incoming'; callId: string; fromUserId: number; fromSid: string; nickname?: string; avatar?: string; mediaType: 'audio' | 'video' }
   | { type: 'call.accepted'; callId: string; fromSid: string }

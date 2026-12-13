@@ -292,7 +292,7 @@ export const inviteApi = {
 export const e2eeApi = {
   putIdentity: (publicKey: string, backup: string) =>
     http.put<{ ok: true }>('/e2ee/identity', { publicKey, backup }),
-  getIdentity: () => http.get<{ backup: string; registered: boolean }>('/e2ee/identity'),
+  getIdentity: () => http.get<{ backup: string; publicKey: string; registered: boolean }>('/e2ee/identity'),
   getIdentities: (userIds: number[]) =>
     http.get<{ identities: Record<string, string> }>(`/e2ee/identities?userIds=${userIds.join(',')}`),
   getConvKey: (convId: number) =>

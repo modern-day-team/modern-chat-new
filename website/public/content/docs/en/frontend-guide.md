@@ -109,6 +109,7 @@ components/declarative    plugin declarative-UI renderer (kernel)
 | `conversations` | conversation list, per-conversation message cache, unread, send queue | optimistic messages + `clientMsgId` idempotency; `resync()` fills data after reconnects |
 | `friends` | friends, incoming requests, request count | decoupled from `conversations`; friend changes push separately |
 | `favorites` | favorite id set (drives the right-click "favorite / unfavorite" entry) | fetch 200 ids at once, decide locally |
+| `e2ee` | identity key, conversation keyring, encrypt/decrypt and E2EE toggle | the identity private key lives in memory only after unlock; the persistent copy is a passphrase-encrypted blob in `indexedDB: modernchat-e2ee/identity`, so a refresh requires unlocking again; legacy `localStorage.mc_e2ee_ik` is migrated and cleared on unlock. Conversation CKs keep the existing local cache; `e2ee_state` frames switch the toggle in place |
 | `plugins` | plugin list (enable / disable / global takedown) | works with the plugin host `usePluginHost` |
 | `layout` | widths, docked / drawer, expanded state of the group pane / conversation list / detail panel | `localStorage.mc_layout`, persisted across reloads |
 | `site` | `GET /api/site` public config | 30s polling, paused while the page is hidden, shallow compare to avoid full-screen re-renders |

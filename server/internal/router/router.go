@@ -195,7 +195,7 @@ func New(d Deps) *gin.Engine {
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
 	convH := chatapi.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := chatapi.NewModerationHandler(users, convs, msgs, moderation)
-	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs)
+	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs, audits)
 	stickerH := chatapi.NewStickerHandler(stickers, d.Storage)
 	fileH := chatapi.NewFileHandler(files, convs, d.Storage)
 	pluginH := plugapi.NewPluginHandler(d.Cfg, plugins, audits)
@@ -415,13 +415,15 @@ func New(d Deps) *gin.Engine {
 		authed.GET("/search/messages", convH.SearchMessages)
 
 		// 端到端加密：身份公钥/备份、会话密钥封装、会话开关、GC 保护集
-		authed.PUT("/e2ee/identity", e2eeH.PutIdentity)
-		authed.GET("/e2ee/identity", e2eeH.GetIdentity)
-		authed.GET("/e2ee/identities", e2eeH.GetIdentities)
-		authed.GET("/e2ee/conversations/:id/key", e2eeH.GetConvKey)
-		authed.PUT("/e2ee/conversations/:id/keys", e2eeH.PutConvKeys)
-		authed.PUT("/e2ee/conversations/:id", e2eeH.SetEnabled)
-		authed.PUT("/e2ee/conversations/:id/protected-urls", e2eeH.PutProtectedURLs)
+		// 公钥可批量查询（最多 500 个 id），按用户限流防止批量枚举注册身份。
+		e2eeLimit := middleware.RateLimit(newLimiter("e2ee", 30, 10), middleware.KeyByUID)
+		authed.PUT("/e2ee/identity", e2eeLimit, e2eeH.PutIdentity)
+		authed.GET("/e2ee/identity", e2eeLimit, e2eeH.GetIdentity)
+		authed.GET("/e2ee/identities", e2eeLimit, e2eeH.GetIdentities)
+		authed.GET("/e2ee/conversations/:id/key", e2eeLimit, e2eeH.GetConvKey)
+		authed.PUT("/e2ee/conversations/:id/keys", e2eeLimit, e2eeH.PutConvKeys)
+		authed.PUT("/e2ee/conversations/:id", e2eeLimit, e2eeH.SetEnabled)
+		authed.PUT("/e2ee/conversations/:id/protected-urls", e2eeLimit, e2eeH.PutProtectedURLs)
 
 		// 个人表情库（表情文件走 /api/upload?kind=sticker）
 		authed.GET("/stickers", stickerH.List)

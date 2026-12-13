@@ -1,9 +1,10 @@
 // Package metrics 轻量 Prometheus 指标导出（不引入额外依赖）。
 //
-// 只暴露三类指标：
+// 暴露四类指标：
 //   - HTTP 请求计数（按方法 / 路由 / 状态码）
 //   - WS 在线连接数
 //   - 用户 / 消息总量与进程运行时长
+//   - Outbox 积压、最老待处理延迟与投递耗时（无高基数标签）
 //
 // 刻意不做高基数标签（不记录 URL 查询串、不做真实路径），
 // 否则一次扫描就能把 Prometheus 的 time series 撑爆。
@@ -12,6 +13,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -50,21 +52,62 @@ var (
 	countsAt       time.Time
 	countsUsers    int64
 	countsMessages int64
+	countsOutbox   outboxCounts
+
+	// Outbox 投递计数由 ws worker 直接累加，不查库、无高基数标签。
+	outboxDispatchTotal    atomic.Uint64
+	outboxDispatchFailed   atomic.Uint64
+	outboxDispatchDurSumNS atomic.Uint64
+	outboxDispatchDurCount atomic.Uint64
 )
+
+type outboxCounts struct {
+	Pending          int64
+	Processing       int64
+	Failed           int64
+	OldestPendingAge float64
+}
 
 const countsTTL = time.Minute
 
+// ObserveOutboxDispatch 记录一次 outbox 投递结果，供 /api/metrics 暴露延迟与失败率。
+func ObserveOutboxDispatch(d time.Duration, failed bool) {
+	outboxDispatchTotal.Add(1)
+	if failed {
+		outboxDispatchFailed.Add(1)
+	}
+	if d > 0 {
+		outboxDispatchDurSumNS.Add(uint64(d))
+		outboxDispatchDurCount.Add(1)
+	}
+}
+
 // cachedCounts 过期即重查，查询失败沿用旧值（与原实现「失败记 0」不同但更稳）。
-func cachedCounts() (users int64, messages int64) {
+func cachedCounts() (users int64, messages int64, outbox outboxCounts) {
 	countsMu.Lock()
 	defer countsMu.Unlock()
 	if countsAt.IsZero() || time.Since(countsAt) >= countsTTL {
 		var u, m int64
 		db.Model(&model.User{}).Count(&u)
 		db.Model(&model.Message{}).Count(&m)
-		countsUsers, countsMessages, countsAt = u, m, time.Now()
+		var oc outboxCounts
+		db.Model(&model.MessageOutbox{}).Where("status = ?", "pending").Count(&oc.Pending)
+		db.Model(&model.MessageOutbox{}).Where("status = ?", "processing").Count(&oc.Processing)
+		db.Model(&model.MessageOutbox{}).Where("status = ?", "failed").Count(&oc.Failed)
+		var oldest sql.NullTime
+		db.Model(&model.MessageOutbox{}).
+			Where("status = ?", "pending").
+			Select("MIN(next_attempt_at)").
+			Scan(&oldest)
+		if oldest.Valid {
+			oc.OldestPendingAge = time.Since(oldest.Time).Seconds()
+			if oc.OldestPendingAge < 0 {
+				oc.OldestPendingAge = 0
+			}
+		}
+		countsUsers, countsMessages, countsOutbox, countsAt = u, m, oc, time.Now()
 	}
-	return countsUsers, countsMessages
+	return countsUsers, countsMessages, countsOutbox
 }
 
 // Init 注入依赖。online 可为 nil（未启用 WS 时）。
@@ -179,8 +222,9 @@ func render() string {
 	fmt.Fprintf(&b, "modernchat_ws_online_connections %d\n", online)
 
 	var users, messages int64
+	var outbox outboxCounts
 	if db != nil {
-		users, messages = cachedCounts()
+		users, messages, outbox = cachedCounts()
 	}
 	b.WriteString("# HELP modernchat_users_total 用户总数\n")
 	b.WriteString("# TYPE modernchat_users_total gauge\n")
@@ -188,6 +232,31 @@ func render() string {
 	b.WriteString("# HELP modernchat_messages_total 消息总数\n")
 	b.WriteString("# TYPE modernchat_messages_total gauge\n")
 	fmt.Fprintf(&b, "modernchat_messages_total %d\n", messages)
+
+	b.WriteString("# HELP modernchat_outbox_pending 待投递事件数\n")
+	b.WriteString("# TYPE modernchat_outbox_pending gauge\n")
+	fmt.Fprintf(&b, "modernchat_outbox_pending %d\n", outbox.Pending)
+	b.WriteString("# HELP modernchat_outbox_processing 处理中事件数\n")
+	b.WriteString("# TYPE modernchat_outbox_processing gauge\n")
+	fmt.Fprintf(&b, "modernchat_outbox_processing %d\n", outbox.Processing)
+	b.WriteString("# HELP modernchat_outbox_failed 超过重试上限的事件数\n")
+	b.WriteString("# TYPE modernchat_outbox_failed gauge\n")
+	fmt.Fprintf(&b, "modernchat_outbox_failed %d\n", outbox.Failed)
+	b.WriteString("# HELP modernchat_outbox_oldest_pending_age_seconds 最老待投递事件已等待秒数\n")
+	b.WriteString("# TYPE modernchat_outbox_oldest_pending_age_seconds gauge\n")
+	fmt.Fprintf(&b, "modernchat_outbox_oldest_pending_age_seconds %.2f\n", outbox.OldestPendingAge)
+	b.WriteString("# HELP modernchat_outbox_dispatch_total Outbox 投递尝试总数\n")
+	b.WriteString("# TYPE modernchat_outbox_dispatch_total counter\n")
+	fmt.Fprintf(&b, "modernchat_outbox_dispatch_total %d\n", outboxDispatchTotal.Load())
+	b.WriteString("# HELP modernchat_outbox_dispatch_failed_total Outbox 投递失败总数\n")
+	b.WriteString("# TYPE modernchat_outbox_dispatch_failed_total counter\n")
+	fmt.Fprintf(&b, "modernchat_outbox_dispatch_failed_total %d\n", outboxDispatchFailed.Load())
+	b.WriteString("# HELP modernchat_outbox_dispatch_duration_seconds_sum Outbox 投递耗时总和（秒）\n")
+	b.WriteString("# TYPE modernchat_outbox_dispatch_duration_seconds_sum counter\n")
+	fmt.Fprintf(&b, "modernchat_outbox_dispatch_duration_seconds_sum %.6f\n", float64(outboxDispatchDurSumNS.Load())/float64(time.Second))
+	b.WriteString("# HELP modernchat_outbox_dispatch_duration_seconds_count Outbox 投递耗时样本数\n")
+	b.WriteString("# TYPE modernchat_outbox_dispatch_duration_seconds_count counter\n")
+	fmt.Fprintf(&b, "modernchat_outbox_dispatch_duration_seconds_count %d\n", outboxDispatchDurCount.Load())
 
 	b.WriteString("# HELP modernchat_uptime_seconds 进程运行时长（秒）\n")
 	b.WriteString("# TYPE modernchat_uptime_seconds gauge\n")

@@ -18,6 +18,8 @@ const exact: Record<string, string> = {
   '邮箱格式不正确': 'Invalid email address.',
   '请求格式错误': 'Malformed request.',
   '操作过于频繁，请稍后再试': 'Too many requests. Please try again later.',
+  '包装方公钥与已注册加密身份不一致': 'The sender key does not match your registered encryption identity.',
+  '仅群主或管理员可关闭端到端加密': 'Only the group owner or an admin can turn off end-to-end encryption.',
   '服务器开小差了，请稍后再试': 'Something went wrong. Please try again.',
   '无权执行此操作': 'You are not allowed to do this.',
   '无权访问该会话': 'You do not have access to this conversation.',

@@ -208,16 +208,16 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/metrics` | `Authorization: Bearer` required when `METRICS_TOKEN` is non-empty | Prometheus text format |
 
 #### 3.2.1 End-to-end encryption (opt-in per conversation)
-The server only relays public keys, passphrase-encrypted private-key backups and wrapped conversation keys; it never sees private keys or message bodies. Ciphertext is self-described by the `enc1.` content prefix, so **WS/REST field names and frame types are unchanged** (golden contracts need no edits).
+The server only relays public keys, passphrase-encrypted private-key backups and wrapped conversation keys; it never sees private keys or message bodies. Ciphertext is self-described by the `enc1.` content prefix, so **message field names are unchanged**; the toggle adds a downstream `e2ee_state` frame, synced to golden contracts and desktop copies.
 
 | Endpoint | Auth | Notes |
 |---|---|---|
 | PUT `/api/e2ee/identity` | login | `{publicKey, backup}`: base64url X25519 key (32 bytes decoded), backup ≤8KB |
-| GET `/api/e2ee/identity` | login | `{backup, registered}`: own private-key backup for cross-device restore |
+| GET `/api/e2ee/identity` | login | `{backup, publicKey, registered}`: own backup plus registered public key so restore can verify the decrypted identity |
 | GET `/api/e2ee/identities?userIds=1,2` | login | `{identities:{userId:publicKey}}` (≤500); unregistered users omitted |
 | GET `/api/e2ee/conversations/:id/key` | member | `{enabled, found, fromPublicKey?, wrappedKey?}` |
-| PUT `/api/e2ee/conversations/:id/keys` | member | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`; each target must be a member (≤500) |
-| PUT `/api/e2ee/conversations/:id` | member | `{enabled}`; disabling keeps keys so old ciphertext stays readable |
+| PUT `/api/e2ee/conversations/:id/keys` | member | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`; `fromPublicKey` must equal the caller's registered key; each target must be a member (≤500) |
+| PUT `/api/e2ee/conversations/:id` | enable: member; disable: owner/admin | `{enabled}`; disabling keeps keys so old ciphertext stays readable; toggles are audited and broadcast as `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | member | `{urls:[]}` of `/uploads/` paths (≤100) added to the orphan-GC protection set |
 
 - **Downgrade**: when `content` starts with `enc1.` the server skips profanity / chatcard deep checks / media URL ownership; `mentions` is cleared; length is checked on ciphertext bytes (≤48KB under the 64KB frame cap); previews are `{content:"", msgType:"encrypted"}`; search excludes `enc1.%`; orphan GC skips reported protected URLs.
@@ -244,6 +244,7 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 - Replies & @: the `chat` frame may carry `replyToId` (must be in the same conversation) and `mentions` (an array of group member ids); the downlink `message` frame carries back the `replyTo` summary and `mentions` so receivers can render the quote block and highlights without extra lookups
 - Forced logout: tv change / ban / admin reset → push `{"type":"kicked","reason":"..."}` to all the user's connections, then close
 - Profile changes: after `PATCH /api/me` changes nickname or avatar, push `{"type":"user_change","userId","nickname","avatar","avatarColor"}` to friends, co-members and the user's other connections; the frontend updates conversation list, friend/request lists and group member avatars in place, no refresh
+- E2EE state: after `PUT /api/e2ee/conversations/:id`, push `{"type":"e2ee_state","convId","enabled","byUserId"}` to all conversation members. Disabling is owner/admin-only; peers switch state in place so nobody keeps sending under the old encryption mode. The toggle is also written to `admin_audits` (`action=e2ee_toggle`)
 
 #### 3.3.1 One-to-one call signaling (WebRTC)
 - **The server only relays signaling, never touches media**: audio/video travels end-to-end via browser `RTCPeerConnection`; no DB tables, decoding or call-content logging.
@@ -362,7 +363,7 @@ HTTP status + `{"error": "<Chinese message>"}`. Messages are shown to users dire
 - Slow queries: GORM `SlowThreshold=200ms` logs a warning
 - panics: Recover middleware → 500 + error-level with stack
 - Health check `GET /api/health`, no auth
-- Prometheus: `GET /api/metrics` exports per-route request counts and online count; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty
+- Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty
 
 ## 9. Config & Deployment
 

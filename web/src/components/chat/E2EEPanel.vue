@@ -20,11 +20,30 @@ const enabled = computed(() => e2ee.isEnabled(convId.value))
 const busy = ref(false)
 const passphrase = ref('')
 const restorePass = ref('')
+const unlockPass = ref('')
+const stored = ref(false)
 
 watch(
   () => visible.value,
-  (v) => { if (v) void e2ee.refreshEnabled(convId.value) },
+  (v) => {
+    if (!v) return
+    void e2ee.refreshEnabled(convId.value)
+    void e2ee.hasLocalIdentity().then((v2) => { stored.value = v2 })
+  },
 )
+
+async function unlock() {
+  busy.value = true
+  try {
+    const ok = await e2ee.unlockLocal(unlockPass.value)
+    unlockPass.value = ''
+    MessagePlugin[ok ? 'success' : 'error'](ok ? t('e2ee.unlockDone') : t('e2ee.unlockFail'))
+  } catch {
+    MessagePlugin.error(t('e2ee.unlockFail'))
+  } finally {
+    busy.value = false
+  }
+}
 
 async function setupIdentity() {
   if (passphrase.value.length < 8) {
@@ -35,6 +54,7 @@ async function setupIdentity() {
   try {
     await e2ee.createIdentity(passphrase.value)
     passphrase.value = ''
+    stored.value = true
     MessagePlugin.success(t('e2ee.setupDone'))
   } catch {
     MessagePlugin.error(t('e2ee.setupFail'))
@@ -48,6 +68,7 @@ async function restore() {
   try {
     const ok = await e2ee.restoreFromBackup(restorePass.value)
     restorePass.value = ''
+    if (ok) stored.value = true
     MessagePlugin[ok ? 'success' : 'error'](ok ? t('e2ee.restoreDone') : t('e2ee.restoreFail'))
   } catch {
     MessagePlugin.error(t('e2ee.restoreFail'))
@@ -65,8 +86,8 @@ async function toggle() {
       const ok = await e2ee.enable(convId.value)
       MessagePlugin[ok ? 'success' : 'warning'](ok ? t('e2ee.enableDone') : t('e2ee.noPeers'))
     }
-  } catch {
-    MessagePlugin.error(t('e2ee.opFail'))
+  } catch (err) {
+    MessagePlugin.error(err instanceof Error ? err.message : t('e2ee.opFail'))
   } finally {
     busy.value = false
   }
@@ -98,7 +119,13 @@ async function redistribute() {
       <p class="mc-e2ee__hint">{{ t('e2ee.hint') }}</p>
 
       <template v-if="!e2ee.hasIdentity">
-        <div class="mc-e2ee__section">
+        <div v-if="stored" class="mc-e2ee__section">
+          <h4>{{ t('e2ee.unlockTitle') }}</h4>
+          <p class="mc-e2ee__note">{{ t('e2ee.unlockNote') }}</p>
+          <UiInput v-model="unlockPass" type="password" :placeholder="t('e2ee.unlockPlaceholder')" />
+          <UiButton size="small" :loading="busy" @click="unlock">{{ t('e2ee.unlockBtn') }}</UiButton>
+        </div>
+        <div v-else class="mc-e2ee__section">
           <h4>{{ t('e2ee.setupTitle') }}</h4>
           <UiInput v-model="passphrase" type="password" :placeholder="t('e2ee.passPlaceholder')" />
           <p class="mc-e2ee__note">{{ t('e2ee.passNote') }}</p>

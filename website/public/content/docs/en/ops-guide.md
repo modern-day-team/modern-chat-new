@@ -439,7 +439,7 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 
 - Health check: `GET /api/health` (no auth)
 - Version info: `GET /api/version`
-- Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts and online connection counts
+- Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
 
 ```bash
 # See what a user did today

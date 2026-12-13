@@ -21,4 +21,4 @@
 ## 消费方
 
 - desktop：`src/core/network/ws.test.ts`（Vitest 读取 `../../contracts/ws-frames.json`）
-- mobile：`test/contract_frames_test.dart`（dart:io 读取 `test/fixtures/contracts/ws_frames.json`）
+- mobile：`shared/src/androidUnitTest/kotlin/com/modernchat/mobile/ContractFramesTest.kt`（Kotlin/JVM 读取 `test/fixtures/contracts/ws_frames.json` 并校验 `ws_frames.sha256`；运行 `.\gradlew.bat :shared:testDebugUnitTest`）。早期文档中的 `test/contract_frames_test.dart` 是旧 Flutter 方案，已随仓库转为 Kuikly/KMP 而失效。

@@ -140,4 +140,8 @@ jobs:
             esac
             sleep 15
           done
-          echo "::warning::未能开启自动合并，请检查仓库 auto-merge 与规则集设置"
+          # 循环结束才失败：期间若 PR 已被人工/原生策略合并则视为成功。
+          # 否则必须让 job 变红，避免「门禁全绿但 PR 永不合并」的静默成功。
+          [ "$(pr_state)" = "MERGED" ] && exit 0
+          echo "::error::未能开启自动合并，请检查仓库 auto-merge 与规则集设置"
+          exit 1

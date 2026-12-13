@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -288,7 +289,15 @@ func main() {
 	runtimeCtx, runtimeCancel := context.WithCancel(context.Background())
 	go serverPluginRuntime.Start(runtimeCtx)
 	// 插件 runtime 就绪后再消费 outbox，避免历史事件打到未初始化的插件宿主。
-	go hub.RunOutbox(context.Background())
+	// outbox 使用独立可取消 ctx + WaitGroup：停机时先停止投递并等本轮 drain 结束，
+	// 再关闭 Hub/DB，避免 worker 在 store.Close 后仍持有事务。
+	outboxCtx, outboxCancel := context.WithCancel(context.Background())
+	var outboxWg sync.WaitGroup
+	outboxWg.Add(1)
+	go func() {
+		defer outboxWg.Done()
+		hub.RunOutbox(outboxCtx)
+	}()
 
 	r := router.New(router.Deps{
 		Cfg:            cfg,
@@ -342,6 +351,9 @@ func main() {
 
 	slog.Info("shutting down")
 	autoScheduler.Stop()
+	// 先停止 outbox 并等待当前批次结束：它依赖插件 runtime、Hub 与 DB。
+	outboxCancel()
+	outboxWg.Wait()
 	runtimeCancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

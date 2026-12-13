@@ -915,12 +915,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **不变式**：REST 响应形状、错误文案与已发布契约不变；仅收紧权限与边界校验。
 
 ### 13.28 端到端加密 E2EE（会话级可选，2026-12-13）
-**定位与威胁模型**：防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS / 恶意扩展可读 localStorage，与项目现有 JWT 存储口径一致）。E2EE 是**会话级 opt-in**：默认关闭，用户主动开启后该会话新消息走密文，历史明文消息不追溯加密。
+**定位与威胁模型**：防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS 仍可在解锁状态下读取内存中的身份私钥）。本机不再明文持久化私钥，改用口令加密 blob + IndexedDB，降低静态窃取与旧 `localStorage` 副本泄露风险。E2EE 是**会话级 opt-in**：默认关闭，用户主动开启后该会话新消息走密文，历史明文消息不追溯加密。
 
 **密钥体系（实用版，非 Signal 双棘轮）**
-- **身份密钥 IK**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只存客户端 localStorage（`mc_e2ee_ik`）；`ik_pub`（base64url 32B）上传服务端公开供他人包装。跨设备恢复用**恢复口令**：`PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)`，密文 blob 上传服务端，服务端无口令无法解出私钥。
+- **身份密钥 IK**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
 - **会话密钥 CK**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥，本地存 `mc_e2ee_ck_<convId>`。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
-- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，WS/REST 字段名与帧类型零变更**，金样本无需改动。
+- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。
 
 **服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
 | 能力 | 行为 |
@@ -938,7 +938,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 无前向保密 / 双棘轮：CK 泄露可解该会话全部历史；换设备靠恢复口令重新分发。
 - 群成员变更后，需任一在群且持有 CK 的成员为新人补发 wrappedCK。
 - 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
-- 密钥存 localStorage，XSS 可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。
+- 解锁后私钥在内存中，XSS 仍可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。本地持久化已改为口令加密 blob，刷新后需重新解锁。
 - 备份 blob 仅恢复时用，口令离线派生，服务端无口令无法解密；口令丢失不可恢复。
 
 ### 13.29 E2EE 全链路落地（2026-12-13）
@@ -947,3 +947,14 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **前端**：`core/crypto/` 落地 X25519/HKDF/AES-GCM（TS 6 类型用 `buf()` 兼容）；`stores/e2ee.ts` 管理密钥环与加解密；`conversations.ts` 的 pushAndSend/resend/editMessage 异步加密、接收点异步解密回填并保留乐观明文；`E2EEPanel.vue` 提供设置口令/恢复/开关/补发密钥 UI；密文在气泡/预览/收藏显示占位。
 - **验证**：后端 `go build`/`go vet`/`go test ./...` 全绿（新增公钥解码、密文判定单测）；前端 `vue-tsc`、`oxlint`、`eslint`、`vitest` 169 通过（crypto 12 项）；中英文档与 CHANGELOG 同步。
 - **未做**：自动补发密钥（现为手动按钮）、前向保密/双棘轮、合并转发卡片内嵌 URL 的 GC 上报（首版仅直接媒体消息）。
+
+### 13.30 E2EE 安全加固与消息链路可观测（2026-12-13）
+- **来源绑定**：`PUT /e2ee/conversations/:id/keys` 的 `fromPublicKey` 必须与调用者 `e2ee_identities.public_key` 一致，未注册身份或冒用他人公钥一律 403；不再只校验格式。
+- **关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员，关闭收紧到群主/管理员（`role in {owner,admin}`），防止普通成员把全群静默降级为明文；开关写 `admin_audits`（`e2ee_toggle`）。
+- **状态广播**：新增下行帧 `e2ee_state {convId, enabled, byUserId}`，与 `proto.ts`、金样本及 desktop/mobile 副本同步；其他端就地切换开关并清理对应会话密钥缓存，避免继续按旧加密态收发。
+- **恢复校验**：`GET /e2ee/identity` 一并返回 `publicKey`；前端从备份解出私钥后必须比对公钥一致才落本机，防止备份被替换后用户无感知。
+- **本机存储**：身份私钥从 `localStorage` 明文迁移到 IndexedDB 口令加密 blob；刷新后需输入恢复口令解锁，旧明文副本在解锁流程中自动迁移并清除。会话密钥 CK 仍沿用现有本地缓存口径。
+- **限流**：E2EE 七个 REST 端点共用按 UID 的 `e2ee` 限流桶，压制 `GetIdentities` 批量枚举。
+- **Outbox 停机**：启动时为 `RunOutbox` 建独立可取消 ctx 与 WaitGroup；停机时先 cancel 并等待本轮 drain，再关闭插件 runtime、Hub 与 DB，消除 worker 在 DB 关闭后仍持事务的竞态。
+- **Outbox 指标**：`/api/metrics` 新增 `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`；沿用 60s TTL 缓存，不引入高基数标签。
+- **CI 门禁**：`Auto Merge` job 在 `gh pr merge --auto` 确实失败时以非 0 退出，不再只打 warning 后显示绿。
