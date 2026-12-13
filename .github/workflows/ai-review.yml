@@ -52,9 +52,13 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.2
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.7.5
           gatekeeper review --ci --fail-closed --json
         env:
+          # 0.7.5：单次 LLM 请求超时收紧到 90s（此前网关 524 单次耗时 125s 拖垮整轮审查），
+          # 上下文文件数限制到 8，减少大 PR 的提示体积与耗时。
+          GATEKEEPER_TIMEOUT_SECONDS: "90"
+          GATEKEEPER_MAX_CONTEXT_FILES: "8"
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -65,7 +69,7 @@ jobs:
           GATEKEEPER_LLM_API_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }},${{ secrets.GATEKEEPER_EXPENSIVE_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
-          # 0.7.2 已切断慢失败，每条线路只试一次；这里保留 2 次作为保守阈值。
+          # 0.7.2+ 已切断慢失败，每条线路只试一次；这里保留 2 次作为保守阈值。
           # 上游全线路失败时 --fail-closed 让 job 失败阻断合并，等恢复后重跑。
           GATEKEEPER_LLM_FAILOVER_AFTER: "2"
 
