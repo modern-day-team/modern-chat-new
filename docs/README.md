@@ -21,6 +21,7 @@
 | 文档 | 权威范围 |
 |---|---|
 | [设计文档](architecture/设计文档.md) | 系统架构、分层、数据模型、关键取舍、变更记录 |
+| [ADR-0001 部署拓扑与消息投递](architecture/adr/0001-部署拓扑与消息投递.md) | 单实例拓扑与消息投递语义的架构决策（状态、理由、后果、重估条件） |
 | [项目组架构与集成](architecture/项目组架构与集成.md) | 核心仓库与 Hub / mobile / desktop 的边界与协作 |
 | [旧站迁移方案](architecture/旧站迁移方案.md) | 旧站字段与 HTTP 契约（历史口径，建表以 `server/migrations/` 为准） |
 | [内容审计](architecture/content-audit.md) | 文档与代码一致性审计记录 |

@@ -92,6 +92,13 @@ const DOCS: DocItem[] = [
     descEn: 'Product, architecture, DB, WS protocol, plugins',
   },
   {
+    file: 'adr-0001-deployment.md',
+    zh: 'ADR-0001 部署拓扑与消息投递',
+    en: 'ADR-0001 Deployment topology',
+    descZh: '明确单实例拓扑、消息投递语义与重新评估条件',
+    descEn: 'Single-instance topology, delivery semantics and reconsideration triggers',
+  },
+  {
     file: 'api-spec.md',
     zh: '后端需求规格',
     en: 'Backend API spec',
@@ -254,6 +261,7 @@ const LINK_MAP: Record<string, string> = {
   'docs/backend/email-templates/README.md': 'email-templates-readme.md',
   'docs/architecture/旧站迁移方案.md': 'legacy-migration.md',
   'docs/architecture/设计文档.md': 'design.md',
+  'docs/architecture/adr/0001-部署拓扑与消息投递.md': 'adr-0001-deployment.md',
   'docs/backend/后端需求规格.md': 'api-spec.md',
   'docs/backend/API文档.md': 'api-reference.md',
   'docs/backend/RESTful规范.md': 'restful.md',

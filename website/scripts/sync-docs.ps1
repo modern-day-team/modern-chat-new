@@ -21,6 +21,7 @@ $map = [ordered]@{
   'docs/backend/email-templates/README.md' = 'email-templates-readme.md'
   'docs/architecture/旧站迁移方案.md'   = 'legacy-migration.md'
   'docs/architecture/设计文档.md'       = 'design.md'
+  'docs/architecture/adr/0001-部署拓扑与消息投递.md' = 'adr-0001-deployment.md'
   'docs/backend/后端需求规格.md'   = 'api-spec.md'
   'docs/backend/API文档.md'        = 'api-reference.md'
   'docs/backend/RESTful规范.md'    = 'restful.md'
