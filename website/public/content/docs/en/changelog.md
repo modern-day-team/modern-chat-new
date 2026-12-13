@@ -20,6 +20,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **CodeQL moved to advanced setup**: `server/go.mod` lives in a subdirectory, so default-setup autobuild reported "Go files were found but not processed" and the Go analysis was effectively empty. Added `.github/workflows/codeql.yml` (`build-mode: manual` with `go build ./...` in `server/`) and disabled default setup to avoid duplicate analyses; `go` / `javascript-typescript` / `actions` are still covered. The workflow declares `workflow_dispatch`, so `gh workflow run codeql.yml --ref main` refreshes the default-branch baseline immediately (pushes made by auto-merge use `GITHUB_TOKEN` and do not trigger `push` workflows).
 - **AI review and auto-merge limited to project members**: `Merge Authorization` only passes PRs from this repository whose author is in the `DEVELOPERS` allowlist. Fork / external PRs fail immediately and never enter Gatekeeper review or Auto Merge; project-member PRs squash-merge automatically once CI + Gatekeeper + Merge Authorization are green (required approvals = 0, admins keep a break-glass bypass).
 
+- **Kernel front-end rule consolidation and cleanup**: recall-notice visibility and deadline logic is unified in `messageRules` (`recallNoticeVisible` / `recallNoticeDeadline`), removing the duplicated 3-minute TTL constants in `MessagePane` and the conversation store. Upload validation errors now use sentinels with `errors.Is` instead of matching error-message strings. File-message filenames reuse the download layer's `fileNameFromUrl`, fixing wrong names for pre-signed URLs with query parameters; conversation search uses a request sequence to discard stale responses. Removed 29 dead i18n keys in English and Chinese (duplicate `auth.twofaDisable*`, `profile.uploading`, etc.).
+
 ### Fixed
 
 - **Email-change re-auth restored**: `EmailCodeChange` compared the request password against the middleware's lightweight user row (`ByIDBasic` omits `password_hash`), so bcrypt always failed and the whole email-change flow was stuck at 400; it now reloads the full row with `ByID`.
@@ -45,6 +47,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 - **Message delivery wakes on commit**: `message_outbox` used a fixed 500ms poll, adding ~250ms average latency per message and two transactions per second when idle; the worker now wakes via a non-blocking `NotifyOutbox` after commit, with the poll reduced to a 2s safety net.
 - **Inbox rows written in one statement**: the old path upserted 200 `user_conversations` rows and then updated the same 200 rows to bump unread, taking two rounds of row locks per group message. A single `ON DUPLICATE KEY UPDATE` now bumps unread via `IF(...)`, roughly halving write amplification and lock hold time (announcements use the same path).
+- **Conversation previews no longer read full message bodies**: `previewMap` now uses `LEFT(content, 80)` instead of pulling up to 5000 characters per message into memory for 20 conversations. The `enc1.` prefix check is retained, so E2EE ciphertext previews still show a placeholder.
+- **Batched fallback for self-deleted messages**: the old path ran a `LIMIT 1` query per conversation to find the latest visible message (N+1); it now uses one `IN` query with a `ROW_NUMBER()` window to fetch fallbacks for all conversations at once.
 
 ### Security hardening
 
