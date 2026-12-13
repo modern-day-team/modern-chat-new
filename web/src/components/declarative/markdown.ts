@@ -37,6 +37,27 @@ export function safeHref(raw: string): string | null {
 }
 
 /**
+ * 找到链接 URL 的闭合右括号：URL 里可能含成对的括号（如维基条目 a_(b)），
+ * 简单 indexOf(')') 会提前截断。这里按括号深度配对，忽略空格分隔的后续文本。
+ * 返回 -1 表示未闭合。
+ */
+function findLinkClose(src: string, from: number): number {
+  let depth = 0
+  for (let i = from; i < src.length; i += 1) {
+    const ch = src[i]
+    if (ch === '(') depth += 1
+    else if (ch === ')') {
+      if (depth === 0) return i
+      depth -= 1
+    } else if (ch === ' ' || ch === '\n' || ch === '<' || ch === '>') {
+      // URL 中不允许空白与尖括号，遇到即视为非法链接（交给 safeHref 也会拒绝）
+      return -1
+    }
+  }
+  return -1
+}
+
+/**
  * 行内解析：产出 text/strong/em/code/link token 的扁平数组（不做嵌套）。
  * 用简单状态机扫描，避免正则回溯；`**` 优先于 `*`。
  */
@@ -80,7 +101,7 @@ export function parseInline(src: string): MdInline[] {
     if (rest[0] === '[') {
       const closeText = rest.indexOf(']')
       if (closeText > 1 && rest[closeText + 1] === '(') {
-        const closeUrl = rest.indexOf(')', closeText + 2)
+        const closeUrl = findLinkClose(rest, closeText + 2)
         if (closeUrl > closeText + 2) {
           const text = rest.slice(1, closeText)
           const href = safeHref(rest.slice(closeText + 2, closeUrl))

@@ -29,6 +29,12 @@ describe('parseInline', () => {
     ])
   })
 
+  it('链接 URL 含成对括号时不被提前截断', () => {
+    expect(parseInline('[维基](https://e.com/a_(b))')).toEqual([
+      { kind: 'link', text: '维基', href: 'https://e.com/a_(b)' },
+    ])
+  })
+
   it('危险链接降级为普通文本，不产出 link token', () => {
     const tokens = parseInline('[点我](javascript:alert(1))')
     expect(tokens.every((t) => t.kind === 'text')).toBe(true)
