@@ -10,6 +10,7 @@
 
 ### 新增
 
+- **端到端加密 E2EE（第一批：密码学内核与设计）**：新增 `web/src/core/crypto/`（X25519 身份密钥、口令派生备份、ECDH/HKDF 会话密钥包装、AES-256-GCM 消息信封 `enc1.`），12 项单元测试覆盖往返、AAD 绑定与篡改检测。设计、威胁模型与服务端降级矩阵见设计文档 §13.28。协议字段与金样本零变更（`enc1.` 为 content 内自描述前缀）。会话级接入与服务端接口在后续批次落地。
 - **消息可靠分发 Outbox**：`messages`、收件箱与 `message_outbox` 事件同事务写入；后台 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 消费，异步 fan-out `message` / `conv_change`、离线 Web Push 与 `message:new` 插件事件。进程崩溃不再出现「消息已入库但没广播」；失败按指数退避重试，超过 10 次保留 `failed` 行；租约过期可重新领取。消费语义为至少一次，前端按 message id / clientMsgId 去重。聊天与插件 `message.send` 两条链路统一走该队列。
 
 ### 变更

@@ -41,6 +41,7 @@
 - 插件沙箱 + 描述式 UI + 权限白名单 + 上传/URL 安装 + 同名升级 + TypeScript 服务端转译
 - 界面：中 / 英文切换、亮 / 暗 / 跟随系统主题、区域可拖拽调宽与抽屉形态、PWA、桌面通知 / Web Push
 - 运维：维护模式、登录失败锁定、注册邀请码、敏感词、Prometheus 指标、数据库备份、孤儿文件清理
+- **端到端加密（E2EE，会话级可选）**：X25519 身份密钥 + 每会话 AES-256-GCM 对称密钥，服务端只存密文；设计与降级矩阵见 §13.28
 
 **本期不做（二期）**
 - 图片多选发送、语音波形与拖动进度（一对一语音/视频通话已实现 WebRTC，见 §7）
@@ -912,3 +913,30 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **指标端点**：`metrics.Handler(token, allowEmpty)` 在生产（`GIN_MODE=release`）且 token 为空时直接 401，开发环境保留匿名抓取；新增 `metrics/handler_test.go` 覆盖五种鉴权组合。
 - **预签名直传限长**：`Presigner` 新增 `PresignPost`，用 minio `PostPolicy.SetContentLengthRange(1, 类型上限)` 签 POST 表单；handler 在保留旧 PUT `uploadUrl` 的同时返回 `postUrl` / `postFields`，前端优先 POST multipart，签名失败则回退 multipart，不再回退无长度约束的 PUT。旧客户端仍走 PUT，但新前端与服务端同发时已闭合该风险。
 - **不变式**：REST 响应形状、错误文案与已发布契约不变；仅收紧权限与边界校验。
+
+### 13.28 端到端加密 E2EE（会话级可选，2026-12-13）
+**定位与威胁模型**：防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS / 恶意扩展可读 localStorage，与项目现有 JWT 存储口径一致）。E2EE 是**会话级 opt-in**：默认关闭，用户主动开启后该会话新消息走密文，历史明文消息不追溯加密。
+
+**密钥体系（实用版，非 Signal 双棘轮）**
+- **身份密钥 IK**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只存客户端 localStorage（`mc_e2ee_ik`）；`ik_pub`（base64url 32B）上传服务端公开供他人包装。跨设备恢复用**恢复口令**：`PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)`，密文 blob 上传服务端，服务端无口令无法解出私钥。
+- **会话密钥 CK**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥，本地存 `mc_e2ee_ck_<convId>`。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
+- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，WS/REST 字段名与帧类型零变更**，金样本无需改动。
+
+**服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
+| 能力 | 行为 |
+|---|---|
+| 敏感词 / chatcard 深校验 / 媒体 URL 归属 | 跳过（服务端无法读正文） |
+| 长度 | 按密文长度校验，仍受 64KB 帧上限约束 |
+| @ 提及 | 强制清空 `mentions` |
+| 会话预览 | 固定 `[加密消息]` |
+| 消息搜索 | 排除密文消息（`content NOT LIKE 'enc1.%'`） |
+| 孤儿文件 GC | 加密会话媒体 URL 由客户端上报保护集，GC 跳过 |
+
+**客户端接入**：发送在 `conversations.ts` 的 `pushAndSend` / `resend` / `editMessage` 三处加密；接收在 `handleIncomingMessage` / `mergeServerPage` / `message_update` 三处解密；乐观消息保留本地明文，回显时用 `clientMsgId` 命中后写入解密结果。收藏抽屉与搜索结果对密文显示占位。
+
+**已知限制（明确不做）**
+- 无前向保密 / 双棘轮：CK 泄露可解该会话全部历史；换设备靠恢复口令重新分发。
+- 群成员变更后，需任一在群且持有 CK 的成员为新人补发 wrappedCK。
+- 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
+- 密钥存 localStorage，XSS 可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。
+- 备份 blob 仅恢复时用，口令离线派生，服务端无口令无法解密；口令丢失不可恢复。
