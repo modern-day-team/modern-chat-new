@@ -59,6 +59,10 @@ jobs:
           GATEKEEPER_REPO: ${{ github.repository }}
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
           GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
+          # 故障转移链（线路优先，line-major）：.ai+便宜 → .ai+贵 → .cc+便宜。
+          # GATEKEEPER_ACCESS_KEY 仅用于鉴权；LLM 走下面这组 key，网关 524/504 时
+          # 先在同一条快线路上换贵 key，贵 key 也超时才退到备用线路。
+          GATEKEEPER_LLM_API_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }},${{ secrets.GATEKEEPER_EXPENSIVE_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
           # 0.7.2 已切断慢失败，每条线路只试一次；这里保留 2 次作为保守阈值。
