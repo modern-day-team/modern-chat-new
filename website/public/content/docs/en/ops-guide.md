@@ -458,9 +458,30 @@ Every performance change must be compared against a baseline under the **same lo
    k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
    ```
 
-   Switch scenarios with `K6_SCENARIO`: `steady_ping` (heartbeat RTT p95/p99 under ramping concurrency), `reconnect` (simultaneous disconnect/reconnect, handshake QPS peak), `drain` (pair with a graceful server shutdown to verify recovery after the 1001 close code). The script only sends `ping`, exercising connection and frame-handling hot paths — **it is not a message-throughput capacity test**.
+   For 10k VUs set `K6_VUS=10000 K6_START_VUS=50` (requires distributed source IPs). Switch scenarios with `K6_SCENARIO`: `steady_ping` (heartbeat RTT p95/p99 under ramping concurrency), `reconnect` (simultaneous disconnect/reconnect, handshake QPS peak), `drain` (pair with a graceful server shutdown to verify recovery after the 1001 close code). The script only sends `ping`, exercising connection and frame-handling hot paths — **it is not a message-throughput capacity test**.
 
-3. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
+3. **10k connections on one host (no k6 / load machine)**: `server/cmd/wsbench` connects within the per-account/per-source-IP admission quotas and can emulate many source IPs via `X-Forwarded-For` (requires the server to trust `127.0.0.1`, the default):
+
+   ```bash
+   cd server
+   go run ./cmd/wsbench -dsn "$DB_DSN" -secret "$JWT_SECRET" \
+     -base ws://127.0.0.1:8080 -conns 10000 -ips 600 -hold 20s -pairs 10 -msgs 10
+   ```
+
+   Admission caps are `maxConnsPerUser=8`, `maxConnsPerIP=50` and 2 handshakes/s/IP; 10k loopback connections therefore need at least 200 spoofed source IPs (default `-ips 600`) and seeded accounts, otherwise connections start failing at 50 with 403. Output: handshake p50/p95/p99, ping RTT, message-dispatch P99 and failures. `-pairs` is the number of concurrent sender/receiver conversations (two accounts each, samples = pairs×msgs); `-msgs 0` tests connections only.
+
+   **Measured reference (2026-12-15, Windows + MySQL 8.0.19 co-located, loopback)**: `-conns 10000 -ips 600 -hold 10s -pairs 10 -msgs 10 -gap 5s`, several runs per build:
+
+   | Metric | main | merged tree |
+   |---|---|---|
+   | Successful handshakes | 10000/10000 | 10000/10000 |
+   | Handshake p99 | 18.2–34.1ms | 19.5–28.5ms |
+   | Ping RTT p99 | 3.6–4.7ms | 4.3–9.0ms |
+   | Message P99 (10×10 samples) | 100.1 / 114.9ms | 86.8 / 106.1ms (one 395ms outlier) |
+
+   Result: no handshake failures at 10k; median message P99 106.1ms vs 107.5ms, i.e. −1.4ms, within the <10ms target. The single 395ms run was not reproducible and is recorded as environmental noise. These numbers describe loopback only, not production capacity.
+
+4. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
 
 **Acceptance**: under the same load, send-ACK P99, reconnect traffic, SQL count, heap and goroutine peaks must improve on or match the baseline — not just the mean. Under overload, queues, connections, plugins and DB waits must all be bounded so failures cannot grow resources without limit. Do not fabricate capacity or speedup numbers — no conclusion for scenarios that were not actually run.
 

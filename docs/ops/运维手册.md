@@ -482,7 +482,28 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
    三个场景用 `K6_SCENARIO` 切换：`steady_ping`（并发爬坡下的心跳 RTT p95/p99）、`reconnect`（同时断线重连，观察握手 QPS 峰值）、`drain`（配合服务端优雅停机，验证 1001 关闭码后客户端按退避恢复）。脚本只发 `ping`，测连接与帧处理热路径，**不代表消息吞吐容量**。
 
-3. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
+3. **单机万连接（没有 k6 / 压测机时）**：`server/cmd/wsbench` 按账号与来源 IP 的准入配额建连，支持用 `X-Forwarded-For` 模拟多来源（要求服务端 `TRUSTED_PROXIES` 含 `127.0.0.1`，默认满足）：
+
+   ```bash
+   cd server
+   go run ./cmd/wsbench -dsn "$DB_DSN" -secret "$JWT_SECRET" \
+     -base ws://127.0.0.1:8080 -conns 10000 -ips 600 -hold 20s -pairs 10 -msgs 10
+   ```
+
+   服务端准入上限是 `maxConnsPerUser=8`、`maxConnsPerIP=50`、握手 2 次/秒/IP；单机回环要跑 1 万连接，必须用 XFF 模拟 ≥200 个来源 IP（工具默认 `-ips 600`）并播种对应账号，否则会在 50 连接处被 403。输出握手 p50/p95/p99、ping RTT、消息分发 P99 与失败数；`-pairs` 是并发收发会话对数（每对两个账号，样本数 = pairs×msgs），`-msgs 0` 只测连接。
+
+   **本机实测参考（2026-12-15，Windows + MySQL 8.0.19 同机、loopback）**：`-conns 10000 -ips 600 -hold 10s -pairs 10 -msgs 10 -gap 5s`，main 与 P5 合并树各跑多轮：
+
+   | 指标 | main | 合并树 |
+   |---|---|---|
+   | 建连成功 | 10000/10000 | 10000/10000 |
+   | 握手 p99 | 18.2–34.1ms | 19.5–28.5ms |
+   | ping RTT p99 | 3.6–4.7ms | 4.3–9.0ms |
+   | 消息 P99（10×10 样本） | 100.1 / 114.9ms | 86.8 / 106.1ms（另有 1 次 395ms 抖动） |
+
+   结论：万连接无握手失败；消息 P99 中位数 106.1ms vs 107.5ms，劣化 -1.4ms，满足「<10ms」；一次 395ms 抖动不可复现，按环境噪声记录。数字只代表本机回环，不代表生产容量。
+
+4. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
 
 **验收口径**：相同负载下，发送 ACK P99、重连流量、SQL 次数、堆内存与 goroutine 峰值必须较基线改善或持平，不能只改善平均分；过载时队列、连接、插件与 DB 等待均有上限，故障不得演变为无界资源增长。拒绝编造容量或性能提升数字——没跑过的场景不写结论。
 

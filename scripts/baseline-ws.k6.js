@@ -11,6 +11,7 @@
  *   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.13.2' \
  *   K6_TOKEN='<已登录用户的 JWT>' \
  *   k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
+ *   万级连接：K6_VUS=10000 K6_START_VUS=50 k6 run ...（需分布式来源 IP）
  *
  * 说明：
  *   - WS 握手校验 JWT（query 无 token 时读 mc_auth cookie）。这里用 query token 便于
@@ -33,6 +34,10 @@ const handshakeOk = new Rate('ws_handshake_ok')
 const BASE = __ENV.K6_WS_URL || 'ws://127.0.0.1:8080/ws'
 const TOKEN = __ENV.K6_TOKEN || ''
 const SCENARIO = __ENV.K6_SCENARIO || 'steady_ping'
+// 目标并发：单机回环受 maxConnsPerIP=50 / maxConnsPerUser=8 限制，1 万连接需要
+// 压测机侧使用多来源 IP（或直接换用 server/cmd/wsbench 的 XFF 模式）。
+const VUS = Number(__ENV.K6_VUS || 100)
+const START_VUS = Number(__ENV.K6_START_VUS || (SCENARIO === 'reconnect' ? 50 : 1))
 const TOKEN_Q = TOKEN ? `&token=${encodeURIComponent(TOKEN)}` : ''
 const URL = BASE.includes('?') ? `${BASE}${TOKEN_Q}` : `${BASE}?${TOKEN_Q}`
 
@@ -40,10 +45,10 @@ export const options = {
   scenarios: {
     [SCENARIO]: {
       executor: 'ramping-vus',
-      startVUs: SCENARIO === 'reconnect' ? 50 : 1,
+      startVUs: START_VUS,
       stages: [
-        { duration: '30s', target: SCENARIO === 'steady_ping' ? 100 : 50 },
-        { duration: '1m', target: SCENARIO === 'steady_ping' ? 100 : 50 },
+        { duration: '30s', target: VUS },
+        { duration: '1m', target: VUS },
         { duration: '20s', target: 0 },
       ],
     },
