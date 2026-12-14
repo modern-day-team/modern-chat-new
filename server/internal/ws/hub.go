@@ -642,6 +642,15 @@ func (h *Hub) Close() {
 		s.mu.Unlock()
 	}
 	for _, c := range all {
+		// 优雅停机：先发一个 1001(going away) 关闭帧并带上重试提示，让客户端
+		// 区分「服务端排水」与「网络闪断」——前者可立即按退避重连，不必等握手
+		// 超时探测。WriteControl 可与其他写并发调用，不经过 send 队列，因此
+		// 不会与 writePump 的 kick/业务帧竞争，也不会阻塞在慢消费者上。
+		_ = c.Conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseGoingAway, "server draining, reconnect"),
+			time.Now().Add(writeWait),
+		)
 		// 只关底层连接：readPump 的 ReadMessage 随即出错退出，由它的 defer
 		// 调用 Unregister 关闭 send（关闭权唯一）并唤醒 writePump。
 		// 这里绝不能自行 close(c.send)：Dispatch 的 sendError 走 trySend 且

@@ -184,10 +184,15 @@ export class WsChannel {
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return
+    // full jitter：在 [0, delay] 内均匀取一个等待时间，而不是所有客户端都按
+    // 1s→2s→4s 的固定节拍重连。发布重启 / 网络恢复时大量连接会同时断开，
+    // 固定退避会把它们再次对齐到同一瞬间打向服务端，形成重连惊群。
+    // 指数增长仍由 reconnectDelay 负责（onopen 时归零）。
+    const delay = Math.random() * this.reconnectDelay
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY)
       if (this.opts.canConnect()) this.connect()
-    }, this.reconnectDelay)
+    }, delay)
   }
 }
