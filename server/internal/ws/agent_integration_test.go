@@ -5,6 +5,7 @@
 package ws
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -312,4 +313,88 @@ func TestAgentApprovalIntegration(t *testing.T) {
 	if sent[0].SenderKind != "agent" || sent[0].SenderAgentID == nil || *sent[0].SenderAgentID != agent.ID {
 		t.Fatalf("工具发送者错误: %#v", sent[0])
 	}
+}
+
+// TestE2EEAgentEnvelopeStoresOnlyCiphertext 断言服务端对 E2EE 端侧 Agent 信封零明文：
+// 消息正文原样存 enc1.，会话预览降级为 encrypted，消息搜索不命中明文。
+func TestE2EEAgentEnvelopeStoresOnlyCiphertext(t *testing.T) {
+	dsn := os.Getenv("DB_DSN")
+	if dsn == "" {
+		dsn = "root:root@tcp(127.0.0.1:3306)/modernchat_test?charset=utf8mb4&parseTime=True&loc=Local"
+	}
+	db, err := store.Open(dsn, 3, time.Second)
+	if err != nil {
+		if os.Getenv("DB_DSN") != "" || os.Getenv("CI") != "" {
+			t.Fatalf("集成测试数据库连接失败：%v", err)
+		}
+		t.Skipf("需要本机 MySQL：%v", err)
+	}
+	if err := store.AutoMigrate(db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	users := store.NewUserStore(db)
+	convs := store.NewConversationStore(db)
+	msgs := store.NewMessageStore(db)
+
+	suffix := time.Now().UnixNano()
+	owner := &model.User{Username: fmt.Sprintf("ee%d", suffix%1_000_000_000_000), Nickname: "E2EE 测试", Role: "user"}
+	if err := users.Create(owner); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	conv := &model.Conversation{Type: 1, E2EEEnabled: true}
+	if err := convs.Create(conv); err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	if err := convs.AddMembers([]model.ConversationMember{{ConversationID: conv.ID, UserID: owner.ID, Role: "member"}}); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Exec("DELETE FROM messages WHERE conversation_id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM user_conversations WHERE conversation_id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM conversation_members WHERE conversation_id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM conversations WHERE id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM users WHERE id = ?", owner.ID).Error
+	})
+
+	plain := `{"v":1,"kind":"agent","agent":{"name":"小助手"},"text":"端侧私密回复"}`
+	cipher := "enc1." + base64.RawURLEncoding.EncodeToString([]byte(plain))
+	msg := &model.Message{
+		ConversationID: conv.ID, SenderID: owner.ID,
+		ClientMsgID: fmt.Sprintf("e2ee-%d", suffix),
+		MsgType:     "text", Content: cipher, CreatedAt: time.Now(),
+	}
+	if err := msgs.CreateWithInbox(msg, []uint{owner.ID}); err != nil {
+		t.Fatalf("CreateWithInbox: %v", err)
+	}
+	got, err := msgs.ByID(msg.ID)
+	if err != nil || got == nil || got.Content != cipher {
+		t.Fatalf("密文未原样落库: %#v err=%v", got, err)
+	}
+	var raw string
+	if err := db.Raw("SELECT content FROM messages WHERE id = ?", msg.ID).Scan(&raw).Error; err != nil {
+		t.Fatalf("raw read: %v", err)
+	}
+	if strings.Contains(raw, "端侧私密回复") || strings.Contains(raw, `"kind":"agent"`) {
+		t.Fatalf("服务端落库出现明文: %s", raw)
+	}
+	if hits, err := msgs.Search(owner.ID, conv.ID, "端侧私密回复", 10); err != nil || len(hits) != 0 {
+		t.Fatalf("E2EE 搜索不应命中明文: hits=%#v err=%v", hits, err)
+	}
+	views, err := convs.ListFor(owner.ID)
+	if err != nil {
+		t.Fatalf("ListFor: %v", err)
+	}
+	for _, v := range views {
+		if v.ID != conv.ID {
+			continue
+		}
+		if v.LastMessageType == nil || *v.LastMessageType != "encrypted" {
+			t.Fatalf("E2EE 预览类型错误: %#v", v.LastMessageType)
+		}
+		if v.LastMessagePreview != nil && *v.LastMessagePreview != "" {
+			t.Fatalf("E2EE 预览泄露明文: %q", *v.LastMessagePreview)
+		}
+		return
+	}
+	t.Fatal("E2EE 会话不在列表")
 }

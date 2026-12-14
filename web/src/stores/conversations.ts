@@ -822,6 +822,13 @@ export const useConversationsStore = defineStore('conversations', () => {
       optimistic.failed = true
       return
     }
+    // 硬断言：端侧 Agent 回复在 E2EE 会话里必须是密文；任何退回明文的路径
+    // 都直接失败，绝不把 Agent 信封/正文发给服务端。
+    if (!isCipher(wire)) {
+      optimistic.pending = false
+      optimistic.failed = true
+      return
+    }
     const sent = sendFrame({ type: 'chat', convId, clientMsgId, msgType: 'text', content: wire })
     if (!sent) {
       optimistic.pending = false

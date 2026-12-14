@@ -1027,6 +1027,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **执行**：P1 内置 `conv_search`（只读，自动执行，走 `MessageStore.Search`）与 `conv_send`（写，批准后以 Agent 身份落一条普通消息，复用收件箱/outbox）。工具输出与用户消息一样按不可信文本回填模型，不直接拼进 HTML。
 - **可重放**：`tool_call` / `approval` / `tool_result` 与文本增量共用 `agent_run_events` 的 seq；重连按 `(runId, seq)` 恢复审批卡片。`agent_audit_heads` 链记录 `tool.approval` / `tool.approved` / `tool.rejected` / `tool.timeout` / `tool.result`。
 - **边界**：工具仍在服务端进程内执行，无 WASM 隔离（P2 `agentd` + 沙箱）；服务重启后遗留 `running` run 不会自动恢复（与 P0 单实例口径一致），审批行由 pending 超时/取消清理；P1 不做多工具并发，顺序执行。
+
 ### 13.35 Agent WASM 沙箱 agentd（P2，2026-12-15）
 
 - **进程边界**：新增独立 `cmd/agentd`，HTTP + `AGENTD_TOKEN` Bearer 鉴权，只监听回环/内网；主服务用 `internal/agentd.Client` 调用。未配置 `AGENTD_ADDR` 时 `sandbox_echo` 不可用，内置 `conv_search` / `conv_send` 仍在主进程，避免一次性迁移全部工具。
@@ -1049,4 +1050,5 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **流程**：用户在 E2EE 会话选择 Agent 后，prompt 以普通加密消息发送；客户端用本地已解密的历史 + prompt 调端侧模型，回复加密后再发一条 `chat` 帧。发送者本人的乐观消息保留 Agent 展示字段，服务端回显密文时不清除。
 - **本地模型**：优先使用浏览器内置 AI（Chrome Prompt API / `window.ai.languageModel`）；不可用时退回确定性的本地回显，仍然不发任何网络请求。**选型结论（2026-12-15 确认）**：不随包分发 WebGPU/WASM 权重，浏览器内置 AI 即 P4 默认模型后端；WebGPU/WASM 权重作为可选后续，不阻塞 P4 验收（硬指标仍是服务端零明文）。
 - **隐私**：服务端只看到 `enc1.` 密文与元数据（发送者/时间/长度）；Agent 名称、颜色、正文都在密文内。代价是服务端无法做 Agent 审计/工具审批，端侧工具与沙箱属后续。
+- **零明文断言**：前端 `pushAgentEnvelope` 在发送前强制 `isCipher(wire)`，任何退回明文的路径直接失败、不发帧；`TestE2EEAgentEnvelopeStoresOnlyCiphertext`（真实 MySQL）断言消息正文原样存 `enc1.`、DB/搜索不含明文、会话预览为 `encrypted` 且内容为空。
 - **限制**：端侧回复的服务端 sender 是用户账号，展示靠客户端解析信封；不支持端侧流式（一次性回复）；旧客户端会看到 JSON；服务端搜索/预览/敏感词对 E2EE 仍按占位处理；`window.ai` 可用性依浏览器/地区而变。

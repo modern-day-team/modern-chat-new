@@ -492,4 +492,5 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 - `core/ondevice/envelope.ts` 定义加密前的 Agent 信封 `{v:1,kind:"agent",agent,text}`；`core/ondevice/agent.ts` 优先调用浏览器内置 AI（`window.ai.languageModel` / `LanguageModel`），不可用时退回确定性回显，全程不发网络请求。
 - `stores/conversations.ts` 的 `sendAgentLocal`：先以普通 E2EE 消息发送 prompt，再本地解密历史、生成回复、包信封、用 `wireContent` 加密后作为普通 `chat` 发送；`pushAgentEnvelope` 的乐观消息带 `senderKind='agent'` 与发送者快照，服务端回显密文时保留展示字段。
 - 解密路径统一走 `applyPlainToMessage`：解出信封则设置 `senderKind/senderAgentName/senderAgentAvatarColor`，否则按普通文本；`MessageRow` 的 `mine` 对 Agent 气泡返回 false，保证左侧展示。
+- **零明文硬约束**：`pushAgentEnvelope` 发送前强制检查 `isCipher(wire)`，失败则标记消息 failed 且不发帧；后端集成测试 `TestE2EEAgentEnvelopeStoresOnlyCiphertext` 断言 DB/搜索/预览均无明文。
 - E2EE 会话的 Agent 选择器显示「端侧 Agent（实验）」，发送走 `sendAgentLocal`；非 E2EE 仍走服务端 `agent.invoke`。
