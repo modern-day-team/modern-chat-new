@@ -579,12 +579,12 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ## 9. CI 与 AI PR 审查
 
-仓库通过 `.github/workflows/ai-review.yml` 在**项目成员的同仓库 PR** 打开/更新时调用 `gatekeeper==0.8.7`（从 CNB 私有 PyPI 索引安装；版本号以工作流固定值为准）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等；0.7.2 记录每次线路尝试（url / error / status / elapsed）并在异常路径写入 `degraded_reason`，同时切断慢失败、每条线路只试一次；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
+仓库通过 `.github/workflows/ai-review.yml` 在**项目成员的同仓库 PR** 打开/更新时调用 `gatekeeper==0.8.7.post121536966159`（从 CNB 私有 PyPI 索引安装；版本号以工作流固定值为准）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等；0.7.2 记录每次线路尝试（url / error / status / elapsed）并在异常路径写入 `degraded_reason`，同时切断慢失败、每条线路只试一次；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
 
 ### 9.1 配置
 
 1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `GATEKEEPER_ACCESS_KEY`，值为 Gatekeeper 访问 key（同时用于模型调用）。
-2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.8.7`（与 `.github/workflows/ai-review.yml` 的固定值保持一致）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
+2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.8.7.post121536966159`（与 `.github/workflows/ai-review.yml` 的固定值保持一致）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
