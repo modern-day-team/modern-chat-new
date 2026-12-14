@@ -21,7 +21,7 @@ type Conversation struct {
 	AnnouncementAt *time.Time `gorm:"type:datetime(3)" json:"announcementAt,omitempty"`
 	AnnouncementBy *uint      `json:"announcementBy,omitempty"`
 	// E2EEEnabled 会话是否启用端到端加密（会话级 opt-in，默认关闭）
-	E2EEEnabled bool `gorm:"default:false" json:"e2eeEnabled"`
+	E2EEEnabled bool `gorm:"column:e2ee_enabled;default:false" json:"e2eeEnabled"`
 }
 
 // ConversationMember 会话成员；单聊双方均 member。

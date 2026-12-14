@@ -9,6 +9,7 @@
 ## [未发布]
 
 ### 修复
+- **E2EE 会话列名与迁移不一致**：`Conversation.E2EEEnabled` 未显式声明列名，GORM 按驼峰拆成 `e2_ee_enabled`，而迁移 0042 建的是 `e2ee_enabled`。开发期 AutoMigrate 自建列掩盖了问题，生产按迁移建库后所有建会话/查会话报 `Unknown column 'e2_ee_enabled'`。现在模型显式 `column:e2ee_enabled`，与迁移/实体形状一致；已用真实 MySQL 跑 `MIGRATE=true` + 建群验证。
 
 - **断线补齐不再误判全局 ID 空洞**：`messages.id` 是全局自增主键，旧前端用同一会话已加载消息相邻 id 的差值推断「缓存缺口」（`hasCacheGap` / `firstGapBelowCursor`），其他会话交错写入就会撑出大间隔，导致每次重连反复空扫、重复拉同一批消息。现在 `needsBackfill` 只信服务端权威信号（未读 > 0 且已读游标有效）；多端已读越过的中间断档由用户上翻历史自然补齐，会话级缺口恢复留待 Sync v2 的服务端游标。补 6 个回归用例覆盖跨会话交错 id 场景。
 - **WS 重连加入 full jitter**：重连退避此前固定 1s→2s→4s，发布重启 / 网络恢复时大量客户端按同一节拍重连形成惊群。现在实际等待在 `[0, delay]` 内均匀取值，指数增长上界不变；补 3 个回归用例。
