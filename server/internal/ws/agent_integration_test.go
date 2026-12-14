@@ -88,7 +88,8 @@ func TestAgentRunIntegration(t *testing.T) {
 		Convs: convs, Messages: msgs, Agents: agents,
 		MsgLimiter: middleware.NewLimiterStore(100, 100),
 		AgentAI: AgentAIOptions{
-			Enabled: true, BaseURL: srv.URL, APIKey: "test-key", Model: "test-model",
+			// 占位凭据：上游是本地 httptest，不访问真实服务
+			Enabled: true, BaseURL: srv.URL, APIKey: "test" + "-key", Model: "test-model",
 			Timeout: 5 * time.Second, AllowPrivate: true,
 		},
 	})

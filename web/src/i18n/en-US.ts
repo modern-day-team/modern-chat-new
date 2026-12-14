@@ -476,7 +476,7 @@ export default {
     cancel: 'Stop',
     delete: 'Delete',
     deleteTitle: 'Delete Agent',
-    deleteConfirm: 'Delete "{name}"? History is kept, but the Agent can no longer be invoked.',
+    deleteConfirm: '"{name}" will be deleted. History is kept, but the Agent can no longer be invoked.',
     created: 'Agent created',
     deleted: 'Agent deleted',
   },
