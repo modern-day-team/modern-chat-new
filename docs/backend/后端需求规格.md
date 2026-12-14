@@ -223,6 +223,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | PUT `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长且须校验当前管理员登录密码（规范端点）；`WEB_UPDATE=false` 400；实时源码更新开启时 409；当前方式不可用 400；审计 `web_update_auto` |
 | DELETE `/api/admin/update/auto` | — | `{enabled:false}`；仅站长；降低权限方向无需密码（规范端点） |
 | POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
+| GET `/api/admin/outbox/failed?limit=20` | 站长 / 管理员 | `MessageOutbox[]`：超过重试上限（10 次）被转入 `failed` 的死信投递事件，按 id 倒序，`limit` 默认 20、上限 200。字段 `{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`；不含 `recipients_json` / `plugin_payload`（避免泄露成员快照与插件数据） |
+| POST `/api/admin/outbox/:id/replay` | 站长 / 管理员 | `{ok:true,replayed:true}`；仅 `failed` 行可重放：清零 attempts、清空 last_error、`next_attempt_at=now` 回到 `pending`，下一轮 worker 重新投递（至少一次语义，前端按 message id / clientMsgId 幂等）。非 failed 行或不存在返回 `{ok:false,replayed:false}`；写审计 `outbox_replay` |
 | GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活） |
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
@@ -399,6 +401,9 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 PORT=8080
 GIN_MODE=release            # debug|release
 DB_DSN=user:pass@tcp(127.0.0.1:3306)/modernchat?charset=utf8mb4&parseTime=True&loc=Local
+DB_MAX_OPEN_CONNS=200               # 连接池上限；多实例之和须 ≤ MySQL max_connections 预算
+DB_MAX_IDLE_CONNS=50                # 空闲连接上限；非法值回退 MaxOpen/4
+DB_CONN_MAX_LIFETIME_MINUTES=60     # 连接最大存活分钟；≤0 回退 60
 JWT_SECRET=                 # ≥32 字节；release 模式缺省拒绝启动；dev 模式随机生成并告警
 FRONTEND_URL=http://localhost:5173   # 逗号分隔；WS Origin + CORS 白名单 + 找回密码链接前缀
                                     # 多端接入时把各端来源都列入（如 http://localhost:1420、http://10.0.2.2:5173）

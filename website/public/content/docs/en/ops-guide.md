@@ -35,6 +35,9 @@ The backend reads all config from environment variables (`server/internal/config
 | `PORT` | `8080` | no | backend listen port |
 | `GIN_MODE` | `release` | no | keep `release` in production; `debug` allows an auto-generated random `JWT_SECRET` |
 | `DB_DSN` | `root:root@tcp(127.0.0.1:3306)/modernchat?...` | **yes** | MySQL DSN, keep `utf8mb4&parseTime=True&loc=Local` |
+| `DB_MAX_OPEN_CONNS` | `200` | no | Max open pool connections; in multi-instance deployments the sum across instances must stay within the MySQL `max_connections` budget; invalid values fall back to 200 |
+| `DB_MAX_IDLE_CONNS` | `50` | no | Max idle connections; falls back to `MaxOpen/4` if negative or above `DB_MAX_OPEN_CONNS` |
+| `DB_CONN_MAX_LIFETIME_MINUTES` | `60` | no | Connection max lifetime in minutes; ≤0 falls back to 60. Watch `modernchat_db_pool_wait_count_total` for saturation |
 | `JWT_SECRET` | none | **yes** (prod) | signing key, **≥32 bytes**; production refuses to start unset. Generate: `openssl rand -hex 32`. **Changing it makes stored SMTP / Tencent Cloud SES / Redis / object storage secrets undecryptable** (see §2.1) |
 | `MIGRATE` | `false` | no | `true` runs the embedded versioned SQL at startup. Migrations are compiled into the binary; a missing source, dirty schema or version below the code's expected version fails startup |
 | `FRONTEND_URL` | `http://localhost:5173` | **yes** | allowed frontend origins, comma-separated. Used for the **WS Origin whitelist + CORS whitelist** and the site base of recovery links. List every client origin (e.g. desktop dev `http://localhost:1420`, mobile debug address); omissions cause that client's WS handshake and cross-origin REST to be rejected |

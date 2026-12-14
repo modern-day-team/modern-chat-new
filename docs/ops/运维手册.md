@@ -58,6 +58,9 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `PORT` | `8080` | 否 | 后端监听端口 |
 | `GIN_MODE` | `release` | 否 | 生产固定 `release`；`debug` 时允许自动生成随机 `JWT_SECRET` |
 | `DB_DSN` | `root:root@tcp(127.0.0.1:3306)/modernchat?...` | **是** | MySQL 连接串，建议带 `utf8mb4&parseTime=True&loc=Local` |
+| `DB_MAX_OPEN_CONNS` | `200` | 否 | 连接池最大打开连接数；多实例时须保证所有实例之和 ≤ MySQL `max_connections` 预算，非法值回退 200 |
+| `DB_MAX_IDLE_CONNS` | `50` | 否 | 最大空闲连接数；大于 `DB_MAX_OPEN_CONNS` 或为负时回退 `MaxOpen/4` |
+| `DB_CONN_MAX_LIFETIME_MINUTES` | `60` | 否 | 连接最大存活分钟数；≤0 回退 60。配合指标 `modernchat_db_pool_wait_count_total` 观察饱和 |
 | `JWT_SECRET` | 无 | **是**（生产） | 签名密钥，**≥32 字节**；生产未设置会拒绝启动。生成：`openssl rand -hex 32`。**更换它会导致后台已保存的 SMTP / 腾讯云 SES / Redis / 对象存储密钥无法解密**（详见 §2.1） |
 | `MIGRATE` | `false` | 否 | `true` 时启动自动执行 `migrations/`（生产建议用版本化 SQL 手工执行） |
 | `FRONTEND_URL` | `http://localhost:5173` | **是** | 允许的前端来源，逗号分隔。用于 **WS Origin 白名单 + CORS 白名单 + 找回密码链接**里的站点地址。多端接入时把各端来源都列入（如桌面端开发 `http://localhost:1420`、移动端调试地址）；漏配会导致该端 WS 握手被拒、REST 跨源被浏览器拦截 |

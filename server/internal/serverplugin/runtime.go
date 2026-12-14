@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/bounded"
 	"github.com/modern-day-team/modern-chat-new/server/internal/plugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
@@ -157,7 +158,18 @@ type Runtime struct {
 	snap   atomic.Value // *snapshot
 	jobsMu sync.Mutex
 	jobs   []scheduledJob
+
+	// outbound 是事件广播 / 定时任务 HTTP 出站的有界池，替代每事件一个裸 goroutine。
+	// 单实例全局共享，满载时丢弃并告警，防止恶意高频事件打爆进程。
+	outbound *bounded.Pool
 }
+
+// 出站池默认容量：8 个并发 worker、256 个排队名额。事件的接收方是外部插件端点，
+// 慢端点不应无限堆积 goroutine；超出即丢弃并记日志（事件为尽力投递语义）。
+const (
+	outboundWorkers  = 8
+	outboundQueueCap = 256
+)
 
 // SetKVStore 注入服务端插件 KV（WASM 宿主 kv.*）。
 func (r *Runtime) SetKVStore(kv *store.ServerPluginKVStore) { r.kv = kv }
@@ -179,7 +191,11 @@ func (r *Runtime) ClearKV(pluginID uint) error {
 
 // NewRuntime 构造运行时。secret 用 JWT_SECRET（HMAC 签名用），store 可为 nil（测试）。
 func NewRuntime(secret string, st *store.ServerPluginStore) *Runtime {
-	r := &Runtime{secret: secret, store: st}
+	r := &Runtime{
+		secret:   secret,
+		store:    st,
+		outbound: bounded.New(outboundWorkers, outboundQueueCap),
+	}
 	r.snap.Store(emptySnapshot())
 	return r
 }
@@ -309,7 +325,7 @@ func (r *Runtime) Emit(event string, payload any) {
 	}
 	for _, sub := range subs {
 		target := sub
-		go func() {
+		if !r.outbound.Submit(func() {
 			headers := map[string]string{
 				"X-MC-Plugin":    target.plugin,
 				"X-MC-Signature": r.sign(target.plugin, event, body),
@@ -324,7 +340,10 @@ func (r *Runtime) Emit(event string, payload any) {
 				slog.Warn("server plugin event endpoint rejected",
 					"plugin", target.plugin, "event", event, "status", status, "resp", string(resp))
 			}
-		}()
+		}) {
+			slog.Warn("server plugin event dropped: outbound queue full",
+				"plugin", target.plugin, "event", event, "dropped", r.outbound.Dropped())
+		}
 	}
 }
 
@@ -339,6 +358,8 @@ func (r *Runtime) Start(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			// 停机时排空在途出站任务，避免进程退出打断已领取的事件通知。
+			r.outbound.Close()
 			return
 		case now := <-ticker.C:
 			r.fireDue(now)
@@ -360,7 +381,7 @@ func (r *Runtime) fireDue(now time.Time) {
 
 	for _, j := range due {
 		job := j
-		go func() {
+		if !r.outbound.Submit(func() {
 			headers := map[string]string{
 				"X-MC-Plugin":    job.plugin,
 				"X-MC-Signature": r.sign(job.plugin, "job:"+job.name, job.body),
@@ -375,7 +396,10 @@ func (r *Runtime) fireDue(now time.Time) {
 				slog.Warn("server plugin job endpoint rejected",
 					"plugin", job.plugin, "job", job.name, "status", status, "resp", string(resp))
 			}
-		}()
+		}) {
+			slog.Warn("server plugin job dropped: outbound queue full",
+				"plugin", job.plugin, "job", job.name, "dropped", r.outbound.Dropped())
+		}
 	}
 }
 

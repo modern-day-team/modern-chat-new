@@ -27,7 +27,32 @@ var gormLogConfig = gormlog.Config{
 }
 
 // Open 连接 MySQL，带重试与连接池设置。
+// PoolConfig 数据库连接池参数（0 值沿用历史默认，保持测试 / 迁移工具调用兼容）。
+type PoolConfig struct {
+	MaxOpen         int
+	MaxIdle         int
+	ConnMaxLifetime time.Duration
+}
+
+// Open 使用历史默认连接池参数（200/50/1h）。生产入口请用 OpenWithPool 注入配置。
 func Open(dsn string, retries int, interval time.Duration) (*gorm.DB, error) {
+	return OpenWithPool(dsn, retries, interval, PoolConfig{})
+}
+
+// OpenWithPool 按预算配置连接池后连接数据库。
+func OpenWithPool(dsn string, retries int, interval time.Duration, pool PoolConfig) (*gorm.DB, error) {
+	if pool.MaxOpen <= 0 {
+		pool.MaxOpen = 200
+	}
+	if pool.MaxIdle < 0 || pool.MaxIdle > pool.MaxOpen {
+		pool.MaxIdle = pool.MaxOpen / 4
+		if pool.MaxIdle < 1 {
+			pool.MaxIdle = 1
+		}
+	}
+	if pool.ConnMaxLifetime <= 0 {
+		pool.ConnMaxLifetime = time.Hour
+	}
 	var (
 		db  *gorm.DB
 		err error
@@ -43,9 +68,9 @@ func Open(dsn string, retries int, interval time.Duration) (*gorm.DB, error) {
 			if e != nil {
 				return nil, e
 			}
-			sqlDB.SetMaxOpenConns(200)
-			sqlDB.SetMaxIdleConns(50)
-			sqlDB.SetConnMaxLifetime(time.Hour)
+			sqlDB.SetMaxOpenConns(pool.MaxOpen)
+			sqlDB.SetMaxIdleConns(pool.MaxIdle)
+			sqlDB.SetConnMaxLifetime(pool.ConnMaxLifetime)
 			slog.Info("db connected")
 			return db, nil
 		}

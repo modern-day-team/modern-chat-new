@@ -36,6 +36,8 @@ func TestAdminRESTfulRoutesRegistered(t *testing.T) {
 		`admin.POST("/ownership-transfers"`,
 		`admin.PATCH("/ownership-transfers/:id"`,
 		`admin.GET("/ownership-transfers/staff"`,
+		`admin.GET("/outbox/failed"`,
+		`admin.POST("/outbox/:id/replay"`,
 	}
 	for _, route := range canonical {
 		if !strings.Contains(src, route) {

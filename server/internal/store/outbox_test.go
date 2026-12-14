@@ -67,6 +67,33 @@ func TestMessageOutboxClaimRetryDone(t *testing.T) {
 		t.Fatalf("租约过期应重新领取: events=%#v err=%v", lease, err)
 	}
 
+	// 达到重试上限转 failed，不再自动领取；运营重放后回到 pending 可重新领取。
+	if err := s.Fail(ev.ID, OutboxMaxAttempts(), "poison"); err != nil {
+		t.Fatalf("Fail to dead letter: %v", err)
+	}
+	failed, err := s.ListFailed(10)
+	if err != nil || len(failed) == 0 {
+		t.Fatalf("ListFailed: rows=%d err=%v", len(failed), err)
+	}
+	if dead, err := s.Claim(10); err != nil || len(dead) != 0 {
+		t.Fatalf("死信不应被自动领取: events=%#v err=%v", dead, err)
+	}
+	// 非 failed 行不可重放
+	if ok, err := s.Replay(ev.ID); err != nil || ok {
+		t.Fatalf("非 failed 行不应重放: ok=%v err=%v", ok, err)
+	}
+	// 先置回 failed 再重放，期望成功回到 pending 并能被领取
+	if err := db.Model(&model.MessageOutbox{}).Where("id = ?", ev.ID).
+		Update("status", outboxStatusFailed).Error; err != nil {
+		t.Fatalf("set failed: %v", err)
+	}
+	if ok, err := s.Replay(ev.ID); err != nil || !ok {
+		t.Fatalf("Replay: ok=%v err=%v", ok, err)
+	}
+	if replayed, err := s.Claim(10); err != nil || len(replayed) != 1 {
+		t.Fatalf("重放后应可领取: events=%#v err=%v", replayed, err)
+	}
+
 	if err := s.Done(ev.ID); err != nil {
 		t.Fatalf("Done: %v", err)
 	}
