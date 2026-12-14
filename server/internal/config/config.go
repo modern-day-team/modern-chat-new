@@ -10,11 +10,16 @@ import (
 
 // Config 全部运行配置，来源仅环境变量。
 type Config struct {
-	Port      string
-	GinMode   string
-	DBDSN     string
-	JWTSecret string
-	LogLevel  string
+	Port    string
+	GinMode string
+	DBDSN   string
+	// DB 连接池参数可按部署预算调节：多实例部署时须保证「所有实例 MaxOpenConns 之和
+	// ≤ MySQL max_connections 预算」，不要把单实例的 200 直接复制到每个副本。
+	DBMaxOpenConns           int
+	DBMaxIdleConns           int
+	DBConnMaxLifetimeMinutes int
+	JWTSecret                string
+	LogLevel                 string
 	// LegacyAPISecret 旧站迁移接口共享密钥（请求头 X-Migrate-Secret）；
 	// 与旧站 chat/migrate_config.php 保持一致。为空 = 迁移功能整体关闭。
 	LegacyAPISecret string
@@ -260,26 +265,29 @@ func (c Config) AIEnabled() bool {
 // DB_DSN 规则：无弱默认值，必须显式配置（开发模式同样要求），避免静默以 root:root 连接。
 func Load() (Config, error) {
 	cfg := Config{
-		Port:                getv("PORT", "8080"),
-		GinMode:             getv("GIN_MODE", "release"),
-		DBDSN:               getv("DB_DSN", ""),
-		JWTSecret:           os.Getenv("JWT_SECRET"),
-		LogLevel:            getv("LOG_LEVEL", "info"),
-		LegacyAPISecret:     getv("LEGACY_API_SECRET", ""),
-		LegacyDBDSN:         getv("LEGACY_DB_DSN", ""),
-		LegacyUploadBase:    getv("LEGACY_UPLOAD_BASE", ""),
-		Migrate:             getv("MIGRATE", "false") == "true",
-		PluginMaxSize:       geti("PLUGIN_MAX_SIZE", 1<<20),
-		MinClientVersion:    strings.TrimSpace(os.Getenv("MIN_CLIENT_VERSION")),
-		CookieDomain:        strings.TrimSpace(os.Getenv("COOKIE_DOMAIN")),
-		LogDir:              getv("LOG_DIR", "logs"),
-		DataDir:             getv("DATA_DIR", "data"),
-		LogRetainDays:       getInt("LOG_RETAIN_DAYS", 15),
-		MetricsToken:        getv("METRICS_TOKEN", ""),
-		BackupDir:           getv("BACKUP_DIR", ""),
-		BackupIntervalHours: getInt("BACKUP_INTERVAL_HOURS", 0),
-		BackupRetain:        getInt("BACKUP_RETAIN", 7),
-		MysqldumpPath:       getv("MYSQLDUMP_PATH", "mysqldump"),
+		Port:                     getv("PORT", "8080"),
+		GinMode:                  getv("GIN_MODE", "release"),
+		DBDSN:                    getv("DB_DSN", ""),
+		DBMaxOpenConns:           getInt("DB_MAX_OPEN_CONNS", 200),
+		DBMaxIdleConns:           getInt("DB_MAX_IDLE_CONNS", 50),
+		DBConnMaxLifetimeMinutes: getInt("DB_CONN_MAX_LIFETIME_MINUTES", 60),
+		JWTSecret:                os.Getenv("JWT_SECRET"),
+		LogLevel:                 getv("LOG_LEVEL", "info"),
+		LegacyAPISecret:          getv("LEGACY_API_SECRET", ""),
+		LegacyDBDSN:              getv("LEGACY_DB_DSN", ""),
+		LegacyUploadBase:         getv("LEGACY_UPLOAD_BASE", ""),
+		Migrate:                  getv("MIGRATE", "false") == "true",
+		PluginMaxSize:            geti("PLUGIN_MAX_SIZE", 1<<20),
+		MinClientVersion:         strings.TrimSpace(os.Getenv("MIN_CLIENT_VERSION")),
+		CookieDomain:             strings.TrimSpace(os.Getenv("COOKIE_DOMAIN")),
+		LogDir:                   getv("LOG_DIR", "logs"),
+		DataDir:                  getv("DATA_DIR", "data"),
+		LogRetainDays:            getInt("LOG_RETAIN_DAYS", 15),
+		MetricsToken:             getv("METRICS_TOKEN", ""),
+		BackupDir:                getv("BACKUP_DIR", ""),
+		BackupIntervalHours:      getInt("BACKUP_INTERVAL_HOURS", 0),
+		BackupRetain:             getInt("BACKUP_RETAIN", 7),
+		MysqldumpPath:            getv("MYSQLDUMP_PATH", "mysqldump"),
 		// WebUpdate 站长后台图形化更新开关（默认开）。关闭后 /api/admin/update/*
 		// 一律不可用；仅支持 install.sh 的 systemd 部署，Docker / 裸机自动不可用。
 		WebUpdate: getBool("WEB_UPDATE", true),
@@ -394,6 +402,20 @@ func Load() (Config, error) {
 	// DB_DSN 无弱默认值：未显式设置时拒绝启动，避免静默以 root:root 等弱凭据连接数据库
 	if strings.TrimSpace(cfg.DBDSN) == "" {
 		return cfg, fmt.Errorf("必须显式设置 DB_DSN 环境变量（连接字符串，如 root:密码@tcp(127.0.0.1:3306)/modernchat）")
+	}
+	// 连接池参数非法时回退默认值而不是带病启动：MaxOpen<=0 会用尽默认值，
+	// MaxIdle>MaxOpen 会让连接池长期持有超过上限的空闲连接。
+	if cfg.DBMaxOpenConns <= 0 {
+		cfg.DBMaxOpenConns = 200
+	}
+	if cfg.DBMaxIdleConns < 0 || cfg.DBMaxIdleConns > cfg.DBMaxOpenConns {
+		cfg.DBMaxIdleConns = cfg.DBMaxOpenConns / 4
+		if cfg.DBMaxIdleConns < 1 {
+			cfg.DBMaxIdleConns = 1
+		}
+	}
+	if cfg.DBConnMaxLifetimeMinutes <= 0 {
+		cfg.DBConnMaxLifetimeMinutes = 60
 	}
 	return cfg, nil
 }

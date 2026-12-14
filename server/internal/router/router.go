@@ -209,6 +209,8 @@ func New(d Deps) *gin.Engine {
 	serverPluginH := plugapi.NewServerPluginHandler(serverPluginStore, audits, spRuntime)
 	aiH := siteapi.NewAIHandler(d.Cfg)
 	adminH := adminapi.NewAdminHandler(d.Cfg, users, convs, msgs, plugins, audits, settings, d.Mailer)
+	// 死信查询 / 重放与 worker 共用同一 message_outbox 表，这里另建轻量 store 句柄。
+	adminH.SetOutbox(store.NewMessageOutboxStore(d.DB))
 	opsH := adminapi.NewOpsHandler(d.Cfg, d.DB, d.Backup)
 	pushH := siteapi.NewPushHandler(d.Push, pushSubs)
 	// 旧站迁移接口（PHP 侧服务端调用，靠 X-Migrate-Secret 鉴权，不走 JWT）
@@ -521,6 +523,8 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/announcements", adminH.Announce)
 		admin.POST("/announce", adminH.Announce) // deprecated
 		admin.GET("/audits", adminH.Audits)
+		admin.GET("/outbox/failed", adminH.FailedOutbox)
+		admin.POST("/outbox/:id/replay", adminH.ReplayOutbox)
 		// 群聊管理（只读；契约 docs/architecture/旧站迁移方案.md §8）
 		admin.GET("/groups", adminGroupsH.Groups)
 		admin.GET("/groups/:id", adminGroupsH.GroupDetail)

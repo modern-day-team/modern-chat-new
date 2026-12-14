@@ -131,3 +131,38 @@ func (s *MessageOutboxStore) Fail(id uint64, attempts int, errMsg string) error 
 	}
 	return s.db.Model(&model.MessageOutbox{}).Where("id = ?", id).Updates(updates).Error
 }
+
+// OutboxMaxAttempts 是重试上限，供后台展示「毒消息」阈值。
+func OutboxMaxAttempts() int { return outboxMaxAttempts }
+
+// ListFailed 列出超过重试上限的死信事件（按 id 倒序，带上限防止全表扫描）。
+// 运营据此定位毒消息；前端按 message id / clientMsgId 去重，重放是安全的。
+func (s *MessageOutboxStore) ListFailed(limit int) ([]model.MessageOutbox, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	var rows []model.MessageOutbox
+	err := s.db.Where("status = ?", outboxStatusFailed).
+		Order("id DESC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+// Replay 把一条死信重新入队：清零计数、清掉旧错误，立即参与下一轮领取。
+// 只放行 failed 行——pending / processing 的事件由 worker 正常处理，重复重放
+// 会导致同一消息被多次 fan-out（虽前端幂等，但没必要放大流量）。
+func (s *MessageOutboxStore) Replay(id uint64) (bool, error) {
+	res := s.db.Model(&model.MessageOutbox{}).
+		Where("id = ? AND status = ?", id, outboxStatusFailed).
+		Updates(map[string]any{
+			"status":          outboxStatusPending,
+			"attempts":        0,
+			"claimed_at":      nil,
+			"last_error":      "",
+			"next_attempt_at": time.Now(),
+			"updated_at":      time.Now(),
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}

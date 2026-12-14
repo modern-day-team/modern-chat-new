@@ -45,7 +45,11 @@ func main() {
 	gin.SetMode(cfg.GinMode)
 
 	// 数据库（重试连接）
-	db, err := store.Open(cfg.DBDSN, 10, 2*time.Second)
+	db, err := store.OpenWithPool(cfg.DBDSN, 10, 2*time.Second, store.PoolConfig{
+		MaxOpen:         cfg.DBMaxOpenConns,
+		MaxIdle:         cfg.DBMaxIdleConns,
+		ConnMaxLifetime: time.Duration(cfg.DBConnMaxLifetimeMinutes) * time.Minute,
+	})
 	if err != nil {
 		slog.Error("db open", "err", err)
 		os.Exit(1)

@@ -26,6 +26,7 @@ type AdminHandler struct {
 	cfg       config.Config
 	userAdmin UserAdminManager
 	announce  AnnounceManager
+	outbox    OutboxStore // 死信查询 / 重放（可为 nil：测试环境）
 
 	// 概览计数短 TTL 缓存（见 statsSnapshot）。
 	statsMu   sync.Mutex

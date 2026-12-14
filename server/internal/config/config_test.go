@@ -10,6 +10,7 @@ import (
 // envKeys Load 会读取的全部环境变量。测试期间统一隔离，避免受本机 .env / 环境变量影响。
 var envKeys = []string{
 	"PORT", "GIN_MODE", "DB_DSN", "JWT_SECRET", "LOG_LEVEL", "MIGRATE",
+	"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MINUTES",
 	"PLUGIN_MAX_SIZE", "FRONTEND_URL", "TRUSTED_PROXIES", "LOG_DIR", "LOG_RETAIN_DAYS",
 	"REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB",
 	"SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "SMTP_FROM", "LOG_RESET_LINK",
@@ -142,6 +143,10 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.PluginMaxSize != 1<<20 {
 		t.Fatalf("PluginMaxSize 默认应为 1MB，got %d", c.PluginMaxSize)
+	}
+	if c.DBMaxOpenConns != 200 || c.DBMaxIdleConns != 50 || c.DBConnMaxLifetimeMinutes != 60 {
+		t.Fatalf("DB 连接池默认值应为 200/50/60min，got %d/%d/%d",
+			c.DBMaxOpenConns, c.DBMaxIdleConns, c.DBConnMaxLifetimeMinutes)
 	}
 	if c.LogRetainDays != 15 {
 		t.Fatalf("LogRetainDays 默认应为 15，got %d", c.LogRetainDays)
@@ -316,5 +321,36 @@ func TestSESMailConfig(t *testing.T) {
 	}
 	if (SMTPConfig{Provider: "ses", SESSecretID: "id", SESSecretKey: "key"}).Enabled() {
 		t.Fatal("SES 缺发件人不应启用")
+	}
+}
+
+func TestLoadDBPoolConfig(t *testing.T) {
+	isolateEnv(t, map[string]string{
+		"DB_MAX_OPEN_CONNS":            "30",
+		"DB_MAX_IDLE_CONNS":            "10",
+		"DB_CONN_MAX_LIFETIME_MINUTES": "15",
+	})
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.DBMaxOpenConns != 30 || c.DBMaxIdleConns != 10 || c.DBConnMaxLifetimeMinutes != 15 {
+		t.Fatalf("DB 池配置未读取: %d/%d/%d", c.DBMaxOpenConns, c.DBMaxIdleConns, c.DBConnMaxLifetimeMinutes)
+	}
+}
+
+func TestLoadDBPoolConfigInvalidFallsBack(t *testing.T) {
+	isolateEnv(t, map[string]string{
+		"DB_MAX_OPEN_CONNS":            "0",
+		"DB_MAX_IDLE_CONNS":            "999", // > MaxOpen，应回退到 MaxOpen/4
+		"DB_CONN_MAX_LIFETIME_MINUTES": "-1",
+	})
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.DBMaxOpenConns != 200 || c.DBMaxIdleConns != 50 || c.DBConnMaxLifetimeMinutes != 60 {
+		t.Fatalf("非法池配置应回退默认 200/50/60，got %d/%d/%d",
+			c.DBMaxOpenConns, c.DBMaxIdleConns, c.DBConnMaxLifetimeMinutes)
 	}
 }
