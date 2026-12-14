@@ -103,7 +103,9 @@ const auth = useAuthStore()
 const siteStore = useSiteStore()
 const { t } = useAppI18n()
 
-const mine = computed(() => props.msg.senderId === auth.user?.id)
+const mine = computed(
+  () => props.msg.senderId === auth.user?.id && props.msg.senderKind !== 'agent',
+)
 
 /** 撤回时限（本地提示用，服务端仍会再校验一次；与 MessagePane 共用同一判断） */
 function canRecall(m: Message): boolean {

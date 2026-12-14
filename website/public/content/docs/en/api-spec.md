@@ -238,6 +238,7 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 
 - **Downgrade**: when `content` starts with `enc1.` the server skips profanity / chatcard deep checks / media URL ownership; `mentions` is cleared; length is checked on ciphertext bytes (≤48KB under the 64KB frame cap); previews are `{content:"", msgType:"encrypted"}`; search excludes `enc1.%`; orphan GC skips reported protected URLs.
 - **Key hierarchy**: X25519 identity key (private stays local); passphrase `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` backup; 32-byte conversation key wrapped per member via `ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM`; messages use `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`. See design doc §13.28.
+- **On-device Agent (P4)**: E2EE conversations reject the server-side Agent; the client decrypts/generates locally and encrypts a `{v:1,kind:"agent",agent,text}` envelope with the same `enc1.` format, sending it as a normal `chat` message. The server sees zero plaintext bytes and WS/REST fields are unchanged; the trade-off is no server-side audit/approval for on-device Agents, and older clients see the JSON.
 - **Limits**: no forward secrecy; membership changes need a re-wrap from a key-holding member; metadata (peers, time, `msgType`, ciphertext length) is visible; a lost passphrase cannot be recovered.
 
 #### 3.2.2 Agent conversation runtime (P0)

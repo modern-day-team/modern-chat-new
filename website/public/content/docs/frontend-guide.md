@@ -485,3 +485,10 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 - `agent_tool_call` 带 `approvalId` 时在 `stores/conversations.ts` 记录审批状态（`agentApprovals`），`agent_approval` 更新 `pending/approved/rejected/timeout/canceled`；`AgentApprovalDialog` 在 composer 内展示工具、风险、参数摘要与「批准/拒绝」，决策通过 `agent.approve` 上行。
 - 审批卡片不落消息表：重连由 `agent_runs` 的 `tool_call`/`approval` 事件按 `(runId, seq)` 恢复；关闭弹窗只是本地 dismiss，审批仍在服务端 pending，直到用户决策或 2 分钟超时。
 - 只读工具（`conv_search`）不弹卡片；Agent 的写操作只有批准后才执行，拒绝/超时把「未批准」作为工具结果回给模型，不产生外部副作用。
+
+#### 14.3.2 端侧 Agent（P4）
+
+- `core/ondevice/envelope.ts` 定义加密前的 Agent 信封 `{v:1,kind:"agent",agent,text}`；`core/ondevice/agent.ts` 优先调用浏览器内置 AI（`window.ai.languageModel` / `LanguageModel`），不可用时退回确定性回显，全程不发网络请求。
+- `stores/conversations.ts` 的 `sendAgentLocal`：先以普通 E2EE 消息发送 prompt，再本地解密历史、生成回复、包信封、用 `wireContent` 加密后作为普通 `chat` 发送；`pushAgentEnvelope` 的乐观消息带 `senderKind='agent'` 与发送者快照，服务端回显密文时保留展示字段。
+- 解密路径统一走 `applyPlainToMessage`：解出信封则设置 `senderKind/senderAgentName/senderAgentAvatarColor`，否则按普通文本；`MessageRow` 的 `mine` 对 Agent 气泡返回 false，保证左侧展示。
+- E2EE 会话的 Agent 选择器显示「端侧 Agent（实验）」，发送走 `sendAgentLocal`；非 E2EE 仍走服务端 `agent.invoke`。

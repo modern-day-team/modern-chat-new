@@ -10,6 +10,8 @@ import { useAgentsStore } from './agents'
 import { useBadgeStore } from './badge'
 import { useE2EEStore } from './e2ee'
 import { isEncrypted as isCipher } from '@/core/crypto/message'
+import { decodeAgentEnvelope, encodeAgentEnvelope, type AgentEnvelope } from '@/core/ondevice/envelope'
+import { runOnDeviceAgent } from '@/core/ondevice/agent'
 import { recallNoticeVisible } from '@/components/chat/messageRules'
 import { useSiteStore } from './site'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
@@ -750,6 +752,85 @@ export const useConversationsStore = defineStore('conversations', () => {
     sendFrame({ type: 'agent.cancel', convId, runId })
   }
 
+  /** 端侧 Agent：E2EE 会话内本地解密上下文、本地生成、加密回复；服务端只见密文。 */
+  function sendAgentLocal(
+    convId: number,
+    agent: { id: number; name: string; avatarColor: string },
+    content: string,
+  ): boolean {
+    const trimmed = content.trim()
+    const max = useSiteStore().config.maxMessageLength
+    if (!trimmed || trimmed.length > max) return false
+    if (!useE2EEStore().isEnabled(convId)) return false
+    void (async () => {
+      // prompt 仍是普通加密消息：服务端只收到 enc1. 密文。
+      // 先等 prompt 写完 WS 帧再发本地回复，保证服务端/历史顺序是「提问 → 回复」。
+      await pushAndSend(convId, 'text', trimmed)
+      const history = (messagesByConv[convId] ?? [])
+        .filter((m) => m.id !== 0 && !m.pending && !isCipher(m.content))
+        .slice(-10)
+        .map((m) => {
+          const who = m.senderKind === 'agent'
+            ? (m.senderAgentName || 'Agent')
+            : m.senderId === auth.user?.id
+              ? '我'
+              : '成员'
+          return `${who}: ${m.content}`
+        })
+      const result = await runOnDeviceAgent(trimmed, history)
+      const env: AgentEnvelope = {
+        v: 1,
+        kind: 'agent',
+        agent: { id: agent.id, name: agent.name, color: agent.avatarColor },
+        text: result.text,
+      }
+      await pushAgentEnvelope(convId, encodeAgentEnvelope(env), result.text, agent)
+    })()
+    return true
+  }
+
+  async function pushAgentEnvelope(
+    convId: number,
+    envelope: string,
+    displayText: string,
+    agent: { id: number; name: string; avatarColor: string },
+  ): Promise<void> {
+    const clientMsgId = uuid()
+    const optimistic: Message = {
+      id: nextLocalMessageId(),
+      conversationId: convId,
+      senderId: auth.user?.id ?? 0,
+      senderKind: 'agent',
+      senderAgentId: agent.id,
+      senderAgentName: agent.name,
+      senderAgentAvatarColor: agent.avatarColor,
+      clientMsgId,
+      msgType: 'text',
+      content: displayText,
+      isRecalled: false,
+      createdAt: new Date().toISOString(),
+      pending: true,
+    }
+    const list = (messagesByConv[convId] ??= [])
+    list.push(optimistic)
+    indexMsg(convId, optimistic)
+    let wire: string
+    try {
+      wire = await wireContent(convId, envelope, 'msg')
+    } catch {
+      optimistic.pending = false
+      optimistic.failed = true
+      return
+    }
+    const sent = sendFrame({ type: 'chat', convId, clientMsgId, msgType: 'text', content: wire })
+    if (!sent) {
+      optimistic.pending = false
+      optimistic.failed = true
+      return
+    }
+    armPendingTimer(optimistic)
+  }
+
   /**
    * 发送图片 / 语音 / 视频。content 是上传接口返回的相对地址，
    * 后端会再校验它必须落在本站存储下。
@@ -897,9 +978,19 @@ export const useConversationsStore = defineStore('conversations', () => {
         // 注意服务端对象不含 pending/failed，必须显式清掉——否则 8 秒后
         // PENDING_TIMEOUT 会把一条其实已送达的消息改成「发送失败」
         const priorPlain = !isCipher(local.content) ? local.content : null
+        const priorAgent = local.senderKind === 'agent'
+          ? { kind: local.senderKind, id: local.senderAgentId, name: local.senderAgentName, color: local.senderAgentAvatarColor }
+          : null
         Object.assign(local, m)
         // E2EE：乐观消息本地是明文，服务端分页返回密文时保留明文，避免闪烁
         if (priorPlain !== null && isCipher(local.content)) local.content = priorPlain
+        // 端侧 Agent 回复的服务端 sender 是用户本人：分页覆盖不能抹掉本地 Agent 标记
+        if (priorAgent) {
+          local.senderKind = 'agent'
+          local.senderAgentId = priorAgent.id
+          local.senderAgentName = priorAgent.name
+          local.senderAgentAvatarColor = priorAgent.color
+        }
         local.pending = false
         local.failed = false
         if (local.clientMsgId) clearPendingTimer(local.clientMsgId)
@@ -908,7 +999,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       }
       // E2EE 历史消息：异步解密回填；解密前渲染层按密文占位。
       if (isCipher(m.content)) {
-        decryptIncoming(convId, m.content, (plain) => { m.content = plain }, m.content)
+        decryptIncoming(convId, m.content, (plain) => applyPlainToMessage(m, plain), m.content)
       }
     }
     sortMessages(list)
@@ -997,6 +1088,20 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (!isCipher(content)) return
     const e2ee = useE2EEStore()
     void e2ee.decrypt(convId, content, 'msg').then((plain) => apply(plain ?? fallback))
+  }
+
+  /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
+  function applyPlainToMessage(msg: Message, plain: string): void {
+    const env = decodeAgentEnvelope(plain)
+    if (!env) {
+      msg.content = plain
+      return
+    }
+    msg.content = env.text
+    msg.senderKind = 'agent'
+    msg.senderAgentId = env.agent.id || undefined
+    msg.senderAgentName = env.agent.name
+    msg.senderAgentAvatarColor = env.agent.color
   }
 
   // ===== Agent 流式气泡 =====
@@ -1340,7 +1445,7 @@ export const useConversationsStore = defineStore('conversations', () => {
           msg.editedAt = frame.editedAt
           if (isCipher(frame.content)) {
             decryptIncoming(frame.convId, frame.content, (plain) => {
-              if (msg) msg.content = plain
+              if (msg) applyPlainToMessage(msg, plain)
               for (const m of list ?? []) {
                 if (m.replyTo?.id === frame.id) m.replyTo.content = plain
               }
@@ -1523,6 +1628,10 @@ export const useConversationsStore = defineStore('conversations', () => {
         id: frame.id,
         conversationId: convId,
         senderId: frame.from.id,
+        senderKind: pending?.senderKind,
+        senderAgentId: pending?.senderAgentId,
+        senderAgentName: pending?.senderAgentName,
+        senderAgentAvatarColor: pending?.senderAgentAvatarColor,
         clientMsgId: frame.clientMsgId ?? '',
         msgType: frame.msgType,
         // E2EE 命中乐观消息时保留本地明文（服务端回显的是密文），
@@ -1597,7 +1706,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     const newMsg = list[list.length - 1]!
     if (isCipher(newMsg.content)) {
       decryptIncoming(convId, newMsg.content, (plain) => {
-        newMsg.content = plain
+        applyPlainToMessage(newMsg, plain)
         const c2 = convById(convId)
         if (c2 && c2.lastMessageId === frame.id) c2.lastMessagePreview = isCipher(plain) ? '' : plain
       }, '')
@@ -1706,6 +1815,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     sendMedia,
     sendCard,
     sendAgent,
+    sendAgentLocal,
     cancelAgent,
     approveAgent,
     pendingApprovalFor,

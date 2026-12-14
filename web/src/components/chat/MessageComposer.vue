@@ -124,7 +124,6 @@ watch(boundAgents, (list) => {
 })
 
 function selectAgent(a: AgentBrief) {
-  if (agentDisabled.value) return
   activeAgentId.value = a.id
   agentOpen.value = false
   void nextTick(() => inputRef.value?.focus())
@@ -577,7 +576,13 @@ function send() {
   // Agent 模式：prompt 仍以调用者消息落库，回复走流式气泡
   const agent = activeAgent.value
   if (agent) {
-    const ok = convStore.sendAgent(convId, agent.id, content)
+    const ok = agentDisabled.value
+      ? convStore.sendAgentLocal(
+          convId,
+          { id: agent.id, name: agent.name, avatarColor: agent.avatarColor },
+          content,
+        )
+      : convStore.sendAgent(convId, agent.id, content)
     if (!ok) {
       void MessagePlugin.warning(t('agent.sendFailed'))
       return
@@ -783,7 +788,13 @@ function onKeydown(e: KeyboardEvent) {
       <!-- Agent 模式提示：发送后清空正文但保持选中，便于连续追问 -->
       <div v-if="activeAgent" class="mc-composer__agent-chip">
         <span class="mc-composer__agent-dot" aria-hidden="true" />
-        <span>{{ t('agent.current', { name: activeAgent.name }) }}</span>
+        <span>
+          {{
+            agentDisabled
+              ? t('agent.currentLocal', { name: activeAgent.name })
+              : t('agent.current', { name: activeAgent.name })
+          }}
+        </span>
         <button
           type="button"
           class="mc-composer__agent-chip-close"
@@ -821,8 +832,8 @@ function onKeydown(e: KeyboardEvent) {
               class="mc-tool"
               :class="{ 'is-active': agentOpen || !!activeAgent }"
               :disabled="!canSpeak"
-              :title="agentDisabled ? t('agent.e2eeDisabled') : t('agent.pick')"
-              :aria-label="agentDisabled ? t('agent.e2eeDisabled') : t('agent.pick')"
+              :title="agentDisabled ? t('agent.onDeviceHint') : t('agent.pick')"
+              :aria-label="agentDisabled ? t('agent.onDeviceHint') : t('agent.pick')"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <rect x="4" y="7" width="16" height="12" rx="4" stroke="currentColor" stroke-width="1.6" />
@@ -839,11 +850,10 @@ function onKeydown(e: KeyboardEvent) {
                   </button>
                 </div>
                 <p v-if="agentDisabled" class="mc-composer__agents-empty text-placeholder">
-                  {{ t('agent.e2eeDisabled') }}
+                  {{ t('agent.onDeviceHint') }}
                 </p>
-                <template v-else>
-                  <button
-                    v-for="a in boundAgents"
+                <button
+                  v-for="a in boundAgents"
                     :key="a.id"
                     type="button"
                     class="mc-composer__agent-item"
@@ -854,10 +864,9 @@ function onKeydown(e: KeyboardEvent) {
                     <span class="mc-composer__agent-name">{{ a.name }}</span>
                     <span v-if="activeAgentId === a.id" class="mc-composer__agent-check">✓</span>
                   </button>
-                  <p v-if="!boundAgents.length" class="mc-composer__agents-empty text-placeholder">
-                    {{ t('agent.none') }}
-                  </p>
-                </template>
+                <p v-if="!boundAgents.length" class="mc-composer__agents-empty text-placeholder">
+                  {{ t('agent.none') }}
+                </p>
               </div>
             </template>
           </UiPopup>

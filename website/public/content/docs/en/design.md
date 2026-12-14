@@ -979,7 +979,6 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Execution**: P1 ships `conv_search` (read-only, auto-executed via `MessageStore.Search`) and `conv_send` (write, after approval sends a normal message as the Agent through the existing inbox/outbox). Tool output is fed back to the model as untrusted text, never concatenated into HTML.
 - **Replay**: `tool_call` / `approval` / `tool_result` share the `agent_run_events` seq with text deltas; reconnect restores approval cards by `(runId, seq)`. `agent_audit_heads` records `tool.approval` / `tool.approved` / `tool.rejected` / `tool.timeout` / `tool.result`.
 - **Boundaries**: tools still execute in the server process without WASM isolation (P2 `agentd` + sandbox); runs left `running` after a restart are not resumed (consistent with the P0 single-instance stance) and pending approvals are cleaned by timeout/cancel; P1 executes tools sequentially, not concurrently.
-
 ### 13.35 Agent WASM sandbox agentd (P2, 2026-12-15)
 
 - **Process boundary**: adds a standalone `cmd/agentd`, HTTP + `AGENTD_TOKEN` Bearer auth, bound to loopback/internal networks only; the main service calls it through `internal/agentd.Client`. Without `AGENTD_ADDR`, `sandbox_echo` is unavailable while built-in `conv_search` / `conv_send` stay in-process, avoiding a big-bang migration of every tool.
@@ -993,3 +992,12 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Collection points**: `handleAgentInvoke` counts started after creating the run; `finishAgentRun` counts done/failed/canceled and duration on a terminal transition; `agentBatcher` records first-token latency on the first text delta; `runAgentTool` / `runApprovedTool` count tools and approvals.
 - **Use**: first-token P95, run success rate and tool/approval rates can be paneled in Prometheus/Grafana; the P0 first-token target becomes observable data, though this slice does not set a hard threshold.
 - **Boundaries**: counts are per process (aggregate per replica, consistent with ADR-0001 single-instance); they reset on restart; only sum/count (mean) is exposed, not high-precision histograms — per-Agent/user P95 histograms are future work.
+
+### 13.37 On-device Agent (P4, 2026-12-15)
+
+- **Boundary**: E2EE conversations still reject the server-side Agent; P4 runs in the browser — decryption, generation and encryption all happen on the client, so the server sees zero plaintext bytes.
+- **Protocol**: the on-device reply wraps a JSON envelope `{v:1,kind:"agent",agent:{id,name,color},text}` before encryption, then uses the existing `enc1.` envelope and is sent as the caller's normal `chat` message. WS/REST fields are unchanged; receivers decrypt and parse the envelope to render an Agent bubble.
+- **Flow**: after selecting an Agent in an E2EE conversation, the prompt is sent as a normal encrypted message; the client feeds locally decrypted history plus the prompt to the on-device model, then encrypts and sends the reply as another `chat` frame. The sender's optimistic message keeps Agent display fields while the server echoes ciphertext.
+- **Local model**: prefers the browser's built-in AI (Chrome Prompt API / `window.ai.languageModel`); when unavailable it falls back to a deterministic local echo, still with no network requests. No WebGPU/WASM model is bundled.
+- **Privacy**: the server sees only `enc1.` ciphertext and metadata (sender/time/length); Agent name, color and text stay inside the ciphertext. The trade-off is no server-side Agent audit/approval; on-device tools/sandbox are future work.
+- **Limits**: the server-side sender of an on-device reply is the user account, so rendering depends on the client parsing the envelope; no on-device streaming (single reply); older clients see JSON; search/preview/profanity remain placeholders for E2EE; `window.ai` availability varies by browser/region.
