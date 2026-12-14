@@ -455,6 +455,7 @@ Register-form email/invite fields still appear with the site config, but switchi
 
 #### 14.3.2 On-device Agent (P4)
 
+- **Model backend (confirmed 2026-12-15)**: the browser's built-in AI is the default; no WebGPU/WASM weights are bundled, and a deterministic echo is used when unavailable.
 - `core/ondevice/envelope.ts` defines the pre-encryption Agent envelope `{v:1,kind:"agent",agent,text}`; `core/ondevice/agent.ts` prefers the browser's built-in AI (`window.ai.languageModel` / `LanguageModel`) and falls back to a deterministic echo, always without network requests.
 - `stores/conversations.ts` `sendAgentLocal`: sends the prompt as a normal E2EE message first, then decrypts local history, generates the reply, wraps it in the envelope, encrypts via `wireContent` and sends it as a normal `chat`; `pushAgentEnvelope`'s optimistic message carries `senderKind='agent'` and sender snapshots, preserved when the server echoes ciphertext.
 - All decrypt paths go through `applyPlainToMessage`: an envelope sets `senderKind/senderAgentName/senderAgentAvatarColor`, otherwise plain text. `MessageRow`'s `mine` is false for Agent bubbles so they render on the left.
