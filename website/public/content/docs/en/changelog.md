@@ -312,13 +312,14 @@ Review found four high-severity defects in the first version (including "calls c
 - **WASM server runtime (migration 0036)**: added `runtime: "wasm"` server plugins executed in a restricted WASI sandbox via `wazero`. Admins can upload a `.wasm` up to 8 MB; routes with `handler: true` are dispatched to the plugin, and `public: true` allows anonymous access.
 - **Host capabilities**: added per-plugin KV, guarded outbound HTTP, `ai.chat`, and `auth.qr.*`. QR tickets reuse the existing mobile confirmation flow and one-time login state.
 - **Server-side AI proxy**: added `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` (optional `AI_ALLOW_PRIVATE`). User plugins call `api.ai.chat()` and never receive the key. Added the `ai-chat.plugin.js` example.
-- **Examples and docs**: added `page-kit.plugin.js` (SDK v3 user page) and `server-hello.plugin.json` (server plugin); the website plugin market lists the downloadable example, and the plugin guide is split into user-plugin and server-plugin parts.
+- **Examples and docs**: added `plugins/server-examples/qr-kit` WASM source, manifest and build script; SDK is now v4 and the plugin guide documents the WASM ABI, host APIs and AI configuration.
 
 ### Two-layer plugin system
 
 - **Full pages for user plugins (SDK v3)**: added `ui:page` permission and `api.addPage/setPage/removePage`; plugins can register complete pages with titles, icons and declarative UI bodies. Added the `/plugin/:pluginId/:pageId` route, page action callbacks and plugin-drawer entries.
 - **Account-level server data**: added `data` permission and `api.data.get/set/remove/keys`. Plugin data is stored server-side per user, plugin and key, so it survives device changes and browser cache clears; each value is capped at 64 KB.
 - **Admin server plugins**: admins can install site-wide plugins from a JSON manifest, providing pages, static or proxied APIs, `message:new` event hooks and scheduled jobs. External endpoints must be HTTPS, listed in `allowedHosts` and protected by SSRF checks; webhooks carry an HMAC signature and all admin actions are audited.
+- **Examples and docs**: added `page-kit.plugin.js` (SDK v3 user page) and `server-hello.plugin.json` (server plugin); the website plugin market lists the downloadable example, and the plugin guide is split into user-plugin and server-plugin parts.
 - **Integration fixes**: registered `ui:page` / `data` in the backend manifest permission table (SDK v3 plugins were otherwise rejected); excluded `/api/ext` from gzip, preventing small plugin responses from being incorrectly labelled `Content-Encoding: gzip`.
 
 ### Plugin capabilities (SDK v2)

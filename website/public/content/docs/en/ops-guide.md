@@ -482,7 +482,16 @@ Every performance change must be compared against a baseline under the **same lo
 
    Result: no handshake failures at 10k; median message P99 106.1ms vs 107.5ms, i.e. −1.4ms, within the <10ms target. The single 395ms run was not reproducible and is recorded as environmental noise. These numbers describe loopback only, not production capacity.
 
-4. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
+4. **Agent SLO**: `scripts/agent-slo-bench.mjs` triggers `N` `agent.invoke` calls against a conversation with a bound Agent, prints first-delta/total P50/P95/P99 and scrapes `modernchat_agent_slo_*`:
+
+   ```bash
+   BASE_URL=http://127.0.0.1:8080 TOKEN='<JWT>' CONV_ID=2 AGENT_ID=1 N=20 GAP_MS=1000 \
+     node scripts/agent-slo-bench.mjs
+   ```
+
+   Raise the test Agent's `ratePerMin` to ≥60 first (the default 6/min would throttle), and run against a **real AI upstream**. First-token P95 <800ms is the target; if it misses, record the baseline instead of changing the threshold. The 10k WS baseline still uses the k6 script in step 2; Agent SLO does not replace the connection baseline.
+
+5. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
 
 **Acceptance**: under the same load, send-ACK P99, reconnect traffic, SQL count, heap and goroutine peaks must improve on or match the baseline — not just the mean. Under overload, queues, connections, plugins and DB waits must all be bounded so failures cannot grow resources without limit. Do not fabricate capacity or speedup numbers — no conclusion for scenarios that were not actually run.
 

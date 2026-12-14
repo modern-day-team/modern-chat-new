@@ -460,7 +460,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - panic：Recover 中间件 → 500 + error 级含堆栈
 - 健康检查 `GET /api/health` 免鉴权
 - Agent SLO：`modernchat_agent_slo_runs_total{status}` / `run_duration_seconds_sum|count` / `first_token_seconds_sum|count` / `tool_calls_total` / `approvals_total`，进程内原子计数、无高基数标签。
-Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。
+- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。
 
 ## 9. 配置与部署
 

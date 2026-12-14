@@ -504,7 +504,16 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
    结论：万连接无握手失败；消息 P99 中位数 106.1ms vs 107.5ms，劣化 -1.4ms，满足「<10ms」；一次 395ms 抖动不可复现，按环境噪声记录。数字只代表本机回环，不代表生产容量。
 
-4. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
+4. **Agent SLO**：`scripts/agent-slo-bench.mjs` 对已绑定 Agent 的测试会话连续触发 `N` 次 `agent.invoke`，输出首 delta/总耗时 P50/P95/P99，并抓取 `modernchat_agent_slo_*`：
+
+   ```bash
+   BASE_URL=http://127.0.0.1:8080 TOKEN='<JWT>' CONV_ID=2 AGENT_ID=1 N=20 GAP_MS=1000 \
+     node scripts/agent-slo-bench.mjs
+   ```
+
+   先用测试会话把 Agent 的 `ratePerMin` 调到 ≥60（否则默认 6 次/分会限流），并在**真实 AI 上游**下跑；首 token P95 <800ms 是目标值，未达标时先记录基线，不修改阈值。万级 WS 仍用第 2 步 k6 脚本，Agent SLO 不替代连接基线。
+
+5. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
 
 **验收口径**：相同负载下，发送 ACK P99、重连流量、SQL 次数、堆内存与 goroutine 峰值必须较基线改善或持平，不能只改善平均分；过载时队列、连接、插件与 DB 等待均有上限，故障不得演变为无界资源增长。拒绝编造容量或性能提升数字——没跑过的场景不写结论。
 

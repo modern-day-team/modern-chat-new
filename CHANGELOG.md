@@ -361,7 +361,7 @@
 ### 插件能力全景扩展（SDK v5）
 
 - **用户插件 API 扩展**：新增 `conv:write`、`file:upload` 权限和 `api.conv.*` / `api.message.*` / `api.users.block*` / `api.file.upload`；插件可创建/管理会话、读写消息历史、撤回/编辑/收藏/举报消息、上传文件，仍全部经过宿主权限校验。
-- **描述式 UI 扩展**：新增 `textarea` / `checkbox` / `switch` / `segmented` 四种交互控件，插件面板从静态展示升级为可收集输入、切换模式的轻量工具面板；继续沿用白名单与原始值 props 安全边界。
+- **描述式 UI 扩展**：新增 `tabs` / `steps` / `empty` / `loading` / `upload` 五类白名单组件；`upload` 由宿主读取文件并限制 1MB，插件拿不到 DOM File 对象。
 - **服务端 WASM 宿主 API 扩展**：新增 `message.send`、`conv.list`、`conv.members`、`user.get`、`user.search`、`notification.push`，配套 `server:message` / `server:conv` / `server:user` 权限；所有业务动作绑定当前用户，公开路由不能伪造身份。
 - **示例**：新增 `power-kit.plugin.js`，集中演示会话管理、消息历史、文件上传和新 UI 控件。
 
@@ -370,18 +370,21 @@
 - **WASM 服务端运行时（迁移 0036）**：新增 `runtime: "wasm"` 服务端插件，使用 `wazero` 在受限 WASI 沙箱中执行；支持管理员上传 8MB 内的 `.wasm`，路由通过 `handler: true` 交给插件，`public: true` 可匿名访问。
 - **宿主能力**：新增插件专属 KV、受控 HTTP、`ai.chat` 与 `auth.qr.*`；扫码票据复用本站手机确认与一次性登录态，不复制认证逻辑。
 - **服务端统一 AI 代理**：新增 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（可选 `AI_ALLOW_PRIVATE`），用户插件通过 `api.ai.chat()` 使用，密钥只存在服务端；新增 AI 对话示例 `ai-chat.plugin.js`。
-- **示例与文档**：新增 `plugins/examples/search-kit.plugin.js`，演示消息搜索、草稿、剪贴板、存储管理与新控件；官网插件市场同步可下载副本，`docs/plugins/插件开发.md`、`README.md`、SDK 类型声明同步更新。无新增 manifest 权限名，无需后端改动。
+- **示例与文档**：新增 `plugins/server-examples/qr-kit` WASM 扫码插件源码、manifest 与构建脚本；SDK 升到 v4，插件开发文档补 WASM ABI、宿主 API 与 AI 配置。
 
 ### 插件体系（双层架构）
 
 - **用户插件完整页面（SDK v3）**：新增 `ui:page` 权限与 `api.addPage/setPage/removePage`，插件可向主站注册带标题、图标和描述式 UI 的完整页面；新增 `/plugin/:pluginId/:pageId` 路由、页面动作回传与插件抽屉入口。
 - **用户级服务端数据**：新增 `data` 权限与 `api.data.get/set/remove/keys`，插件数据按「用户 + 插件 + key」存服务端，换设备与清浏览器缓存都不丢；单值 ≤64KB。
 - **管理员服务端插件**：管理员可在后台用 JSON manifest 安装全站插件，支持全站页面、静态 / 代理 API、`message:new` 事件订阅与定时任务；外部地址强制 HTTPS + `allowedHosts` + SSRF 防护，Webhook 带 HMAC 签名，所有管理动作写入审计。
+- **示例与文档**：新增 `page-kit.plugin.js`（SDK v3 用户页面）与 `server-hello.plugin.json`（服务端插件）；官网插件市场登记可下载示例，插件开发指南按用户插件 / 服务端插件两部分重写。
 - **集成期修复**：后端 manifest 权限表补齐 `ui:page` / `data`（否则 SDK v3 插件安装被拒）；`/api/ext` 动态插件接口排除 gzip，避免小响应被错误加上 `Content-Encoding: gzip` 导致前端解析失败。
 
 ### 插件能力增强（SDK v2）
 
 - **宿主 API 扩展**：新增会话列表 `conv.list`、全局消息搜索 `messages.search`、当前会话草稿 `draft.get/set`、只写剪贴板 `clipboard.writeText`、插件存储 `storage.remove/keys`；SDK 版本升到 `v2`，旧插件无需改动。新能力全部复用既有权限名：读正文仍要求 `message:read`，草稿 / 剪贴板要求 `ui:host`，存储要求 `storage`。
+- **描述式 UI 扩展**：新增 `textarea` / `checkbox` / `switch` / `segmented` 四种交互控件，插件面板从静态展示升级为可收集输入、切换模式的轻量工具面板；继续沿用白名单与原始值 props 安全边界。
+- **示例与文档**：新增 `plugins/examples/search-kit.plugin.js`，演示消息搜索、草稿、剪贴板、存储管理与新控件；官网插件市场同步可下载副本，`docs/plugins/插件开发.md`、`README.md`、SDK 类型声明同步更新。无新增 manifest 权限名，无需后端改动。
 
 ### 安全与部署加固
 
