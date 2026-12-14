@@ -442,6 +442,7 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 
 - Health check: `GET /api/health` (no auth)
 - Version info: `GET /api/version`
+- agentd: `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`; Agent SLO lives under `modernchat_agent_slo_*` (runs/duration/first_token/tool_calls/approvals).
 - Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
 - Runtime baselines: `modernchat_goroutines`, `modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`, and DB pool `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`. A steadily rising `wait_count_total` means requests are queuing for a connection (pool saturation); correlate with slow-query logs. All are O(1) reads (`Stats()` / `ReadMemStats`) with no extra queries
 

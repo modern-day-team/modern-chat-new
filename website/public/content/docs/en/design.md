@@ -987,3 +987,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Approval integration**: `sandbox_echo` is `external` risk and only runs after the P1 approval card is approved; rejection/timeout skips execution. Its result returns to the model as a tool message.
 - **Operations**: `/healthz` for probes and `/metrics` for `agentd_tool_total/errors/active`; the main service logs only "sandbox execution failed", never the input body.
 - **Boundaries**: agentd shares no database with the main service and does no cross-host scheduling; there is no module signature/source verification (admins place modules and restart); no per-module quota beyond the process gate/memory/timeout. Slow tools occupy only agentd slots and the run goroutine, not Hub message dispatch.
+### 13.36 Agent SLO metrics (P5, first slice, 2026-12-15)
+
+- **Metrics**: `/api/metrics` adds `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`, `run_duration_seconds_sum/count`, `first_token_seconds_sum/count`, `tool_calls_total` and `approvals_total`. All are process-local atomics with no user/conversation labels, avoiding high cardinality.
+- **Collection points**: `handleAgentInvoke` counts started after creating the run; `finishAgentRun` counts done/failed/canceled and duration on a terminal transition; `agentBatcher` records first-token latency on the first text delta; `runAgentTool` / `runApprovedTool` count tools and approvals.
+- **Use**: first-token P95, run success rate and tool/approval rates can be paneled in Prometheus/Grafana; the P0 first-token target becomes observable data, though this slice does not set a hard threshold.
+- **Boundaries**: counts are per process (aggregate per replica, consistent with ADR-0001 single-instance); they reset on restart; only sum/count (mean) is exposed, not high-precision histograms — per-Agent/user P95 histograms are future work.

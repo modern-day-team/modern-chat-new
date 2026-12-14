@@ -23,6 +23,7 @@
 - **Agent 审计链（P1 第一批）**：迁移 0044 给 `agent_audits` 加 `prev_hash` / `hash` 与链头表 `agent_audit_heads`（`ExpectedVersion` 43→44）；每条审计在同一事务内先确保链头、再行锁读取并追加，hash 覆盖审计元数据的规范化 JSON（不含 prompt/回复正文）。`GET /api/agents/:id/audits/verify` 重算整链并返回 `{ok,count,brokenAt?}`；P0 存量空 hash 行视为链前历史。改字段、删中间行、删尾行都会定位到断链处。
 - **Agent 工具审批（P1 第三批）**：`runAgent` 改为最多 3 轮工具循环（OpenAI tools + `tool_calls` 聚合），内置 `conv_search`（只读自动执行）与 `conv_send`（写，需审批）；迁移 0045 新增 `agent_approvals`，WS 新增 `agent.approve` 上行与 `agent_tool_call` / `agent_approval` 下行；批准后 2 分钟有效，拒绝/超时不执行且继续模型循环。工具事件与文本增量共用 `(runId, seq)` 重放，审计链记录 tool.* 行；前端新增审批卡片。
 - **Agent WASM 沙箱 agentd（P2）**：新增独立 `cmd/agentd`（HTTP + `AGENTD_TOKEN`），WASM 工具经 wazero + WASI 在独立进程执行，带 64 MiB 内存上限、超时、8 路并发闸门与 64 KiB 输出上限；服务端新增 `AGENTD_ADDR`/`AGENTD_TOKEN`/`AGENTD_TIMEOUT_SECONDS`，`sandbox_echo`（external，需审批）未配置时明确拒绝。agentd 仅监听回环/内网，工具名/路径双重校验，WASI 默认无网络与宿主文件系统；`/healthz`/`/metrics` 可观测。部署与安全边界见运维手册 §10、设计文档 §13.35。
+- **Agent SLO 指标（P5 第一批）**：`/api/metrics` 新增 `modernchat_agent_slo_runs_total{status}`、`run_duration_seconds_sum|count`、`first_token_seconds_sum|count`、`tool_calls_total`、`approvals_total`；在 run 启动/终态、首个文本增量、工具/审批处采集，进程内原子计数、无高基数标签。
 - **性能与故障基线**：`/api/metrics` 新增 `modernchat_heap_alloc_bytes` / `heap_sys_bytes` 与 DB 池 `open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`，补齐提案要求的堆内存与 DB 池等待观测面（O(1) 读取、无高基标签）。新增限流 `NormalizeIP` 与指标 `render` 的 Go 微基准、`scripts/baseline-ws.k6.js`（稳态心跳 RTT / 重连惊群 / 优雅停机排水三场景），并把可证伪验收口径写入运维手册 §6.1 与 `tests/README.md`。微基准与压测脚本只建立基线，不虚构容量或性能提升数字。
 - **Outbox 死信重放与有界异步队列**：`message_outbox` 超过 10 次重试的死信行不再无声停留——新增 `GET /api/admin/outbox/failed`（脱敏列表，不含成员快照/插件数据）与 `POST /api/admin/outbox/:id/replay`（仅 failed 行可重放，清零计数重新入队，写审计），接口先写入后端需求规格 §3.2；DB 集成用例覆盖死信/重放全链路。服务端插件的事件广播与定时任务出站从「每事件一个裸 goroutine」改为固定 8 worker + 256 队列的有界池（`internal/bounded`），满载明确丢弃并告警，停机排空在途任务，避免慢端点把 goroutine 打爆。DB 连接池改由 `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` / `DB_CONN_MAX_LIFETIME_MINUTES` 配置（默认 200/50/60min，非法回退），多实例按 MySQL 预算分配总量。接口/配置文档、`.env.example` 与 CHANGELOG 已同步。
 - **端到端加密 E2EE（会话级 opt-in）**：新增 `web/src/core/crypto/`（X25519 身份密钥 + 口令派生备份 + ECDH/HKDF 会话密钥包装 + AES-256-GCM 消息信封 `enc1.`），`stores/e2ee.ts` 管理密钥环与收发加解密；服务端迁移 0042 建三张 E2EE 表 + 七个 REST 接口（公钥/备份/会话密钥封装/开关/GC 保护集）。开启后服务端只存密文，敏感词/搜索/预览/@提醒对加密会话降级，消息预览与收藏显示占位；消息区标题栏提供设置口令、跨设备恢复、开关与补发密钥 UI。消息字段零变更（`enc1.` 为 content 内自描述前缀）；开关状态另增下行帧 `e2ee_state`，已同步金样本与 desktop/mobile 副本。设计、威胁模型、降级矩阵见设计文档 §13.28，实施见 §13.29，安全加固见 §13.30。限制：无前向保密，群成员变更需手动补发密钥，口令丢失不可恢复。
@@ -360,7 +361,7 @@
 ### 插件能力全景扩展（SDK v5）
 
 - **用户插件 API 扩展**：新增 `conv:write`、`file:upload` 权限和 `api.conv.*` / `api.message.*` / `api.users.block*` / `api.file.upload`；插件可创建/管理会话、读写消息历史、撤回/编辑/收藏/举报消息、上传文件，仍全部经过宿主权限校验。
-- **描述式 UI 扩展**：新增 `tabs` / `steps` / `empty` / `loading` / `upload` 五类白名单组件；`upload` 由宿主读取文件并限制 1MB，插件拿不到 DOM File 对象。
+- **描述式 UI 扩展**：新增 `textarea` / `checkbox` / `switch` / `segmented` 四种交互控件，插件面板从静态展示升级为可收集输入、切换模式的轻量工具面板；继续沿用白名单与原始值 props 安全边界。
 - **服务端 WASM 宿主 API 扩展**：新增 `message.send`、`conv.list`、`conv.members`、`user.get`、`user.search`、`notification.push`，配套 `server:message` / `server:conv` / `server:user` 权限；所有业务动作绑定当前用户，公开路由不能伪造身份。
 - **示例**：新增 `power-kit.plugin.js`，集中演示会话管理、消息历史、文件上传和新 UI 控件。
 
@@ -369,21 +370,18 @@
 - **WASM 服务端运行时（迁移 0036）**：新增 `runtime: "wasm"` 服务端插件，使用 `wazero` 在受限 WASI 沙箱中执行；支持管理员上传 8MB 内的 `.wasm`，路由通过 `handler: true` 交给插件，`public: true` 可匿名访问。
 - **宿主能力**：新增插件专属 KV、受控 HTTP、`ai.chat` 与 `auth.qr.*`；扫码票据复用本站手机确认与一次性登录态，不复制认证逻辑。
 - **服务端统一 AI 代理**：新增 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`（可选 `AI_ALLOW_PRIVATE`），用户插件通过 `api.ai.chat()` 使用，密钥只存在服务端；新增 AI 对话示例 `ai-chat.plugin.js`。
-- **示例与文档**：新增 `plugins/server-examples/qr-kit` WASM 扫码插件源码、manifest 与构建脚本；SDK 升到 v4，插件开发文档补 WASM ABI、宿主 API 与 AI 配置。
+- **示例与文档**：新增 `plugins/examples/search-kit.plugin.js`，演示消息搜索、草稿、剪贴板、存储管理与新控件；官网插件市场同步可下载副本，`docs/plugins/插件开发.md`、`README.md`、SDK 类型声明同步更新。无新增 manifest 权限名，无需后端改动。
 
 ### 插件体系（双层架构）
 
 - **用户插件完整页面（SDK v3）**：新增 `ui:page` 权限与 `api.addPage/setPage/removePage`，插件可向主站注册带标题、图标和描述式 UI 的完整页面；新增 `/plugin/:pluginId/:pageId` 路由、页面动作回传与插件抽屉入口。
 - **用户级服务端数据**：新增 `data` 权限与 `api.data.get/set/remove/keys`，插件数据按「用户 + 插件 + key」存服务端，换设备与清浏览器缓存都不丢；单值 ≤64KB。
 - **管理员服务端插件**：管理员可在后台用 JSON manifest 安装全站插件，支持全站页面、静态 / 代理 API、`message:new` 事件订阅与定时任务；外部地址强制 HTTPS + `allowedHosts` + SSRF 防护，Webhook 带 HMAC 签名，所有管理动作写入审计。
-- **示例与文档**：新增 `page-kit.plugin.js`（SDK v3 用户页面）与 `server-hello.plugin.json`（服务端插件）；官网插件市场登记可下载示例，插件开发指南按用户插件 / 服务端插件两部分重写。
 - **集成期修复**：后端 manifest 权限表补齐 `ui:page` / `data`（否则 SDK v3 插件安装被拒）；`/api/ext` 动态插件接口排除 gzip，避免小响应被错误加上 `Content-Encoding: gzip` 导致前端解析失败。
 
 ### 插件能力增强（SDK v2）
 
 - **宿主 API 扩展**：新增会话列表 `conv.list`、全局消息搜索 `messages.search`、当前会话草稿 `draft.get/set`、只写剪贴板 `clipboard.writeText`、插件存储 `storage.remove/keys`；SDK 版本升到 `v2`，旧插件无需改动。新能力全部复用既有权限名：读正文仍要求 `message:read`，草稿 / 剪贴板要求 `ui:host`，存储要求 `storage`。
-- **描述式 UI 扩展**：新增 `textarea` / `checkbox` / `switch` / `segmented` 四种交互控件，插件面板从静态展示升级为可收集输入、切换模式的轻量工具面板；继续沿用白名单与原始值 props 安全边界。
-- **示例与文档**：新增 `plugins/examples/search-kit.plugin.js`，演示消息搜索、草稿、剪贴板、存储管理与新控件；官网插件市场同步可下载副本，`docs/plugins/插件开发.md`、`README.md`、SDK 类型声明同步更新。无新增 manifest 权限名，无需后端改动。
 
 ### 安全与部署加固
 

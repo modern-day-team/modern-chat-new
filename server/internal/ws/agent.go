@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/agenttool"
+	"github.com/modern-day-team/modern-chat-new/server/internal/metrics"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/plugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
@@ -305,6 +306,7 @@ func (h *Hub) handleAgentInvoke(c *Client, f *clientFrame) {
 		h.sendAgentInvokeError(c, f, "Agent 启动失败，请稍后再试")
 		return
 	}
+	metrics.ObserveAgentRunStart()
 	h.recordAgentAudit(run, agent, "run.start", model.AgentRunRunning, sha256Hex(prompt.Content), "", "")
 	h.ToUsers(members, agentStartFrame(run))
 
@@ -380,10 +382,11 @@ func (h *Hub) handleAgentCancel(c *Client, f *clientFrame) {
 // agentBatcher 把 token 聚合为 250ms / 512B 的增量批次：先写库再广播，
 // 客户端按 (runId, seq) 去重，断线可从 afterSeq 续读。
 type agentBatcher struct {
-	h       *Hub
-	runID   uint64
-	convID  uint
-	members []uint
+	h         *Hub
+	runID     uint64
+	convID    uint
+	members   []uint
+	startedAt time.Time
 
 	mu   sync.Mutex
 	buf  strings.Builder
@@ -392,8 +395,12 @@ type agentBatcher struct {
 }
 
 func newAgentBatcher(h *Hub, run *model.AgentRun, members []uint) *agentBatcher {
+	started := time.Now()
+	if run.StartedAt != nil {
+		started = *run.StartedAt
+	}
 	return &agentBatcher{
-		h: h, runID: run.ID, convID: run.ConversationID, members: members,
+		h: h, runID: run.ID, convID: run.ConversationID, members: members, startedAt: started,
 		// 首 token 立即落一批，慢模型下客户端不必等第二个 token。
 		last: time.Now().Add(-time.Second),
 	}
@@ -412,6 +419,9 @@ func (b *agentBatcher) Add(text string) error {
 func (b *agentBatcher) flushLocked() error {
 	if b.buf.Len() == 0 {
 		return nil
+	}
+	if b.seq == 0 {
+		metrics.ObserveAgentFirstToken(time.Since(b.startedAt))
 	}
 	text := b.buf.String()
 	b.buf.Reset()
@@ -686,6 +696,7 @@ func toolCallsPayload(calls []agentToolCall) []map[string]any {
 
 // runAgentTool 校验并执行一次工具调用；写/外部副作用工具先落审批并等待人类决定。
 func (h *Hub) runAgentTool(ctx context.Context, run *model.AgentRun, agent *model.Agent, conv *model.Conversation, members []uint, call agentToolCall, registry *agenttool.Registry, batcher *agentBatcher) string {
+	metrics.ObserveAgentToolCall()
 	tool, ok := registry.Get(call.Name)
 	if !ok {
 		seq, _ := batcher.AddEvent("tool_call", ginH{"tool": call.Name, "risk": "unknown", "argsSummary": ""})
@@ -759,6 +770,7 @@ func (h *Hub) runApprovedTool(ctx context.Context, run *model.AgentRun, agent *m
 		Args: string(mustJSON(args)), Status: model.AgentApprovalPending,
 		CreatedAt: now, ExpiresAt: &expires,
 	}
+	metrics.ObserveAgentApproval()
 	if err := h.deps.Agents.CreateApproval(approval); err != nil {
 		slog.Error("agent approval create", "err", err.Error(), "run", run.ID)
 		return "审批创建失败，工具未执行"
@@ -1054,6 +1066,11 @@ func (h *Hub) finishAgentRun(run *model.AgentRun, agent *model.Agent, members []
 	if !ok {
 		return // 已被取消/完成，终态与广播由先到者负责
 	}
+	started := time.Now()
+	if run.StartedAt != nil {
+		started = *run.StartedAt
+	}
+	metrics.ObserveAgentRunEnd(status, time.Since(started))
 	action := "run.end"
 	switch status {
 	case model.AgentRunCanceled:

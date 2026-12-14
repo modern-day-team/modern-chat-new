@@ -443,6 +443,7 @@ HTTP status + `{"error": "<Chinese message>"}`. Messages are shown to users dire
 - Slow queries: GORM `SlowThreshold=200ms` logs a warning
 - panics: Recover middleware → 500 + error-level with stack
 - Health check `GET /api/health`, no auth
+- Agent SLO: `modernchat_agent_slo_runs_total{status}` / `run_duration_seconds_sum|count` / `first_token_seconds_sum|count` / `tool_calls_total` / `approvals_total` — process-local atomic counters with no high-cardinality labels.
 - Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty
 
 ## 9. Config & Deployment
