@@ -1006,6 +1006,13 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 无 Markdown；长回复以纯文本呈现。
 - 审计链、月度分区、agentd、MCP、端侧 Agent 均未实现。
 
+### 13.32 Agent 审计链（P1 第一批，2026-12-15）
+
+- **目标**：把 P0 的行级审计升级为 append-only 哈希链，能发现字段篡改、中间行删除与尾行删除；不引入外部锚定或区块链，自托管场景以「链头单独存储 + 校验接口」为边界。
+- **表结构**：迁移 0044 给 `agent_audits` 加 `prev_hash` / `hash` 与 `idx_agent_audits_hash`，新建 `agent_audit_heads(agent_id PK, last_hash, last_id, updated_at)`；`ExpectedVersion` 43→44，AutoMigrate 同步。
+- **追加**：`RecordAudit` 在同一事务内先 `INSERT ... ON DUPLICATE KEY` 确保链头存在，再 `SELECT ... FOR UPDATE` 锁链头；`hash = sha256(规范化 JSON{prev,runId,agentId,ownerId,conversationId,actorId,action,risk,status,inputHash,outputHash,detail,createdAt})`，写审计后更新链头。行锁让并发追加串行化，不会分叉。
+- **校验**：`GET /api/agents/:id/audits/verify` 按 id 升序重算每条 hash，并核对 `prev_hash` 与链头最后 hash；返回 `{ok,count,brokenAt?}`。P0 存量空 hash 行视为链前历史跳过；改字段、删中间行、删尾行都会定位到 `brokenAt`。
+- **边界**：链按 Agent 独立；链头与审计行在同一数据库，拥有 DB 写权限的攻击者可以同时改两者（本设计不承诺防有写权限的攻击者）；不做月度分区/冷存，P2 视数据量再定；哈希只覆盖审计元数据，不含 prompt/回复正文。
 ### 13.33 Agent 工具注册表与 OpenAI tool_calls 解析（P1 第二批，2026-12-15）
 
 - **注册表**：`internal/agenttool` 定义工具元数据（name/description/parameters JSON Schema/risk），name 必须匹配 `^[a-zA-Z0-9_-]{1,64}$`（OpenAI tools 约束），重复注册/非法风险等级直接报错。`Definitions()` 直接产出 chat/completions 的 `tools` 数组，顺序稳定。

@@ -45,9 +45,16 @@ type Message struct {
 	ConversationID uint `gorm:"index;uniqueIndex:idx_conv_clientmsg,priority:1" json:"conversationId"`
 	// SenderID 建索引：后台用户详情要按发送者统计消息数（迁移 0021），
 	// 没有索引时是百万行全表扫描
-	SenderID    uint   `gorm:"index:idx_messages_sender" json:"senderId"`
-	ClientMsgID string `gorm:"size:36;uniqueIndex:idx_conv_clientmsg,priority:2" json:"clientMsgId"`
-	MsgType     string `gorm:"size:32;default:text" json:"msgType"`
+	SenderID uint `gorm:"index:idx_messages_sender" json:"senderId"`
+	// SenderKind 缺省 user；agent 消息 sender_id=0，发送者信息走快照字段。
+	SenderKind string `gorm:"size:8;not null;default:user" json:"senderKind,omitempty"`
+	// SenderAgentID 可空：仅 Agent 消息写入；普通用户消息保持 NULL。
+	SenderAgentID *uint64 `gorm:"index:idx_messages_sender_agent" json:"senderAgentId,omitempty"`
+	// Agent 名称/头像色快照：改名或解绑后历史消息仍能正确渲染。
+	SenderAgentName        string `gorm:"size:30;not null;default:''" json:"senderAgentName,omitempty"`
+	SenderAgentAvatarColor string `gorm:"size:16;not null;default:''" json:"senderAgentAvatarColor,omitempty"`
+	ClientMsgID            string `gorm:"size:36;uniqueIndex:idx_conv_clientmsg,priority:2" json:"clientMsgId"`
+	MsgType                string `gorm:"size:32;default:text" json:"msgType"`
 	// Content TEXT：后台允许单条消息最长 5000 字符，VARCHAR(1000) 会报 1406 或静默截断
 	Content    string `gorm:"type:text" json:"content"`
 	IsRecalled bool   `json:"isRecalled"`

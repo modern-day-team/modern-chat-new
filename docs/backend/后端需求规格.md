@@ -82,7 +82,7 @@ AgentRun        { id, convId, agentId, userId, triggerMessageId,
                   lastSeq, error?, messageId?, startedAt, endedAt? }
 AgentRunEvent   { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
 AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, status,
-                  inputHash, outputHash, detail, createdAt }
+                  prevHash, hash, inputHash, outputHash, detail, createdAt }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // 按 name 聚合
@@ -272,11 +272,12 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/conversations/:id/agent-runs` | 会话成员 | `?limit=1..50`（默认 20）→ `AgentRun[]`（新→旧）；断线后据此查找运行中的 run |
 | GET `/api/conversations/:id/agent-runs/:runId` | 会话成员 | `?afterSeq=0` → `{run: AgentRun, events: AgentRunEvent[]}`；events 按 seq 升序、只返回 seq>afterSeq 的增量 |
 | GET `/api/agents/:id/audits` | owner | `?limit=1..200`（默认 50）→ `{audits: AgentAudit[]}`；不返回 prompt/回复正文，只给哈希 |
+| GET `/api/agents/:id/audits/verify` | owner | 校验该 Agent 的 append-only 哈希链 → `{ok, count, brokenAt?}`；`count` 为已验证的带 hash 行数，`brokenAt` 为断链处审计 id（尾部/链头不一致时为 head.last_id） |
 
 - **调用入口只走 WS `agent.invoke`**，不提供 REST 发消息接口；REST 只负责管理、绑定与重放。
 - **E2EE 会话**：`conversations.e2ee_enabled=1` 时服务端拒绝 `agent.invoke`（`agent_error.reason="加密会话暂不支持服务端 Agent"`），不创建 prompt 消息；端侧 Agent 属 P4。
 - **配额**：每次 invoke 同时受消息限流（20/min）、`Agent.ratePerMin`（按调用者）与 `Agent.dailyLimit`（按调用者每日 run 数）约束；超限返回 `agent_error`，不创建 prompt 消息。
-- **审计**：run 开始/结束/失败/取消各写一行 `agent_audits`；P0 只做行级留痕，哈希链在 P1。
+- **审计**：run 开始/结束/失败/取消各写一行 `agent_audits`；P1 起每行带 `prevHash/hash`，按 Agent 维护 `agent_audit_heads` 链头并在同一事务内行锁追加。P0 存量空 hash 行视为链前历史，校验时跳过；改字段/删中间行/删尾行都会在校验中定位到 `brokenAt`。
 
 ### 3.3 WebSocket（`/ws`）
 
@@ -370,7 +371,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | Agent 绑定 | 只能绑定自己创建的 Agent；同一会话重复绑定幂等；成员可调用已绑定的 enabled Agent；解绑不删除历史消息 |
 | Agent run | `(conversation_id, trigger_message_id)` 唯一，同一 prompt 最多一个 run；`last_seq` 与 `agent_run_events` 在同一事务内推进 |
 | Agent 消息 | `messages.sender_kind='agent'` 时 `sender_id=0`、`sender_agent_id` 非空；未读计数与普通消息一致 |
-| Agent 审计 | 每次 run 开始/结束/失败/取消各一行；只存 prompt/回复的 sha256，不存正文；P0 不提供链式校验 |
+| Agent 审计 | 每次 run 开始/结束/失败/取消各一行；只存 prompt/回复的 sha256，不存正文；P1 起按 Agent 建 `prev_hash`/`hash` 链，`agent_audit_heads` 行锁追加 |
 | Agent 输出 | 按不可信文本处理：只走插值渲染，禁用 `v-html`；不进入敏感词/chatcard 深校验以外的可信通道 |
 | friends | 唯一索引 `uk_friends_pair (user_id, friend_id)`（迁移 0025）；同对可存在两条方向相反记录，但同一方向不能重复。同意好友时反向记录使用 upsert，避免互发申请撞索引。另建 `idx_friends_friend_status (friend_id, status)`（迁移 0031）服务按 `friend_id` 的反查 |
 | email_codes | 唯一索引 `uk_email_codes_email_purpose (email, purpose)`（迁移 0025）；发码在事务内行锁并原地重置单行，冷却不可绕过 |

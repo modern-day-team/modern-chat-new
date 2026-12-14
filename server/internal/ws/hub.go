@@ -71,10 +71,24 @@ type Deps struct {
 	PushSubs *store.PushStore
 	// Events 服务端插件事件总线（message:new 等；可为 nil）
 	Events *serverplugin.Runtime
+	// Agents Agent 身份 / 运行 / 审计（Agent 运行时；可为 nil 时拒绝调用）
+	Agents *store.AgentStore
+	// AgentAI 服务端 AI 网关配置；Enabled=false 时 agent.invoke 直接回绝。
+	AgentAI AgentAIOptions
 	// ClusterBus 跨实例事件总线（可为 nil：单实例部署不广播踢线）
 	Broadcaster EventBroadcaster
 	// ClusterEvents 接收其它实例的踢线事件（可为 nil）
 	ClusterEvents EventSubscriber
+}
+
+// AgentAIOptions 是 Hub 执行 Agent run 所需的 AI 配置（与 /api/ai/chat 共用一套）。
+type AgentAIOptions struct {
+	Enabled      bool
+	BaseURL      string
+	APIKey       string
+	Model        string
+	Timeout      time.Duration
+	AllowPrivate bool
 }
 
 // Moderation 返回审核依赖（插件宿主复用单聊拉黑校验）。
@@ -129,6 +143,8 @@ type Hub struct {
 	// relatedCache 用户「相关受众」短 TTL 缓存（见 presence.go）：上下线广播
 	// 每次要取同会话全部成员 ∪ 好友，最热的高频查库路径之一。
 	relatedCache sync.Map // userID -> *relatedEntry
+	// agentRunCancels runID -> context.CancelFunc：agent.cancel 取消上游流式请求。
+	agentRunCancels sync.Map
 	// calls 一对一通话的 WS 信令状态（只内存，不落库；二期再考虑跨实例共享）
 	calls *callManager
 	// sessions 登录会话表。Hub 在 main 中先于 router 构造，SessionStore 由

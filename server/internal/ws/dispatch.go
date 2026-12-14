@@ -85,6 +85,9 @@ type clientFrame struct {
 	MediaType string `json:"mediaType"`
 	SDP       string `json:"sdp"`
 	Candidate string `json:"candidate"`
+	// Agent 运行时：agent.invoke 带 agentId；agent.cancel 带 runId。
+	AgentID uint64 `json:"agentId"`
+	RunID   uint64 `json:"runId"`
 }
 
 // Dispatch 上行帧路由：先复核连接状态，再按类型分发。
@@ -134,6 +137,19 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchCall(c, &f)
+	case "agent.invoke", "agent.cancel":
+		// Agent 触发与取消：同一控制帧桶；触发还要再走消息限流（handleChat 内）。
+		if !c.allowCtrlFrame() {
+			if f.Type == "agent.invoke" {
+				h.sendAgentInvokeError(c, &f, "操作过于频繁，请稍后再试")
+			}
+			return
+		}
+		if f.Type == "agent.invoke" {
+			h.handleAgentInvoke(c, &f)
+		} else {
+			h.handleAgentCancel(c, &f)
+		}
 	default:
 		// 未知类型每帧回一个 error，同样是可被脚本放大的写压力，纳入同一令牌桶。
 		if !c.allowCtrlFrame() {
@@ -949,11 +965,22 @@ func resolveMentions(memberIDs []uint, senderID uint, want []uint) []uint {
 }
 
 func messageFrame(m *model.Message, clientMsgID string) ginH {
+	from := ginH{"id": m.SenderID}
+	if m.SenderKind == "agent" {
+		// Agent 不是 users 行：from.id=0，昵称/头像色用发送时快照，
+		// 前端据 kind=agent 走独立渲染分支，不去成员表查 senderId。
+		from["kind"] = "agent"
+		if m.SenderAgentID != nil {
+			from["agentId"] = *m.SenderAgentID
+		}
+		from["nickname"] = m.SenderAgentName
+		from["avatarColor"] = m.SenderAgentAvatarColor
+	}
 	frame := ginH{
 		"type":      "message",
 		"id":        m.ID,
 		"convId":    m.ConversationID,
-		"from":      ginH{"id": m.SenderID},
+		"from":      from,
 		"content":   m.Content,
 		"msgType":   m.MsgType,
 		"createdAt": m.CreatedAt,

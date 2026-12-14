@@ -470,3 +470,12 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 
 
 
+
+### 14.3 Agent 运行时 P0 前端（2026-12-15）
+
+- **职责拆分**：`stores/agents.ts` 只负责 Agent REST（我的 Agent / 会话绑定 / 审计）与 `AgentBrief` 缓存；消息与流式 run 状态留在 `stores/conversations.ts`，避免两个 store 互相 import。
+- **流式气泡**：`agent_start` 创建一条负 id 的临时 `Message`（`senderKind='agent'`、`clientMsgId='ar-<runId>'`、`agentRunId`），`agent_delta` 按 `(runId, seq)` 去重后追加正文；`agent_end` 或最终 `message` 帧到达时把临时消息换成服务端 `messageId`，不额外插一条重复消息。`streamTick` 只用于贴底时自动滚动（临时消息 id 不变，`lastMessageId` watcher 不会触发）。
+- **断线续读**：`resync` / `openConversation` 调 `GET /conversations/:id/agent-runs`，对 `status=running` 的 run 以 `afterSeq=0` 拉事件重建气泡；若最终消息已随 `loadLatest` 落库，则丢弃临时气泡。实时帧与重放按 seq 去重。
+- **入口**：输入框工具栏的 Agent 按钮列出当前会话已绑定且启用的 Agent；选中后显示「正在与 X 对话」chip，发送走 `agent.invoke`，正文仍以调用者普通消息落库。`AgentManagerDialog` 负责创建/启停/删除/绑定；绑定与解绑后服务端广播 `conv_change{meta:true}`，前端刷新 `AgentBrief` 缓存。
+- **安全与降级**：Agent 输出只走纯文本插值，不引入 Markdown/`v-html`；E2EE 会话禁用入口（服务端也会拒绝）；无 Agent/无绑定/接口异常时入口保持可用但给出明确空态，不白屏。
+- **验证**：`vue-tsc`、`oxlint`、`eslint`、`vitest`（192 项）与 `npm run build` 均通过；完整「注册→创建 Agent→绑定→流式回复」需 MySQL + AI 上游，属集成环境验证。

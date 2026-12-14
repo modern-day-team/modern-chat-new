@@ -3,6 +3,11 @@ import type {
   AdminGroupDetail,
   AdminGroupListResp,
   AdminGroupMessagesResp,
+  Agent,
+  AgentAudit,
+  AgentBrief,
+  AgentRun,
+  AgentRunEvent,
   AuthPayload,
   Conversation,
   ConversationMember,
@@ -330,6 +335,48 @@ export const moderationApi = {
   /** 管理员删除违规消息：站点管理员或群主/管理员可用 */
   adminDelete: (messageId: number) =>
     http.post<{ ok: true; duplicate?: boolean }>(`/messages/${messageId}/admin-delete`),
+}
+
+// ===== Agent 运行时（P0） =====
+
+export interface AgentCreateInput {
+  name: string
+  model?: string
+  systemPrompt?: string
+  avatarColor?: string
+  ratePerMin?: number
+  dailyLimit?: number
+  maxTokens?: number
+}
+
+export type AgentUpdateInput = Partial<AgentCreateInput> & { enabled?: boolean }
+
+/** Agent 路径集中拼接，避免调用处重复写模板串 */
+const agentPath = (id: number) => `/agents/${id}`
+const convAgentPath = (convId: number, agentId: number) =>
+  `/conversations/${convId}/agents/${agentId}`
+
+export const agentApi = {
+  list: () => http.get<Agent[]>('/agents'),
+  create: (body: AgentCreateInput) => http.post<Agent>('/agents', body),
+  get: (id: number) => http.get<Agent>(agentPath(id)),
+  update: (id: number, body: AgentUpdateInput) => http.patch<Agent>(agentPath(id), body),
+  remove: (id: number) => http.delete<{ ok: true }>(agentPath(id)),
+  audits: (id: number, limit = 50) =>
+    http.get<{ audits: AgentAudit[] }>(`/agents/${id}/audits`, { limit }),
+  verifyAudits: (id: number) =>
+    http.get<{ ok: boolean; count: number; brokenAt?: number }>(`/agents/${id}/audits/verify`),
+  convAgents: (convId: number) => http.get<AgentBrief[]>(`/conversations/${convId}/agents`),
+  bind: (convId: number, agentId: number) =>
+    http.post<{ ok: true }>(`/conversations/${convId}/agents`, { agentId }),
+  unbind: (convId: number, agentId: number) => http.delete<{ ok: true }>(convAgentPath(convId, agentId)),
+  runs: (convId: number, limit = 20) =>
+    http.get<AgentRun[]>(`/conversations/${convId}/agent-runs`, { limit }),
+  run: (convId: number, runId: number, afterSeq = 0) =>
+    http.get<{ run: AgentRun; events: AgentRunEvent[] }>(
+      `/conversations/${convId}/agent-runs/${runId}`,
+      { afterSeq },
+    ),
 }
 
 // ===== 插件 =====

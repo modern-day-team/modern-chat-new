@@ -148,6 +148,7 @@ func New(d Deps) *gin.Engine {
 	loginAttempts := store.NewLoginAttemptStore(d.DB)
 	moderation := store.NewModerationStore(d.DB)
 	e2eeStore := store.NewE2EEStore(d.DB)
+	agentStore := store.NewAgentStore(d.DB)
 	pushSubs := store.NewPushStore(d.DB)
 	plugins := store.NewPluginStore(d.DB)
 	pluginData := store.NewPluginDataStore(d.DB)
@@ -201,6 +202,7 @@ func New(d Deps) *gin.Engine {
 	convH := chatapi.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := chatapi.NewModerationHandler(users, convs, msgs, moderation)
 	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs, audits)
+	agentH := chatapi.NewAgentHandler(agentStore, convs, d.WS)
 	stickerH := chatapi.NewStickerHandler(stickers, d.Storage)
 	fileH := chatapi.NewFileHandler(files, convs, d.Storage)
 	pluginH := plugapi.NewPluginHandler(d.Cfg, plugins, audits)
@@ -415,6 +417,21 @@ func New(d Deps) *gin.Engine {
 		authed.PUT("/e2ee/conversations/:id/keys", e2eeLimit, e2eeH.PutConvKeys)
 		authed.PUT("/e2ee/conversations/:id", e2eeLimit, e2eeH.SetEnabled)
 		authed.PUT("/e2ee/conversations/:id/protected-urls", e2eeLimit, e2eeH.PutProtectedURLs)
+
+		// Agent 运行时 P0：身份管理、会话绑定与运行重放（发消息只走 WS agent.invoke）
+		agentManageLimit := middleware.RateLimit(newLimiter("agent", 30, 10), middleware.KeyByUID)
+		authed.GET("/agents", agentH.List)
+		authed.POST("/agents", agentManageLimit, agentH.Create)
+		authed.GET("/agents/:id", agentH.Get)
+		authed.PATCH("/agents/:id", agentManageLimit, agentH.Update)
+		authed.DELETE("/agents/:id", agentManageLimit, agentH.Delete)
+		authed.GET("/agents/:id/audits", agentH.Audits)
+		authed.GET("/agents/:id/audits/verify", agentH.VerifyAudits)
+		authed.GET("/conversations/:id/agents", agentH.ConversationAgents)
+		authed.POST("/conversations/:id/agents", agentManageLimit, agentH.Bind)
+		authed.DELETE("/conversations/:id/agents/:agentId", agentManageLimit, agentH.Unbind)
+		authed.GET("/conversations/:id/agent-runs", agentH.Runs)
+		authed.GET("/conversations/:id/agent-runs/:runId", agentH.RunDetail)
 
 		// 个人表情库（表情文件走 /api/upload?kind=sticker）
 		authed.GET("/stickers", stickerH.List)

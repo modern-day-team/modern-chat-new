@@ -958,6 +958,13 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - No Markdown rendering for long replies.
 - Audit chain, monthly partitioning, `agentd`, MCP and on-device Agent are not implemented.
 
+### 13.32 Agent audit chain (P1, first slice, 2026-12-15)
+
+- **Goal**: upgrade P0's row-level audit into an append-only hash chain that detects field tampering, middle-row deletion and tail deletion. No external anchoring or blockchain: for self-hosting the boundary is a separately stored chain head plus a verification endpoint.
+- **Schema**: migration 0044 adds `prev_hash` / `hash` and `idx_agent_audits_hash` to `agent_audits`, and creates `agent_audit_heads(agent_id PK, last_hash, last_id, updated_at)`; `ExpectedVersion` 43→44 with AutoMigrate in sync.
+- **Append**: `RecordAudit` first upserts the head (`INSERT ... ON DUPLICATE KEY`), then locks it with `SELECT ... FOR UPDATE`, computes `hash = sha256(canonical JSON{prev,runId,agentId,ownerId,conversationId,actorId,action,risk,status,inputHash,outputHash,detail,createdAt})`, inserts the audit and updates the head in one transaction. The row lock serializes concurrent appends so the chain cannot fork.
+- **Verify**: `GET /api/agents/:id/audits/verify` recomputes each hash in ascending id order and checks `prev_hash` plus the head's last hash; it returns `{ok,count,brokenAt?}`. P0 rows with an empty hash are treated as pre-chain history and skipped; field edits, middle-row deletions and tail deletions all surface as `brokenAt`.
+- **Boundaries**: chains are per Agent; the head and rows live in the same database, so an attacker with DB write access can change both (this design does not claim protection against write-capable attackers). No monthly partitioning or cold storage yet; the hash covers audit metadata only, never prompt/reply text.
 ### 13.33 Agent tool registry and OpenAI tool_calls parsing (P1, second slice, 2026-12-15)
 
 - **Registry**: `internal/agenttool` defines tool metadata (name/description/parameters JSON Schema/risk). Names must match `^[a-zA-Z0-9_-]{1,64}$` (the OpenAI tools constraint); duplicate registrations and invalid risk levels fail fast. `Definitions()` emits the chat/completions `tools` array in a stable order.

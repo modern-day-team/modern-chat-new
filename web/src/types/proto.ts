@@ -164,6 +164,8 @@ export interface Message {
   adminDeletedAt?: string | null
   /** 执行管理员删除的用户 id */
   adminDeletedBy?: number | null
+  /** 前端本地状态：流式 Agent 消息对应的 run id（历史消息没有） */
+  agentRunId?: number
   createdAt: string
   /** 前端本地状态：已发出未确认 */
   pending?: boolean
@@ -316,6 +318,9 @@ export interface AgentAudit {
   action: string
   risk: string
   status: string
+  /** P1 审计链：上一条审计的 hash（空串=链首/P0 存量行） */
+  prevHash: string
+  hash: string
   inputHash: string
   outputHash: string
   detail: string

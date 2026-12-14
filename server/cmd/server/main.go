@@ -276,6 +276,16 @@ func main() {
 		Push:       pushService,
 		PushSubs:   pluginPushSubs,
 		Events:     serverPluginRuntime,
+		// Agent 运行时：身份/运行/审计与 SSE 网关配置（与 /api/ai/chat 共用）
+		Agents: store.NewAgentStore(db),
+		AgentAI: ws.AgentAIOptions{
+			Enabled:      cfg.AIEnabled(),
+			BaseURL:      cfg.AIBaseURL,
+			APIKey:       cfg.AIAPIKey,
+			Model:        cfg.AIModel,
+			Timeout:      time.Duration(cfg.AITimeoutSeconds) * time.Second,
+			AllowPrivate: cfg.AIAllowPrivate,
+		},
 	}
 	if clusterBus != nil {
 		hubDeps.Broadcaster = clusterBus

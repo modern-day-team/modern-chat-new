@@ -34,6 +34,8 @@ export interface MessageRowCtx {
   openImageMenu(e: MouseEvent, m: Message): void
   /** 多选模式下点击消息行 = 勾选/取消（无副作用时内部自行忽略） */
   toggleSelect(m: Message): void
+  /** 取消运行中的 Agent（仅流式气泡） */
+  cancelAgent(m: Message): void
 }
 
 export const messageRowKey: InjectionKey<MessageRowCtx> = Symbol('messageRowCtx')
