@@ -462,6 +462,26 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 - 健康检查：`GET /api/health`（无需鉴权）
 - 版本信息：`GET /api/version`
 - Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
+- 运行时基线：`modernchat_goroutines`（goroutine 数）、`modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`（堆分配与系统申请量），以及 DB 池 `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`。`wait_count_total` 持续上涨说明请求在排队等连接（连接池饱和），配合慢查询日志定位；这些指标每次抓取直接读 `Stats()` / `ReadMemStats`，无额外查询
+
+### 6.1 性能与故障基线（可证伪验收）
+
+任何性能优化都要在**同一负载、同一部署形态**下对比基线，不能只看平均分。基线由三部分组成：
+
+1. **微基准**：`cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics`。覆盖限流 `NormalizeIP`（IPv4/IPv6/非法）与 `/api/metrics` 的 `render`，对比 `ns/op` 与 `B/op` 是否退化。
+2. **WS 压测**：`scripts/baseline-ws.k6.js`（需 k6 ≥ 0.50，在独立压测机运行，**不要压生产的唯一实例**）：
+
+   ```bash
+   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.13.2' \
+   K6_TOKEN='<已登录用户 JWT>' \
+   k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
+   ```
+
+   三个场景用 `K6_SCENARIO` 切换：`steady_ping`（并发爬坡下的心跳 RTT p95/p99）、`reconnect`（同时断线重连，观察握手 QPS 峰值）、`drain`（配合服务端优雅停机，验证 1001 关闭码后客户端按退避恢复）。脚本只发 `ping`，测连接与帧处理热路径，**不代表消息吞吐容量**。
+
+3. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
+
+**验收口径**：相同负载下，发送 ACK P99、重连流量、SQL 次数、堆内存与 goroutine 峰值必须较基线改善或持平，不能只改善平均分；过载时队列、连接、插件与 DB 等待均有上限，故障不得演变为无界资源增长。拒绝编造容量或性能提升数字——没跑过的场景不写结论。
 
 ```bash
 # 看某个用户当天做了什么
