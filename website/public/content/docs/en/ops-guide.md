@@ -440,6 +440,26 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 - Health check: `GET /api/health` (no auth)
 - Version info: `GET /api/version`
 - Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
+- Runtime baselines: `modernchat_goroutines`, `modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`, and DB pool `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`. A steadily rising `wait_count_total` means requests are queuing for a connection (pool saturation); correlate with slow-query logs. All are O(1) reads (`Stats()` / `ReadMemStats`) with no extra queries
+
+### 6.1 Performance & failure baselines (falsifiable acceptance)
+
+Every performance change must be compared against a baseline under the **same load and deployment shape** — averages alone are not evidence. The baseline has three parts:
+
+1. **Microbenchmarks**: `cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics`. Covers rate-limit `NormalizeIP` (IPv4/IPv6/invalid) and metrics `render`; compare `ns/op` and `B/op` for regressions.
+2. **WS load test**: `scripts/baseline-ws.k6.js` (k6 ≥ 0.50, run on a separate load machine, **never against the sole production instance**):
+
+   ```bash
+   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.13.2' \
+   K6_TOKEN='<logged-in user JWT>' \
+   k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
+   ```
+
+   Switch scenarios with `K6_SCENARIO`: `steady_ping` (heartbeat RTT p95/p99 under ramping concurrency), `reconnect` (simultaneous disconnect/reconnect, handshake QPS peak), `drain` (pair with a graceful server shutdown to verify recovery after the 1001 close code). The script only sends `ping`, exercising connection and frame-handling hot paths — **it is not a message-throughput capacity test**.
+
+3. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
+
+**Acceptance**: under the same load, send-ACK P99, reconnect traffic, SQL count, heap and goroutine peaks must improve on or match the baseline — not just the mean. Under overload, queues, connections, plugins and DB waits must all be bounded so failures cannot grow resources without limit. Do not fabricate capacity or speedup numbers — no conclusion for scenarios that were not actually run.
 
 ```bash
 # See what a user did today

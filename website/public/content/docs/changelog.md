@@ -16,6 +16,7 @@
 
 ### 新增
 
+- **性能与故障基线**：`/api/metrics` 新增 `modernchat_heap_alloc_bytes` / `heap_sys_bytes` 与 DB 池 `open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`，补齐提案要求的堆内存与 DB 池等待观测面（O(1) 读取、无高基标签）。新增限流 `NormalizeIP` 与指标 `render` 的 Go 微基准、`scripts/baseline-ws.k6.js`（稳态心跳 RTT / 重连惊群 / 优雅停机排水三场景），并把可证伪验收口径写入运维手册 §6.1 与 `tests/README.md`。微基准与压测脚本只建立基线，不虚构容量或性能提升数字。
 - **端到端加密 E2EE（会话级 opt-in）**：新增 `web/src/core/crypto/`（X25519 身份密钥 + 口令派生备份 + ECDH/HKDF 会话密钥包装 + AES-256-GCM 消息信封 `enc1.`），`stores/e2ee.ts` 管理密钥环与收发加解密；服务端迁移 0042 建三张 E2EE 表 + 七个 REST 接口（公钥/备份/会话密钥封装/开关/GC 保护集）。开启后服务端只存密文，敏感词/搜索/预览/@提醒对加密会话降级，消息预览与收藏显示占位；消息区标题栏提供设置口令、跨设备恢复、开关与补发密钥 UI。消息字段零变更（`enc1.` 为 content 内自描述前缀）；开关状态另增下行帧 `e2ee_state`，已同步金样本与 desktop/mobile 副本。设计、威胁模型、降级矩阵见设计文档 §13.28，实施见 §13.29，安全加固见 §13.30。限制：无前向保密，群成员变更需手动补发密钥，口令丢失不可恢复。
 - **架构决策记录 ADR-0001**：明确生产只支持单个应用副本，消息投递语义为「数据库同事务 outbox 可靠 + WS 尽力投递 + 断线游标恢复」，不引入 Redis Streams / 状态外置；记录理由、接受的代价与重新评估触发条件。新增 `docs/architecture/adr/`，纳入官网文档映射与索引。
 - **消息可靠分发 Outbox**：`messages`、收件箱与 `message_outbox` 事件同事务写入；后台 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 消费，异步 fan-out `message` / `conv_change`、离线 Web Push 与 `message:new` 插件事件。进程崩溃不再出现「消息已入库但没广播」；失败按指数退避重试，超过 10 次保留 `failed` 行；租约过期可重新领取。消费语义为至少一次，前端按 message id / clientMsgId 去重。聊天与插件 `message.send` 两条链路统一走该队列。

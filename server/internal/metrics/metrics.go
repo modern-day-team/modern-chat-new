@@ -266,5 +266,35 @@ func render() string {
 	b.WriteString("# TYPE modernchat_goroutines gauge\n")
 	fmt.Fprintf(&b, "modernchat_goroutines %d\n", runtime.NumGoroutine())
 
+	// 堆内存与 DB 池等待是性能基线的两个关键维度：前者看内存增长/泄漏趋势，
+	// 后者在连接池打满时先于慢查询暴露饱和（WaitCount 持续上涨 = 请求在排队等连接）。
+	// 两者都是 O(1) 读取（Stats 内部快照 / ReadMemStats 无 STW），可每次抓取直接取。
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	b.WriteString("# HELP modernchat_heap_alloc_bytes 当前堆分配字节数\n")
+	b.WriteString("# TYPE modernchat_heap_alloc_bytes gauge\n")
+	fmt.Fprintf(&b, "modernchat_heap_alloc_bytes %d\n", mem.HeapAlloc)
+	b.WriteString("# HELP modernchat_heap_sys_bytes 从系统申请的堆字节数\n")
+	b.WriteString("# TYPE modernchat_heap_sys_bytes gauge\n")
+	fmt.Fprintf(&b, "modernchat_heap_sys_bytes %d\n", mem.Sys)
+
+	if db != nil {
+		if sqlDB, e := db.DB(); e == nil {
+			st := sqlDB.Stats()
+			b.WriteString("# HELP modernchat_db_pool_open_connections 连接池已建立连接数\n")
+			b.WriteString("# TYPE modernchat_db_pool_open_connections gauge\n")
+			fmt.Fprintf(&b, "modernchat_db_pool_open_connections %d\n", st.OpenConnections)
+			b.WriteString("# HELP modernchat_db_pool_in_use_connections 连接池使用中连接数\n")
+			b.WriteString("# TYPE modernchat_db_pool_in_use_connections gauge\n")
+			fmt.Fprintf(&b, "modernchat_db_pool_in_use_connections %d\n", st.InUse)
+			b.WriteString("# HELP modernchat_db_pool_wait_count_total 等待空闲连接的累计次数\n")
+			b.WriteString("# TYPE modernchat_db_pool_wait_count_total counter\n")
+			fmt.Fprintf(&b, "modernchat_db_pool_wait_count_total %d\n", st.WaitCount)
+			b.WriteString("# HELP modernchat_db_pool_wait_duration_seconds_total 等待空闲连接的累计时长（秒）\n")
+			b.WriteString("# TYPE modernchat_db_pool_wait_duration_seconds_total counter\n")
+			fmt.Fprintf(&b, "modernchat_db_pool_wait_duration_seconds_total %.6f\n", st.WaitDuration.Seconds())
+		}
+	}
+
 	return b.String()
 }
