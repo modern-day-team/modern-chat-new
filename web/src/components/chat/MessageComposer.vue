@@ -2,15 +2,19 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiPopup from '@/components/ui/UiPopup.vue'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { mediaApi, stickerApi, type Sticker } from '@/core/network/endpoints'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatMonthDayHm } from '@/composables/format'
 import { useAuthStore } from '@/stores/auth'
+import { useAgentsStore } from '@/stores/agents'
 import { useConversationsStore } from '@/stores/conversations'
+import { useE2EEStore } from '@/stores/e2ee'
 import { useSiteStore } from '@/stores/site'
-import type { ConversationMember } from '@/types/proto'
+import type { AgentBrief, ConversationMember } from '@/types/proto'
+import AgentManagerDialog from './AgentManagerDialog.vue'
 import UploadProgressStack from './UploadProgressStack.vue'
 
 const convStore = useConversationsStore()
@@ -69,6 +73,57 @@ const muteAllBlocked = computed(() => {
 })
 
 const canSpeak = computed(() => !mutedUntil.value && !muteAllBlocked.value)
+
+// ===== Agent 选择 =====
+
+const agents = useAgentsStore()
+const e2ee = useE2EEStore()
+const agentOpen = ref(false)
+const managerOpen = ref(false)
+const activeAgentId = ref<number | null>(null)
+
+/** 当前会话已绑定且启用的 Agent；为空时入口仍展示，引导去管理页绑定 */
+const boundAgents = computed<AgentBrief[]>(() => {
+  const id = convStore.currentConvId
+  if (!id) return []
+  return (agents.convAgents[id] ?? []).filter((a) => a.enabled)
+})
+
+const agentDisabled = computed(() => {
+  const id = convStore.currentConvId
+  return !!id && e2ee.isEnabled(id)
+})
+
+const activeAgent = computed(() => boundAgents.value.find((a) => a.id === activeAgentId.value) ?? null)
+
+watch(
+  () => convStore.currentConvId,
+  (id) => {
+    activeAgentId.value = null
+    agentOpen.value = false
+    if (id) void agents.loadConvAgents(id)
+  },
+  { immediate: true },
+)
+
+// 被解绑/停用后自动退出 Agent 模式，避免下一条消息发给已不可用的 Agent
+watch(boundAgents, (list) => {
+  if (activeAgentId.value && !list.some((a) => a.id === activeAgentId.value)) {
+    activeAgentId.value = null
+  }
+})
+
+function selectAgent(a: AgentBrief) {
+  if (agentDisabled.value) return
+  activeAgentId.value = a.id
+  agentOpen.value = false
+  void nextTick(() => inputRef.value?.focus())
+}
+
+function openAgentManager() {
+  agentOpen.value = false
+  managerOpen.value = true
+}
 
 function fmtMuted(ts: string): string {
   return formatMonthDayHm(ts)
@@ -509,6 +564,20 @@ function send() {
     text.value = ''
     return
   }
+  // Agent 模式：prompt 仍以调用者消息落库，回复走流式气泡
+  const agent = activeAgent.value
+  if (agent) {
+    const ok = convStore.sendAgent(convId, agent.id, content)
+    if (!ok) {
+      void MessagePlugin.warning(t('agent.sendFailed'))
+      return
+    }
+    text.value = ''
+    mentionIds.value = []
+    mentionQuery.value = null
+    convStore.setReplyTarget(null)
+    return
+  }
   // 只保留文本里仍然存在的 @：选了人之后又把「@昵称」删掉的，不该还提醒对方
   const activeMentions = mentionIds.value.filter((id) => {
     const name = convStore.memberNickname(convId, id)
@@ -701,6 +770,20 @@ function onKeydown(e: KeyboardEvent) {
         </button>
       </div>
 
+      <!-- Agent 模式提示：发送后清空正文但保持选中，便于连续追问 -->
+      <div v-if="activeAgent" class="mc-composer__agent-chip">
+        <span class="mc-composer__agent-dot" aria-hidden="true" />
+        <span>{{ t('agent.current', { name: activeAgent.name }) }}</span>
+        <button
+          type="button"
+          class="mc-composer__agent-chip-close"
+          :aria-label="t('common.cancel')"
+          @click="activeAgentId = null"
+        >
+          ×
+        </button>
+      </div>
+
       <textarea
         ref="inputRef"
         v-model="text"
@@ -716,6 +799,58 @@ function onKeydown(e: KeyboardEvent) {
       />
       <div class="mc-composer__footer">
         <div class="mc-composer__tools">
+          <!-- Agent：选择当前会话已绑定的 Agent；未绑定/加密会话时禁用或引导管理 -->
+          <UiPopup
+            v-model:visible="agentOpen"
+            placement="top-right"
+            :min-width="250"
+            :label="t('agent.title')"
+          >
+            <button
+              type="button"
+              class="mc-tool"
+              :class="{ 'is-active': agentOpen || !!activeAgent }"
+              :disabled="!canSpeak"
+              :title="agentDisabled ? t('agent.e2eeDisabled') : t('agent.pick')"
+              :aria-label="agentDisabled ? t('agent.e2eeDisabled') : t('agent.pick')"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4" y="7" width="16" height="12" rx="4" stroke="currentColor" stroke-width="1.6" />
+                <path d="M12 3v4M9 12h.01M15 12h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M9.5 16h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </button>
+            <template #content>
+              <div class="mc-composer__agents">
+                <div class="mc-composer__agents-head">
+                  <span>{{ t('agent.title') }}</span>
+                  <button type="button" class="mc-composer__agents-manage" @click="openAgentManager">
+                    {{ t('agent.manage') }}
+                  </button>
+                </div>
+                <p v-if="agentDisabled" class="mc-composer__agents-empty text-placeholder">
+                  {{ t('agent.e2eeDisabled') }}
+                </p>
+                <template v-else>
+                  <button
+                    v-for="a in boundAgents"
+                    :key="a.id"
+                    type="button"
+                    class="mc-composer__agent-item"
+                    :class="{ 'is-active': activeAgentId === a.id }"
+                    @click="selectAgent(a)"
+                  >
+                    <AvatarBadge :name="a.name" :color="a.avatarColor" :size="22" />
+                    <span class="mc-composer__agent-name">{{ a.name }}</span>
+                    <span v-if="activeAgentId === a.id" class="mc-composer__agent-check">✓</span>
+                  </button>
+                  <p v-if="!boundAgents.length" class="mc-composer__agents-empty text-placeholder">
+                    {{ t('agent.none') }}
+                  </p>
+                </template>
+              </div>
+            </template>
+          </UiPopup>
           <!-- 图片 -->
           <button
           type="button"
@@ -894,6 +1029,7 @@ function onKeydown(e: KeyboardEvent) {
         </div>
       </div>
     </div>
+    <AgentManagerDialog v-model:visible="managerOpen" :conv-id="myConvId" />
   </footer>
 </template>
 
@@ -1287,5 +1423,103 @@ function onKeydown(e: KeyboardEvent) {
   .mc-composer__box {
     transition: none;
   }
+}
+
+/* ===== Agent 选择器 ===== */
+
+.mc-composer__agents {
+  min-width: 250px;
+  padding: 8px;
+}
+
+.mc-composer__agents-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 8px;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+.mc-composer__agents-manage {
+  padding: 2px 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--td-brand-color);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mc-composer__agents-manage:hover {
+  background: var(--td-brand-color-light);
+}
+
+.mc-composer__agents-empty {
+  padding: 6px 4px 8px;
+  font-size: 12px;
+}
+
+.mc-composer__agent-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--mc-radius-sm);
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mc-composer__agent-item:hover,
+.mc-composer__agent-item.is-active {
+  background: var(--td-brand-color-light);
+}
+
+.mc-composer__agent-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-composer__agent-check {
+  color: var(--td-brand-color);
+}
+
+.mc-composer__agent-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  font-size: 12px;
+}
+
+.mc-composer__agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--td-brand-color);
+}
+
+.mc-composer__agent-chip-close {
+  margin-left: auto;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
 }
 </style>

@@ -988,27 +988,45 @@ watch(
 )
 
 const senderOf = (m: Message) => m.senderId === auth.user?.id
+const isAgentMsg = (m: Message) => m.senderKind === 'agent'
 const senderAvatarColor = (m: Message) => {
+  if (isAgentMsg(m)) return m.senderAgentAvatarColor || AVATAR_FALLBACK_COLOR
   if (senderOf(m)) return auth.user?.avatarColor || AVATAR_FALLBACK_COLOR
   const c = conv.value
   if (c?.type === 1 && c.peer?.id === m.senderId) return c.peer.avatarColor
   return UNKNOWN_AVATAR_COLOR
 }
 
-/** 对方自定义头像（单聊取 peer；群聊成员头像由详情面板展示） */
+/** 对方自定义头像（单聊取 peer；群聊成员头像由详情面板展示）；Agent 无图片头像 */
 const senderAvatar = (m: Message) => {
+  if (isAgentMsg(m)) return ''
   if (senderOf(m)) return auth.user?.avatarThumb || auth.user?.avatar || ''
   const c = conv.value
   if (c?.type === 1 && c.peer?.id === m.senderId) return c.peer.avatarThumb || c.peer.avatar || ''
   return ''
 }
 
-/** 头像下的名字：自己用昵称，单聊用对方昵称，群聊查成员表 */
+/** 头像下的名字：自己用昵称，单聊用对方昵称，群聊查成员表，Agent 用发送时快照 */
 const senderName = (m: Message) => {
+  if (isAgentMsg(m)) return m.senderAgentName || 'Agent'
   if (senderOf(m)) return auth.user?.nickname || auth.user?.username || '?'
   if (conv.value?.type === 1) return conv.value.peer?.nickname ?? '?'
   return memberName(m.senderId)
 }
+
+function cancelAgent(m: Message) {
+  if (!m.agentRunId) return
+  convStore.cancelAgent(m.conversationId, m.agentRunId)
+}
+
+// Agent 增量不会改变临时消息 id，lastMessageId 的 watcher 不会触发；
+// 这里单独跟随 streamTick，用户贴底阅读时保持自动滚动。
+watch(
+  () => convStore.streamTick,
+  () => {
+    if (stickToBottom.value && conv.value) scrollToBottom()
+  },
+)
 
 // 行组件宿主上下文：函数引用稳定，内部读到的响应式状态（成员昵称缓存、
 // 已读游标、conv.peer）在行组件自己的渲染作用域里跟踪
@@ -1026,6 +1044,7 @@ provide(messageRowKey, {
   openMenu,
   openImageMenu,
   toggleSelect,
+  cancelAgent,
 } satisfies MessageRowCtx)
 </script>
 

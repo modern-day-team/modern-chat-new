@@ -291,10 +291,10 @@ onBeforeUnmount(clearPressTimer)
     />
     <div class="mc-msg__body">
       <div
-        v-if="convType === 2 && !mine && !msg.isRecalled"
+        v-if="(convType === 2 || msg.senderKind === 'agent') && !mine && !msg.isRecalled"
         class="mc-msg__sender text-placeholder"
       >
-        {{ ctx!.memberName(msg.senderId) }}
+        {{ msg.senderKind === 'agent' ? ctx!.senderName(msg) : ctx!.memberName(msg.senderId) }}
       </div>
 
       <!-- 转发标注：转发不保留原作者，只标来源性质 -->
@@ -422,8 +422,20 @@ onBeforeUnmount(clearPressTimer)
       </div>
 
       <!-- 普通文本 -->
-      <div v-else class="mc-msg__bubble" :class="{ pending: msg.pending, failed: msg.failed }">
-        <span class="mc-msg__text">
+      <div
+        v-else
+        class="mc-msg__bubble"
+        :class="{
+          pending: msg.pending,
+          failed: msg.failed,
+          agent: msg.senderKind === 'agent',
+          streaming: msg.senderKind === 'agent' && msg.pending,
+        }"
+      >
+        <span v-if="msg.senderKind === 'agent' && !msg.content" class="text-placeholder">
+          {{ t('agent.thinking') }}
+        </span>
+        <span v-else class="mc-msg__text">
           <template v-for="(p, pi) in textParts(msg)" :key="pi">
             <span v-if="p.at" class="mc-msg__at">{{ p.t }}</span>
             <template v-else>{{ p.t }}</template>
@@ -438,6 +450,14 @@ onBeforeUnmount(clearPressTimer)
           @click.stop="ctx!.recall(msg)"
           @keydown.enter="ctx!.recall(msg)"
         >{{ t('message.recall') }}</span>
+        <span
+          v-if="msg.senderKind === 'agent' && msg.pending && msg.agentRunId"
+          class="mc-msg__recall"
+          role="button"
+          tabindex="0"
+          @click.stop="ctx!.cancelAgent(msg)"
+          @keydown.enter="ctx!.cancelAgent(msg)"
+        >{{ t('agent.cancel') }}</span>
         <span v-if="msg.failed" class="mc-msg__resend" @click.stop="convStore.resend(msg)">
           {{ t('message.resend') }}
         </span>
@@ -713,6 +733,41 @@ onBeforeUnmount(clearPressTimer)
 
 .mc-msg__bubble.failed {
   outline: 1px solid var(--td-error-color);
+}
+
+/* Agent 回复：淡品牌底与人类气泡区分；流式时尾部闪烁光标 */
+.mc-msg__bubble.agent {
+  background: var(--td-brand-color-light);
+  border-color: transparent;
+}
+
+.mc-msg__bubble.streaming .mc-msg__text::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  background: var(--td-brand-color);
+  vertical-align: -2px;
+  animation: mc-agent-caret 1s steps(2, start) infinite;
+}
+
+@keyframes mc-agent-caret {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  51%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-msg__bubble.streaming .mc-msg__text::after {
+    animation: none;
+    opacity: 1;
+  }
 }
 
 .mc-msg__bubble.recalled {

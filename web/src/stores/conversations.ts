@@ -1,10 +1,12 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
-import { convApi } from '@/core/network/endpoints'
+import { convApi, agentApi } from '@/core/network/endpoints'
 import { uuid } from '@/core/network/uuid'
-import type { Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
+import type { AgentRun, Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
+import { MessagePlugin } from '@/components/ui/feedback'
 import { useAuthStore } from './auth'
+import { useAgentsStore } from './agents'
 import { useBadgeStore } from './badge'
 import { useE2EEStore } from './e2ee'
 import { isEncrypted as isCipher } from '@/core/crypto/message'
@@ -57,6 +59,12 @@ export const useConversationsStore = defineStore('conversations', () => {
   // 代理对象，帧处理器经索引拿到引用后原地修改，视图照常响应。
   const msgIdx = new Map<number, Map<number, Message>>() // convId -> (id -> msg)
   const msgByClient = new Map<string, Message>() // clientMsgId -> msg（全局唯一）
+  // Agent 流式气泡：runId -> 临时消息（负 id，结束时换成服务端 messageId）。
+  // agentStreamByClient 用 prompt 的 clientMsgId 关联，最终 message 帧到达时替换。
+  const agentStreams = reactive<Record<number, Message>>({})
+  const agentStreamByClient = new Map<string, number>()
+  /** 每个增量递增，MessagePane 据此在贴底时自动滚动（临时消息 id 不变） */
+  const streamTick = ref(0)
   const maxIdByConv = new Map<number, number>() // convId -> 最大已落库消息 id
   const convIdx = new Map<number, Conversation>() // convId -> conv
   /** 会话列表结构变化计数（整表拉取/增删/替换）：convById 的读取方据此重算 */
@@ -375,6 +383,8 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   async function openConversation(convId: number) {
     currentConvId.value = convId
+    // 会话内 Agent 摘要与 E2EE 开关并行拉取，composer 的 Agent 选择器不必等消息
+    void useAgentsStore().loadConvAgents(convId)
     // 同步本会话 E2EE 开关到 store，标题栏的加密状态按钮据此显示
     void useE2EEStore().refreshEnabled(convId)
     // 切到别的会话时退出编辑态，避免把 A 会话的编辑内容发到 B
@@ -419,6 +429,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       if (currentConvId.value !== convId) return
     }
     // 等消息真正落地后再上报已读：此前 upToId 只能算到 0，本地清未读而服务端仍记未读
+    void syncAgentRuns(convId)
     markRead(convId)
   }
 
@@ -608,7 +619,13 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /** 乐观插入 + 发帧。文本与媒体共用同一条链路，只是 msgType/content 不同。 */
-  async function pushAndSend(convId: number, msgType: string, content: string, extra?: SendExtra) {
+  async function pushAndSend(
+    convId: number,
+    msgType: string,
+    content: string,
+    extra?: SendExtra,
+    agentId?: number,
+  ) {
     // 必须用带兜底的 uuid：crypto.randomUUID 只在安全上下文可用，
     // 内网 http 访问时不存在，抛错会让发送链路整段静默中断。
     const clientMsgId = uuid()
@@ -649,16 +666,20 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (isCipher(wire) && (msgType === 'image' || msgType === 'audio' || msgType === 'sticker' || msgType === 'video' || msgType === 'file')) {
       void useE2EEStore().protectURLs(convId, [content])
     }
-    const sent = sendFrame({
-      type: 'chat',
-      convId,
-      clientMsgId,
-      msgType,
-      content: wire,
-      replyToId: extra?.replyToId,
-      mentions: extra?.mentions,
-      forwarded: extra?.forwarded,
-    })
+    const sent = sendFrame(
+      agentId
+        ? { type: 'agent.invoke', convId, agentId, clientMsgId, content: wire }
+        : {
+            type: 'chat',
+            convId,
+            clientMsgId,
+            msgType,
+            content: wire,
+            replyToId: extra?.replyToId,
+            mentions: extra?.mentions,
+            forwarded: extra?.forwarded,
+          },
+    )
     if (!sent) {
       optimistic.pending = false
       optimistic.failed = true
@@ -704,6 +725,27 @@ export const useConversationsStore = defineStore('conversations', () => {
     const max = useSiteStore().config.maxMessageLength
     if (!trimmed || trimmed.length > max) return
     void pushAndSend(convId, 'text', trimmed, extra)
+  }
+
+  /**
+   * 触发 Agent：prompt 仍以调用者的普通消息落库（服务端 agent.invoke 内部完成），
+   * 前端只做乐观回显；Agent 的流式回复由 agent_start/agent_delta 驱动。
+   * E2EE 会话服务端会拒绝，这里提前拦下，避免乐观消息发出后再失败。
+   */
+  function sendAgent(convId: number, agentId: number, content: string): boolean {
+    const trimmed = content.trim()
+    const max = useSiteStore().config.maxMessageLength
+    if (!trimmed || trimmed.length > max) return false
+    const brief = useAgentsStore().briefOf(convId, agentId)
+    if (!brief || !brief.enabled) return false
+    if (useE2EEStore().isEnabled(convId)) return false
+    void pushAndSend(convId, 'text', trimmed, undefined, agentId)
+    return true
+  }
+
+  function cancelAgent(convId: number, runId: number): void {
+    if (!runId) return
+    sendFrame({ type: 'agent.cancel', convId, runId })
   }
 
   /**
@@ -914,6 +956,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         // 断线期间积压超过一页时，仅拉最新页会漏消息：按服务端已读游标补齐
         const conv = convById(id)
         if (needsBackfill(conv)) await catchUp(id)
+        void syncAgentRuns(id)
         markRead(id)
       }
     } catch {
@@ -952,6 +995,226 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (!isCipher(content)) return
     const e2ee = useE2EEStore()
     void e2ee.decrypt(convId, content, 'msg').then((plain) => apply(plain ?? fallback))
+  }
+
+  // ===== Agent 流式气泡 =====
+
+  const agentStreamSeq = new Map<number, number>() // runId -> 已应用的最大 seq
+
+  /** 创建（或复用）某个 run 的临时气泡；最终消息到达后 id 换成服务端 messageId。 */
+  function ensureAgentStream(
+    convId: number,
+    runId: number,
+    agentId: number,
+    startedAt: string,
+  ): Message | undefined {
+    if (!convId || !runId) return undefined
+    const existing = agentStreams[runId]
+    if (existing) return existing
+    const agents = useAgentsStore()
+    const brief = agents.briefOf(convId, agentId)
+    const msg: Message = {
+      id: nextLocalMessageId(),
+      conversationId: convId,
+      senderId: 0,
+      senderKind: 'agent',
+      senderAgentId: agentId,
+      senderAgentName: brief?.name ?? 'Agent',
+      senderAgentAvatarColor: brief?.avatarColor ?? '#0052D9',
+      // 与服务端最终回复的 clientMsgId 对齐（ws/agent.go: ar-<runId>），
+      // 最终 message 帧到达时可直接替换临时气泡，而不是再插一条重复消息。
+      clientMsgId: `ar-${runId}`,
+      msgType: 'text',
+      content: '',
+      isRecalled: false,
+      createdAt: startedAt || new Date().toISOString(),
+      pending: true,
+      agentRunId: runId,
+    }
+    const list = (messagesByConv[convId] ??= [])
+    list.push(msg)
+    indexMsg(convId, msg)
+    agentStreams[runId] = msg
+    agentStreamSeq.set(runId, 0)
+    agentStreamByClient.set(msg.clientMsgId, runId)
+    if (!brief) {
+      // 名字/颜色通常已由 composer 预热；未加载时异步补一次，不阻塞首字。
+      void agents.loadConvAgents(convId).then(() => {
+        const b = agents.briefOf(convId, agentId)
+        if (b && agentStreams[runId] === msg) {
+          msg.senderAgentName = b.name
+          msg.senderAgentAvatarColor = b.avatarColor
+        }
+      })
+    }
+    return msg
+  }
+
+  function finishAgentStream(msg: Message, messageId: number, failed: boolean, at?: string): void {
+    if (!messageId) return
+    const convId = msg.conversationId
+    const runId = msg.agentRunId
+    unindexMsg(msg)
+    msg.id = messageId
+    msg.pending = false
+    msg.failed = failed
+    if (at) msg.createdAt = at
+    indexMsg(convId, msg)
+    if (runId) {
+      delete agentStreams[runId]
+      agentStreamSeq.delete(runId)
+    }
+    agentStreamByClient.delete(msg.clientMsgId)
+    const conv = convById(convId)
+    if (conv) {
+      conv.lastMessageId = messageId
+      conv.lastMessageAt = msg.createdAt
+      conv.lastMessagePreview = msg.content
+      conv.lastMessageType = msg.msgType
+    }
+  }
+
+  function removeAgentStream(msg: Message): void {
+    const convId = msg.conversationId
+    const runId = msg.agentRunId
+    const list = messagesByConv[convId]
+    const idx = list?.indexOf(msg) ?? -1
+    if (idx >= 0) list?.splice(idx, 1)
+    unindexMsg(msg)
+    if (runId) {
+      delete agentStreams[runId]
+      agentStreamSeq.delete(runId)
+    }
+    agentStreamByClient.delete(msg.clientMsgId)
+  }
+
+  function handleAgentStart(frame: Extract<ServerFrame, { type: 'agent_start' }>): void {
+    ensureAgentStream(frame.convId, frame.runId, frame.agentId, frame.startedAt)
+  }
+
+  function handleAgentDelta(frame: Extract<ServerFrame, { type: 'agent_delta' }>): void {
+    const msg = agentStreams[frame.runId]
+    if (!msg) return
+    const applied = agentStreamSeq.get(frame.runId) ?? 0
+    if (frame.seq <= applied) return
+    agentStreamSeq.set(frame.runId, frame.seq)
+    msg.content += frame.text
+    streamTick.value += 1
+  }
+
+  function handleAgentEnd(frame: Extract<ServerFrame, { type: 'agent_end' }>): void {
+    const msg = agentStreams[frame.runId]
+    if (!msg) return
+    finishAgentStream(msg, frame.messageId, false, frame.endedAt)
+    streamTick.value += 1
+  }
+
+  function handleAgentError(frame: Extract<ServerFrame, { type: 'agent_error' }>): void {
+    if (!frame.runId) {
+      // invoke 级失败：没有 run，乐观 prompt 用 clientMsgId 直接标失败
+      if (frame.clientMsgId) markSendFailed(frame.clientMsgId)
+      if (frame.reason) void MessagePlugin.error(frame.reason)
+      return
+    }
+    const msg = agentStreams[frame.runId]
+    if (msg) {
+      if (frame.messageId) {
+        finishAgentStream(msg, frame.messageId, true)
+      } else {
+        removeAgentStream(msg)
+      }
+      streamTick.value += 1
+    }
+    if (frame.reason) void MessagePlugin.error(frame.reason)
+  }
+
+  /** 最终 message 帧先于 agent_end 到达：用服务端消息替换临时气泡。 */
+  function confirmAgentStream(frame: Extract<ServerFrame, { type: 'message' }>): boolean {
+    if (frame.from.kind !== 'agent' || !frame.clientMsgId) return false
+    const streamed = msgByClient.get(frame.clientMsgId)
+    if (!streamed || streamed.senderKind !== 'agent') return false
+    const convId = frame.convId
+    const list = (messagesByConv[convId] ??= [])
+    const idx = list.indexOf(streamed)
+    unindexMsg(streamed)
+    const confirmed: Message = {
+      id: frame.id,
+      conversationId: convId,
+      senderId: 0,
+      senderKind: 'agent',
+      senderAgentId: frame.from.agentId ?? streamed.senderAgentId,
+      senderAgentName: frame.from.nickname || streamed.senderAgentName,
+      senderAgentAvatarColor: frame.from.avatarColor || streamed.senderAgentAvatarColor,
+      clientMsgId: frame.clientMsgId,
+      msgType: frame.msgType,
+      content: frame.content,
+      isRecalled: false,
+      replyToId: frame.replyToId ?? null,
+      replyTo: frame.replyTo ?? null,
+      mentions: frame.mentions,
+      forwarded: frame.forwarded,
+      createdAt: frame.createdAt,
+    }
+    if (idx >= 0) list.splice(idx, 1, confirmed)
+    else list.push(confirmed)
+    indexMsg(convId, confirmed)
+    for (const m of trimMessages(list)) unindexMsg(m)
+    const runId = streamed.agentRunId
+    if (runId) {
+      delete agentStreams[runId]
+      agentStreamSeq.delete(runId)
+    }
+    agentStreamByClient.delete(frame.clientMsgId)
+    const conv = convById(convId)
+    if (conv) {
+      conv.lastMessageId = frame.id
+      conv.lastMessageAt = frame.createdAt
+      conv.lastMessagePreview = frame.content
+      conv.lastMessageType = frame.msgType
+    }
+    return true
+  }
+
+  /** 断线/切换设备后补 running run 的增量；最终消息仍由普通消息补齐。 */
+  async function replayAgentRun(run: AgentRun): Promise<void> {
+    if (run.status !== 'running') return
+    try {
+      const res = await agentApi.run(run.convId, run.id, 0)
+      const msg = ensureAgentStream(run.convId, run.id, run.agentId, run.startedAt)
+      if (!msg || !res) return
+      for (const ev of res.events ?? []) {
+        if (ev.kind !== 'delta' || !ev.text) continue
+        const applied = agentStreamSeq.get(run.id) ?? 0
+        if (ev.seq <= applied) continue
+        agentStreamSeq.set(run.id, ev.seq)
+        msg.content += ev.text
+      }
+      streamTick.value += 1
+      const latest = res.run
+      if (latest && latest.status !== 'running') {
+        if (latest.messageId && msgById(run.convId, latest.messageId)) {
+          // 最终消息已随 loadLatest 落到列表，临时气泡直接丢弃
+          removeAgentStream(msg)
+        } else if (latest.messageId) {
+          finishAgentStream(msg, latest.messageId, latest.status !== 'done', latest.endedAt)
+        } else {
+          removeAgentStream(msg)
+        }
+      }
+    } catch {
+      /* 重放失败不影响普通消息补齐 */
+    }
+  }
+
+  async function syncAgentRuns(convId: number): Promise<void> {
+    try {
+      const runs = await agentApi.runs(convId, 20)
+      for (const run of Array.isArray(runs) ? runs : []) {
+        if (run.status === 'running') void replayAgentRun(run)
+      }
+    } catch {
+      /* 无 Agent 运行或接口异常：忽略 */
+    }
   }
 
   // ===== 下行帧处理（ws store 转发） =====
@@ -1081,12 +1344,30 @@ export const useConversationsStore = defineStore('conversations', () => {
         useE2EEStore().applyRemoteState(frame.convId, frame.enabled)
         break
       }
+      case 'agent_start': {
+        handleAgentStart(frame)
+        break
+      }
+      case 'agent_delta': {
+        handleAgentDelta(frame)
+        break
+      }
+      case 'agent_end': {
+        handleAgentEnd(frame)
+        break
+      }
+      case 'agent_error': {
+        handleAgentError(frame)
+        break
+      }
       case 'conv_change': {
         // meta 帧 = 成员/群名/公告变了：清成员缓存并通知详情面板重拉，
         // 列表里的群名/头像/成员数也可能变了，需要重拉一次。
         if (frame.meta) {
           if (frame.convId) delete membersByConv[frame.convId]
           convChangeTick.value++
+          // Agent 绑定变化也走 meta 帧：刷新当前会话可见的 Agent 列表
+          if (frame.convId) void useAgentsStore().loadConvAgents(frame.convId, true)
           void loadConversations().catch(() => undefined)
           break
         }
@@ -1203,11 +1484,17 @@ export const useConversationsStore = defineStore('conversations', () => {
       return
     }
 
+    // Agent 最终回复：优先替换同 run 的临时流式气泡，避免重复一条
+    if (confirmAgentStream(frame)) return
     if (msgById(convId, frame.id)) return
     list.push({
       id: frame.id,
       conversationId: convId,
       senderId: frame.from.id,
+      senderKind: frame.from.kind === 'agent' ? 'agent' : undefined,
+      senderAgentId: frame.from.agentId,
+      senderAgentName: frame.from.nickname,
+      senderAgentAvatarColor: frame.from.avatarColor,
       clientMsgId: frame.clientMsgId ?? '',
       msgType: frame.msgType,
       content: frame.content,
@@ -1252,6 +1539,7 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   function reset() {
     useE2EEStore().resetRuntime()
+    useAgentsStore().reset()
     conversations.value = []
     currentConvId.value = null
     filter.value = 'all'
@@ -1262,6 +1550,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     maxIdByConv.clear()
     convIdx.clear()
     convListTick.value++
+    for (const k of Object.keys(agentStreams)) delete agentStreams[Number(k)]
+    agentStreamSeq.clear()
+    agentStreamByClient.clear()
+    streamTick.value = 0
     for (const k of Object.keys(hasMoreByConv)) delete hasMoreByConv[Number(k)]
     for (const k of Object.keys(loadedFirstPageByConv)) delete loadedFirstPageByConv[Number(k)]
     for (const k of Object.keys(typingByConv)) delete typingByConv[Number(k)]
@@ -1325,6 +1617,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     sendText,
     sendMedia,
     sendCard,
+    sendAgent,
+    cancelAgent,
+    agentStreams,
+    streamTick,
     forwardMessage,
     resend,
     markSendFailed,

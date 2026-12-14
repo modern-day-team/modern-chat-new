@@ -164,6 +164,8 @@ export interface Message {
   adminDeletedAt?: string | null
   /** 执行管理员删除的用户 id */
   adminDeletedBy?: number | null
+  /** 前端本地状态：流式 Agent 消息对应的 run id（历史消息没有） */
+  agentRunId?: number
   createdAt: string
   /** 前端本地状态：已发出未确认 */
   pending?: boolean
