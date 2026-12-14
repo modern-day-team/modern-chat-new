@@ -20,6 +20,18 @@ function nextLocalMessageId(): number {
   return -(Date.now() * 1000 + (localIdSeq % 1000))
 }
 
+/**
+ * 断线后是否需要按服务端权威信号补齐积压。
+ *
+ * 只信 unreadCount + lastReadMessageId。绝不能再用「本地相邻消息 id 的差值」
+ * 推断缺口：messages.id 是全局自增主键，其他会话交错写入同样会撑出大间隔，
+ * 把它当缺口会在每次重连时反复空扫、重复拉同一批消息。真正的会话内缺口
+ * 由 Sync v2 的服务端会话级 seq 解决；在此之前，中间断档由用户上翻历史自然补齐。
+ */
+export function needsBackfill(conv: Pick<Conversation, 'unreadCount' | 'lastReadMessageId'> | undefined): boolean {
+  return !!conv && conv.unreadCount > 0 && (conv.lastReadMessageId ?? 0) > 0
+}
+
 /** 会话列表 + 消息缓存 + 收发件状态机（§9.1 链路的前端侧） */
 export const useConversationsStore = defineStore('conversations', () => {
   const auth = useAuthStore()
@@ -395,11 +407,9 @@ export const useConversationsStore = defineStore('conversations', () => {
     }
     // await 期间用户可能已切到别的会话：继续补齐/上报已读，等于把没看过的消息标成已读
     if (currentConvId.value !== convId) return
-    // 断线积压（游标上方）与游标下方的缺口都由 catchUp 补齐——
-    // 后者常见于另一端已把消息读完（unreadCount=0）的多端场景
+    // 断线积压按服务端已读游标补齐；不再用本地消息 id 间隔猜缺口（见 needsBackfill）
     const conv = convById(convId)
-    const hasUnreadBacklog = (conv?.unreadCount ?? 0) > 0 && (conv?.lastReadMessageId ?? 0) > 0
-    if (hasUnreadBacklog || hasCacheGap(convId)) {
+    if (needsBackfill(conv)) {
       try {
         await catchUp(convId)
       } catch {
@@ -865,91 +875,33 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /**
-   * 本地缓存的已落库消息是否存在中间断档（两段已加载区间之间漏了历史）。
-   * 「仅自己删除 / 管理员删除」的消息服务端不再下发，id 序列里会留下单点空洞，
-   * 这类空洞永远补不上，不算缺口；宽度超过 1 的空洞才视为缺口，
-   * 宁可漏掉单条消息也别在每次重连时空扫一遍。
-   */
-  function hasCacheGap(convId: number): boolean {
-    const list = messagesByConv[convId]
-    if (!list) return false
-    let prev = 0
-    for (const m of list) {
-      if (m.id <= 0) continue // 未落库的 pending 消息（id<0）不参与
-      if (prev > 0 && m.id - prev > 2) return true
-      prev = m.id
-    }
-    return false
-  }
-
-  /**
-   * 已加载消息中「已读游标下方」第一个断档的下沿（跳过删除留下的单点空洞）；
-   * 没有则返回 0。缺口判定口径与 hasCacheGap 一致：宽度超过 1 的空洞才算。
-   */
-  function firstGapBelowCursor(list: Message[], lastRead: number): number {
-    let prev = 0
-    for (const m of list) {
-      if (m.id <= 0) continue // 未落库的 pending 消息（id<0）不参与
-      if (prev > 0 && m.id - prev > 2 && prev < lastRead) return prev
-      prev = m.id
-    }
-    return 0
-  }
-
-  /**
-   * 离线补齐，分两段：
-   * ① 游标下方缺口：多端场景另一端把消息读完（unreadCount=0、游标越过缺口），
-   *    或上次补齐中断留下的已加载断档。从断档下沿起扫（等价于从
-   *    min(最早已加载 id, 游标) 起扫，但跳过中间整段已知区，避免整段缓存重拉），
-   *    与已知消息重叠即说明该区域已对齐（服务端不再下发的删除单点除外）。
-   * ② 游标上方积压：断线积压可能超过一页，最新一页（首屏 / loadLatest）只盖住
-   *    顶部 30 条，从已读游标向后拉到本地最新一条为止。
-   * 每段最多 10 页（约 1000 条），防止超大群一次拉全量历史。
+   * 断线后按服务端已读游标补齐积压：积压超过一页时，最新一页（首屏 / loadLatest）
+   * 只盖住顶部 30 条，从游标向后拉到本地最新一条为止；最多 10 页（约 1000 条）。
+   *
+   * 只处理「未读 > 0」这一种权威信号。过去还按本地相邻消息 id 的差值猜「游标下方
+   * 缺口」，但 id 是全局自增主键，其他会话交错写入也会撑出假空洞——多端已读越过
+   * 缺口时，用户上翻历史会自然补齐，不值得为它每次重连空扫并重复拉同一批消息。
    */
   async function catchUp(convId: number) {
     const conv = convById(convId)
+    if (!conv || !needsBackfill(conv)) return
     const list = messagesByConv[convId] ?? []
-    const lastRead = conv?.lastReadMessageId ?? 0
+    const lastRead = conv.lastReadMessageId ?? 0
     const topLoaded = maxMessageId(list)
-    const knownIds = new Set(list.filter((m) => m.id > 0).map((m) => m.id))
-    let after = 0
-    // ① 游标下方缺口：可能有多段，逐段补齐（页数共用 10 页上限）
-    let pages = 10
-    for (let round = 0; round < 3; round++) {
-      const start = firstGapBelowCursor(list, lastRead)
-      if (start <= 0 || pages <= 0) break
-      after = start
-      for (let i = 0; i < 10 && pages > 0; i++) {
-        pages--
-        const page = await convApi.messagesAfter(convId, after, 100)
-        const incoming = page.messages ?? []
-        if (!incoming.length) break
-        const overlapped = incoming.some((m) => knownIds.has(m.id))
-        mergeServerPage(convId, incoming)
-        const next = incoming[incoming.length - 1]?.id ?? after
-        if (next <= after) break
-        after = next
-        // 命中已知区（断档上方已对齐）或接上游标：本段完毕，上方积压交给 ②
-        if (overlapped || after >= lastRead || !page.hasMore) break
-      }
+    let after = lastRead
+    for (let i = 0; i < 10; i++) {
+      const page = await convApi.messagesAfter(convId, after, 100)
+      const incoming = page.messages ?? []
+      if (!incoming.length) break
+      mergeServerPage(convId, incoming)
+      const next = incoming[incoming.length - 1]?.id ?? after
+      if (next <= after) break
+      after = next
+      // 已接上本地最新一条：再往上只会有 WS 帧增量，不在这里重复拉
+      if (topLoaded > 0 && after >= topLoaded) break
+      if (!page.hasMore) break
     }
-    // ② 游标上方积压：无未读（另一端已读完，游标即最新）或从未读过（游标 0）时无事可补
-    if (lastRead > 0 && (conv?.unreadCount ?? 0) > 0) {
-      after = lastRead
-      for (let i = 0; i < 10; i++) {
-        const page = await convApi.messagesAfter(convId, after, 100)
-        const incoming = page.messages ?? []
-        if (!incoming.length) break
-        mergeServerPage(convId, incoming)
-        const next = incoming[incoming.length - 1]?.id ?? after
-        if (next <= after) break
-        after = next
-        // 已接上本地最新一条：再往上只会有 WS 帧增量，不在这里重复拉
-        if (topLoaded > 0 && after >= topLoaded) break
-        if (!page.hasMore) break
-      }
-    }
-    if (conv) conv.lastReadMessageId = Math.max(conv.lastReadMessageId ?? 0, after)
+    conv.lastReadMessageId = Math.max(conv.lastReadMessageId ?? 0, after)
   }
 
   /** 重连后调用：重拉会话列表与当前会话最新消息（断线期间的增量无法从帧恢复） */
@@ -959,10 +911,9 @@ export const useConversationsStore = defineStore('conversations', () => {
       const id = currentConvId.value
       if (id !== null) {
         await loadLatest(id)
-        // 断线期间积压超过一页时，仅拉最新页会漏消息：未读积压按已读游标补齐；
-        // 另一端已读越过缺口（unreadCount=0）时本地缓存的中间断档也要补
+        // 断线期间积压超过一页时，仅拉最新页会漏消息：按服务端已读游标补齐
         const conv = convById(id)
-        if (conv && (conv.unreadCount > 0 || hasCacheGap(id))) await catchUp(id)
+        if (needsBackfill(conv)) await catchUp(id)
         markRead(id)
       }
     } catch {
