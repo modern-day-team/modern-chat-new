@@ -910,3 +910,50 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Outbox shutdown**: `RunOutbox` gets a cancellable context and WaitGroup; shutdown cancels dispatch and drains the current batch before closing the plugin runtime, Hub and DB.
 - **Outbox metrics**: `/api/metrics` adds `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` and `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`, reusing the 60s TTL cache with no high-cardinality labels.
 - **CI gate**: the `Auto Merge` job exits non-zero when `gh pr merge --auto` actually fails; a PR merged during retries still counts as success.
+
+### 13.31 Agent conversation runtime P0 (2026-12-15)
+
+**Positioning**: introduce an Agent as an approvable, auditable and revocable conversation participant. P0 delivers a **tool-less** text Agent with streaming; the tool registry, per-call approval, WASM execution, MCP and on-device Agent are layered on later. P0 is not a multi-Agent orchestrator, and Agents never enter the friend/account system.
+
+**Corrections to the original proposal (based on current code)**
+- There is no `participants` table. `conversation_members` only has `(conversation_id, user_id, role)` and every membership check keys off `user_id`; P0 therefore introduces `agents` + `conversation_agents` instead of shadow users or changing the member table.
+- The declarative UI currently has **21 components**; `text` renders plain text and the web app has no Markdown renderer. Agent output stays plain text; `approval_card` belongs to P1.
+- The existing `/api/ai/chat` proxy is **non-streaming**; P0 adds an OpenAI-compatible SSE client reusing `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE`.
+- WS frames carry no `seq`; reconnect uses the REST `afterId` cursor. P0 adds `agent_runs` + `agent_run_events` with `(runId, seq)` replay while the final reply still goes through the normal message table.
+- Outbox is a single worker with a 2s fallback poll and batch 20; there is no "8 workers / 256 queue". P0 uses in-process semaphores (16 runs, 4 per Agent); P2 extracts `agentd`.
+- `admin_audits` is an admin-action log with no hash chain. P0 adds `agent_audits`; the `prev_hash` chain lands in P1.
+
+**Identity and binding**
+- `agents`: `id, owner_id, name, avatar_color, model, system_prompt, enabled, rate_per_min, daily_limit, max_tokens, created_at, updated_at`; `(owner_id, name)` is unique.
+- `conversation_agents`: unique `(conversation_id, agent_id)`. A user may only bind an Agent they own; the Agent owner, or a group owner/admin, may unbind. Unbinding hides the Agent without deleting history.
+- Agents are not `conversation_members` and do not participate in friends, search, login, bans or user mentions; access control stays with human members.
+
+**Messages and senders**
+- `messages` gains `sender_kind` (default `user`) and nullable `sender_agent_id`. Agent messages use `sender_id=0` and snapshot `sender_agent_name` / `sender_agent_avatar_color` so renaming or unbinding does not break old bubbles.
+- The final reply reuses `CreateWithInbox` (inbox, unread, outbox and `message:new` all reused); `clientMsgId` is `ar-<runId>` for idempotent retries.
+- The `message` frame's `from` gains optional `kind/agentId/nickname/avatarColor`; plain user messages omit them for backward compatibility.
+
+**Streaming and replay**
+- `agent.invoke` first persists and broadcasts the invoker's prompt as a normal message, then starts a run: `agent_start(seq=0)` → `agent_delta(seq=1..n)` → `agent_end(messageId, seq=n)`. Failures/cancel/timeout use `agent_error` with an optional `messageId` when a partial reply was saved.
+- Deltas are coalesced per **250ms or 512B**, written to `agent_run_events` (`PRIMARY KEY(run_id, seq)`, `last_seq` updated in the same transaction) and then broadcast, avoiding one DB write and WS frame per token. Clients dedupe by `(runId, seq)`.
+- Reconnect: `GET /api/conversations/:id/agent-runs?limit=20` finds a `running` run, then `afterSeq` fetches the remaining events; live and replayed frames merge by seq. The final message is also recoverable through the normal `afterId` cursor.
+- Cancel: `agent.cancel` cancels the upstream context; no partial message is saved, the run is marked `canceled` and audited. Timeout shares `AI_TIMEOUT_SECONDS`.
+
+**Security and boundaries**
+- E2EE conversations reject the server-side Agent (`加密会话暂不支持服务端 Agent`) before creating a prompt or calling upstream; on-device Agent is P4.
+- P0 has no tools or external side effects, so prompt injection can only produce text; tool-output labelling and approval cards arrive in P1/P2.
+- Agent output is untrusted plain text rendered through interpolation (no `v-html`), never through chat-card/media channels.
+- Logs never contain prompt or reply text; audits store only sha256. Upstream URLs reuse the plugin SSRF checks and `AI_ALLOW_PRIVATE`.
+- Quotas: message limiter 20/min + `rate_per_min` (per invoker) + `daily_limit` (per invoker per day); 16 concurrent runs per process, 4 per Agent. Over-limit invokes return `agent_error` instead of unbounded queueing.
+
+**P0 acceptance**
+- An `@agent` invoke in a DM/group streams `agent_delta` frames and ends with a `sender_kind=agent` message;
+- Reconnect replays by `(runId, seq)` with contiguous, duplicate-free seq; the final message is also recoverable by `afterId`;
+- Unconfigured AI, E2EE, non-member, unbound and over-quota paths all return `agent_error` without creating a run/message;
+- `agent_audits` row count matches run transitions; repo checks (go test / vue-tsc / oxlint / eslint / contracts) are green.
+
+**Known limits**
+- No tools, approval or sandbox isolation; text-only Agent.
+- Run state and semaphores are process-local; multi-replica deployments need session affinity (consistent with ADR-0001).
+- No Markdown rendering for long replies.
+- Audit chain, monthly partitioning, `agentd`, MCP and on-device Agent are not implemented.

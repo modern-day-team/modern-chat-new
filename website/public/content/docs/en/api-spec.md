@@ -63,8 +63,10 @@ Conversation    { id, type:1|2|3, name(group name, null for direct), avatar?, pe
                   // lastMessageType: type of the last message; media and recall are replaced with placeholder text by the frontend
                   // (image/audio/sticker/video show the matching placeholder; recall is "recalled" with an empty preview)
 ConversationMember { userId, role:"owner"|"admin"|"member", mutedUntil?, joinedAt, user:User summary }
-Message         { id, conversationId, senderId, clientMsgId, msgType, content, isRecalled, recalledAt, editedAt,
+Message         { id, conversationId, senderId, senderKind?:"user"|"agent", senderAgentId?,
+                  senderAgentName?, senderAgentAvatarColor?, clientMsgId, msgType, content, isRecalled, recalledAt, editedAt,
                   replyToId?, replyTo?, mentions?, forwarded?, reactions?, adminDeletedAt?, createdAt }
+                // senderKind defaults to user; agent messages use senderId=0 and a name/color snapshot
                 // recalledAt: server-side recall time (RFC3339); the WS recall broadcast frame carries the same field;
                 // the client uses it to keep the recall notice visible for 3 minutes, consistent across refreshes/devices.
                 // editedAt: edit time (RFC3339), NULL means never edited; the WS message_update broadcast frame carries the same field.
@@ -72,6 +74,15 @@ FriendItem      { id(relation row id), friend:User summary, status:0|1|2, create
 FriendRequestItem { id(request row id), from:User summary, createdAt }
 Plugin          { id, name, version, description, permissions:string[], allowedHosts:string[],
                   enabled, globalDisabled, installedBy, createdAt }
+Agent           { id, ownerId, name, avatarColor, model, systemPrompt?, enabled,
+                  ratePerMin, dailyLimit, maxTokens, createdAt }
+AgentBrief      { id, ownerId, name, avatarColor, enabled }   // visible in a conversation; no prompt or quotas
+AgentRun        { id, convId, agentId, userId, triggerMessageId,
+                  status:"running"|"done"|"failed"|"canceled"|"timeout",
+                  lastSeq, error?, messageId?, startedAt, endedAt? }
+AgentRunEvent   { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
+AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, status,
+                  inputHash, outputHash, detail, createdAt }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // aggregated by name
@@ -226,6 +237,27 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 - **Key hierarchy**: X25519 identity key (private stays local); passphrase `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` backup; 32-byte conversation key wrapped per member via `ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM`; messages use `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`. See design doc §13.28.
 - **Limits**: no forward secrecy; membership changes need a re-wrap from a key-holding member; metadata (peers, time, `msgType`, ciphertext length) is visible; a lost passphrase cannot be recovered.
 
+#### 3.2.2 Agent conversation runtime (P0)
+
+| Endpoint | Auth | Notes |
+|---|---|---|
+| GET `/api/agents` | login | `Agent[]`: Agents I created (including prompt and quotas); `[]` when empty |
+| POST `/api/agents` | login | `{name, model?, systemPrompt?, avatarColor?, ratePerMin?, dailyLimit?, maxTokens?}` → `Agent`; name 1–30 and unique per owner; defaults ratePerMin=6, dailyLimit=200, maxTokens=2048 |
+| GET `/api/agents/:id` | owner | `Agent`; non-owner → 404 |
+| PATCH `/api/agents/:id` | owner | Same optional fields + `enabled?` → `Agent`; quota changes apply immediately |
+| DELETE `/api/agents/:id` | owner | `{ok:true}`; soft delete (enabled=0, unbound from all conversations); history keeps sender snapshots |
+| GET `/api/conversations/:id/agents` | conversation member | `AgentBrief[]`: bound Agents with enabled=1 |
+| POST `/api/conversations/:id/agents` | conversation member | `{agentId}` → `{ok:true}`; only Agents you created; repeated binding is idempotent; broadcasts `conv_change{meta:true}` |
+| DELETE `/api/conversations/:id/agents/:agentId` | Agent owner / group owner or admin | `{ok:true}`; the Agent can no longer be invoked; history is kept |
+| GET `/api/conversations/:id/agent-runs` | conversation member | `?limit=1..50` (default 20) → `AgentRun[]` newest first; use it to find a running run after reconnect |
+| GET `/api/conversations/:id/agent-runs/:runId` | conversation member | `?afterSeq=0` → `{run: AgentRun, events: AgentRunEvent[]}`; events ascending, only seq>afterSeq |
+| GET `/api/agents/:id/audits` | owner | `?limit=1..200` (default 50) → `{audits: AgentAudit[]}`; hashes only, no prompt/reply text |
+
+- **Invocation goes through WS `agent.invoke` only**; REST handles management, binding and replay.
+- **E2EE conversations** reject server-side Agents (`加密会话暂不支持服务端 Agent`) before creating a prompt or calling upstream; the on-device Agent is P4.
+- **Quotas**: each invoke is limited by the message limiter (20/min), `ratePerMin` (per invoker) and `dailyLimit` (runs per invoker per day); over-limit returns `agent_error` without creating a prompt.
+- **Audit**: run start/end/failure/cancel each write one `agent_audits` row; P0 is row-level only, the hash chain is P1.
+
 ### 3.3 WebSocket (`/ws`)
 
 - Connection: `GET /ws?token=<JWT>`; the handshake validates signature, tv, session `sid` revocation and ban; failures close directly (401/403 responses)
@@ -260,6 +292,20 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 - Downlink: `call.incoming {callId,fromUserId,fromSid,nickname?,avatar?,mediaType}` (`fromSid` is informational; not needed for replies), `call.accepted {callId,fromSid}`, `call.rejected`, `call.busy`, `call.offer`/`call.answer`, `call.ice`, `call.ended {callId,reason?}` (`reason`: hangup / timeout / disconnect / error).
 - Call state lives only in Hub memory (`callId → participants`, with TTL, duplicate-ID rejection and a 60s no-answer timeout); a disconnect (including a kick) ends that device's call immediately and notifies the peer with `call.ended{reason:"disconnect"}`. **Not shared across instances** (phase two, like presence). Media P2P is unaffected.
 - ICE config comes from **authenticated `GET /api/call/config`** → `{enabled, iceServers:[{urls,username?,credential?}]}`; TURN credentials are never placed on the public `/api/site` (which exposes only `call:{enabled:true}`). Public STUN by default; TURN via `TURN_*` env vars.
+
+#### 3.3.2 Agent streaming frames (P0)
+
+- Uplink:
+  - `{"type":"agent.invoke","convId","agentId","clientMsgId","content"}`: first runs the normal `chat` checks (member/mute/profanity/length), persists and broadcasts the invoker's prompt message, then starts the run. `clientMsgId` is the prompt's idempotency key; retries replay the existing prompt/run state without calling the model again.
+  - `{"type":"agent.cancel","convId","runId"}`: the invoker or a group owner/admin may cancel; a partial reply that has not been persisted is dropped, the run is marked `canceled` and audited.
+- Downlink (broadcast to all conversation members):
+  - `agent_start {convId, runId, agentId, clientMsgId, seq:0, startedAt}`
+  - `agent_delta {convId, runId, seq, text}`: `seq` starts at 1 and is monotonic; the server coalesces per 250ms/512B, writes `agent_run_events` and then broadcasts; clients dedupe by `(runId, seq)`.
+  - `agent_end {convId, runId, messageId, seq, endedAt}`: success only; the final reply is persisted as a normal message and broadcast in a `message` frame.
+  - `agent_error {convId, runId?, agentId?, clientMsgId?, seq?, messageId?, reason}`: a missing `runId` is an invoke-level failure (no run: AI unconfigured / non-member / unbound / E2EE / rate-limited); a present `runId` is a run-level failure, cancel or timeout, with `seq` as the last broadcast delta and `messageId` only when a partial reply was saved.
+- Reconnect: the client calls `GET /api/conversations/:id/agent-runs?limit=20` to find `status=running`, then fetches remaining events with `afterSeq`; live and replayed frames merge by seq. The final reply is also recoverable through the normal `afterId` cursor.
+- Agent reply messages use `senderKind="agent"`, `senderId=0`, and a `senderAgentId/Name/AvatarColor` snapshot; the `message` frame's `from` adds `kind/agentId/nickname/avatarColor`. Agent output is untrusted text and never rendered with `v-html`.
+- Maintenance mode, bans and `token_version` checks apply to these frames exactly like other frames; `agent.invoke` does not bypass `checkConnState`.
 
 ## 4. Data Model & Validation
 
@@ -298,6 +344,14 @@ All tables (users / conversations / conversation_members / messages / user_conve
 | automatic update | active only when `AUTO_UPDATE=true` (default) + release mode + systemd; checks Release every `AUTO_UPDATE_INTERVAL` minutes (default 30, minimum 5) and reuses `Updater.Start()`; first check waits one full interval after startup, `busy` skips the round; switch is `.env`-only (no UI toggle); every trigger writes the `auto_update` audit (`admin_id=0`, `ip=system`). State is returned in `update/status.auto`: `{enabled,available,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
 | client_msg_id | UUID (≤36), unique index `(conversation_id, client_msg_id)` |
 | messages indexes | `conversation_id` (cursor pagination), `(conversation_id, client_msg_id)` unique, `sender_id` (admin stats by sender, migration `0021`); `content` is widened to `TEXT` in migration `0023`, supporting up to 5000 chars in the admin console |
+| Agent name | 1–30 chars, non-empty after trim; unique per `owner_id` (`uk_agents_owner_name`) |
+| Agent systemPrompt | ≤4000 chars; owner-only, never sent to other conversation members |
+| Agent quotas | `rate_per_min` 1–60 (default 6), `daily_limit` 1–10000 (default 200), `max_tokens` 128–8192 (default 2048); out of range → 400 |
+| Agent binding | only Agents you created; repeated binding is idempotent; members may invoke a bound enabled Agent; unbinding keeps history |
+| Agent run | unique `(conversation_id, trigger_message_id)`, at most one run per prompt; `last_seq` and `agent_run_events` advance in one transaction |
+| Agent messages | when `messages.sender_kind='agent'`, `sender_id=0` and `sender_agent_id` is set; unread counting matches normal messages |
+| Agent audit | one row per run start/end/failure/cancel; only sha256 of prompt/reply, never the text; no chain verification in P0 |
+| Agent output | treated as untrusted: interpolation only, no `v-html`; not routed through trusted chat-card/media channels |
 | friends | unique index `uk_friends_pair (user_id, friend_id)` (migration 0025); the same pair may hold two opposite-direction rows, but the same direction can't repeat. On accepting a friend the reverse row uses an upsert, so mutual applications don't collide on the index. Also `idx_friends_friend_status (friend_id, status)` (migration 0031) serves reverse lookups by `friend_id` |
 | email_codes | unique index `uk_email_codes_email_purpose (email, purpose)` (migration 0025); sending a code locks the row inside a transaction and resets the single row in place, so the cooldown can't be bypassed |
 | plugin file | ≤1MB; manifest is the code's first `/* {...} */` JSON comment: name 1–30, version `^\d+\.\d+\.\d+$`, permissions ⊆ the ten in §SDK (`message:read/send/render`, `ui:panel/actions/host/theme`, `conv:read`, `storage`, `net`), allowedHosts each a valid domain (supports `*.suffix`), ≤20 entries. **TypeScript is supported**: with `?lang=ts` or a URL ending in `.ts` it is transpiled to ES2020 with esbuild before storing, **syntax errors return 400 with the line number**; the manifest is parsed from the source |
@@ -396,6 +450,12 @@ LOG_RETAIN_DAYS=15
 DATA_DIR=data               # upload directory; BACKUP_DIR defaults to <DATA_DIR>/backups
 MIGRATE=false               # true = run migrations/ at startup (prod)
 PLUGIN_MAX_SIZE=1048576
+# Server-side AI / Agent gateway (OpenAI-compatible; enabled only when BASE_URL + API_KEY + MODEL are all set)
+AI_BASE_URL=                # full chat/completions URL, e.g. https://api.openai.com/v1/chat/completions
+AI_API_KEY=
+AI_MODEL=gpt-4o-mini
+AI_TIMEOUT_SECONDS=60
+AI_ALLOW_PRIVATE=false      # allow private endpoints (local Ollama, etc.)
 METRICS_TOKEN=              # non-empty makes /api/metrics require Bearer
 BACKUP_INTERVAL_HOURS=0     # 0 = scheduled backups off
 BACKUP_RETAIN=7

@@ -133,6 +133,12 @@ export interface Message {
   id: number
   conversationId: number
   senderId: number
+  /** user（缺省）或 agent；agent 消息 senderId=0，发送者信息走下方快照字段 */
+  senderKind?: 'user' | 'agent'
+  senderAgentId?: number
+  /** Agent 名称/头像色快照：Agent 改名或解绑后历史消息仍可正确显示 */
+  senderAgentName?: string
+  senderAgentAvatarColor?: string
   clientMsgId: string
   /** 本期固定 'text'，插件可注册自定义类型 */
   msgType: string
@@ -243,6 +249,79 @@ export interface Plugin {
   createdAt: string
 }
 
+// ===== Agent 运行时（P0，§3.2.2 / §3.3.2） =====
+
+/** 我创建的 Agent（GET /api/agents）：含提示词与配额，仅 owner 可见 */
+export interface Agent {
+  id: number
+  ownerId: number
+  name: string
+  avatarColor: string
+  /** 空串表示使用服务端默认 AI_MODEL */
+  model: string
+  systemPrompt: string
+  enabled: boolean
+  /** 每个调用者每分钟最多触发次数 */
+  ratePerMin: number
+  /** 每个调用者每日最多 run 数 */
+  dailyLimit: number
+  /** 单次回复的 max_tokens */
+  maxTokens: number
+  createdAt: string
+}
+
+/** 会话内可见的 Agent 摘要：不含提示词、模型与配额 */
+export interface AgentBrief {
+  id: number
+  ownerId: number
+  name: string
+  avatarColor: string
+  enabled: boolean
+}
+
+export type AgentRunStatus = 'running' | 'done' | 'failed' | 'canceled' | 'timeout'
+
+export interface AgentRun {
+  id: number
+  convId: number
+  agentId: number
+  /** 触发者 */
+  userId: number
+  triggerMessageId: number
+  status: AgentRunStatus
+  /** 已写入的最大增量序号；0 表示还没有增量 */
+  lastSeq: number
+  error?: string
+  /** 成功结束时落库的回复消息 id；失败且有部分回复时也可能存在 */
+  messageId?: number
+  startedAt: string
+  endedAt?: string
+}
+
+/** 流式增量（P0 只有 delta；tool_call / approval 预留给 P1/P2） */
+export interface AgentRunEvent {
+  seq: number
+  kind: 'delta' | 'tool_call' | 'approval' | 'error'
+  text?: string
+  payload?: unknown
+  createdAt: string
+}
+
+export interface AgentAudit {
+  id: number
+  runId: number
+  agentId: number
+  conversationId: number
+  actorId: number
+  action: string
+  risk: string
+  status: string
+  inputHash: string
+  outputHash: string
+  detail: string
+  createdAt: string
+}
+
 // ===== WebSocket 帧（§7） =====
 
 export type ClientFrame =
@@ -270,6 +349,10 @@ export type ClientFrame =
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }
   | { type: 'call.hangup'; callId: string }
+  /** 触发 Agent：content 会先作为调用者的普通消息落库并广播，再启动流式 run */
+  | { type: 'agent.invoke'; convId: number; agentId: number; clientMsgId: string; content: string }
+  /** 取消运行中的 Agent；仅触发者或群主/管理员 */
+  | { type: 'agent.cancel'; convId: number; runId: number }
   | { type: 'ping' }
 
 export type ServerFrame =
@@ -277,8 +360,8 @@ export type ServerFrame =
       type: 'message'
       id: number
       convId: number
-      /** 发送者。普通消息帧只带 id；系统公告帧额外带 nickname，故 nickname 可选 */
-      from: { id: number; nickname?: string }
+      /** 发送者。普通消息帧只带 id；系统公告/Agent 帧可带 nickname，故 nickname 可选 */
+      from: { id: number; nickname?: string; kind?: 'user' | 'agent'; agentId?: number; avatarColor?: string }
       content: string
       /** 'text' 或插件注册的自定义类型 */
       msgType: string
@@ -323,6 +406,23 @@ export type ServerFrame =
   | { type: 'conv_change'; convId: number; meta?: boolean }
   /** 会话 E2EE 开关变化：关闭只允许群主/管理员，其他端据此同步加密态 */
   | { type: 'e2ee_state'; convId: number; enabled: boolean; byUserId: number }
+  /** Agent 流式开始；seq 固定 0，后续 delta 从 1 递增 */
+  | { type: 'agent_start'; convId: number; runId: number; agentId: number; clientMsgId: string; seq: 0; startedAt: string }
+  /** Agent 增量；客户端按 (runId, seq) 去重并拼接 */
+  | { type: 'agent_delta'; convId: number; runId: number; seq: number; text: string }
+  /** 成功结束；最终回复同时以普通 message 帧广播 */
+  | { type: 'agent_end'; convId: number; runId: number; messageId: number; seq: number; endedAt: string }
+  /** invoke 级失败（无 runId）或 run 级失败/取消/超时；messageId 表示已保存部分回复 */
+  | {
+      type: 'agent_error'
+      convId: number
+      runId?: number
+      agentId?: number
+      clientMsgId?: string
+      seq?: number
+      messageId?: number
+      reason: string
+    }
   | { type: 'kicked'; reason: string }
   | { type: 'call.incoming'; callId: string; fromUserId: number; fromSid: string; nickname?: string; avatar?: string; mediaType: 'audio' | 'video' }
   | { type: 'call.accepted'; callId: string; fromSid: string }
