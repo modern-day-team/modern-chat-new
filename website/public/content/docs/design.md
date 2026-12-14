@@ -1005,3 +1005,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 无跨实例运行状态：run 与并发信号量都在本进程，多副本下需按会话粘性路由（与 ADR-0001 单实例口径一致）。
 - 无 Markdown；长回复以纯文本呈现。
 - 审计链、月度分区、agentd、MCP、端侧 Agent 均未实现。
+
+### 13.33 Agent 工具注册表与 OpenAI tool_calls 解析（P1 第二批，2026-12-15）
+
+- **注册表**：`internal/agenttool` 定义工具元数据（name/description/parameters JSON Schema/risk），name 必须匹配 `^[a-zA-Z0-9_-]{1,64}$`（OpenAI tools 约束），重复注册/非法风险等级直接报错。`Definitions()` 直接产出 chat/completions 的 `tools` 数组，顺序稳定。
+- **内置工具**：P1 先注册两个——`conv_search`（会话内检索，风险 read，自动执行）与 `conv_send`（以 Agent 身份发消息，风险 write，必须审批）。执行语义由 `ws` 的 Agent 运行链路按 name 分派，注册表本身不做 IO。
+- **流式解析**：`ws.parseAgentSSEChunk` 同时解析 `delta.content` 与 `delta.tool_calls`（含 `finish_reason`）；`agentToolCallAccumulator` 按 `index` 聚合被拆成多个 chunk 的 `id/name/arguments`，`Calls()` 返回完整 JSON 参数供注册表校验。P1 只落解析库与单测，不改变现有 Agent 行为；工具执行、审批帧与审批卡片在 P1 第三批接入。
+- **边界**：工具名与参数 schema 是模型可见的不可信输入，执行前必须按注册表校验并限制参数长度；工具输出与用户消息一样按不可信数据处理。

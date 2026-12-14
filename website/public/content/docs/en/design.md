@@ -957,3 +957,10 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Run state and semaphores are process-local; multi-replica deployments need session affinity (consistent with ADR-0001).
 - No Markdown rendering for long replies.
 - Audit chain, monthly partitioning, `agentd`, MCP and on-device Agent are not implemented.
+
+### 13.33 Agent tool registry and OpenAI tool_calls parsing (P1, second slice, 2026-12-15)
+
+- **Registry**: `internal/agenttool` defines tool metadata (name/description/parameters JSON Schema/risk). Names must match `^[a-zA-Z0-9_-]{1,64}$` (the OpenAI tools constraint); duplicate registrations and invalid risk levels fail fast. `Definitions()` emits the chat/completions `tools` array in a stable order.
+- **Built-in tools**: P1 registers two — `conv_search` (in-conversation search, risk read, auto-executed) and `conv_send` (send a message as the Agent, risk write, requires approval). Execution is dispatched by name in the `ws` Agent run loop; the registry itself performs no IO.
+- **Stream parsing**: `ws.parseAgentSSEChunk` parses both `delta.content` and `delta.tool_calls` (including `finish_reason`); `agentToolCallAccumulator` aggregates `id/name/arguments` fragments by `index`, and `Calls()` returns the complete JSON arguments for registry validation. P1 ships only the parsing library and tests without changing current Agent behavior; tool execution, approval frames and the approval card arrive in the third slice.
+- **Boundaries**: tool names and parameter schemas are untrusted model input; validate them against the registry and cap parameter sizes before execution. Tool output is handled as untrusted data, like user messages.
