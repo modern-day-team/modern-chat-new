@@ -82,7 +82,7 @@ AgentRun        { id, convId, agentId, userId, triggerMessageId,
                   lastSeq, error?, messageId?, startedAt, endedAt? }
 AgentRunEvent   { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
 AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, status,
-                  inputHash, outputHash, detail, createdAt }
+                  prevHash, hash, inputHash, outputHash, detail, createdAt }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // aggregated by name
@@ -252,11 +252,12 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 | GET `/api/conversations/:id/agent-runs` | conversation member | `?limit=1..50` (default 20) → `AgentRun[]` newest first; use it to find a running run after reconnect |
 | GET `/api/conversations/:id/agent-runs/:runId` | conversation member | `?afterSeq=0` → `{run: AgentRun, events: AgentRunEvent[]}`; events ascending, only seq>afterSeq |
 | GET `/api/agents/:id/audits` | owner | `?limit=1..200` (default 50) → `{audits: AgentAudit[]}`; hashes only, no prompt/reply text |
+| GET `/api/agents/:id/audits/verify` | owner | Verifies the append-only hash chain → `{ok, count, brokenAt?}`; `count` is the number of hashed rows verified, `brokenAt` the audit id where the chain breaks (or `last_id` for a head mismatch) |
 
 - **Invocation goes through WS `agent.invoke` only**; REST handles management, binding and replay.
 - **E2EE conversations** reject server-side Agents (`加密会话暂不支持服务端 Agent`) before creating a prompt or calling upstream; the on-device Agent is P4.
 - **Quotas**: each invoke is limited by the message limiter (20/min), `ratePerMin` (per invoker) and `dailyLimit` (runs per invoker per day); over-limit returns `agent_error` without creating a prompt.
-- **Audit**: run start/end/failure/cancel each write one `agent_audits` row; P0 is row-level only, the hash chain is P1.
+- **Audit**: run start/end/failure/cancel each write one `agent_audits` row. From P1 every row carries `prevHash/hash`; `agent_audit_heads` keeps the per-Agent head and appends are serialized with a row lock in the same transaction. P0 rows with an empty hash are pre-chain history and skipped; field edits, middle-row deletions and tail deletions are located via `brokenAt`.
 
 ### 3.3 WebSocket (`/ws`)
 
@@ -350,7 +351,7 @@ All tables (users / conversations / conversation_members / messages / user_conve
 | Agent binding | only Agents you created; repeated binding is idempotent; members may invoke a bound enabled Agent; unbinding keeps history |
 | Agent run | unique `(conversation_id, trigger_message_id)`, at most one run per prompt; `last_seq` and `agent_run_events` advance in one transaction |
 | Agent messages | when `messages.sender_kind='agent'`, `sender_id=0` and `sender_agent_id` is set; unread counting matches normal messages |
-| Agent audit | one row per run start/end/failure/cancel; only sha256 of prompt/reply, never the text; no chain verification in P0 |
+| Agent audit | one row per run start/end/failure/cancel; only sha256 of prompt/reply, never the text; from P1 a `prev_hash`/`hash` chain per Agent is appended under a row-locked head |
 | Agent output | treated as untrusted: interpolation only, no `v-html`; not routed through trusted chat-card/media channels |
 | friends | unique index `uk_friends_pair (user_id, friend_id)` (migration 0025); the same pair may hold two opposite-direction rows, but the same direction can't repeat. On accepting a friend the reverse row uses an upsert, so mutual applications don't collide on the index. Also `idx_friends_friend_status (friend_id, status)` (migration 0031) serves reverse lookups by `friend_id` |
 | email_codes | unique index `uk_email_codes_email_purpose (email, purpose)` (migration 0025); sending a code locks the row inside a transaction and resets the single row in place, so the cooldown can't be bypassed |

@@ -426,6 +426,7 @@ func New(d Deps) *gin.Engine {
 		authed.PATCH("/agents/:id", agentManageLimit, agentH.Update)
 		authed.DELETE("/agents/:id", agentManageLimit, agentH.Delete)
 		authed.GET("/agents/:id/audits", agentH.Audits)
+		authed.GET("/agents/:id/audits/verify", agentH.VerifyAudits)
 		authed.GET("/conversations/:id/agents", agentH.ConversationAgents)
 		authed.POST("/conversations/:id/agents", agentManageLimit, agentH.Bind)
 		authed.DELETE("/conversations/:id/agents/:agentId", agentManageLimit, agentH.Unbind)

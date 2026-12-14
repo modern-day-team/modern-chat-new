@@ -318,6 +318,9 @@ export interface AgentAudit {
   action: string
   risk: string
   status: string
+  /** P1 审计链：上一条审计的 hash（空串=链首/P0 存量行） */
+  prevHash: string
+  hash: string
   inputHash: string
   outputHash: string
   detail: string

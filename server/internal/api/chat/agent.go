@@ -586,3 +586,31 @@ func (h *AgentHandler) Audits(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"audits": rows})
 }
+
+// VerifyAudits GET /api/agents/:id/audits/verify —— 校验 append-only 哈希链。
+func (h *AgentHandler) VerifyAudits(c *gin.Context) {
+	me := middleware.UserFrom(c)
+	agentID, ok := parseAgentID(c, "id")
+	if !ok {
+		return
+	}
+	a, err := h.agents.ByID(agentID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if a == nil || a.OwnerID != me.ID {
+		httpx.Fail(c, http.StatusNotFound, "Agent 不存在")
+		return
+	}
+	count, brokenAt, valid, err := h.agents.VerifyAudits(agentID, me.ID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	resp := gin.H{"ok": valid, "count": count}
+	if brokenAt > 0 {
+		resp["brokenAt"] = brokenAt
+	}
+	c.JSON(http.StatusOK, resp)
+}

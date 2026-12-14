@@ -1,6 +1,9 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -213,11 +216,109 @@ func (s *AgentStore) CountRunsToday(agentID uint64, userID uint, since time.Time
 }
 
 // RecordAudit 写一行运行审计。失败不影响主流程，由调用方决定是否记日志。
+// RecordAudit 写一行运行审计，并在同一事务里推进该 Agent 的哈希链头。
+// 行锁（agent_audit_heads）保证并发追加不分叉；P0 存量行 hash 为空，
+// 校验时跳过，链从第一条带 hash 的行开始。
 func (s *AgentStore) RecordAudit(a *model.AgentAudit) error {
-	if a.CreatedAt.IsZero() {
-		a.CreatedAt = time.Now()
+	if a == nil {
+		return nil
 	}
-	return s.db.Create(a).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		if a.CreatedAt.IsZero() {
+			a.CreatedAt = now
+		}
+		// 先确保链头存在：SELECT ... FOR UPDATE 对不存在的行不加锁，
+		// 并发首次追加会各插一条审计但只更新同一个头，导致分叉。
+		seed := model.AgentAuditHead{AgentID: a.AgentID, UpdatedAt: now}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&seed).Error; err != nil {
+			return err
+		}
+		var head model.AgentAuditHead
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("agent_id = ?", a.AgentID).First(&head).Error; err != nil {
+			return err
+		}
+		a.PrevHash = head.LastHash
+		a.Hash = auditHash(a)
+		if err := tx.Create(a).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.AgentAuditHead{}).
+			Where("agent_id = ?", a.AgentID).
+			Updates(map[string]any{"last_hash": a.Hash, "last_id": a.ID, "updated_at": now}).Error
+	})
+}
+
+type auditChainPayload struct {
+	Prev           string `json:"prev"`
+	RunID          uint64 `json:"runId"`
+	AgentID        uint64 `json:"agentId"`
+	OwnerID        uint   `json:"ownerId"`
+	ConversationID uint   `json:"conversationId"`
+	ActorID        uint   `json:"actorId"`
+	Action         string `json:"action"`
+	Risk           string `json:"risk"`
+	Status         string `json:"status"`
+	InputHash      string `json:"inputHash"`
+	OutputHash     string `json:"outputHash"`
+	Detail         string `json:"detail"`
+	CreatedAt      string `json:"createdAt"`
+}
+
+func auditHash(a *model.AgentAudit) string {
+	raw, _ := json.Marshal(auditChainPayload{
+		Prev: a.PrevHash, RunID: a.RunID, AgentID: a.AgentID, OwnerID: a.OwnerID,
+		ConversationID: a.ConversationID, ActorID: a.ActorID,
+		Action: a.Action, Risk: a.Risk, Status: a.Status,
+		InputHash: a.InputHash, OutputHash: a.OutputHash, Detail: a.Detail,
+		CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339Nano),
+	})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// VerifyAudits 校验某 Agent 的哈希链。返回已验证行数、断链处的审计 id 与是否完整。
+// 只校验带 hash 的行；P0 存量空 hash 行视为链前历史。
+func (s *AgentStore) VerifyAudits(agentID uint64, ownerID uint) (count int, brokenAt uint64, ok bool, err error) {
+	var rows []model.AgentAudit
+	if err := s.db.Where("agent_id = ? AND owner_id = ?", agentID, ownerID).
+		Order("id ASC").Find(&rows).Error; err != nil {
+		return 0, 0, false, err
+	}
+	var last string
+	started := false
+	for i := range rows {
+		a := &rows[i]
+		if a.Hash == "" {
+			continue
+		}
+		if !started {
+			if a.PrevHash != "" {
+				return count, a.ID, false, nil
+			}
+			started = true
+		} else if a.PrevHash != last {
+			return count, a.ID, false, nil
+		}
+		if auditHash(a) != a.Hash {
+			return count, a.ID, false, nil
+		}
+		last = a.Hash
+		count++
+	}
+	var head model.AgentAuditHead
+	qerr := s.db.Where("agent_id = ?", agentID).First(&head).Error
+	if errors.Is(qerr, gorm.ErrRecordNotFound) {
+		return count, 0, !started || last == "", nil
+	}
+	if qerr != nil {
+		return count, 0, false, qerr
+	}
+	if head.LastHash != "" && head.LastHash != last {
+		return count, head.LastID, false, nil
+	}
+	return count, 0, true, nil
 }
 
 // Audits 返回 owner 自己 Agent 的审计行（新→旧），只给哈希不返回正文。

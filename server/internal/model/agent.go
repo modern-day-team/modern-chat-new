@@ -92,19 +92,32 @@ func (AgentRunEvent) TableName() string { return "agent_run_events" }
 // AgentAudit 每次 run 开始/结束/失败/取消各一行。
 // P0 只存 prompt/回复的 sha256，不存正文；P1 再补 prev_hash 链式校验。
 type AgentAudit struct {
-	ID             uint64    `gorm:"primaryKey" json:"id"`
-	RunID          uint64    `gorm:"not null;index:idx_agent_audits_run" json:"runId"`
-	AgentID        uint64    `gorm:"not null;index:idx_agent_audits_agent" json:"agentId"`
-	OwnerID        uint      `gorm:"not null" json:"-"`
-	ConversationID uint      `gorm:"not null" json:"conversationId"`
-	ActorID        uint      `gorm:"not null" json:"actorId"`
-	Action         string    `gorm:"size:32;not null" json:"action"`
-	Risk           string    `gorm:"size:16;not null;default:read" json:"risk"`
-	Status         string    `gorm:"size:16;not null;default:''" json:"status"`
-	InputHash      string    `gorm:"size:64;not null;default:''" json:"inputHash"`
-	OutputHash     string    `gorm:"size:64;not null;default:''" json:"outputHash"`
-	Detail         string    `gorm:"size:500;not null;default:''" json:"detail"`
-	CreatedAt      time.Time `gorm:"type:datetime(3);index:idx_agent_audits_created" json:"createdAt"`
+	ID             uint64 `gorm:"primaryKey" json:"id"`
+	RunID          uint64 `gorm:"not null;index:idx_agent_audits_run" json:"runId"`
+	AgentID        uint64 `gorm:"not null;index:idx_agent_audits_agent" json:"agentId"`
+	OwnerID        uint   `gorm:"not null" json:"-"`
+	ConversationID uint   `gorm:"not null" json:"conversationId"`
+	ActorID        uint   `gorm:"not null" json:"actorId"`
+	Action         string `gorm:"size:32;not null" json:"action"`
+	Risk           string `gorm:"size:16;not null;default:read" json:"risk"`
+	Status         string `gorm:"size:16;not null;default:''" json:"status"`
+	InputHash      string `gorm:"size:64;not null;default:''" json:"inputHash"`
+	OutputHash     string `gorm:"size:64;not null;default:''" json:"outputHash"`
+	// P1 审计链：PrevHash 是上一条审计（同 Agent）的 Hash；空串表示链首或 P0 存量行。
+	PrevHash  string    `gorm:"size:64;not null;default:''" json:"prevHash"`
+	Hash      string    `gorm:"size:64;not null;default:'';index:idx_agent_audits_hash" json:"hash"`
+	Detail    string    `gorm:"size:500;not null;default:''" json:"detail"`
+	CreatedAt time.Time `gorm:"type:datetime(3);index:idx_agent_audits_created" json:"createdAt"`
 }
 
 func (AgentAudit) TableName() string { return "agent_audits" }
+
+// AgentAuditHead 每个 Agent 的审计链头：追加时行锁串行化，避免并发写分叉。
+type AgentAuditHead struct {
+	AgentID   uint64    `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	LastHash  string    `gorm:"size:64;not null;default:''" json:"-"`
+	LastID    uint64    `gorm:"not null;default:0" json:"-"`
+	UpdatedAt time.Time `gorm:"type:datetime(3)" json:"-"`
+}
+
+func (AgentAuditHead) TableName() string { return "agent_audit_heads" }

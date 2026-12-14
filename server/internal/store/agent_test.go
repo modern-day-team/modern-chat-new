@@ -47,6 +47,7 @@ func TestAgentStoreRoundTrip(t *testing.T) {
 		_ = db.Where("run_id IN (SELECT id FROM agent_runs WHERE agent_id = ?)", a.ID).Delete(&model.AgentRunEvent{}).Error
 		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentRun{}).Error
 		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentAudit{}).Error
+		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentAuditHead{}).Error
 		_ = db.Where("id = ?", a.ID).Delete(&model.Agent{}).Error
 	})
 
@@ -115,17 +116,42 @@ func TestAgentStoreRoundTrip(t *testing.T) {
 		t.Fatalf("终态字段错误: %#v", reloaded)
 	}
 
-	audit := &model.AgentAudit{
-		RunID: run.ID, AgentID: a.ID, OwnerID: owner, ConversationID: convID,
-		ActorID: owner, Action: "run.start", Risk: "read", Status: "running",
-		InputHash: "abc", CreatedAt: time.Now(),
+	auditsToWrite := []*model.AgentAudit{
+		{RunID: run.ID, AgentID: a.ID, OwnerID: owner, ConversationID: convID, ActorID: owner,
+			Action: "run.start", Risk: "read", Status: "running", InputHash: "abc", CreatedAt: time.Now()},
+		{RunID: run.ID, AgentID: a.ID, OwnerID: owner, ConversationID: convID, ActorID: owner,
+			Action: "run.end", Risk: "read", Status: "done", InputHash: "abc", OutputHash: "def", CreatedAt: time.Now()},
+		{RunID: run.ID, AgentID: a.ID, OwnerID: owner, ConversationID: convID, ActorID: owner,
+			Action: "run.cancel", Risk: "read", Status: "canceled", InputHash: "abc", CreatedAt: time.Now()},
 	}
-	if err := s.RecordAudit(audit); err != nil {
-		t.Fatalf("RecordAudit: %v", err)
+	for i, audit := range auditsToWrite {
+		if err := s.RecordAudit(audit); err != nil {
+			t.Fatalf("RecordAudit[%d]: %v", i, err)
+		}
+		if audit.Hash == "" {
+			t.Fatalf("RecordAudit[%d] 未生成 hash", i)
+		}
+		if i == 0 && audit.PrevHash != "" {
+			t.Fatalf("链首 prev_hash 应为空: %q", audit.PrevHash)
+		}
+		if i > 0 && audit.PrevHash != auditsToWrite[i-1].Hash {
+			t.Fatalf("第 %d 行 prev_hash 不匹配", i)
+		}
 	}
 	audits, err := s.Audits(a.ID, owner, 10)
-	if err != nil || len(audits) != 1 || audits[0].RunID != run.ID {
+	if err != nil || len(audits) != 3 || audits[0].RunID != run.ID {
 		t.Fatalf("Audits: %#v err=%v", audits, err)
+	}
+	if count, brokenAt, ok, err := s.VerifyAudits(a.ID, owner); err != nil || !ok || count != 3 || brokenAt != 0 {
+		t.Fatalf("VerifyAudits: count=%d broken=%d ok=%v err=%v", count, brokenAt, ok, err)
+	}
+	// 篡改中间行的 detail：hash 不再匹配，应定位到该行
+	if err := db.Model(&model.AgentAudit{}).Where("id = ?", auditsToWrite[1].ID).
+		Update("detail", "tampered").Error; err != nil {
+		t.Fatalf("tamper audit: %v", err)
+	}
+	if count, brokenAt, ok, err := s.VerifyAudits(a.ID, owner); err != nil || ok || count != 1 || brokenAt != auditsToWrite[1].ID {
+		t.Fatalf("篡改后 VerifyAudits: count=%d broken=%d ok=%v err=%v", count, brokenAt, ok, err)
 	}
 
 	if ok, err := s.Unbind(convID, a.ID); err != nil || !ok {

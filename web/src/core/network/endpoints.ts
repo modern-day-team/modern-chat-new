@@ -364,6 +364,8 @@ export const agentApi = {
   remove: (id: number) => http.delete<{ ok: true }>(agentPath(id)),
   audits: (id: number, limit = 50) =>
     http.get<{ audits: AgentAudit[] }>(`/agents/${id}/audits`, { limit }),
+  verifyAudits: (id: number) =>
+    http.get<{ ok: boolean; count: number; brokenAt?: number }>(`/agents/${id}/audits/verify`),
   convAgents: (convId: number) => http.get<AgentBrief[]>(`/conversations/${convId}/agents`),
   bind: (convId: number, agentId: number) =>
     http.post<{ ok: true }>(`/conversations/${convId}/agents`, { agentId }),
