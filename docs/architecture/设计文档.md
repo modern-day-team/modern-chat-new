@@ -958,3 +958,50 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **Outbox 停机**：启动时为 `RunOutbox` 建独立可取消 ctx 与 WaitGroup；停机时先 cancel 并等待本轮 drain，再关闭插件 runtime、Hub 与 DB，消除 worker 在 DB 关闭后仍持事务的竞态。
 - **Outbox 指标**：`/api/metrics` 新增 `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`；沿用 60s TTL 缓存，不引入高基数标签。
 - **CI 门禁**：`Auto Merge` job 在 `gh pr merge --auto` 确实失败时以非 0 退出，不再只打 warning 后显示绿。
+
+### 13.31 Agent 会话运行时 P0（2026-12-15）
+
+**定位**：把 Agent 作为「可审批、可审计、可撤销的会话参与者」引入，先交付**无工具**的纯文本流式 Agent；工具注册表、逐次审批、WASM 执行、MCP 与端侧 Agent 分阶段在其上叠加。P0 不追求多 Agent 编排，也不让 Agent 进入好友/账号体系。
+
+**对原提案的修订（以代码现状为准）**
+- 不存在 `participants` 表，`conversation_members` 只有 `(conversation_id, user_id, role)`，全链路按 `user_id` 校验；因此 P0 **不引入影子用户、不改成员表**，而是新建 `agents` 与 `conversation_agents`，成员校验对 Agent 走独立分支。
+- 描述式 UI 当前是 **21 个组件**（`web/src/types/proto.ts`），`text` 只渲染纯文本，`web` 端没有 Markdown 渲染器；Agent 输出按纯文本处理，不新增 `approval_card`（P1）也不引入 Markdown。
+- 现有 `/api/ai/chat` 是**非流式**代理；P0 新增 OpenAI 兼容 SSE 客户端，复用 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE`。
+- WS 帧没有 `seq`，断线恢复靠 REST `afterId` 游标；P0 为 Agent 流单独建 `agent_runs` + `agent_run_events`，以 `(runId, seq)` 重放，最终回复仍落普通消息表。
+- Outbox 是单 worker、2s 兜底轮询、batch 20，不存在「8 worker / 256 队列」；P0 的并发控制是进程内信号量（默认 16 并发、每 Agent 4），P2 再拆 `agentd`。
+- `admin_audits` 只是站长操作留痕，没有哈希链；P0 新建 `agent_audits`，P1 才加 `prev_hash` 链式校验。
+
+**身份与绑定**
+- `agents`：`id, owner_id, name, avatar_color, model, system_prompt, enabled, rate_per_min, daily_limit, max_tokens, created_at, updated_at`；`(owner_id, name)` 唯一。
+- `conversation_agents`：`(conversation_id, agent_id)` 唯一；只能绑定自己创建的 Agent；群主/管理员或 Agent owner 可解绑；解绑不删历史消息，仅使其不可再调用。
+- Agent 不是 `conversation_members` 成员，不参与好友、搜索、登录、封禁、@用户提及；会话访问控制仍以人类成员为准。
+
+**消息与发送者**
+- `messages` 增 `sender_kind`（默认 `user`）与可空 `sender_agent_id`；Agent 消息 `sender_id=0`，并写 `sender_agent_name` / `sender_agent_avatar_color` 快照，避免 Agent 改名/解绑后历史气泡失去发送者信息。
+- 最终回复复用 `CreateWithInbox`（收件箱、未读、outbox、`message:new` 插件事件全复用）；`clientMsgId` 固定为 `ar-<runId>`，完成重试幂等。`sender_id=0` 使 `upsertInboxWithUnread` 对所有人类成员未读 +1，符合预期。
+- `message` 帧的 `from` 增可选 `kind/agentId/nickname/avatarColor`；普通用户消息不填，保持旧客户端兼容。
+
+**流式与重放**
+- `agent.invoke` 先按 `chat` 规则落调用者的 prompt 消息并广播，再启 run；`agent_start(seq=0)` → `agent_delta(seq=1..n)` → `agent_end(messageId, seq=n)`；失败/取消/超时走 `agent_error`，可选 `messageId` 表示已保存部分回复。
+- 增量按 **250ms 或 512B** 聚合后写 `agent_run_events`（`PRIMARY KEY(run_id, seq)`，`last_seq` 同事务更新）再广播，避免每 token 一次 DB 写与 WS 帧；客户端按 `(runId, seq)` 去重。
+- 重连：`GET /api/conversations/:id/agent-runs?limit=20` 找 `running`，再按 `afterSeq` 拉事件；实时帧与重放按 seq 合并。最终消息可被普通 `afterId` 补齐，因此「流式部分丢失」不影响最终文本。
+- 取消：`agent.cancel` 取消上游 context；不落部分回复，run 置 `canceled` 并写审计。超时用 `AI_TIMEOUT_SECONDS`，首 token 与总时长共用同一 context。
+
+**安全与边界**
+- E2EE 会话直接拒绝服务端 Agent（提示「加密会话暂不支持服务端 Agent」），不创建 prompt、不调用上游；P4 端侧 Agent 另行接入。
+- P0 无工具、无外部副作用，Prompt 注入的爆炸半径仅限「生成一段文本」；工具输出标记、二次确认与审批卡片在 P1/P2 落地。
+- Agent 输出按不可信文本插值渲染，禁用 `v-html`；不进入聊天卡片/媒体归属等可信通道。
+- 日志不记录 prompt/回复正文；审计只存 sha256。上游 URL 复用 `plugin` 的 SSRF 校验与 `AI_ALLOW_PRIVATE` 开关。
+- 配额：消息限流 20/min + `rate_per_min`（按调用者）+ `daily_limit`（按调用者每日 run 数）；进程内 16 并发、单 Agent 4 并发，超限返回 `agent_error` 而非排队无限增长。
+
+**P0 验收**
+- 单聊/群聊 `@agent` 触发后能逐段收到 `agent_delta`，结束后落一条 `sender_kind=agent` 的普通消息；
+- 断线重连按 `(runId, seq)` 补齐，seq 连续、无重复；最终消息可由 `afterId` 补齐；
+- 未配置 AI、E2EE 会话、非成员、未绑定、超配额五种路径均返回 `agent_error` 且不产生 run/消息；
+- `agent_audits` 行数与 run 状态迁移一致；仓库自检（go test / vue-tsc / oxlint / eslint / contracts）全绿。
+
+**已知限制**
+- 无工具、无审批、无沙箱隔离；Agent 只有文本能力。
+- 无跨实例运行状态：run 与并发信号量都在本进程，多副本下需按会话粘性路由（与 ADR-0001 单实例口径一致）。
+- 无 Markdown；长回复以纯文本呈现。
+- 审计链、月度分区、agentd、MCP、端侧 Agent 均未实现。

@@ -4,10 +4,11 @@
     "title": "ModernChat REST 响应契约金样本",
     "source": "docs/后端需求规格.md §3 ↔ web/src/api/index.ts ↔ web/src/types/proto.ts",
     "protocolVersion": 1,
-    "updated": "2026-12-11",
+    "updated": "2026-12-15",
     "notes": [
       "字段一律 camelCase、时间 ISO8601 UTC；错误统一 {\"error\": \"<中文消息>\"}，401 触发跳登录。",
-      "列表接口空时返回 [] 而不是 null。"
+      "列表接口空时返回 [] 而不是 null。",
+      "Agent 运行时 P0 只新增端点，不改已有响应形状；Agent 消息复用 Message 并新增 senderKind 等可选字段。"
     ]
   },
   "endpoints": {
@@ -106,6 +107,66 @@
     },
     "POST /api/admin/update/check（实时源码更新开启）": {
       "error": "已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。"
+    },
+    "GET /api/agents": [
+      {
+        "id": 3,
+        "ownerId": 7,
+        "name": "小助手",
+        "avatarColor": "#0052D9",
+        "model": "",
+        "systemPrompt": "你是 ModernChat 的助手，回答简洁。",
+        "enabled": true,
+        "ratePerMin": 6,
+        "dailyLimit": 200,
+        "maxTokens": 2048,
+        "createdAt": "2026-12-15T08:00:00Z"
+      }
+    ],
+    "GET /api/agents/:id/audits": {
+      "audits": [
+        {
+          "id": 1,
+          "runId": 9,
+          "agentId": 3,
+          "conversationId": 1,
+          "actorId": 7,
+          "action": "run.start",
+          "risk": "read",
+          "status": "running",
+          "inputHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "outputHash": "",
+          "detail": "",
+          "createdAt": "2026-12-15T08:00:00Z"
+        }
+      ]
+    },
+    "GET /api/conversations/:id/agents": [
+      {
+        "id": 3,
+        "ownerId": 7,
+        "name": "小助手",
+        "avatarColor": "#0052D9",
+        "enabled": true
+      }
+    ],
+    "GET /api/conversations/:id/agent-runs/:runId": {
+      "run": {
+        "id": 9,
+        "convId": 1,
+        "agentId": 3,
+        "userId": 7,
+        "triggerMessageId": 1025,
+        "status": "done",
+        "lastSeq": 12,
+        "messageId": 1026,
+        "startedAt": "2026-12-15T08:00:00Z",
+        "endedAt": "2026-12-15T08:00:04Z"
+      },
+      "events": [
+        { "seq": 1, "kind": "delta", "text": "好的，", "createdAt": "2026-12-15T08:00:01Z" },
+        { "seq": 2, "kind": "delta", "text": "这是总结。", "createdAt": "2026-12-15T08:00:02Z" }
+      ]
     }
   }
 }

@@ -63,8 +63,10 @@ Conversation    { id, type:1|2|3, name(群名,单聊 null), avatar?, peer(单聊
                   // lastMessageType：最后一条消息的类型，媒体与撤回由前端换占位文案
                   // （image/audio/sticker/video 显示对应占位；撤回为 "recalled" 且 preview 为空串）
 ConversationMember { userId, role:"owner"|"admin"|"member", mutedUntil?, joinedAt, user:User摘要 }
-Message         { id, conversationId, senderId, clientMsgId, msgType, content, isRecalled, recalledAt, editedAt,
+Message         { id, conversationId, senderId, senderKind?:"user"|"agent", senderAgentId?,
+                  senderAgentName?, senderAgentAvatarColor?, clientMsgId, msgType, content, isRecalled, recalledAt, editedAt,
                   replyToId?, replyTo?, mentions?, forwarded?, reactions?, adminDeletedAt?, createdAt }
+                // senderKind 缺省 user；agent 消息 senderId=0，昵称/头像色为发送时快照
                 // recalledAt：服务端撤回时间（RFC3339），WS 的 recall 广播帧也带同名字段；
                 // 客户端据此把撤回提示显示 3 分钟后移除，跨刷新/跨设备一致。
                 // editedAt：编辑时间（RFC3339），NULL 表示从未编辑；WS 的 message_update 广播帧带同名字段。
@@ -72,6 +74,15 @@ FriendItem      { id(关系记录id), friend:User摘要, status:0|1|2, createdAt
 FriendRequestItem { id(申请记录id), from:User摘要, createdAt }
 Plugin          { id, name, version, description, permissions:string[], allowedHosts:string[],
                   enabled, globalDisabled, installedBy, createdAt }
+Agent           { id, ownerId, name, avatarColor, model, systemPrompt?, enabled,
+                  ratePerMin, dailyLimit, maxTokens, createdAt }
+AgentBrief      { id, ownerId, name, avatarColor, enabled }   // 会话内可见；不含提示词与配额
+AgentRun        { id, convId, agentId, userId, triggerMessageId,
+                  status:"running"|"done"|"failed"|"canceled"|"timeout",
+                  lastSeq, error?, messageId?, startedAt, endedAt? }
+AgentRunEvent   { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
+AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, status,
+                  inputHash, outputHash, detail, createdAt }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // 按 name 聚合
@@ -246,6 +257,27 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - **密钥体系**：X25519 身份密钥（私钥仅本地）；口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 加密备份；会话密钥 32B，`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装；消息 `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`。详见设计文档 §13.28。
 - **限制**：无前向保密；群成员变更需持有 CK 的成员重新分发；元数据（成员/时间/msgType/密文长度）对服务端可见；口令丢失不可恢复。
 
+#### 3.2.2 Agent 会话运行时（P0）
+
+| 接口 | 鉴权 | 说明 |
+|---|---|---|
+| GET `/api/agents` | 登录 | `Agent[]`：我创建的 Agent（含提示词与配额），空为 `[]` |
+| POST `/api/agents` | 登录 | `{name, model?, systemPrompt?, avatarColor?, ratePerMin?, dailyLimit?, maxTokens?}` → `Agent`；name 1–30 且同一 owner 下唯一；默认 ratePerMin=6、dailyLimit=200、maxTokens=2048 |
+| GET `/api/agents/:id` | owner | `Agent`；非 owner 404 |
+| PATCH `/api/agents/:id` | owner | 同上可选字段 + `enabled?` → `Agent`；配额修改立即生效 |
+| DELETE `/api/agents/:id` | owner | `{ok:true}`；软删除（enabled=0 并从所有会话解绑）；历史消息保留发送者快照 |
+| GET `/api/conversations/:id/agents` | 会话成员 | `AgentBrief[]`：已绑定且 enabled=1 的 Agent |
+| POST `/api/conversations/:id/agents` | 会话成员 | `{agentId}` → `{ok:true}`；只能绑定自己创建的 Agent；重复绑定幂等；成功后广播 `conv_change{meta:true}` |
+| DELETE `/api/conversations/:id/agents/:agentId` | Agent owner / 群主或管理员 | `{ok:true}`；解绑后不能再被调用，历史消息保留 |
+| GET `/api/conversations/:id/agent-runs` | 会话成员 | `?limit=1..50`（默认 20）→ `AgentRun[]`（新→旧）；断线后据此查找运行中的 run |
+| GET `/api/conversations/:id/agent-runs/:runId` | 会话成员 | `?afterSeq=0` → `{run: AgentRun, events: AgentRunEvent[]}`；events 按 seq 升序、只返回 seq>afterSeq 的增量 |
+| GET `/api/agents/:id/audits` | owner | `?limit=1..200`（默认 50）→ `{audits: AgentAudit[]}`；不返回 prompt/回复正文，只给哈希 |
+
+- **调用入口只走 WS `agent.invoke`**，不提供 REST 发消息接口；REST 只负责管理、绑定与重放。
+- **E2EE 会话**：`conversations.e2ee_enabled=1` 时服务端拒绝 `agent.invoke`（`agent_error.reason="加密会话暂不支持服务端 Agent"`），不创建 prompt 消息；端侧 Agent 属 P4。
+- **配额**：每次 invoke 同时受消息限流（20/min）、`Agent.ratePerMin`（按调用者）与 `Agent.dailyLimit`（按调用者每日 run 数）约束；超限返回 `agent_error`，不创建 prompt 消息。
+- **审计**：run 开始/结束/失败/取消各写一行 `agent_audits`；P0 只做行级留痕，哈希链在 P1。
+
 ### 3.3 WebSocket（`/ws`）
 
 - 连接：`GET /ws?token=<JWT>`，握手时校验签名、tv、会话 `sid` 是否撤销、封禁；失败直接关闭（401/403 响应码）
@@ -280,6 +312,20 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - 下行帧：`call.incoming {callId,fromUserId,fromSid,nickname?,avatar?,mediaType}`（`fromSid` 供客户端展示/调试，回信令**不需要**它）、`call.accepted {callId,fromSid}`、`call.rejected {callId}`、`call.busy {callId}`、`call.offer/answer {callId,sdp}`、`call.ice {callId,candidate}`、`call.ended {callId,reason?}`（`reason` 为 `hangup` / `timeout` / `disconnect` / `error` / `accepted-elsewhere`（已在其他设备接听），前端据 i18n 映射中文提示）
 - 通话状态仅在 Hub 内存维护（`callId → {fromUid, fromSid, toUid, toSid, created, timer}`），带 5 分钟 TTL 兜底清理；**一方连接断开（含被踢）立即结束其通话并向对端下发 `call.ended{reason:"disconnect"}`**；**多实例部署下通话状态不跨实例共享**，媒体 P2P 本身不受影响，跨实例忙线判定属二期边界（与 presence 一致）。
 - ICE 配置经 **`GET /api/call/config`（需登录）** 下发 `{enabled, iceServers:[{urls,username?,credential?}]}`，前端登录后取一次并缓存；**TURN 凭据绝不放公开接口**（`/api/site` 只暴露 `call:{enabled:true}` 供前端判断入口是否显示）。默认启用公开 STUN，`TURN_*` 环境变量未配置时无 TURN（对称 NAT 下可能无法直连，需部署方自行配置）。
+
+#### 3.3.2 Agent 流式帧（P0）
+
+- 上行：
+  - `{"type":"agent.invoke","convId","agentId","clientMsgId","content"}`：先按普通 `chat` 规则校验成员/禁言/敏感词/长度，创建调用者的 prompt 消息并广播 `message`；随后启动 run。`clientMsgId` 是 prompt 消息的幂等键，同一 key 重试只回放已有 prompt 与 run 状态，不重复调用模型。
+  - `{"type":"agent.cancel","convId","runId"}`：调用者本人或群主/管理员可取消；取消后未落消息的部分回复丢弃，run 标记 `canceled` 并留审计。
+- 下行（广播给会话全体成员）：
+  - `agent_start {convId, runId, agentId, clientMsgId, seq:0, startedAt}`
+  - `agent_delta {convId, runId, seq, text}`：`seq` 从 1 单调递增，`text` 为本次增量；服务端按 250ms/512B 聚合后写 `agent_run_events` 再广播，客户端按 `(runId, seq)` 去重。
+  - `agent_end {convId, runId, messageId, seq, endedAt}`：仅成功；最终回复已按普通消息落库并随 `message` 帧广播。
+  - `agent_error {convId, runId?, agentId?, clientMsgId?, seq?, messageId?, reason}`：`runId` 缺失表示 invoke 级失败（未建 run，如未配置 AI / 非成员 / 未绑定 / E2EE / 限流）；`runId` 存在表示 run 级失败、取消或超时，`seq` 为最后已广播的增量序号，`messageId` 仅在已保存部分回复时出现。
+- 续读：客户端重连后调用 `GET /api/conversations/:id/agent-runs?limit=20` 找到 `status=running` 的 run，再以 `afterSeq` 拉 `GET .../agent-runs/:runId`；实时帧与重放按 seq 去重。最终回复也可由普通 `afterId` 消息补齐。
+- Agent 回复消息的 `senderKind="agent"`、`senderId=0`、`senderAgentId/Name/AvatarColor` 为发送时快照；`message` 帧的 `from` 增加 `kind/agentId/nickname/avatarColor`。Agent 输出只作为不可信文本渲染，不走 `v-html`。
+- 维护模式、封禁、`token_version` 校验与其他帧一致；`agent.invoke` 不绕过 `checkConnState`。
 
 ## 4. 数据模型与校验规则
 
@@ -318,6 +364,14 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | 自动更新 | `AUTO_UPDATE=true`（默认）+ 发行版 + systemd 才生效；每 `AUTO_UPDATE_INTERVAL` 分钟（默认 30、下限 5）查 Release，发现新 tag 复用 `Updater.Start()`；启动后等一个间隔才首查，`busy` 时跳过本轮；可由站长在后台启停（`POST /api/admin/update/auto/enable` 需校验当前登录密码，`/auto/disable` 无需，降低权限方向不校验）；每次触发写审计 `auto_update`（`admin_id=0`，`ip=system`）。状态随 `update/status.auto` 返回：`{enabled,available,mode?,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
 | client_msg_id | UUID（≤36），索引 `(conversation_id, client_msg_id)` 唯一 |
 | messages 索引 | `conversation_id`（游标分页）、`(conversation_id, client_msg_id)` 唯一、`sender_id`（后台按发送者统计，迁移 `0021`）；`content` 在迁移 `0023` 扩为 `TEXT`，支持后台最高 5000 字符 |
+| Agent name | 1–30 字符，trim 后非空；同一 `owner_id` 下唯一（`uk_agents_owner_name`） |
+| Agent systemPrompt | ≤4000 字符；仅 owner 可见，不下发给会话其他成员 |
+| Agent 配额 | `rate_per_min` 1–60（默认 6）、`daily_limit` 1–10000（默认 200）、`max_tokens` 128–8192（默认 2048）；越界 400 |
+| Agent 绑定 | 只能绑定自己创建的 Agent；同一会话重复绑定幂等；成员可调用已绑定的 enabled Agent；解绑不删除历史消息 |
+| Agent run | `(conversation_id, trigger_message_id)` 唯一，同一 prompt 最多一个 run；`last_seq` 与 `agent_run_events` 在同一事务内推进 |
+| Agent 消息 | `messages.sender_kind='agent'` 时 `sender_id=0`、`sender_agent_id` 非空；未读计数与普通消息一致 |
+| Agent 审计 | 每次 run 开始/结束/失败/取消各一行；只存 prompt/回复的 sha256，不存正文；P0 不提供链式校验 |
+| Agent 输出 | 按不可信文本处理：只走插值渲染，禁用 `v-html`；不进入敏感词/chatcard 深校验以外的可信通道 |
 | friends | 唯一索引 `uk_friends_pair (user_id, friend_id)`（迁移 0025）；同对可存在两条方向相反记录，但同一方向不能重复。同意好友时反向记录使用 upsert，避免互发申请撞索引。另建 `idx_friends_friend_status (friend_id, status)`（迁移 0031）服务按 `friend_id` 的反查 |
 | email_codes | 唯一索引 `uk_email_codes_email_purpose (email, purpose)`（迁移 0025）；发码在事务内行锁并原地重置单行，冷却不可绕过 |
 | plugin 文件 | ≤1MB；manifest 为代码首个 `/* {...} */` JSON 注释：name 1–30、version `^\d+\.\d+\.\d+$`、permissions ⊆ §SDK 十项（`message:read/send/render`、`ui:panel/actions/host/theme`、`conv:read`、`storage`、`net`）、allowedHosts 每项合法域名（支持 `*.suffix`），≤20 项。**支持 TypeScript**：`?lang=ts` 或 URL 以 `.ts` 结尾时用 esbuild 转译为 ES2020 后入库，语**法错误返回 400 并带行号**；manifest 从源码解析 |
@@ -415,6 +469,12 @@ LOG_RETAIN_DAYS=15
 DATA_DIR=data               # 上传文件目录；BACKUP_DIR 默认 <DATA_DIR>/backups
 MIGRATE=false               # true 时启动执行 migrations/（生产）
 PLUGIN_MAX_SIZE=1048576
+# 服务端 AI / Agent 网关（OpenAI 兼容；BASE_URL + API_KEY + MODEL 都非空才启用）
+AI_BASE_URL=                # 完整 chat/completions URL，如 https://api.openai.com/v1/chat/completions
+AI_API_KEY=
+AI_MODEL=gpt-4o-mini
+AI_TIMEOUT_SECONDS=60
+AI_ALLOW_PRIVATE=false      # 允许私网端点（本地 Ollama 等）
 METRICS_TOKEN=              # 非空时 /api/metrics 需 Bearer
 BACKUP_INTERVAL_HOURS=0     # 0=关闭定时备份
 BACKUP_RETAIN=7
