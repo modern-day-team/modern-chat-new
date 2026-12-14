@@ -78,20 +78,16 @@ func TestMessageOutboxClaimRetryDone(t *testing.T) {
 	if dead, err := s.Claim(10); err != nil || len(dead) != 0 {
 		t.Fatalf("死信不应被自动领取: events=%#v err=%v", dead, err)
 	}
-	// 非 failed 行不可重放
+	// 此时该行已是 failed：重放应成功回到 pending，并能在下一轮被领取。
+	if ok, err := s.Replay(ev.ID); err != nil || !ok {
+		t.Fatalf("failed 行应可重放: ok=%v err=%v", ok, err)
+	}
+	if replayed, err := s.Claim(10); err != nil || len(replayed) != 1 || replayed[0].ID != ev.ID {
+		t.Fatalf("重放后应可领取 id=%d: events=%#v err=%v", ev.ID, replayed, err)
+	}
+	// 已回到 processing（非 failed）的行不可重复重放。
 	if ok, err := s.Replay(ev.ID); err != nil || ok {
 		t.Fatalf("非 failed 行不应重放: ok=%v err=%v", ok, err)
-	}
-	// 先置回 failed 再重放，期望成功回到 pending 并能被领取
-	if err := db.Model(&model.MessageOutbox{}).Where("id = ?", ev.ID).
-		Update("status", outboxStatusFailed).Error; err != nil {
-		t.Fatalf("set failed: %v", err)
-	}
-	if ok, err := s.Replay(ev.ID); err != nil || !ok {
-		t.Fatalf("Replay: ok=%v err=%v", ok, err)
-	}
-	if replayed, err := s.Claim(10); err != nil || len(replayed) != 1 {
-		t.Fatalf("重放后应可领取: events=%#v err=%v", replayed, err)
 	}
 
 	if err := s.Done(ev.ID); err != nil {
