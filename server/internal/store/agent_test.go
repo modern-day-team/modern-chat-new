@@ -26,7 +26,7 @@ func TestAgentStoreRoundTrip(t *testing.T) {
 	}
 	if err := db.AutoMigrate(
 		&model.Agent{}, &model.ConversationAgent{}, &model.AgentRun{},
-		&model.AgentRunEvent{}, &model.AgentAudit{},
+		&model.AgentRunEvent{}, &model.AgentAudit{}, &model.AgentAuditHead{},
 	); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}

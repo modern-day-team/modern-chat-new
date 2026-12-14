@@ -228,6 +228,9 @@ func (s *AgentStore) RecordAudit(a *model.AgentAudit) error {
 		if a.CreatedAt.IsZero() {
 			a.CreatedAt = now
 		}
+		// MySQL DATETIME(3) 只存毫秒；hash 必须在截断后计算，否则写入与校验
+		// 会因纳秒部分不同而永远对不上。
+		a.CreatedAt = a.CreatedAt.Truncate(time.Millisecond)
 		// 先确保链头存在：SELECT ... FOR UPDATE 对不存在的行不加锁，
 		// 并发首次追加会各插一条审计但只更新同一个头，导致分叉。
 		seed := model.AgentAuditHead{AgentID: a.AgentID, UpdatedAt: now}
