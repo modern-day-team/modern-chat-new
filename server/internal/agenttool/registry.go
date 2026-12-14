@@ -136,6 +136,18 @@ func Builtin() *Registry {
 		},
 	})
 	_ = r.Register(Tool{
+		Name:        "sandbox_echo",
+		Description: "在独立 agentd 进程的 WASM 沙箱中回显输入；外部副作用，必须经人类批准后执行。",
+		Risk:        RiskExternal,
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"input": map[string]any{"type": "string", "description": "要传入沙箱的文本，1-4000 字符"},
+			},
+			"required": []string{"input"},
+		},
+	})
+	_ = r.Register(Tool{
 		Name:        "conv_send",
 		Description: "以 Agent 身份向当前会话发送一条文本消息；写操作，必须经人类批准后执行。",
 		Risk:        RiskWrite,

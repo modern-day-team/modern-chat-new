@@ -75,6 +75,8 @@ type Deps struct {
 	Agents *store.AgentStore
 	// AgentAI 服务端 AI 网关配置；Enabled=false 时 agent.invoke 直接回绝。
 	AgentAI AgentAIOptions
+	// Agentd 独立 WASM 工具沙箱；nil 时沙箱工具不可用（内置工具不受影响）。
+	Agentd AgentdExecutor
 	// ClusterBus 跨实例事件总线（可为 nil：单实例部署不广播踢线）
 	Broadcaster EventBroadcaster
 	// ClusterEvents 接收其它实例的踢线事件（可为 nil）
@@ -82,6 +84,11 @@ type Deps struct {
 }
 
 // AgentAIOptions 是 Hub 执行 Agent run 所需的 AI 配置（与 /api/ai/chat 共用一套）。
+// AgentdExecutor 由 agentd HTTP 客户端实现；ws 只依赖这个窄接口。
+type AgentdExecutor interface {
+	Execute(ctx context.Context, tool string, input []byte) ([]byte, error)
+}
+
 type AgentAIOptions struct {
 	Enabled      bool
 	BaseURL      string

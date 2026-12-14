@@ -643,3 +643,43 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - 每次审查消耗模型 token；超大 diff 可能被截断，Gatekeeper 会在评论与 JSON 中标注覆盖不完整的文件。建议把大改动拆成小 PR。
 - 未配置 `GATEKEEPER_ACCESS_KEY` 时工作流直接失败，拒绝自动合并（fail-closed）；配置后下一次 PR 事件自动生效。
 - 执行异常（网络 / 模型返回不合 schema）在 `--ci` 下降级放行，但会在评论与 `--json` 里标记，需人工复核。
+
+## 10. Agent WASM 工具沙箱（agentd）
+
+`agentd` 是独立于主服务的工具执行进程，只承载 Agent 的 WASM 工具（当前白名单 `echo`），避免模型工具执行占用 Hub 的 CPU / 内存。主服务通过 `AGENTD_ADDR` + `AGENTD_TOKEN` 调它；未配置时 `sandbox_echo` 直接返回「agentd 未配置」，内置的 `conv_search` / `conv_send` 不受影响。
+
+**部署**（与主服务同机 / 同容器网络，仅监听回环或内网）：
+
+```bash
+cd server
+go build -o bin/agentd ./cmd/agentd
+mkdir -p /var/lib/modernchat/agent-tools
+# 用任意 WASI 模块实现 stdin -> stdout；示例用 Go：
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 \
+  go build -o /var/lib/modernchat/agent-tools/echo.wasm ./path/to/echo
+AGENTD_TOKEN='<与主服务一致的随机串>' \
+AGENTD_ADDR=127.0.0.1:8091 \
+AGENTD_WASM_DIR=/var/lib/modernchat/agent-tools \
+AGENTD_ALLOWED_TOOLS=echo \
+AGENTD_MAX_MEMORY_MB=64 AGENTD_MAX_CONCURRENCY=8 \
+  ./bin/agentd
+```
+
+主服务对应配置：
+
+```bash
+AGENTD_ADDR=127.0.0.1:8091
+AGENTD_TOKEN=<同一随机串>
+AGENTD_TIMEOUT_SECONDS=15
+```
+
+**安全边界**
+- agentd 只应监听回环/内网，不要直接暴露公网；令牌为空时进程拒绝启动。
+- 每次执行：单模块独立 Runtime、内存上限 64 MiB（可调）、10s 默认超时（可调）、并发闸门 8（可调）、输出上限 64 KiB；WASI 默认无网络、无宿主文件系统访问。
+- 工具名只允许 `[a-z0-9_-]{1,64}`，模块路径必须落在 `AGENTD_WASM_DIR` 内；替换模块后重启 agentd（编译缓存按字节码复用，不会串版本）。
+- 沙箱工具 `sandbox_echo` 风险等级 `external`，仍然需要人类审批；拒绝/超时不会执行。
+
+**观测与排障**
+- `GET /healthz` 免鉴权探活；`GET /metrics`（Bearer）导出 `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`。
+- 失败日志含 tool 与错误，不含输入正文；主服务侧只看到「沙箱执行失败」。
+- 常见失败：模块不存在（工具名与文件名不一致）、模块不是 WASI（缺少 `_start`）、内存/超时超限、并发满（1s 内未拿到闸门返回「agentd 繁忙」）。

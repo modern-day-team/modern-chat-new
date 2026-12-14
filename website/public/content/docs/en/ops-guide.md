@@ -621,3 +621,43 @@ The repo uses `.github/workflows/codeql.yml` (advanced setup) for `go`, `javascr
 - Each review consumes model tokens; large diffs may be truncated, with uncovered files reported in the comment and JSON. Prefer small PRs.
 - If `GATEKEEPER_ACCESS_KEY` is missing, the workflow fails and refuses auto-merge (fail-closed).
 - Execution errors (network / schema-invalid model output) degrade to pass under `--ci`, but are marked for manual review.
+
+## 10. Agent WASM tool sandbox (agentd)
+
+`agentd` is a standalone tool-execution process for Agent WASM tools (currently the `echo` allowlist), keeping model tool execution away from Hub CPU/memory. The main service calls it via `AGENTD_ADDR` + `AGENTD_TOKEN`; without them, `sandbox_echo` returns "agentd not configured" while the built-in `conv_search` / `conv_send` are unaffected.
+
+**Deployment** (same host / container network, loopback or internal only):
+
+```bash
+cd server
+go build -o bin/agentd ./cmd/agentd
+mkdir -p /var/lib/modernchat/agent-tools
+# Any WASI module implementing stdin -> stdout; example with Go:
+GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 \
+  go build -o /var/lib/modernchat/agent-tools/echo.wasm ./path/to/echo
+AGENTD_TOKEN='<same random string as the server>' \
+AGENTD_ADDR=127.0.0.1:8091 \
+AGENTD_WASM_DIR=/var/lib/modernchat/agent-tools \
+AGENTD_ALLOWED_TOOLS=echo \
+AGENTD_MAX_MEMORY_MB=64 AGENTD_MAX_CONCURRENCY=8 \
+  ./bin/agentd
+```
+
+Server-side config:
+
+```bash
+AGENTD_ADDR=127.0.0.1:8091
+AGENTD_TOKEN=<the same random string>
+AGENTD_TIMEOUT_SECONDS=15
+```
+
+**Security boundaries**
+- Bind agentd only to loopback/internal interfaces, never the public internet; an empty token makes the process refuse to start.
+- Each execution gets a fresh Runtime, a 64 MiB memory cap (configurable), a 10s default timeout (configurable), an 8-slot concurrency gate (configurable) and a 64 KiB output cap; WASI has no network or host filesystem access by default.
+- Tool names allow only `[a-z0-9_-]{1,64}` and module paths must stay under `AGENTD_WASM_DIR`; restart agentd after replacing a module (the compilation cache keys on bytecode, so versions do not mix).
+- `sandbox_echo` is `external` risk and still requires human approval; rejection/timeout never executes it.
+
+**Observability and triage**
+- `GET /healthz` is an unauthenticated probe; `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`.
+- Failure logs contain the tool name and error, never the input body; the main service only sees "sandbox execution failed".
+- Common failures: missing module (tool name vs filename), non-WASI module (no `_start`), memory/timeout limit, concurrency full (no slot within 1s → "agentd busy").

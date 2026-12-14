@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/agentd"
 	"github.com/modern-day-team/modern-chat-new/server/internal/cluster"
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/logx"
@@ -263,6 +264,10 @@ func main() {
 	}
 
 	// WebSocket Hub（宿主 message.send 需要它广播，因此先于 SetHost 构造）
+	var agentdClient *agentd.Client
+	if cfg.AgentdAddr != "" {
+		agentdClient = agentd.NewClient(cfg.AgentdAddr, cfg.AgentdToken, time.Duration(cfg.AgentdTimeoutSeconds)*time.Second)
+	}
 	hubDeps := &ws.Deps{
 		Convs:      pluginConvs,
 		Messages:   pluginMsgs,
@@ -286,6 +291,7 @@ func main() {
 			Timeout:      time.Duration(cfg.AITimeoutSeconds) * time.Second,
 			AllowPrivate: cfg.AIAllowPrivate,
 		},
+		Agentd: agentdClient,
 	}
 	if clusterBus != nil {
 		hubDeps.Broadcaster = clusterBus

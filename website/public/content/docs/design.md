@@ -1027,3 +1027,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **执行**：P1 内置 `conv_search`（只读，自动执行，走 `MessageStore.Search`）与 `conv_send`（写，批准后以 Agent 身份落一条普通消息，复用收件箱/outbox）。工具输出与用户消息一样按不可信文本回填模型，不直接拼进 HTML。
 - **可重放**：`tool_call` / `approval` / `tool_result` 与文本增量共用 `agent_run_events` 的 seq；重连按 `(runId, seq)` 恢复审批卡片。`agent_audit_heads` 链记录 `tool.approval` / `tool.approved` / `tool.rejected` / `tool.timeout` / `tool.result`。
 - **边界**：工具仍在服务端进程内执行，无 WASM 隔离（P2 `agentd` + 沙箱）；服务重启后遗留 `running` run 不会自动恢复（与 P0 单实例口径一致），审批行由 pending 超时/取消清理；P1 不做多工具并发，顺序执行。
+
+### 13.35 Agent WASM 沙箱 agentd（P2，2026-12-15）
+
+- **进程边界**：新增独立 `cmd/agentd`，HTTP + `AGENTD_TOKEN` Bearer 鉴权，只监听回环/内网；主服务用 `internal/agentd.Client` 调用。未配置 `AGENTD_ADDR` 时 `sandbox_echo` 不可用，内置 `conv_search` / `conv_send` 仍在主进程，避免一次性迁移全部工具。
+- **执行面**：`WASMExecutor` 从 `AGENTD_WASM_DIR/<tool>.wasm` 加载 WASI 模块，stdin 是参数、stdout 是输出；每次执行新建 Runtime，`WithMemoryLimitPages`（默认 64 MiB）、`WithCloseOnContextDone`、超时 context、64 KiB 输出上限、8 路并发闸门。工具名正则 + `filepath.Abs/Rel` 双校验防路径越界；WASI 默认不提供网络与宿主文件系统。
+- **审批联动**：`sandbox_echo` 在注册表中是 `external` 风险，必须经 P1 的审批卡片批准后才调用 agentd；拒绝/超时不执行。调用结果作为工具消息回给模型。
+- **运维**：`/healthz` 探活、`/metrics` 导出 `agentd_tool_total/errors/active`；主服务日志只记录「沙箱执行失败」，不记录输入正文。
+- **边界**：agentd 与主服务共享数据库之外的进程资源，不做跨机调度；没有模块签名/来源校验（管理员自行放置模块并重启）；没有 per-module 配额（只有进程级闸门/内存/超时）；Sabotage/多租户隔离留待 P2 后续。慢工具只占用 agentd 的并发位与主服务 run goroutine，不阻塞 Hub 的消息分发。

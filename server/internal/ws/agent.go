@@ -915,6 +915,19 @@ func (h *Hub) executeAgentTool(ctx context.Context, run *model.AgentRun, conv *m
 			fmt.Fprintf(&b, "[%s] %s: %s\n", r.CreatedAt.Format("2006-01-02 15:04"), r.SenderNickname, textutil.TruncateRunes(r.Content, 200))
 		}
 		return b.String()
+	case "sandbox_echo":
+		input, _ := args["input"].(string)
+		if input == "" || utf8.RuneCountInString(input) > 4000 {
+			return "参数不合法：input 需为 1-4000 字符"
+		}
+		if h.deps.Agentd == nil {
+			return "agentd 未配置，沙箱工具不可用"
+		}
+		out, err := h.deps.Agentd.Execute(ctx, "echo", []byte(input))
+		if err != nil {
+			return "沙箱执行失败：" + err.Error()
+		}
+		return string(out)
 	case "conv_send":
 		content, _ := args["content"].(string)
 		content = strings.TrimSpace(content)

@@ -43,11 +43,11 @@ func TestRegistryRejectsInvalidRisk(t *testing.T) {
 func TestBuiltinDefinitions(t *testing.T) {
 	r := Builtin()
 	list := r.List()
-	if len(list) != 2 || list[0].Name != "conv_search" || list[1].Name != "conv_send" {
+	if len(list) != 3 || list[0].Name != "conv_search" || list[1].Name != "sandbox_echo" || list[2].Name != "conv_send" {
 		t.Fatalf("内置工具顺序/名称错误: %#v", list)
 	}
-	if list[0].Risk != RiskRead || list[1].Risk != RiskWrite {
-		t.Fatalf("风险等级错误: %s / %s", list[0].Risk, list[1].Risk)
+	if list[0].Risk != RiskRead || list[1].Risk != RiskExternal || list[2].Risk != RiskWrite {
+		t.Fatalf("风险等级错误: %s / %s / %s", list[0].Risk, list[1].Risk, list[2].Risk)
 	}
 	defs := r.Definitions()
 	raw, err := json.Marshal(defs)
