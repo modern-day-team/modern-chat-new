@@ -111,6 +111,12 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.E2EEIdentity{},
 		&model.E2EEConvKey{},
 		&model.E2EEProtectedURL{},
+		// Agent 会话运行时 P0（生产由迁移 0043 建表）
+		&model.Agent{},
+		&model.ConversationAgent{},
+		&model.AgentRun{},
+		&model.AgentRunEvent{},
+		&model.AgentAudit{},
 		&model.UserSession{},
 		&model.UserPluginData{},
 		&model.ServerPlugin{},
