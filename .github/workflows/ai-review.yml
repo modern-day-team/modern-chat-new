@@ -52,10 +52,10 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.8.5
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.8.7
           gatekeeper review --ci --fail-closed --json
         env:
-          # 0.8.5 沿用 0.8.3 针对 ovone 池吞吐波动 5 倍的调优（同样 3 万输入，65s 与 541s 都出现过）：
+          # 0.8.7 沿用 0.8.3 针对 ovone 池吞吐波动 5 倍的调优（同样 3 万输入，65s 与 541s 都出现过）：
           # - CALL_SECONDS=240：单次调用超 240s 即中止换线，把预算留给快池（541s 那次不再吃满 600s）；
           # - REASONING_EFFORT=low：ovone 忽略 thinking 但认这个参数，压低思考长度；
           # - FILE_CONTEXT=0：不注入文件全文，输入从 31k 降到几千，prefill/思考都变短（不与 MAX_CONTEXT_FILES 同设）；
