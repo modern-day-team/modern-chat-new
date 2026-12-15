@@ -12,7 +12,9 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/time/rate"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/agenttool"
 	"github.com/modern-day-team/modern-chat-new/server/internal/cluster"
+	"github.com/modern-day-team/modern-chat-new/server/internal/mcp"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/serverplugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -77,6 +79,10 @@ type Deps struct {
 	AgentAI AgentAIOptions
 	// Agentd 独立 WASM 工具沙箱；nil 时沙箱工具不可用（内置工具不受影响）。
 	Agentd AgentdExecutor
+	// Tools 是包含内置 + MCP 的工具注册表；nil 时回退到 agenttool.Builtin()。
+	Tools *agenttool.Registry
+	// MCP 外部工具源；nil 时 MCP 工具不可用。
+	MCP *mcp.Manager
 	// ClusterBus 跨实例事件总线（可为 nil：单实例部署不广播踢线）
 	Broadcaster EventBroadcaster
 	// ClusterEvents 接收其它实例的踢线事件（可为 nil）

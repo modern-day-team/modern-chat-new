@@ -671,3 +671,32 @@ AGENTD_TIMEOUT_SECONDS=15
 - `GET /healthz` is an unauthenticated probe; `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`.
 - Failure logs contain the tool name and error, never the input body; the main service only sees "sandbox execution failed".
 - Common failures: missing module (tool name vs filename), non-WASI module (no `_start`), memory/timeout limit, concurrency full (no slot within 1s → "agentd busy").
+
+## 11. MCP external tool sources
+
+ModernChat can use admin-configured MCP servers (Streamable HTTP, JSON-RPC 2.0) as Agent tool sources. At startup it performs `initialize` + `tools/list` per server and registers tools as `mcp_<server>_<tool>`; a failed discovery only skips that server and never blocks the main service.
+
+**Configuration** (one server ≤ 30 lines of JSON):
+
+```bash
+MCP_SERVERS='{"servers":[
+  {"name":"weather","url":"https://mcp.example.com/mcp","token":"<optional>",
+   "allowedHosts":["mcp.example.com"],"timeoutSeconds":15}
+]}'
+```
+
+- `name`: `[a-z0-9_-]{1,32}`, globally unique; prefixes tool names.
+- `url`: full `http(s)` endpoint; the host **must match `allowedHosts`** (supports `*.example.com`); the first hop and every redirect are rechecked. Private addresses require `allowPrivate=true` (off by default).
+- `token`: optional Bearer, stored server-side only, never logged.
+- `risk`: defaults to `external`; only `external`/`write` are accepted — MCP tools always require human approval, even if the server claims read-only.
+- `timeoutSeconds`: default 15, capped at 120.
+
+**Security boundaries**
+- MCP requests reuse `plugin.SafeRequestFull`: dial-time SSRF and DNS-rebinding protection, per-hop redirect whitelist, 4MB response cap.
+- Tool arguments/results are untrusted; results are only fed back to the model, never concatenated into HTML.
+- MCP outages/timeouts/protocol errors affect only that tool call; the Agent receives an error result and can continue. Chat stays available.
+
+**Triage**
+- Startup logs `MCP tools discovered` with server/tool counts; failures include the server name and error.
+- Common failures: `allowedHosts` mismatch, TLS/DNS, MCP version mismatch, `tools/call` returning `isError`.
+- Restart the main service after changing `MCP_SERVERS` (tools are discovered at startup).

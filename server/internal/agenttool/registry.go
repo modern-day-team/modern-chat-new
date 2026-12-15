@@ -29,6 +29,9 @@ type Tool struct {
 	Description string         `json:"description"`
 	Risk        Risk           `json:"-"`
 	Parameters  map[string]any `json:"parameters"`
+	// Source 是执行来源：空/builtin 由 ws 内置 switch 执行；mcp 由 MCP 管理器执行。
+	Source string `json:"-"`
+	Server string `json:"-"`
 }
 
 // Valid 校验工具名与风险等级。
@@ -123,7 +126,7 @@ func (r *Registry) Definitions() []map[string]any {
 func Builtin() *Registry {
 	r := NewRegistry()
 	_ = r.Register(Tool{
-		Name:        "conv_search",
+		Name: "conv_search", Source: "builtin",
 		Description: "在当前会话内搜索消息，返回命中的消息摘要；只读，不需要审批。",
 		Risk:        RiskRead,
 		Parameters: map[string]any{

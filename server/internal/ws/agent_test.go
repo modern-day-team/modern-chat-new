@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/agenttool"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
 
@@ -181,7 +182,7 @@ func TestExecuteAgentToolRefusesCanceledContext(t *testing.T) {
 	hub := NewHub(&Deps{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := hub.executeAgentTool(ctx, nil, &model.Conversation{ID: 1}, nil, "conv_send", map[string]any{"content": "hi"}, 0); got != "运行已取消" {
+	if got := hub.executeAgentTool(ctx, nil, &model.Conversation{ID: 1}, nil, agenttool.Tool{Name: "conv_send"}, map[string]any{"content": "hi"}, 0); got != "运行已取消" {
 		t.Fatalf("取消后仍执行工具: %q", got)
 	}
 }
@@ -202,11 +203,23 @@ func TestExecuteSandboxEcho(t *testing.T) {
 	hub := NewHub(&Deps{Agentd: fakeAgentd{out: []byte("out:")}})
 	run := &model.AgentRun{ID: 1, ConversationID: 1, AgentID: 3, UserID: 7}
 	conv := &model.Conversation{ID: 1}
-	if got := hub.executeAgentTool(context.Background(), run, conv, []uint{7}, "sandbox_echo", map[string]any{"input": "hi"}, 1); got != "out:hi" {
+	if got := hub.executeAgentTool(context.Background(), run, conv, []uint{7}, agenttool.Tool{Name: "sandbox_echo", Source: "builtin"}, map[string]any{"input": "hi"}, 1); got != "out:hi" {
 		t.Fatalf("sandbox_echo=%q", got)
 	}
 	noAgentd := NewHub(&Deps{})
-	if got := noAgentd.executeAgentTool(context.Background(), run, conv, nil, "sandbox_echo", map[string]any{"input": "hi"}, 1); !strings.Contains(got, "agentd 未配置") {
+	if got := noAgentd.executeAgentTool(context.Background(), run, conv, nil, agenttool.Tool{Name: "sandbox_echo", Source: "builtin"}, map[string]any{"input": "hi"}, 1); !strings.Contains(got, "agentd 未配置") {
 		t.Fatalf("未配置时应明确拒绝: %q", got)
+	}
+}
+
+func TestExecuteMCPToolWithoutManager(t *testing.T) {
+	hub := NewHub(&Deps{})
+	run := &model.AgentRun{ID: 1, ConversationID: 1}
+	conv := &model.Conversation{ID: 1}
+	got := hub.executeAgentTool(context.Background(), run, conv, nil,
+		agenttool.Tool{Name: "mcp_fake_echo", Source: "mcp", Risk: agenttool.RiskExternal},
+		map[string]any{"input": "x"}, 1)
+	if !strings.Contains(got, "MCP 未配置") {
+		t.Fatalf("未配置 MCP 应明确拒绝: %q", got)
 	}
 }
