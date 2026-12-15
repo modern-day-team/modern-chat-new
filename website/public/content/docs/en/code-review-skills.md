@@ -33,7 +33,14 @@ This is the Gatekeeper review baseline, loaded by the workflow via `GATEKEEPER_R
 - Avoid duplication, over-abstraction and inconsistent naming.
 - Logs should be diagnosable without leaking sensitive data.
 
-## 5. Output
+## 5. PR size and splitting
+
+- Target ≤ 20 files and ≤ 800 effective changed lines per PR (excluding generated copies, lockfiles and `*.sha256` fingerprints).
+- Above 30 files or 1000 effective changed lines without a stated reason in the PR description that splitting is impossible, report a warning recommending small, independently mergeable PRs; do not classify it as critical.
+- When mechanical changes (bulk renames, formatting, dependency upgrades, generated-file refreshes) are mixed with functional changes in one large PR, recommend splitting them.
+- Each split PR should build and pass tests on its own, include complete docs and `CHANGELOG.md` updates, and leave no half-finished interfaces or non-runnable states.
+
+## 6. Output
 
 - Report only confirmed findings with file, line, cause and suggestion.
 - Do not restate the diff or write vague comments.
