@@ -185,7 +185,8 @@ func (h *Hub) dispatchControl(c *Client, f *clientFrame) {
 // validPlainContentLength 按用户可见字符数校验明文长度。
 // 基线实现保留原热路径的 rune 切片语义，供后续单变量测量直接调用。
 func validPlainContentLength(raw string, maxLen int) bool {
-	return len([]rune(raw)) >= 1 && len([]rune(raw)) <= maxLen
+	n := utf8.RuneCountInString(raw)
+	return n >= 1 && n <= maxLen
 }
 
 // handleChat 发消息链路（§9.1）。
