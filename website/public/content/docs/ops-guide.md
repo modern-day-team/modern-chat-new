@@ -607,14 +607,14 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ### 9.1 配置
 
-1. **Settings → Secrets and variables → Actions → New repository secret**：`GATEKEEPER_ACCESS_KEY` 仅用于门禁软锁鉴权（0.9.x 起不再兼作模型 key，必须与内置哈希匹配）；`GATEKEEPER_EXPENSIVE_KEY` 由工作流作为 `GATEKEEPER_LLM_API_KEY` 使用（0.9.x 单 key、无故障转移，沿用 0.8.x 日志中更快的贵 key）。
+1. **Settings → Secrets and variables → Actions → New repository secret**：`GATEKEEPER_ACCESS_KEY` 仅用于门禁软锁鉴权（0.9.x 起不再兼作模型 key，必须与内置哈希匹配）；`SENSENOVA_API_KEY` 由工作流作为 `GATEKEEPER_LLM_API_KEY` 使用（SenseNova OpenAI 兼容接口，0.9.x 单 key、无故障转移）。
 2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.9.1`（与 `.github/workflows/ai-review.yml` 的固定值保持一致）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
 6. 模型调用失败或执行异常时由 `--fail-closed` 让 job 失败并阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并；0.9.x 为单线路、单 key，不再配置 `GATEKEEPER_LLM_FAILOVER_AFTER`，失败原因仍写入评论与 `--json`。
 7. 工作流顶层 `permissions` 必须含 `checks: write`：Gatekeeper 需要读取 check-runs 信号，缺该项时日志出现 403，`--fail-closed` 虽能挡住合并，但门禁信号本身缺失。
-8. 模型参数全部显式给出：`GATEKEEPER_LLM_BASE_URL=https://ovone.ai/v1`、`GATEKEEPER_LLM_MODEL=deepseek-v4.1-flash`、`GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}`（ovone 忽略 thinking 但认 reasoning_effort，压低思考长度；单次请求 300s，SDK 重试 2 次仍低于 20 分钟 job 上限）；保留 `GATEKEEPER_FILE_CONTEXT=0` 与按路径的 `GATEKEEPER_DEEP_REVIEW_PATHS`。0.8.x 的 `GATEKEEPER_LLM_TOTAL_SECONDS` / `CALL_SECONDS` / `FAILOVER_AFTER` / `REASONING_EFFORT` 与多 key 链在 0.9.x 已不存在。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取；超大 diff 默认超过 1 MiB 直接返回 2（`GATEKEEPER_MAX_DIFF_BYTES`），不调用模型。
+8. 模型参数全部显式给出：`GATEKEEPER_LLM_BASE_URL=https://token.sensenova.cn/v1`、`GATEKEEPER_LLM_MODEL=sensenova-6.8-flash-lite`、`GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}`（SenseNova 接受 reasoning_effort 压低思考长度；单次请求 300s，SDK 重试 2 次仍低于 20 分钟 job 上限）；保留 `GATEKEEPER_FILE_CONTEXT=0` 与按路径的 `GATEKEEPER_DEEP_REVIEW_PATHS`。0.8.x 的 `GATEKEEPER_LLM_TOTAL_SECONDS` / `CALL_SECONDS` / `FAILOVER_AFTER` / `REASONING_EFFORT` 与多 key 链在 0.9.x 已不存在。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取；超大 diff 默认超过 1 MiB 直接返回 2（`GATEKEEPER_MAX_DIFF_BYTES`），不调用模型。
 
 ### 9.2 触发与行为
 

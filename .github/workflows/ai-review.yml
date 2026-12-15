@@ -57,12 +57,11 @@ jobs:
         env:
           # 0.9.1 模型接口改为显式单值：base_url / model / api_key 必填，其余请求参数统一走 LLM_EXTRA；
           # 0.7~0.8 的多 key / 多线路故障转移、流式输出与 CALL/TOTAL 预算环境变量在 0.9.x 已移除。
-          GATEKEEPER_LLM_BASE_URL: "https://ovone.ai/v1"
-          GATEKEEPER_LLM_MODEL: "deepseek-v4.1-flash"
-          # 0.9.x 要求模型 key 与门禁 access key 分开。这里用原故障转移链里的贵 key：
-          # 0.8.x 日志里便宜 key 在两条线路各跑满 240s 才切换，贵 key 实测 88~200s 完成。
-          # 单次请求超时 300s（SDK 默认重试 2 次仍低于 20 分钟 job）；ovone 认 reasoning_effort=low。
-          GATEKEEPER_LLM_API_KEY: ${{ secrets.GATEKEEPER_EXPENSIVE_KEY }}
+          # 使用 SenseNova OpenAI 兼容接口；模型 key 与门禁 access key 分开。
+          GATEKEEPER_LLM_BASE_URL: "https://token.sensenova.cn/v1"
+          GATEKEEPER_LLM_MODEL: "sensenova-6.8-flash-lite"
+          GATEKEEPER_LLM_API_KEY: ${{ secrets.SENSENOVA_API_KEY }}
+          # 单次请求超时 300s（SDK 默认重试 2 次仍低于 20 分钟 job）；SenseNova 接受 reasoning_effort=low。
           GATEKEEPER_LLM_EXTRA: '{"reasoning_effort":"low","timeout":300}'
           # 不注入变更文件全文，减少大 PR 的输入体积。
           GATEKEEPER_FILE_CONTEXT: "0"
