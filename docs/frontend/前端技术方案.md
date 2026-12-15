@@ -485,7 +485,6 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 - `agent_tool_call` 带 `approvalId` 时在 `stores/conversations.ts` 记录审批状态（`agentApprovals`），`agent_approval` 更新 `pending/approved/rejected/timeout/canceled`；`AgentApprovalDialog` 在 composer 内展示工具、风险、参数摘要与「批准/拒绝」，决策通过 `agent.approve` 上行。
 - 审批卡片不落消息表：重连由 `agent_runs` 的 `tool_call`/`approval` 事件按 `(runId, seq)` 恢复；关闭弹窗只是本地 dismiss，审批仍在服务端 pending，直到用户决策或 2 分钟超时。
 - 只读工具（`conv_search`）不弹卡片；Agent 的写操作只有批准后才执行，拒绝/超时把「未批准」作为工具结果回给模型，不产生外部副作用。
-
 #### 14.3.2 端侧 Agent（P4）
 
 - **模型后端（2026-12-15 确认）**：默认使用浏览器内置 AI，不随包分发 WebGPU/WASM 权重；不可用时确定性回显。
@@ -494,3 +493,9 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 - 解密路径统一走 `applyPlainToMessage`：解出信封则设置 `senderKind/senderAgentName/senderAgentAvatarColor`，否则按普通文本；`MessageRow` 的 `mine` 对 Agent 气泡返回 false，保证左侧展示。
 - **零明文硬约束**：`pushAgentEnvelope` 发送前强制检查 `isCipher(wire)`，失败则标记消息 failed 且不发帧；后端集成测试 `TestE2EEAgentEnvelopeStoresOnlyCiphertext` 断言 DB/搜索/预览均无明文。
 - E2EE 会话的 Agent 选择器显示「端侧 Agent（实验）」，发送走 `sendAgentLocal`；非 E2EE 仍走服务端 `agent.invoke`。
+
+#### 14.3.3 Agent 市场深链（P5）
+
+- `core/agentPreset.ts` 解析 `/app/chat?agent-name=&agent-prompt=`，裁剪到服务端上限；`ChatLayout` 在 `onMounted` 与 query 变化时消费，调用 `agents.openManager(preset)` 并清 query。
+- `stores/agents.ts` 的 `managerOpen/managerPreset` 是共享状态；`MessageComposer` 的 `AgentManagerDialog` 使用它，预填名称/系统提示词但不自动创建，用户点「创建」才落库并自动绑定当前会话。
+- 市场数据真源是 `plugins/agents.json`，由 `scripts/sync-plugins.mjs` 同步为 `website/public/content/plugins/agents.json`；`index.json` 保持插件-only。官网 `PluginsView` 分别拉取两个文件，Agent 区展示名称/描述/提示词并生成深链；深链不携带代码，只携带元数据。

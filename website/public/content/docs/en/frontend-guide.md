@@ -461,3 +461,9 @@ Register-form email/invite fields still appear with the site config, but switchi
 - All decrypt paths go through `applyPlainToMessage`: an envelope sets `senderKind/senderAgentName/senderAgentAvatarColor`, otherwise plain text. `MessageRow`'s `mine` is false for Agent bubbles so they render on the left.
 - **Zero-plaintext guard**: `pushAgentEnvelope` requires `isCipher(wire)` before sending; on failure it marks the message failed and sends no frame. The backend integration test `TestE2EEAgentEnvelopeStoresOnlyCiphertext` asserts no plaintext in DB, search or preview.
 - The Agent picker in E2EE conversations shows "On-device Agent (experimental)" and sends via `sendAgentLocal`; non-E2EE conversations still use the server-side `agent.invoke`.
+
+#### 14.3.3 Agent market deep link (P5)
+
+- `core/agentPreset.ts` parses `/app/chat?agent-name=&agent-prompt=` and clamps to server limits; `ChatLayout` consumes it on mount and query changes, calls `agents.openManager(preset)` and strips the query.
+- `managerOpen/managerPreset` in `stores/agents.ts` are shared state; `AgentManagerDialog` in `MessageComposer` reads them, prefills name/system prompt but never auto-creates — the user clicks Create to persist and bind to the current conversation.
+- Market data lives in `plugins/agents.json`, synced to `website/public/content/plugins/agents.json` by `scripts/sync-plugins.mjs`; `index.json` stays plugins-only. `PluginsView` fetches both files, renders the Agent section and generates the deep link. The link carries metadata only, never code.

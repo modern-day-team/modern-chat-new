@@ -25,6 +25,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SRC_DIR = join(ROOT, 'plugins', 'examples')
 const OUT_DIR = join(ROOT, 'website', 'public', 'content', 'plugins')
 const INDEX_FILE = join(OUT_DIR, 'index.json')
+// Agent 市场与插件市场共用同一输出目录，但数据形状不同：index.json 只放
+// 由 manifest 生成的 plugins；agents.json 由 plugins/agents.json 原样同步。
+// 两者都走本脚本，CI 的 --check 才能同时拦住插件与 Agent 漂移。
+const AGENTS_SRC = join(ROOT, 'plugins', 'agents.json')
+const AGENTS_OUT = join(OUT_DIR, 'agents.json')
 const CHECK = process.argv.includes('--check')
 
 /** 提取源码首个块注释里的 manifest JSON（容忍前置的 /// reference 注释）。 */
@@ -124,6 +129,30 @@ try {
 }
 if (current !== null && current !== indexJson) drifted.push('index.json 与 plugins/examples 的 manifest 不一致')
 
+// Agent 市场：plugins/agents.json 是唯一真源，原样同步为静态副本
+let agentsJson = null
+try {
+  agentsJson = readFileSync(AGENTS_SRC, 'utf8')
+} catch {
+  drifted.push('plugins/agents.json 缺失')
+}
+if (agentsJson !== null) {
+  try {
+    if (!Array.isArray(JSON.parse(agentsJson))) throw new Error('顶层须为数组')
+  } catch (e) {
+    drifted.push(`plugins/agents.json 非法：${e.message}`)
+  }
+  let currentAgents = null
+  try {
+    currentAgents = readFileSync(AGENTS_OUT, 'utf8')
+  } catch {
+    /* 缺文件视为漂移 */
+  }
+  if (!currentAgents || currentAgents !== agentsJson) {
+    drifted.push('website/public/content/plugins/agents.json 与 plugins/agents.json 不一致')
+  }
+}
+
 if (CHECK) {
   if (drifted.length) {
     console.error('插件市场副本漂移，请运行 `node scripts/sync-plugins.mjs` 后提交：')
@@ -139,4 +168,5 @@ for (const file of files) {
   writeFileSync(join(OUT_DIR, file), readFileSync(join(SRC_DIR, file)))
 }
 writeFileSync(INDEX_FILE, indexJson)
-console.log(`已同步 ${files.length} 个插件副本并生成 index.json`)
+if (agentsJson !== null) writeFileSync(AGENTS_OUT, agentsJson)
+console.log(`已同步 ${files.length} 个插件副本并生成 index.json${agentsJson !== null ? ' + agents.json' : ''}`)
