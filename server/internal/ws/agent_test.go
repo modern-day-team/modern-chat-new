@@ -84,3 +84,43 @@ func TestStartOfDayAndSha(t *testing.T) {
 		t.Fatalf("sha256Hex=%s", got)
 	}
 }
+
+func TestSummarizeToolArgs(t *testing.T) {
+	if got := summarizeToolArgs("conv_send", map[string]any{"content": "记得开会"}); got != "记得开会" {
+		t.Fatalf("conv_send 摘要=%q", got)
+	}
+	got := summarizeToolArgs("conv_search", map[string]any{"query": "部署", "limit": float64(5)})
+	if !strings.Contains(got, `"query":"部署"`) || !strings.Contains(got, `"limit":5`) {
+		t.Fatalf("通用 JSON 摘要=%q", got)
+	}
+	long := strings.Repeat("字", 600)
+	if n := len([]rune(summarizeToolArgs("conv_send", map[string]any{"content": long}))); n > 501 {
+		t.Fatalf("摘要未截断: %d", n)
+	}
+}
+
+func TestToolCallsPayload(t *testing.T) {
+	payload := toolCallsPayload([]agentToolCall{{ID: "call_1", Name: "conv_send", Arguments: `{"content":"x"}`}})
+	if len(payload) != 1 || payload[0]["id"] != "call_1" || payload[0]["type"] != "function" {
+		t.Fatalf("payload=%#v", payload)
+	}
+	fn, ok := payload[0]["function"].(map[string]any)
+	if !ok || fn["name"] != "conv_send" || fn["arguments"] != `{"content":"x"}` {
+		t.Fatalf("function=%#v", payload[0]["function"])
+	}
+}
+
+func TestAgentApprovalFrames(t *testing.T) {
+	expires := time.Now().Add(2 * time.Minute)
+	call := agentToolCallFrame(1, 9, 12, "conv_send", "write", "记得开会", 6)
+	if call["type"] != "agent_tool_call" || call["approvalId"] != uint64(12) || call["seq"] != 6 {
+		t.Fatalf("tool_call 帧错误: %#v", call)
+	}
+	pending := agentApprovalFrame(1, 9, 12, model.AgentApprovalPending, &expires, 7)
+	if pending["type"] != "agent_approval" || pending["status"] != model.AgentApprovalPending || pending["approvalId"] != uint64(12) {
+		t.Fatalf("approval 帧错误: %#v", pending)
+	}
+	if _, ok := agentToolCallFrame(1, 9, 0, "conv_search", "read", "q", 1)["approvalId"]; ok {
+		t.Fatal("只读工具不应带 approvalId")
+	}
+}

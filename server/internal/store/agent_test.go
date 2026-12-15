@@ -26,7 +26,7 @@ func TestAgentStoreRoundTrip(t *testing.T) {
 	}
 	if err := db.AutoMigrate(
 		&model.Agent{}, &model.ConversationAgent{}, &model.AgentRun{},
-		&model.AgentRunEvent{}, &model.AgentAudit{}, &model.AgentAuditHead{},
+		&model.AgentRunEvent{}, &model.AgentAudit{}, &model.AgentAuditHead{}, &model.AgentApproval{},
 	); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
@@ -48,6 +48,7 @@ func TestAgentStoreRoundTrip(t *testing.T) {
 		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentRun{}).Error
 		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentAudit{}).Error
 		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentAuditHead{}).Error
+		_ = db.Where("agent_id = ?", a.ID).Delete(&model.AgentApproval{}).Error
 		_ = db.Where("id = ?", a.ID).Delete(&model.Agent{}).Error
 	})
 
@@ -152,6 +153,34 @@ func TestAgentStoreRoundTrip(t *testing.T) {
 	}
 	if count, brokenAt, ok, err := s.VerifyAudits(a.ID, owner); err != nil || ok || count != 1 || brokenAt != auditsToWrite[1].ID {
 		t.Fatalf("篡改后 VerifyAudits: count=%d broken=%d ok=%v err=%v", count, brokenAt, ok, err)
+	}
+
+	approval := &model.AgentApproval{
+		RunID: run.ID, AgentID: a.ID, ConversationID: convID, RequesterID: owner,
+		Tool: "conv_send", Risk: "write", Args: `{"content":"x"}`,
+		Status: model.AgentApprovalPending, CreatedAt: time.Now(), ExpiresAt: ptrTime(time.Now().Add(2 * time.Minute)),
+	}
+	if err := s.CreateApproval(approval); err != nil {
+		t.Fatalf("CreateApproval: %v", err)
+	}
+	if got, err := s.ApprovalByID(approval.ID); err != nil || got == nil || got.Tool != "conv_send" {
+		t.Fatalf("ApprovalByID: %#v err=%v", got, err)
+	}
+	if ok, err := s.DecideApproval(approval.ID, model.AgentApprovalApproved, owner, time.Now()); err != nil || !ok {
+		t.Fatalf("DecideApproval: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.DecideApproval(approval.ID, model.AgentApprovalRejected, owner, time.Now()); err != nil || ok {
+		t.Fatalf("二次 DecideApproval 不应命中: ok=%v err=%v", ok, err)
+	}
+	pending := &model.AgentApproval{
+		RunID: run.ID, AgentID: a.ID, ConversationID: convID, RequesterID: owner,
+		Tool: "conv_send", Risk: "write", Args: `{}`, Status: model.AgentApprovalPending, CreatedAt: time.Now(),
+	}
+	if err := s.CreateApproval(pending); err != nil {
+		t.Fatalf("CreateApproval pending: %v", err)
+	}
+	if n, err := s.CancelPendingApprovals(run.ID, time.Now()); err != nil || n != 1 {
+		t.Fatalf("CancelPendingApprovals: n=%d err=%v", n, err)
 	}
 
 	if ok, err := s.Unbind(convID, a.ID); err != nil || !ok {

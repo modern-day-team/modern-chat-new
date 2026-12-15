@@ -446,3 +446,9 @@ Register-form email/invite fields still appear with the site config, but switchi
 - **Entry points**: the composer toolbar's Agent button lists Agents bound to the current conversation and enabled; selecting one shows a "Talking to X" chip and sends `agent.invoke`, while the prompt is still persisted as the invoker's normal message. `AgentManagerDialog` creates/enables/deletes/binds Agents; binding changes broadcast `conv_change{meta:true}` and refresh the `AgentBrief` cache.
 - **Safety and degradation**: Agent output is plain-text interpolation only (no Markdown, no `v-html`); E2EE conversations disable the entry point (the server also rejects); missing Agents/bindings or API failures keep the entry usable with an explicit empty state instead of a blank screen.
 - **Verification**: `vue-tsc`, `oxlint`, `eslint`, `vitest` (192 tests) and `npm run build` pass; the full register → create Agent → bind → stream flow needs MySQL plus an AI upstream and belongs to integration verification.
+
+#### 14.3.1 Agent tool approval card (P1)
+
+- When `agent_tool_call` carries an `approvalId`, `stores/conversations.ts` records the approval state (`agentApprovals`); `agent_approval` updates `pending/approved/rejected/timeout/canceled`. `AgentApprovalDialog` inside the composer shows the tool, risk, argument summary and Approve/Reject buttons; decisions go through the `agent.approve` uplink.
+- Approval cards are not stored in the message table: reconnect restores them from `agent_runs` `tool_call`/`approval` events by `(runId, seq)`. Closing the dialog is a local dismiss only; the approval stays pending server-side until a decision or the 2-minute timeout.
+- Read-only tools (`conv_search`) show no card; Agent writes execute only after approval, and rejection/timeout feeds "not approved" back to the model as the tool result without external side effects.

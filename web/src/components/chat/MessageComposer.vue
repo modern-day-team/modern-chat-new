@@ -14,6 +14,7 @@ import { useConversationsStore } from '@/stores/conversations'
 import { useE2EEStore } from '@/stores/e2ee'
 import { useSiteStore } from '@/stores/site'
 import type { AgentBrief, ConversationMember } from '@/types/proto'
+import AgentApprovalDialog from './AgentApprovalDialog.vue'
 import AgentManagerDialog from './AgentManagerDialog.vue'
 import UploadProgressStack from './UploadProgressStack.vue'
 
@@ -95,6 +96,15 @@ const agentDisabled = computed(() => {
 })
 
 const activeAgent = computed(() => boundAgents.value.find((a) => a.id === activeAgentId.value) ?? null)
+const pendingApproval = computed(() =>
+  myConvId ? convStore.pendingApprovalFor(myConvId) : null,
+)
+
+function onApprovalDecision(decision: 'approve' | 'reject') {
+  const approval = pendingApproval.value
+  if (!myConvId || !approval) return
+  convStore.approveAgent(myConvId, approval.approvalId, decision)
+}
 
 watch(
   () => convStore.currentConvId,
@@ -1030,6 +1040,7 @@ function onKeydown(e: KeyboardEvent) {
       </div>
     </div>
     <AgentManagerDialog v-model:visible="managerOpen" :conv-id="myConvId" />
+    <AgentApprovalDialog :approval="pendingApproval" @decision="onApprovalDecision" />
   </footer>
 </template>
 

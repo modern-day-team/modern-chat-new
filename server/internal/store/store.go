@@ -118,6 +118,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.AgentRunEvent{},
 		&model.AgentAudit{},
 		&model.AgentAuditHead{},
+		&model.AgentApproval{},
 		&model.UserSession{},
 		&model.UserPluginData{},
 		&model.ServerPlugin{},

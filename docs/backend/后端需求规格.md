@@ -83,6 +83,9 @@ AgentRun        { id, convId, agentId, userId, triggerMessageId,
 AgentRunEvent   { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
 AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, status,
                   prevHash, hash, inputHash, outputHash, detail, createdAt }
+AgentApproval   { id, runId, agentId, conversationId, requesterId, tool, risk,
+                  status:"pending"|"approved"|"rejected"|"timeout"|"canceled",
+                  decidedBy?, createdAt, decidedAt?, expiresAt? }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // 按 name 聚合
@@ -328,6 +331,14 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - Agent 回复消息的 `senderKind="agent"`、`senderId=0`、`senderAgentId/Name/AvatarColor` 为发送时快照；`message` 帧的 `from` 增加 `kind/agentId/nickname/avatarColor`。Agent 输出只作为不可信文本渲染，不走 `v-html`。
 - 维护模式、封禁、`token_version` 校验与其他帧一致；`agent.invoke` 不绕过 `checkConnState`。
 
+#### 3.3.3 Agent 工具与审批帧（P1）
+
+- 上行 `{"type":"agent.approve","convId","approvalId","decision":"approve"|"reject"}`：仅触发者本人或群主/管理员可审批；审批写库后唤醒 run，重复点击幂等。
+- 下行 `agent_tool_call {convId, runId, approvalId?, tool, risk:"read"|"write"|"external", argsSummary, seq}`：只读工具 `approvalId` 缺省（自动执行）；写/外部副作用工具带 `approvalId`，等待人类决定。
+- 下行 `agent_approval {convId, runId, approvalId, status:"pending"|"approved"|"rejected"|"timeout"|"canceled", expiresAt?, seq}`：`pending` 时前端展示审批卡片；终态由 run 侧广播。
+- 审批有效期 2 分钟；超时/取消由 run 侧把工具结果标记为「未批准/超时」继续模型循环，工具本身绝不执行。拒绝/超时均不留外部副作用。
+- 工具事件（`tool_call` / `approval` / `tool_result`）与增量一起写 `agent_run_events`，重放按 `(runId, seq)` 恢复审批卡片；工具结果与用户消息一样按不可信文本处理。
+
 ## 4. 数据模型与校验规则
 
 全部表（users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes）结构见设计文档 §5，此处只定校验与关键索引。
@@ -373,6 +384,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | Agent 消息 | `messages.sender_kind='agent'` 时 `sender_id=0`、`sender_agent_id` 非空；未读计数与普通消息一致 |
 | Agent 审计 | 每次 run 开始/结束/失败/取消各一行；只存 prompt/回复的 sha256，不存正文；P1 起按 Agent 建 `prev_hash`/`hash` 链，`agent_audit_heads` 行锁追加 |
 | Agent 输出 | 按不可信文本处理：只走插值渲染，禁用 `v-html`；不进入敏感词/chatcard 深校验以外的可信通道 |
+| Agent 工具审批 | `write`/`external` 工具必须落 `agent_approvals` 并经触发者或群主/管理员批准；`read` 自动执行；审批 2 分钟超时，拒绝/超时不执行；参数快照只给审批人/owner |
 | friends | 唯一索引 `uk_friends_pair (user_id, friend_id)`（迁移 0025）；同对可存在两条方向相反记录，但同一方向不能重复。同意好友时反向记录使用 upsert，避免互发申请撞索引。另建 `idx_friends_friend_status (friend_id, status)`（迁移 0031）服务按 `friend_id` 的反查 |
 | email_codes | 唯一索引 `uk_email_codes_email_purpose (email, purpose)`（迁移 0025）；发码在事务内行锁并原地重置单行，冷却不可绕过 |
 | plugin 文件 | ≤1MB；manifest 为代码首个 `/* {...} */` JSON 注释：name 1–30、version `^\d+\.\d+\.\d+$`、permissions ⊆ §SDK 十项（`message:read/send/render`、`ui:panel/actions/host/theme`、`conv:read`、`storage`、`net`）、allowedHosts 每项合法域名（支持 `*.suffix`），≤20 项。**支持 TypeScript**：`?lang=ts` 或 URL 以 `.ts` 结尾时用 esbuild 转译为 ES2020 后入库，语**法错误返回 400 并带行号**；manifest 从源码解析 |

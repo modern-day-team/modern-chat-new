@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 
 import { convApi, agentApi } from '@/core/network/endpoints'
 import { uuid } from '@/core/network/uuid'
-import type { AgentRun, Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
+import type { AgentApprovalState, AgentRun, Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAuthStore } from './auth'
 import { useAgentsStore } from './agents'
@@ -63,6 +63,8 @@ export const useConversationsStore = defineStore('conversations', () => {
   // agentStreamByClient 用 prompt 的 clientMsgId 关联，最终 message 帧到达时替换。
   const agentStreams = reactive<Record<number, Message>>({})
   const agentStreamByClient = new Map<string, number>()
+  // approvalId -> 审批卡片状态；只由 agent_tool_call / agent_approval / 重放驱动。
+  const agentApprovals = reactive<Record<number, AgentApprovalState>>({})
   /** 每个增量递增，MessagePane 据此在贴底时自动滚动（临时消息 id 不变） */
   const streamTick = ref(0)
   const maxIdByConv = new Map<number, number>() // convId -> 最大已落库消息 id
@@ -1088,6 +1090,45 @@ export const useConversationsStore = defineStore('conversations', () => {
     agentStreamByClient.delete(msg.clientMsgId)
   }
 
+  function handleAgentToolCall(frame: Extract<ServerFrame, { type: 'agent_tool_call' }>): void {
+    if (!frame.approvalId) return // 只读工具不产生审批卡片
+    agentApprovals[frame.approvalId] = {
+      approvalId: frame.approvalId,
+      runId: frame.runId,
+      convId: frame.convId,
+      tool: frame.tool,
+      risk: frame.risk,
+      argsSummary: frame.argsSummary,
+      status: 'pending',
+    }
+  }
+
+  function handleAgentApproval(frame: Extract<ServerFrame, { type: 'agent_approval' }>): void {
+    const cur = agentApprovals[frame.approvalId]
+    if (!cur) return
+    cur.status = frame.status
+    if (frame.expiresAt) cur.expiresAt = frame.expiresAt
+  }
+
+  function clearApprovalsForRun(runId: number): void {
+    for (const a of Object.values(agentApprovals)) {
+      if (a.runId === runId && a.status === 'pending') a.status = 'canceled'
+    }
+  }
+
+  function pendingApprovalFor(convId: number): AgentApprovalState | null {
+    return (
+      Object.values(agentApprovals).find(
+        (a) => a.convId === convId && a.status === 'pending',
+      ) ?? null
+    )
+  }
+
+  function approveAgent(convId: number, approvalId: number, decision: 'approve' | 'reject'): void {
+    if (!approvalId) return
+    sendFrame({ type: 'agent.approve', convId, approvalId, decision })
+  }
+
   function handleAgentStart(frame: Extract<ServerFrame, { type: 'agent_start' }>): void {
     ensureAgentStream(frame.convId, frame.runId, frame.agentId, frame.startedAt)
   }
@@ -1103,6 +1144,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   function handleAgentEnd(frame: Extract<ServerFrame, { type: 'agent_end' }>): void {
+    clearApprovalsForRun(frame.runId)
     const msg = agentStreams[frame.runId]
     if (!msg) return
     finishAgentStream(msg, frame.messageId, false, frame.endedAt)
@@ -1110,6 +1152,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   function handleAgentError(frame: Extract<ServerFrame, { type: 'agent_error' }>): void {
+    if (frame.runId) clearApprovalsForRun(frame.runId)
     if (!frame.runId) {
       // invoke 级失败：没有 run，乐观 prompt 用 clientMsgId 直接标失败
       if (frame.clientMsgId) markSendFailed(frame.clientMsgId)
@@ -1183,11 +1226,32 @@ export const useConversationsStore = defineStore('conversations', () => {
       const msg = ensureAgentStream(run.convId, run.id, run.agentId, run.startedAt)
       if (!msg || !res) return
       for (const ev of res.events ?? []) {
-        if (ev.kind !== 'delta' || !ev.text) continue
-        const applied = agentStreamSeq.get(run.id) ?? 0
-        if (ev.seq <= applied) continue
-        agentStreamSeq.set(run.id, ev.seq)
-        msg.content += ev.text
+        if (ev.kind === 'delta' && ev.text) {
+          const applied = agentStreamSeq.get(run.id) ?? 0
+          if (ev.seq <= applied) continue
+          agentStreamSeq.set(run.id, ev.seq)
+          msg.content += ev.text
+          continue
+        }
+        const payload = (ev.payload ?? {}) as Record<string, unknown>
+        if (ev.kind === 'tool_call' && typeof payload.approvalId === 'number') {
+          handleAgentToolCall({
+            type: 'agent_tool_call', convId: run.convId, runId: run.id,
+            approvalId: payload.approvalId as number,
+            tool: String(payload.tool ?? ''),
+            risk: String(payload.risk ?? ''),
+            argsSummary: String(payload.argsSummary ?? ''),
+            seq: ev.seq,
+          })
+        } else if (ev.kind === 'approval' && typeof payload.approvalId === 'number') {
+          handleAgentApproval({
+            type: 'agent_approval', convId: run.convId, runId: run.id,
+            approvalId: payload.approvalId as number,
+            status: payload.status as AgentApprovalState['status'],
+            expiresAt: payload.expiresAt as string | undefined,
+            seq: ev.seq,
+          })
+        }
       }
       streamTick.value += 1
       const latest = res.run
@@ -1350,6 +1414,14 @@ export const useConversationsStore = defineStore('conversations', () => {
       }
       case 'agent_delta': {
         handleAgentDelta(frame)
+        break
+      }
+      case 'agent_tool_call': {
+        handleAgentToolCall(frame)
+        break
+      }
+      case 'agent_approval': {
+        handleAgentApproval(frame)
         break
       }
       case 'agent_end': {
@@ -1551,6 +1623,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     convIdx.clear()
     convListTick.value++
     for (const k of Object.keys(agentStreams)) delete agentStreams[Number(k)]
+    for (const k of Object.keys(agentApprovals)) delete agentApprovals[Number(k)]
     agentStreamSeq.clear()
     agentStreamByClient.clear()
     streamTick.value = 0
@@ -1619,6 +1692,9 @@ export const useConversationsStore = defineStore('conversations', () => {
     sendCard,
     sendAgent,
     cancelAgent,
+    approveAgent,
+    pendingApprovalFor,
+    agentApprovals,
     agentStreams,
     streamTick,
     forwardMessage,
