@@ -3,10 +3,51 @@ package metrics
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 )
+
+func TestRenderHTTPSeriesSorted(t *testing.T) {
+	counts := map[counterKey]*atomic.Uint64{}
+	for key, value := range map[counterKey]uint64{
+		{Method: http.MethodGet, Path: "/b", Status: "OK"}:                    3,
+		{Method: http.MethodPost, Path: "/a", Status: "Bad Request"}:          2,
+		{Method: http.MethodGet, Path: "/a", Status: "OK"}:                    1,
+		{Method: http.MethodGet, Path: "/a", Status: "Internal Server Error"}: 4,
+	} {
+		counter := new(atomic.Uint64)
+		counter.Store(value)
+		counts[key] = counter
+	}
+	mu.Lock()
+	saved := httpCounts
+	httpCounts = counts
+	mu.Unlock()
+	t.Cleanup(func() {
+		mu.Lock()
+		httpCounts = saved
+		mu.Unlock()
+	})
+
+	out := render()
+	start := strings.Index(out, "# HELP modernchat_http_requests_total")
+	end := strings.Index(out, "# HELP modernchat_ws_online_connections")
+	if start < 0 || end <= start {
+		t.Fatalf("HTTP metrics section not found:\n%s", out)
+	}
+	want := "# HELP modernchat_http_requests_total HTTP 请求总数（按路由与状态码）\n" +
+		"# TYPE modernchat_http_requests_total counter\n" +
+		"modernchat_http_requests_total{method=\"GET\",path=\"/a\",status=\"Internal Server Error\"} 4\n" +
+		"modernchat_http_requests_total{method=\"GET\",path=\"/a\",status=\"OK\"} 1\n" +
+		"modernchat_http_requests_total{method=\"POST\",path=\"/a\",status=\"Bad Request\"} 2\n" +
+		"modernchat_http_requests_total{method=\"GET\",path=\"/b\",status=\"OK\"} 3\n"
+	if got := out[start:end]; got != want {
+		t.Fatalf("HTTP metrics mismatch:\n--- got ---\n%s--- want ---\n%s", got, want)
+	}
+}
 
 func TestHandlerTokenPolicy(t *testing.T) {
 	gin.SetMode(gin.TestMode)
