@@ -614,6 +614,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
 6. 0.7.2 已切断慢失败，每条线路只试一次，并把每次尝试（url / error / status / elapsed）写进异常路径的 `degraded_reason`；工作流仍显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2` 作为保守阈值，需要时可调回默认 `12`。上游全线路失败时按 `--fail-closed` 让 job 失败阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并。
 7. 工作流顶层 `permissions` 必须含 `checks: write`：Gatekeeper 需要读取 check-runs 信号，缺该项时日志出现 403，`--fail-closed` 虽能挡住合并，但门禁信号本身缺失。
+8. 整轮模型调用预算 `GATEKEEPER_LLM_TOTAL_SECONDS=1000`、单次调用上限 `GATEKEEPER_LLM_CALL_SECONDS=240`：大 PR（十几万到几十万字符 prompt）下便宜 key 两条线路各被 240s 切断后仍需给贵 key 兜底留足时间（实测约 90~200s），600s 整轮预算会在第三次尝试中途触发 `BudgetExceeded`；1000s 加安装与回贴仍低于 20 分钟 job 上限。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取。
 
 ### 9.2 触发与行为
 

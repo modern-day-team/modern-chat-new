@@ -59,9 +59,11 @@ jobs:
           # - CALL_SECONDS=240：单次调用超 240s 即中止换线，把预算留给快池（541s 那次不再吃满 600s）；
           # - REASONING_EFFORT=low：ovone 忽略 thinking 但认这个参数，压低思考长度；
           # - FILE_CONTEXT=0：不注入文件全文，输入从 31k 降到几千，prefill/思考都变短（不与 MAX_CONTEXT_FILES 同设）；
-          # - TOTAL_SECONDS=600：整轮封顶；不设 MAX_TOKENS（压低会被思考吃光导致空正文）。
+          # - TOTAL_SECONDS=1000：整轮封顶。600 时便宜 key 两次 240s 超时后只剩 ~120s，
+          #   贵 key 兜底（实测 90~200s）会被预算掐断；1000 让第三次尝试与第二遍都能跑完，
+          #   加上安装与回贴仍低于 20 分钟 job 上限；不设 MAX_TOKENS（压低会被思考吃光导致空正文）。
           GATEKEEPER_LLM_REASONING_EFFORT: "low"
-          GATEKEEPER_LLM_TOTAL_SECONDS: "600"
+          GATEKEEPER_LLM_TOTAL_SECONDS: "1000"
           GATEKEEPER_LLM_CALL_SECONDS: "240"
           GATEKEEPER_FILE_CONTEXT: "0"
           # 0.8.0：第二遍专项审查按路径条件开启——只在安全敏感改动上付双遍成本，

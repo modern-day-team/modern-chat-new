@@ -1,3 +1,9 @@
+# 生成物/副本不送审：真源在 docs/、plugins/examples/ 与指纹校验脚本，忽略可避免重复审查与浪费 diff 预算。
+ignore:
+  - "website/public/content/docs/*.md"
+  - "website/public/content/plugins/**"
+  - "contracts/*.sha256"
+
 # Gatekeeper 策略：保持「仅 critical 阻断」，warning / info 只展示、不审批。
 # 0.4.1+ 默认 require_approval_on=[warning] 且 max_risk=medium，会卡住自动合并；
 # 这里显式覆盖。若要收紧，把 require_approval_on 改为 [warning]、max_risk 改为 medium。
