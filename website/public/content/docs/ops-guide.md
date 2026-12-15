@@ -612,7 +612,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
-6. 0.7.2 已切断慢失败，每条线路只试一次，并把每次尝试（url / error / status / elapsed）写进异常路径的 `degraded_reason`；工作流仍显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2` 作为保守阈值，需要时可调回默认 `12`。上游全线路失败时按 `--fail-closed` 让 job 失败阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并。
+6. 模型调用失败或执行异常时由 `--fail-closed` 让 job 失败并阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并；0.9.x 为单线路、单 key，不再配置 `GATEKEEPER_LLM_FAILOVER_AFTER`，失败原因仍写入评论与 `--json`。
 7. 工作流顶层 `permissions` 必须含 `checks: write`：Gatekeeper 需要读取 check-runs 信号，缺该项时日志出现 403，`--fail-closed` 虽能挡住合并，但门禁信号本身缺失。
 8. 模型参数全部显式给出：`GATEKEEPER_LLM_BASE_URL=https://ovone.ai/v1`、`GATEKEEPER_LLM_MODEL=deepseek-v4.1-flash`、`GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}`（ovone 忽略 thinking 但认 reasoning_effort，压低思考长度；单次请求 300s，SDK 重试 2 次仍低于 20 分钟 job 上限）；保留 `GATEKEEPER_FILE_CONTEXT=0` 与按路径的 `GATEKEEPER_DEEP_REVIEW_PATHS`。0.8.x 的 `GATEKEEPER_LLM_TOTAL_SECONDS` / `CALL_SECONDS` / `FAILOVER_AFTER` / `REASONING_EFFORT` 与多 key 链在 0.9.x 已不存在。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取；超大 diff 默认超过 1 MiB 直接返回 2（`GATEKEEPER_MAX_DIFF_BYTES`），不调用模型。
 
