@@ -41,7 +41,7 @@ func TestAgentRunIntegration(t *testing.T) {
 	agents := store.NewAgentStore(db)
 
 	suffix := time.Now().UnixNano()
-	owner := &model.User{Username: fmt.Sprintf("agent_it_%d", suffix), Nickname: "集成测试", Role: "user"}
+	owner := &model.User{Username: fmt.Sprintf("ai%d", suffix%1_000_000_000_000), Nickname: "集成测试", Role: "user"}
 	if err := users.Create(owner); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestAgentApprovalIntegration(t *testing.T) {
 	agents := store.NewAgentStore(db)
 
 	suffix := time.Now().UnixNano()
-	owner := &model.User{Username: fmt.Sprintf("agent_ap_%d", suffix), Nickname: "审批测试", Role: "user"}
+	owner := &model.User{Username: fmt.Sprintf("ap%d", suffix%1_000_000_000_000), Nickname: "审批测试", Role: "user"}
 	if err := users.Create(owner); err != nil {
 		t.Fatalf("create user: %v", err)
 	}

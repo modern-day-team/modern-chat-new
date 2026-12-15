@@ -464,6 +464,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 - 健康检查：`GET /api/health`（无需鉴权）
 - 版本信息：`GET /api/version`
+- agentd：`GET /metrics`（Bearer）导出 `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`；Agent SLO 见 `modernchat_agent_slo_*`（runs/duration/first_token/tool_calls/approvals）。
 - Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
 - 运行时基线：`modernchat_goroutines`（goroutine 数）、`modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`（堆分配与系统申请量），以及 DB 池 `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`。`wait_count_total` 持续上涨说明请求在排队等连接（连接池饱和），配合慢查询日志定位；这些指标每次抓取直接读 `Stats()` / `ReadMemStats`，无额外查询
 
@@ -503,7 +504,16 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
    结论：万连接无握手失败；消息 P99 中位数 106.1ms vs 107.5ms，劣化 -1.4ms，满足「<10ms」；一次 395ms 抖动不可复现，按环境噪声记录。数字只代表本机回环，不代表生产容量。
 
-4. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
+4. **Agent SLO**：`scripts/agent-slo-bench.mjs` 对已绑定 Agent 的测试会话连续触发 `N` 次 `agent.invoke`，输出首 delta/总耗时 P50/P95/P99，并抓取 `modernchat_agent_slo_*`：
+
+   ```bash
+   BASE_URL=http://127.0.0.1:8080 TOKEN='<JWT>' CONV_ID=2 AGENT_ID=1 N=20 GAP_MS=1000 \
+     node scripts/agent-slo-bench.mjs
+   ```
+
+   先用测试会话把 Agent 的 `ratePerMin` 调到 ≥60（否则默认 6 次/分会限流），并在**真实 AI 上游**下跑；首 token P95 <800ms 是目标值，未达标时先记录基线，不修改阈值。万级 WS 仍用第 2 步 k6 脚本，Agent SLO 不替代连接基线。
+
+5. **配套观测**：压测期间抓取 `/api/metrics`，记录 `modernchat_goroutines`、`heap_alloc_bytes`、`db_pool_wait_count_total`、`outbox_oldest_pending_age_seconds` 的曲线；结合 `scripts/coverage.sh` 与慢查询日志统计 SQL 次数。
 
 **验收口径**：相同负载下，发送 ACK P99、重连流量、SQL 次数、堆内存与 goroutine 峰值必须较基线改善或持平，不能只改善平均分；过载时队列、连接、插件与 DB 等待均有上限，故障不得演变为无界资源增长。拒绝编造容量或性能提升数字——没跑过的场景不写结论。
 

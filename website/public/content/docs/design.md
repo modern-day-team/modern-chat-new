@@ -1035,3 +1035,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **审批联动**：`sandbox_echo` 在注册表中是 `external` 风险，必须经 P1 的审批卡片批准后才调用 agentd；拒绝/超时不执行。调用结果作为工具消息回给模型。
 - **运维**：`/healthz` 探活、`/metrics` 导出 `agentd_tool_total/errors/active`；主服务日志只记录「沙箱执行失败」，不记录输入正文。
 - **边界**：agentd 与主服务共享数据库之外的进程资源，不做跨机调度；没有模块签名/来源校验（管理员自行放置模块并重启）；没有 per-module 配额（只有进程级闸门/内存/超时）；Sabotage/多租户隔离留待 P2 后续。慢工具只占用 agentd 的并发位与主服务 run goroutine，不阻塞 Hub 的消息分发。
+
+### 13.36 Agent SLO 指标（P5 第一批，2026-12-15）
+
+- **指标**：`/api/metrics` 新增 `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`、`run_duration_seconds_sum/count`、`first_token_seconds_sum/count`、`tool_calls_total`、`approvals_total`。全部用进程内原子量累加，无用户/会话标签，避免高基数。
+- **采集点**：`handleAgentInvoke` 建 run 后计 started；`finishAgentRun` 命中终态后计 done/failed/canceled 与耗时；`agentBatcher` 首个文本增量计首 token；`runAgentTool`/`runApprovedTool` 计工具与审批。
+- **用途**：首 token P95、run 成功率、工具/审批频率可直接在 Prometheus/Grafana 出面板；P0 验收里的「首 token P95」从口头指标变成可观测数据，但不在本批设硬阈值。
+- **边界**：进程内计数，多副本需按实例聚合（与 ADR-0001 单实例一致）；重启归零；没有按 Agent/用户维度的 P95 直方图桶，只有 sum/count（可算均值），高精度分位数留给后续引入直方图。

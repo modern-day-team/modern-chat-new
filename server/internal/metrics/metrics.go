@@ -59,6 +59,18 @@ var (
 	outboxDispatchFailed   atomic.Uint64
 	outboxDispatchDurSumNS atomic.Uint64
 	outboxDispatchDurCount atomic.Uint64
+
+	// Agent SLO（P5）：run 状态、首 token、工具/审批计数。进程内原子量，无高基数标签。
+	agentRunsStarted   atomic.Uint64
+	agentRunsDone      atomic.Uint64
+	agentRunsFailed    atomic.Uint64
+	agentRunsCanceled  atomic.Uint64
+	agentRunDurSumNS   atomic.Uint64
+	agentRunDurCount   atomic.Uint64
+	agentFirstTokSumNS atomic.Uint64
+	agentFirstTokCount atomic.Uint64
+	agentToolCalls     atomic.Uint64
+	agentApprovals     atomic.Uint64
 )
 
 type outboxCounts struct {
@@ -81,6 +93,38 @@ func ObserveOutboxDispatch(d time.Duration, failed bool) {
 		outboxDispatchDurCount.Add(1)
 	}
 }
+
+// ObserveAgentRunStart 记录一次 run 启动（用于 SLO 成功率分母）。
+func ObserveAgentRunStart() { agentRunsStarted.Add(1) }
+
+// ObserveAgentRunEnd 记录终态与耗时；done/failed/canceled 分开计数。
+func ObserveAgentRunEnd(status string, d time.Duration) {
+	switch status {
+	case "done":
+		agentRunsDone.Add(1)
+	case "canceled":
+		agentRunsCanceled.Add(1)
+	default:
+		agentRunsFailed.Add(1)
+	}
+	if d > 0 {
+		agentRunDurSumNS.Add(uint64(d))
+		agentRunDurCount.Add(1)
+	}
+}
+
+// ObserveAgentFirstToken 记录 run 首个增量到达耗时（SLO：首 token 延迟）。
+func ObserveAgentFirstToken(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	agentFirstTokSumNS.Add(uint64(d))
+	agentFirstTokCount.Add(1)
+}
+
+// ObserveAgentToolCall / ObserveAgentApproval 记录工具与审批次数。
+func ObserveAgentToolCall() { agentToolCalls.Add(1) }
+func ObserveAgentApproval() { agentApprovals.Add(1) }
 
 // cachedCounts 过期即重查，查询失败沿用旧值（与原实现「失败记 0」不同但更稳）。
 func cachedCounts() (users int64, messages int64, outbox outboxCounts) {
@@ -257,6 +301,31 @@ func render() string {
 	b.WriteString("# HELP modernchat_outbox_dispatch_duration_seconds_count Outbox 投递耗时样本数\n")
 	b.WriteString("# TYPE modernchat_outbox_dispatch_duration_seconds_count counter\n")
 	fmt.Fprintf(&b, "modernchat_outbox_dispatch_duration_seconds_count %d\n", outboxDispatchDurCount.Load())
+
+	b.WriteString("# HELP modernchat_agent_slo_runs_total Agent run 总数（按终态）\n")
+	b.WriteString("# TYPE modernchat_agent_slo_runs_total counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"started\"} %d\n", agentRunsStarted.Load())
+	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"done\"} %d\n", agentRunsDone.Load())
+	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"failed\"} %d\n", agentRunsFailed.Load())
+	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"canceled\"} %d\n", agentRunsCanceled.Load())
+	b.WriteString("# HELP modernchat_agent_slo_run_duration_seconds_sum Agent run 总耗时（秒）\n")
+	b.WriteString("# TYPE modernchat_agent_slo_run_duration_seconds_sum counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_run_duration_seconds_sum %.6f\n", float64(agentRunDurSumNS.Load())/float64(time.Second))
+	b.WriteString("# HELP modernchat_agent_slo_run_duration_seconds_count Agent run 耗时样本数\n")
+	b.WriteString("# TYPE modernchat_agent_slo_run_duration_seconds_count counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_run_duration_seconds_count %d\n", agentRunDurCount.Load())
+	b.WriteString("# HELP modernchat_agent_slo_first_token_seconds_sum 首 token 耗时总和（秒）\n")
+	b.WriteString("# TYPE modernchat_agent_slo_first_token_seconds_sum counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_first_token_seconds_sum %.6f\n", float64(agentFirstTokSumNS.Load())/float64(time.Second))
+	b.WriteString("# HELP modernchat_agent_slo_first_token_seconds_count 首 token 样本数\n")
+	b.WriteString("# TYPE modernchat_agent_slo_first_token_seconds_count counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_first_token_seconds_count %d\n", agentFirstTokCount.Load())
+	b.WriteString("# HELP modernchat_agent_slo_tool_calls_total 工具调用总数\n")
+	b.WriteString("# TYPE modernchat_agent_slo_tool_calls_total counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_tool_calls_total %d\n", agentToolCalls.Load())
+	b.WriteString("# HELP modernchat_agent_slo_approvals_total 审批请求总数\n")
+	b.WriteString("# TYPE modernchat_agent_slo_approvals_total counter\n")
+	fmt.Fprintf(&b, "modernchat_agent_slo_approvals_total %d\n", agentApprovals.Load())
 
 	b.WriteString("# HELP modernchat_uptime_seconds 进程运行时长（秒）\n")
 	b.WriteString("# TYPE modernchat_uptime_seconds gauge\n")

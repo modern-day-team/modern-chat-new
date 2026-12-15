@@ -442,6 +442,7 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 
 - Health check: `GET /api/health` (no auth)
 - Version info: `GET /api/version`
+- agentd: `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`; Agent SLO lives under `modernchat_agent_slo_*` (runs/duration/first_token/tool_calls/approvals).
 - Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
 - Runtime baselines: `modernchat_goroutines`, `modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`, and DB pool `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`. A steadily rising `wait_count_total` means requests are queuing for a connection (pool saturation); correlate with slow-query logs. All are O(1) reads (`Stats()` / `ReadMemStats`) with no extra queries
 
@@ -481,7 +482,16 @@ Every performance change must be compared against a baseline under the **same lo
 
    Result: no handshake failures at 10k; median message P99 106.1ms vs 107.5ms, i.e. −1.4ms, within the <10ms target. The single 395ms run was not reproducible and is recorded as environmental noise. These numbers describe loopback only, not production capacity.
 
-4. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
+4. **Agent SLO**: `scripts/agent-slo-bench.mjs` triggers `N` `agent.invoke` calls against a conversation with a bound Agent, prints first-delta/total P50/P95/P99 and scrapes `modernchat_agent_slo_*`:
+
+   ```bash
+   BASE_URL=http://127.0.0.1:8080 TOKEN='<JWT>' CONV_ID=2 AGENT_ID=1 N=20 GAP_MS=1000 \
+     node scripts/agent-slo-bench.mjs
+   ```
+
+   Raise the test Agent's `ratePerMin` to ≥60 first (the default 6/min would throttle), and run against a **real AI upstream**. First-token P95 <800ms is the target; if it misses, record the baseline instead of changing the threshold. The 10k WS baseline still uses the k6 script in step 2; Agent SLO does not replace the connection baseline.
+
+5. **Companion observability**: while load-testing, scrape `/api/metrics` and record `modernchat_goroutines`, `heap_alloc_bytes`, `db_pool_wait_count_total` and `outbox_oldest_pending_age_seconds` over time; combine with `scripts/coverage.sh` and slow-query logs for SQL counts.
 
 **Acceptance**: under the same load, send-ACK P99, reconnect traffic, SQL count, heap and goroutine peaks must improve on or match the baseline — not just the mean. Under overload, queues, connections, plugins and DB waits must all be bounded so failures cannot grow resources without limit. Do not fabricate capacity or speedup numbers — no conclusion for scenarios that were not actually run.
 
