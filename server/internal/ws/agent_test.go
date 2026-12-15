@@ -185,3 +185,28 @@ func TestExecuteAgentToolRefusesCanceledContext(t *testing.T) {
 		t.Fatalf("取消后仍执行工具: %q", got)
 	}
 }
+
+type fakeAgentd struct {
+	out []byte
+	err error
+}
+
+func (f fakeAgentd) Execute(ctx context.Context, tool string, input []byte) ([]byte, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return append(f.out, input...), nil
+}
+
+func TestExecuteSandboxEcho(t *testing.T) {
+	hub := NewHub(&Deps{Agentd: fakeAgentd{out: []byte("out:")}})
+	run := &model.AgentRun{ID: 1, ConversationID: 1, AgentID: 3, UserID: 7}
+	conv := &model.Conversation{ID: 1}
+	if got := hub.executeAgentTool(context.Background(), run, conv, []uint{7}, "sandbox_echo", map[string]any{"input": "hi"}, 1); got != "out:hi" {
+		t.Fatalf("sandbox_echo=%q", got)
+	}
+	noAgentd := NewHub(&Deps{})
+	if got := noAgentd.executeAgentTool(context.Background(), run, conv, nil, "sandbox_echo", map[string]any{"input": "hi"}, 1); !strings.Contains(got, "agentd 未配置") {
+		t.Fatalf("未配置时应明确拒绝: %q", got)
+	}
+}

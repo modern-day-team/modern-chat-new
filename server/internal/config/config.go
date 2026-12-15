@@ -100,6 +100,10 @@ type Config struct {
 	AITimeoutSeconds int
 	// AIAllowPrivate 允许 AI 端点访问私网（本地 Ollama 等）；默认关闭。
 	AIAllowPrivate bool
+	// Agentd 独立工具沙箱进程的 HTTP 地址与共享令牌；Addr 为空时 WASM 工具不可用。
+	AgentdAddr           string
+	AgentdToken          string
+	AgentdTimeoutSeconds int
 	// AIEnabled 是否已配置可用的服务端 AI 代理。
 
 	// Web Push（VAPID）；两项都配置才启用
@@ -302,19 +306,22 @@ func Load() (Config, error) {
 		ReleaseRepoGithub: os.Getenv("RELEASE_REPO_GITHUB"),
 		GithubToken:       os.Getenv("GITHUB_TOKEN"),
 		// 统一登录（聚合登录中心）：全部配置才启用，见 SSOEnabled
-		SSOSiteURL:       os.Getenv("SSO_SITE_URL"),
-		SSOAppBase:       getv("SSO_APP_BASE", "/app"),
-		SSOHubURL:        os.Getenv("SSO_HUB_URL"),
-		SSOClientID:      os.Getenv("SSO_CLIENT_ID"),
-		SSOClientSecret:  os.Getenv("SSO_CLIENT_SECRET"),
-		AIBaseURL:        os.Getenv("AI_BASE_URL"),
-		AIAPIKey:         os.Getenv("AI_API_KEY"),
-		AIModel:          getv("AI_MODEL", "gpt-4o-mini"),
-		AITimeoutSeconds: getInt("AI_TIMEOUT_SECONDS", 60),
-		AIAllowPrivate:   getBool("AI_ALLOW_PRIVATE", false),
-		VAPIDPublicKey:   getv("VAPID_PUBLIC_KEY", ""),
-		VAPIDPrivateKey:  getv("VAPID_PRIVATE_KEY", ""),
-		VAPIDSubject:     getv("VAPID_SUBJECT", "mailto:admin@localhost"),
+		SSOSiteURL:           os.Getenv("SSO_SITE_URL"),
+		SSOAppBase:           getv("SSO_APP_BASE", "/app"),
+		SSOHubURL:            os.Getenv("SSO_HUB_URL"),
+		SSOClientID:          os.Getenv("SSO_CLIENT_ID"),
+		SSOClientSecret:      os.Getenv("SSO_CLIENT_SECRET"),
+		AIBaseURL:            os.Getenv("AI_BASE_URL"),
+		AIAPIKey:             os.Getenv("AI_API_KEY"),
+		AIModel:              getv("AI_MODEL", "gpt-4o-mini"),
+		AITimeoutSeconds:     getInt("AI_TIMEOUT_SECONDS", 60),
+		AIAllowPrivate:       getBool("AI_ALLOW_PRIVATE", false),
+		AgentdAddr:           getv("AGENTD_ADDR", ""),
+		AgentdToken:          os.Getenv("AGENTD_TOKEN"),
+		AgentdTimeoutSeconds: getInt("AGENTD_TIMEOUT_SECONDS", 15),
+		VAPIDPublicKey:       getv("VAPID_PUBLIC_KEY", ""),
+		VAPIDPrivateKey:      getv("VAPID_PRIVATE_KEY", ""),
+		VAPIDSubject:         getv("VAPID_SUBJECT", "mailto:admin@localhost"),
 		Call: CallConfig{
 			STUNServer: getv("STUN_SERVER", "stun:stun.l.google.com:19302"),
 			TURNServer: os.Getenv("TURN_SERVER"),

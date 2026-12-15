@@ -318,6 +318,7 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 - Downlink `agent_approval {convId, runId, approvalId, status:"pending"|"approved"|"rejected"|"timeout"|"canceled", expiresAt?, seq}`: `pending` renders the approval card; terminal states are broadcast by the run side.
 - Approval expires after 2 minutes. Timeout/cancel marks the tool result as not approved and continues the model loop; the tool itself never executes. Rejection/timeout leave no external side effects.
 - Tool events (`tool_call` / `approval` / `tool_result`) share `agent_run_events` with text deltas; replay restores approval cards by `(runId, seq)`. Tool results are handled as untrusted text like user messages.
+- **WASM sandbox tool**: `sandbox_echo` (risk=external) runs in the standalone `agentd` after approval; the server only sends `{tool,input}` and never loads user code. agentd loads `<tool>.wasm` from `AGENTD_WASM_DIR`, passes arguments via WASI stdin/stdout, and enforces memory/timeout/concurrency/output caps. Without `AGENTD_ADDR` it returns "agentd not configured".
 
 ## 4. Data Model & Validation
 
@@ -469,6 +470,10 @@ AI_API_KEY=
 AI_MODEL=gpt-4o-mini
 AI_TIMEOUT_SECONDS=60
 AI_ALLOW_PRIVATE=false      # allow private endpoints (local Ollama, etc.)
+# Agent WASM tool sandbox (standalone agentd; empty ADDR disables sandbox tools)
+AGENTD_ADDR=                # e.g. 127.0.0.1:8091
+AGENTD_TOKEN=               # shared Bearer token between server and agentd
+AGENTD_TIMEOUT_SECONDS=15
 METRICS_TOKEN=              # non-empty makes /api/metrics require Bearer
 BACKUP_INTERVAL_HOURS=0     # 0 = scheduled backups off
 BACKUP_RETAIN=7
