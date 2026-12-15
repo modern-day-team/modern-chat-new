@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +123,65 @@ func TestAgentApprovalFrames(t *testing.T) {
 	}
 	if _, ok := agentToolCallFrame(1, 9, 0, "conv_search", "read", "q", 1)["approvalId"]; ok {
 		t.Fatal("只读工具不应带 approvalId")
+	}
+}
+
+// 定时器与人工批准同时就绪时，必须优先采用人工决策，不能被当作超时。
+func TestAwaitApprovalPrefersDecisionOverTimer(t *testing.T) {
+	ch := make(chan string, 1)
+	ch <- model.AgentApprovalApproved
+	timer := time.NewTimer(-time.Second)
+	defer timer.Stop()
+
+	if got := awaitApprovalDecision(context.Background(), ch, timer); got != model.AgentApprovalApproved {
+		t.Fatalf("已批准时返回 %q，期望 approved", got)
+	}
+}
+
+// run 已取消时即使收到批准也不能执行写工具，须返回 canceled。
+func TestAwaitApprovalRejectsAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ch := make(chan string, 1)
+	ch <- model.AgentApprovalApproved
+	timer := time.NewTimer(time.Minute)
+	defer timer.Stop()
+
+	if got := awaitApprovalDecision(ctx, ch, timer); got != model.AgentApprovalCanceled {
+		t.Fatalf("已取消时返回 %q，期望 canceled", got)
+	}
+}
+
+// 等待结束后必须清理审批等待通道，避免 agent.approve 向已退出的 run 投递。
+func TestWaitAgentApprovalCleansWaiter(t *testing.T) {
+	hub := NewHub(&Deps{})
+	done := make(chan string, 1)
+	go func() {
+		done <- hub.waitAgentApproval(context.Background(), 44, time.Now().Add(time.Hour))
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		v, ok := hub.agentApprovals.Load(uint64(44))
+		if !ok {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		v.(chan string) <- model.AgentApprovalRejected
+		break
+	}
+	if got := <-done; got != model.AgentApprovalRejected {
+		t.Fatalf("审批决策返回 %q，期望 rejected", got)
+	}
+	if _, ok := hub.agentApprovals.Load(uint64(44)); ok {
+		t.Fatal("等待结束后应清理等待通道")
+	}
+}
+
+func TestExecuteAgentToolRefusesCanceledContext(t *testing.T) {
+	hub := NewHub(&Deps{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := hub.executeAgentTool(ctx, nil, &model.Conversation{ID: 1}, nil, "conv_send", map[string]any{"content": "hi"}, 0); got != "运行已取消" {
+		t.Fatalf("取消后仍执行工具: %q", got)
 	}
 }

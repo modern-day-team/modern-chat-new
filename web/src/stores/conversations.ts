@@ -1124,6 +1124,18 @@ export const useConversationsStore = defineStore('conversations', () => {
     )
   }
 
+  /**
+   * 我能否审批该 run 的工具调用：触发者本人或群主/管理员。
+   * 服务端只把参数快照发给可审批人；普通成员重放时不会补审批卡片。
+   */
+  function canApproveRun(run: AgentRun): boolean {
+    const uid = auth.user?.id ?? 0
+    if (!uid) return false
+    if (run.userId === uid) return true
+    const me = membersByConv[run.convId]?.find((m) => m.userId === uid)
+    return me?.role === 'owner' || me?.role === 'admin'
+  }
+
   function approveAgent(convId: number, approvalId: number, decision: 'approve' | 'reject'): void {
     if (!approvalId) return
     sendFrame({ type: 'agent.approve', convId, approvalId, decision })
@@ -1225,6 +1237,9 @@ export const useConversationsStore = defineStore('conversations', () => {
       const res = await agentApi.run(run.convId, run.id, 0)
       const msg = ensureAgentStream(run.convId, run.id, run.agentId, run.startedAt)
       if (!msg || !res) return
+      // 审批卡片只给可审批人补；普通成员拿不到参数摘要，也不应看到待批准卡片。
+      await loadMembers(run.convId)
+      const canApprove = canApproveRun(run)
       for (const ev of res.events ?? []) {
         if (ev.kind === 'delta' && ev.text) {
           const applied = agentStreamSeq.get(run.id) ?? 0
@@ -1234,7 +1249,7 @@ export const useConversationsStore = defineStore('conversations', () => {
           continue
         }
         const payload = (ev.payload ?? {}) as Record<string, unknown>
-        if (ev.kind === 'tool_call' && typeof payload.approvalId === 'number') {
+        if (canApprove && ev.kind === 'tool_call' && typeof payload.approvalId === 'number') {
           handleAgentToolCall({
             type: 'agent_tool_call', convId: run.convId, runId: run.id,
             approvalId: payload.approvalId as number,

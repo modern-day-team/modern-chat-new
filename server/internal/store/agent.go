@@ -378,3 +378,11 @@ func (s *AgentStore) CancelPendingApprovals(runID uint64, at time.Time) (int64, 
 		Updates(map[string]any{"status": model.AgentApprovalCanceled, "decided_at": at})
 	return res.RowsAffected, res.Error
 }
+
+// DeletePendingApproval 删除尚未决策的审批行（创建后事件写入失败时回滚，避免孤儿 pending）。
+// 已被决策的行不删除，保留审计语义。
+func (s *AgentStore) DeletePendingApproval(id uint64) (bool, error) {
+	res := s.db.Where("id = ? AND status = ?", id, model.AgentApprovalPending).
+		Delete(&model.AgentApproval{})
+	return res.RowsAffected > 0, res.Error
+}

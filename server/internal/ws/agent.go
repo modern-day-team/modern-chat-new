@@ -725,6 +725,31 @@ func (h *Hub) runAgentTool(ctx context.Context, run *model.AgentRun, agent *mode
 	}
 }
 
+// agentApprovers 返回可审批该 run 工具调用的用户：触发者本人 + 会话 owner/admin。
+// 参数快照（argsSummary）包含待发送正文摘要，只能发给这些用户，不能广播给普通成员。
+func (h *Hub) agentApprovers(convID uint, requesterID uint) []uint {
+	ids := []uint{requesterID}
+	seen := map[uint]bool{requesterID: true}
+	members, err := h.MemberUserIDsCached(convID)
+	if err != nil {
+		return ids
+	}
+	for _, uid := range members {
+		if seen[uid] {
+			continue
+		}
+		m, mErr := h.deps.Convs.MemberOf(convID, uid)
+		if mErr != nil || m == nil {
+			continue
+		}
+		if m.Role == "owner" || m.Role == "admin" {
+			ids = append(ids, uid)
+			seen[uid] = true
+		}
+	}
+	return ids
+}
+
 func (h *Hub) runApprovedTool(ctx context.Context, run *model.AgentRun, agent *model.Agent, conv *model.Conversation, members []uint, tool agenttool.Tool, call agentToolCall, args map[string]any, summary string, batcher *agentBatcher) string {
 	now := time.Now()
 	expires := now.Add(2 * time.Minute)
@@ -738,33 +763,61 @@ func (h *Hub) runApprovedTool(ctx context.Context, run *model.AgentRun, agent *m
 		slog.Error("agent approval create", "err", err.Error(), "run", run.ID)
 		return "审批创建失败，工具未执行"
 	}
+	approvers := h.agentApprovers(conv.ID, run.UserID)
+	// 审批尚未决策而被放弃（运行结束/事件写入失败）时必须清掉，否则永久 pending。
+	abandon := func() {
+		if _, err := h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalCanceled, 0, time.Now()); err != nil {
+			slog.Warn("agent approval abandon", "err", err.Error(), "approval", approval.ID)
+		}
+	}
 	seq, evErr := batcher.AddEvent("tool_call", ginH{
 		"tool": tool.Name, "risk": string(tool.Risk), "argsSummary": summary, "approvalId": approval.ID,
 	})
 	if evErr != nil {
+		// 审批行刚创建、尚无任何事件/帧引用它，直接删除，避免留下孤儿 pending。
+		if _, dErr := h.deps.Agents.DeletePendingApproval(approval.ID); dErr != nil {
+			slog.Warn("agent approval rollback", "err", dErr.Error(), "approval", approval.ID)
+		}
 		if errors.Is(evErr, store.ErrAgentRunClosed) {
 			return "运行已结束"
 		}
 		return "工具事件写入失败"
 	}
-	h.ToUsers(members, agentToolCallFrame(conv.ID, run.ID, approval.ID, tool.Name, string(tool.Risk), summary, seq))
-	if seq2, evErr := batcher.AddEvent("approval", ginH{
+	h.ToUsers(approvers, agentToolCallFrame(conv.ID, run.ID, approval.ID, tool.Name, string(tool.Risk), summary, seq))
+	seq2, evErr := batcher.AddEvent("approval", ginH{
 		"approvalId": approval.ID, "status": model.AgentApprovalPending, "expiresAt": expires,
-	}); evErr == nil {
-		h.ToUsers(members, agentApprovalFrame(conv.ID, run.ID, approval.ID, model.AgentApprovalPending, &expires, seq2))
+	})
+	if evErr != nil {
+		abandon()
+		h.ToUsers(approvers, agentApprovalFrame(conv.ID, run.ID, approval.ID, model.AgentApprovalCanceled, nil, seq))
+		if errors.Is(evErr, store.ErrAgentRunClosed) {
+			return "运行已结束"
+		}
+		return "审批事件写入失败，工具未执行"
 	}
+	h.ToUsers(approvers, agentApprovalFrame(conv.ID, run.ID, approval.ID, model.AgentApprovalPending, &expires, seq2))
 	h.recordAgentAudit(run, agent, "tool.approval", model.AgentApprovalPending, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
 
 	decision := h.waitAgentApproval(ctx, approval.ID, expires)
-	if decision == "" {
-		decision = model.AgentApprovalTimeout
-	}
 	if decision == model.AgentApprovalTimeout {
-		_, _ = h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalTimeout, 0, time.Now())
+		// 定时器与人工决策可能同时就绪：只有条件更新命中 pending 才算真正超时，
+		// 否则以库里已写入的终态（approved/rejected/canceled）为准，避免「已批准却被当作超时」。
+		ok, dErr := h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalTimeout, 0, time.Now())
+		if dErr != nil {
+			slog.Warn("agent approval timeout decide", "err", dErr.Error(), "approval", approval.ID)
+		}
+		if !ok {
+			cur, qErr := h.deps.Agents.ApprovalByID(approval.ID)
+			if qErr == nil && cur != nil {
+				decision = cur.Status
+			}
+		}
+	} else if decision == model.AgentApprovalCanceled {
+		_, _ = h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalCanceled, 0, time.Now())
 	}
 	if decision != model.AgentApprovalCanceled {
 		if seq3, evErr := batcher.AddEvent("approval", ginH{"approvalId": approval.ID, "status": decision}); evErr == nil {
-			h.ToUsers(members, agentApprovalFrame(conv.ID, run.ID, approval.ID, decision, nil, seq3))
+			h.ToUsers(approvers, agentApprovalFrame(conv.ID, run.ID, approval.ID, decision, nil, seq3))
 		}
 	}
 	action := "tool." + decision
@@ -780,6 +833,11 @@ func (h *Hub) runApprovedTool(ctx context.Context, run *model.AgentRun, agent *m
 		h.recordAgentAudit(run, agent, action, status, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
 		return "用户未批准该操作（" + decision + "），未执行"
 	}
+	// 批准与 run 取消可能同时发生：执行前再确认 ctx 未取消，避免取消后仍发消息。
+	if ctx.Err() != nil {
+		h.recordAgentAudit(run, agent, "tool.canceled", model.AgentApprovalCanceled, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
+		return "运行已取消"
+	}
 	result := h.executeAgentTool(ctx, run, conv, members, tool.Name, args, batcher.Seq())
 	h.recordAgentAudit(run, agent, action, status, sha256Hex(call.Arguments), sha256Hex(result), tool.Name)
 	return result
@@ -791,10 +849,29 @@ func (h *Hub) waitAgentApproval(ctx context.Context, approvalID uint64, expires 
 	defer h.agentApprovals.Delete(approvalID)
 	timer := time.NewTimer(time.Until(expires))
 	defer timer.Stop()
+	return awaitApprovalDecision(ctx, ch, timer)
+}
+
+// awaitApprovalDecision 在人工决策、超时与取消之间取值。
+// 定时器与决策通道同时就绪时优先采用人工决策：超时是否真正生效由调用方用条件更新判定，
+// 避免「已批准却被当作超时未执行」。ctx 已取消时一律视为 canceled。
+func awaitApprovalDecision(ctx context.Context, ch <-chan string, timer *time.Timer) string {
 	select {
 	case d := <-ch:
+		if ctx.Err() != nil {
+			return model.AgentApprovalCanceled
+		}
 		return d
 	case <-timer.C:
+		// 超时与人工决策可能同时就绪，先取走非阻塞到达的决策。
+		select {
+		case d := <-ch:
+			if ctx.Err() != nil {
+				return model.AgentApprovalCanceled
+			}
+			return d
+		default:
+		}
 		return model.AgentApprovalTimeout
 	case <-ctx.Done():
 		return model.AgentApprovalCanceled
@@ -803,7 +880,9 @@ func (h *Hub) waitAgentApproval(ctx context.Context, approvalID uint64, expires 
 
 // executeAgentTool 执行内置工具；P1 只在进程内做有界 IO，不加载用户代码。
 func (h *Hub) executeAgentTool(ctx context.Context, run *model.AgentRun, conv *model.Conversation, members []uint, name string, args map[string]any, seq int) string {
-	_ = ctx
+	if ctx.Err() != nil {
+		return "运行已取消"
+	}
 	switch name {
 	case "conv_search":
 		query, _ := args["query"].(string)

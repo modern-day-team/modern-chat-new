@@ -108,3 +108,41 @@ func TestAgentRoutesRegistered(t *testing.T) {
 		}
 	}
 }
+
+// 参数摘要只对触发者或 owner/admin 可见，普通成员重放时必须抹掉。
+func TestCanViewApprovalArgs(t *testing.T) {
+	run := &model.AgentRun{UserID: 7, ConversationID: 1}
+	if !canViewApprovalArgs(run, &model.ConversationMember{UserID: 7, Role: "member"}) {
+		t.Fatal("触发者应能查看参数摘要")
+	}
+	if !canViewApprovalArgs(run, &model.ConversationMember{UserID: 8, Role: "owner"}) {
+		t.Fatal("owner 应能查看参数摘要")
+	}
+	if !canViewApprovalArgs(run, &model.ConversationMember{UserID: 9, Role: "admin"}) {
+		t.Fatal("admin 应能查看参数摘要")
+	}
+	if canViewApprovalArgs(run, &model.ConversationMember{UserID: 10, Role: "member"}) {
+		t.Fatal("普通成员不应查看参数摘要")
+	}
+	if canViewApprovalArgs(nil, &model.ConversationMember{UserID: 7, Role: "member"}) {
+		t.Fatal("缺少 run 时不应放行")
+	}
+}
+
+// 重放脱敏只影响副本：tool_call.argsSummary 清空，其它 payload 与原始行保持不变。
+func TestRedactApprovalPayloads(t *testing.T) {
+	rows := []model.AgentRunEvent{
+		{Seq: 1, Kind: "tool_call", Payload: `{"tool":"conv_send","argsSummary":"秘密","seq":1}`},
+		{Seq: 2, Kind: "approval", Payload: `{"approvalId":12,"status":"pending"}`},
+	}
+	out := redactApprovalPayloads(rows)
+	if !strings.Contains(out[0].Payload, `"argsSummary":""`) || strings.Contains(out[0].Payload, "秘密") {
+		t.Fatalf("argsSummary 未脱敏: %s", out[0].Payload)
+	}
+	if out[1].Payload != rows[1].Payload {
+		t.Fatalf("非 tool_call 事件不应改动: %s", out[1].Payload)
+	}
+	if rows[0].Payload == out[0].Payload {
+		t.Fatal("脱敏应返回副本，不能改 DB 行")
+	}
+}
