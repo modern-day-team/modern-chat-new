@@ -65,16 +65,11 @@ jobs:
           GATEKEEPER_LLM_EXTRA: '{"reasoning_effort":"low","timeout":300}'
           # 不注入变更文件全文，减少大 PR 的输入体积。
           GATEKEEPER_FILE_CONTEXT: "0"
-          # 第二遍专项审查按路径条件开启——只在安全敏感改动上付双遍成本，
-          # 纯前端文案/样式 PR 跳过（评论会标注「未命中…跳过第二遍」，不与「跑过没问题」混淆）。
-          # DEEP_REVIEW=1 总开关开启；DEEP_REVIEW_PATHS 命中下列任一路径才跑第二遍。
+          # 第二遍专项审查对所有 PR 开启（不设 DEEP_REVIEW_PATHS 即不做路径过滤），
+          # 用 Flash Lite 时以双遍覆盖换取更稳的漏报控制；调用与耗时约翻倍。
           GATEKEEPER_DEEP_REVIEW: "1"
-          GATEKEEPER_DEEP_REVIEW_PATHS: >-
-            server/internal/api/**,
-            server/internal/store/**,
-            server/migrations/**,
-            contracts/**,
-            web/src/stores/e2ee.ts
+          # critical 候选默认 2 票校验，调到 3 票降低轻量模型误报（只在出现 critical 时多花调用）。
+          GATEKEEPER_VERIFY_PASSES: "3"
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
