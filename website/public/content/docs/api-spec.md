@@ -258,6 +258,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 
 - **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话预览固定为 `{content:"", msgType:"encrypted"}`；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
 - **密钥体系**：X25519 身份密钥（私钥仅本地）；口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 加密备份；会话密钥 32B，`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装；消息 `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`。详见设计文档 §13.28。
+- **端侧 Agent（P4）**：E2EE 会话拒绝服务端 Agent；客户端本地解密/生成后，把 `{v:1,kind:"agent",agent,text}` 信封用同一 `enc1.` 格式加密，作为普通 `chat` 消息发送。服务端零明文字节，WS/REST 字段不变；代价是服务端无法审计/审批端侧 Agent，旧客户端会看到 JSON。
 - **限制**：无前向保密；群成员变更需持有 CK 的成员重新分发；元数据（成员/时间/msgType/密文长度）对服务端可见；口令丢失不可恢复。
 
 #### 3.2.2 Agent 会话运行时（P0）

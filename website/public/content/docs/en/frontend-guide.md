@@ -452,3 +452,12 @@ Register-form email/invite fields still appear with the site config, but switchi
 - When `agent_tool_call` carries an `approvalId`, `stores/conversations.ts` records the approval state (`agentApprovals`); `agent_approval` updates `pending/approved/rejected/timeout/canceled`. `AgentApprovalDialog` inside the composer shows the tool, risk, argument summary and Approve/Reject buttons; decisions go through the `agent.approve` uplink.
 - Approval cards are not stored in the message table: reconnect restores them from `agent_runs` `tool_call`/`approval` events by `(runId, seq)`. Closing the dialog is a local dismiss only; the approval stays pending server-side until a decision or the 2-minute timeout.
 - Read-only tools (`conv_search`) show no card; Agent writes execute only after approval, and rejection/timeout feeds "not approved" back to the model as the tool result without external side effects.
+
+#### 14.3.2 On-device Agent (P4)
+
+- **Model backend (confirmed 2026-12-15)**: the browser's built-in AI is the default; no WebGPU/WASM weights are bundled, and a deterministic echo is used when unavailable.
+- `core/ondevice/envelope.ts` defines the pre-encryption Agent envelope `{v:1,kind:"agent",agent,text}`; `core/ondevice/agent.ts` prefers the browser's built-in AI (`window.ai.languageModel` / `LanguageModel`) and falls back to a deterministic echo, always without network requests.
+- `stores/conversations.ts` `sendAgentLocal`: sends the prompt as a normal E2EE message first, then decrypts local history, generates the reply, wraps it in the envelope, encrypts via `wireContent` and sends it as a normal `chat`; `pushAgentEnvelope`'s optimistic message carries `senderKind='agent'` and sender snapshots, preserved when the server echoes ciphertext.
+- All decrypt paths go through `applyPlainToMessage`: an envelope sets `senderKind/senderAgentName/senderAgentAvatarColor`, otherwise plain text. `MessageRow`'s `mine` is false for Agent bubbles so they render on the left.
+- **Zero-plaintext guard**: `pushAgentEnvelope` requires `isCipher(wire)` before sending; on failure it marks the message failed and sends no frame. The backend integration test `TestE2EEAgentEnvelopeStoresOnlyCiphertext` asserts no plaintext in DB, search or preview.
+- The Agent picker in E2EE conversations shows "On-device Agent (experimental)" and sends via `sendAgentLocal`; non-E2EE conversations still use the server-side `agent.invoke`.

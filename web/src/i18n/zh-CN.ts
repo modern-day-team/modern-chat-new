@@ -474,6 +474,8 @@ export default {
     pick: '选择 Agent',
     none: '当前会话还没有绑定 Agent',
     e2eeDisabled: '加密会话暂不支持服务端 Agent',
+    onDeviceHint: '端侧 Agent：在浏览器本地解密与生成，服务端只见密文（实验）',
+    currentLocal: '端侧对话：{name}',
     sendFailed: 'Agent 无法调用，请检查绑定与配置',
     thinking: '正在思考…',
     cancel: '停止',

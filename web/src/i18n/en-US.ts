@@ -471,6 +471,8 @@ export default {
     pick: 'Choose an Agent',
     none: 'No Agent is bound to this conversation',
     e2eeDisabled: 'Server-side Agents are unavailable in encrypted conversations',
+    onDeviceHint: 'On-device Agent: decrypted and generated in your browser; the server sees ciphertext only (experimental)',
+    currentLocal: 'On-device chat: {name}',
     sendFailed: 'Agent is unavailable; check binding and configuration',
     thinking: 'Thinking…',
     cancel: 'Stop',
