@@ -150,3 +150,23 @@ type AgentApproval struct {
 }
 
 func (AgentApproval) TableName() string { return "agent_approvals" }
+
+// AgentWorkflow 跨会话定时任务：按间隔把 Prompt 作为 owner 的普通消息发送，
+// 再启动一次 Agent run；写工具仍需审批（无人审批会超时，不执行）。
+type AgentWorkflow struct {
+	ID              uint64     `gorm:"primaryKey" json:"id"`
+	OwnerID         uint       `gorm:"not null;uniqueIndex:uk_agent_workflows_name,priority:1;index:idx_agent_workflows_owner,priority:1" json:"ownerId"`
+	AgentID         uint64     `gorm:"not null" json:"agentId"`
+	ConversationID  uint       `gorm:"not null" json:"convId"`
+	Name            string     `gorm:"size:30;not null;uniqueIndex:uk_agent_workflows_name,priority:2" json:"name"`
+	Prompt          string     `gorm:"type:text;not null" json:"prompt"`
+	IntervalMinutes int        `gorm:"not null;default:60" json:"intervalMinutes"`
+	Enabled         bool       `gorm:"not null;default:1;index:idx_agent_workflows_due,priority:1" json:"enabled"`
+	NextRunAt       time.Time  `gorm:"type:datetime(3);not null;index:idx_agent_workflows_due,priority:2" json:"nextRunAt"`
+	LastRunAt       *time.Time `gorm:"type:datetime(3)" json:"lastRunAt,omitempty"`
+	LastError       string     `gorm:"size:500;not null;default:''" json:"lastError,omitempty"`
+	CreatedAt       time.Time  `gorm:"type:datetime(3)" json:"createdAt"`
+	UpdatedAt       time.Time  `gorm:"type:datetime(3)" json:"-"`
+}
+
+func (AgentWorkflow) TableName() string { return "agent_workflows" }

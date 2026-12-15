@@ -7,11 +7,14 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiInputNumber from '@/components/ui/UiInputNumber.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { formatMonthDayHm } from '@/composables/format'
+import { workflowApi, type AgentWorkflowInput } from '@/core/network/endpoints'
 import { useAgentsStore } from '@/stores/agents'
 import type { AgentPreset } from '@/core/agentPreset'
-import type { Agent } from '@/types/proto'
+import type { Agent, AgentWorkflow } from '@/types/proto'
 
 const props = defineProps<{
   visible: boolean
@@ -48,6 +51,91 @@ const boundIds = computed(() => {
   return new Set((agents.convAgents[id] ?? []).map((a) => a.id))
 })
 
+const workflows = ref<AgentWorkflow[]>([])
+const wfLoading = ref(false)
+const wfCreating = ref(false)
+const wfForm = reactive({
+  name: '',
+  prompt: '',
+  intervalMinutes: 60,
+  agentId: 0,
+})
+const boundAgents = computed(() =>
+  props.convId ? (agents.convAgents[props.convId] ?? []) : [],
+)
+const wfAgentOptions = computed(() =>
+  boundAgents.value.map((a) => ({ label: a.name, value: a.id })),
+)
+
+async function loadWorkflows() {
+  if (!props.convId) return
+  wfLoading.value = true
+  try {
+    workflows.value = await workflowApi.list(props.convId)
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    wfLoading.value = false
+  }
+}
+
+async function createWorkflow() {
+  const name = wfForm.name.trim()
+  const prompt = wfForm.prompt.trim()
+  if (!props.convId || !name || !prompt || !wfForm.agentId) {
+    void MessagePlugin.warning(t('agent.workflowNeedFields'))
+    return
+  }
+  wfCreating.value = true
+  try {
+    const body: AgentWorkflowInput = {
+      name,
+      prompt,
+      agentId: wfForm.agentId,
+      convId: props.convId,
+      intervalMinutes: wfForm.intervalMinutes,
+    }
+    const row = await workflowApi.create(body)
+    workflows.value = [row, ...workflows.value]
+    wfForm.name = ''
+    wfForm.prompt = ''
+    void MessagePlugin.success(t('agent.workflowCreated'))
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    wfCreating.value = false
+  }
+}
+
+async function toggleWorkflow(w: AgentWorkflow, enabled: boolean) {
+  try {
+    const row = await workflowApi.update(w.id, { enabled })
+    workflows.value = workflows.value.map((x) => (x.id === w.id ? row : x))
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
+}
+
+function removeWorkflow(w: AgentWorkflow) {
+  let dlg: { destroy: () => void } | null = null
+  dlg = DialogPlugin.confirm({
+    header: t('agent.workflowDeleteTitle'),
+    body: t('agent.workflowDeleteConfirm', { name: w.name }),
+    theme: 'danger',
+    confirmBtn: { content: t('agent.delete'), theme: 'danger' },
+    onConfirm: async () => {
+      try {
+        await workflowApi.remove(w.id)
+        workflows.value = workflows.value.filter((x) => x.id !== w.id)
+      } catch (e) {
+        void MessagePlugin.error(te(e))
+      } finally {
+        dlg?.destroy()
+      }
+    },
+  })
+}
+
 async function refresh() {
   if (!props.visible) return
   try {
@@ -59,14 +147,18 @@ async function refresh() {
 }
 
 watch(
-  () => props.visible,
-  (v) => {
+  () => [props.visible, props.convId],
+  ([v]) => {
     if (!v) return
     if (props.preset) {
       form.name = props.preset.name
       form.systemPrompt = props.preset.prompt
     }
+    if (boundAgents.value.length && !wfForm.agentId) {
+      wfForm.agentId = boundAgents.value[0]!.id
+    }
     void refresh()
+    void loadWorkflows()
   },
   { immediate: true },
 )
@@ -239,6 +331,60 @@ function removeAgent(a: Agent) {
             {{ t('agent.create') }}
           </UiButton>
         </div>
+      </section>
+
+      <section v-if="convId" class="mc-agent-manager__create">
+        <h3 class="mc-agent-manager__title">{{ t('agent.workflows') }}</h3>
+        <p v-if="wfLoading" class="text-placeholder">{{ t('common.loading') }}</p>
+        <p v-else-if="!workflows.length" class="text-placeholder">{{ t('agent.workflowEmpty') }}</p>
+        <ul v-else class="mc-agent-manager__list">
+          <li v-for="w in workflows" :key="w.id" class="mc-agent-manager__row">
+            <div class="mc-agent-manager__meta">
+              <span class="mc-agent-manager__name">{{ w.name }}</span>
+              <span class="mc-agent-manager__sub text-placeholder">
+                {{ t('agent.workflowEvery', { n: w.intervalMinutes }) }} ·
+                {{ t('agent.workflowNext', { time: formatMonthDayHm(w.nextRunAt) }) }}
+                <template v-if="w.lastError"> · {{ w.lastError }}</template>
+              </span>
+            </div>
+            <UiSwitch :value="w.enabled" size="small" @change="(v) => toggleWorkflow(w, v)" />
+            <UiButton size="small" variant="text" theme="danger" @click="removeWorkflow(w)">
+              {{ t('agent.delete') }}
+            </UiButton>
+          </li>
+        </ul>
+        <div v-if="boundAgents.length" class="mc-agent-manager__wf-form">
+          <label class="mc-agent-manager__field">
+            <span>{{ t('agent.workflowName') }}</span>
+            <UiInput v-model="wfForm.name" :maxlength="30" :placeholder="t('agent.workflowNamePlaceholder')" />
+          </label>
+          <label class="mc-agent-manager__field">
+            <span>{{ t('agent.workflowPrompt') }}</span>
+            <textarea
+              v-model="wfForm.prompt"
+              class="mc-agent-manager__textarea"
+              maxlength="4000"
+              rows="2"
+              :placeholder="t('agent.workflowPromptPlaceholder')"
+            />
+          </label>
+          <div class="mc-agent-manager__quotas">
+            <label class="mc-agent-manager__field">
+              <span>{{ t('agent.workflowInterval') }}</span>
+              <UiInputNumber v-model="wfForm.intervalMinutes" :min="5" :max="10080" :step="5" />
+            </label>
+            <label class="mc-agent-manager__field">
+              <span>{{ t('agent.workflowAgent') }}</span>
+              <UiSelect v-model="wfForm.agentId" :options="wfAgentOptions" />
+            </label>
+          </div>
+          <div class="mc-agent-manager__actions">
+            <UiButton theme="primary" :loading="wfCreating" @click="createWorkflow">
+              {{ t('agent.workflowCreate') }}
+            </UiButton>
+          </div>
+        </div>
+        <p v-else class="text-placeholder">{{ t('agent.workflowNeedAgent') }}</p>
       </section>
     </div>
   </UiDialog>

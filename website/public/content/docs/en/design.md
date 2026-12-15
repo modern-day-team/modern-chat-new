@@ -1018,3 +1018,11 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Registration**: tools are discovered at startup and exposed to the model as `mcp_<server>_<tool>` (sanitized and deduplicated); `agenttool.Tool` gains `Source/Server`, and `runAgent` uses `Deps.Tools` (built-ins + MCP) instead of rebuilding the builtin registry every run.
 - **Execution**: MCP tools are `external`/`write` risk and run via `mcp.Manager.Call` only after P1 approval; text content is concatenated as the tool result. Failures affect only that tool call and return an error result to the model; an unavailable MCP server never blocks startup.
 - **Boundaries**: Streamable HTTP only, no stdio / long-lived SSE subscriptions; no MCP resources/prompts or sampling; no per-tool quota (timeouts bounded by the Agent run and MCP client); no automatic reconnect — restart the main service to rediscover.
+
+### 13.40 Agent cross-conversation scheduled workflows (P5, third slice, 2026-12-15)
+
+- **Table**: migration 0046 `agent_workflows` (owner/agent/conversation/name/prompt/interval/enabled/next_run_at/last_run_at/last_error), unique name per owner, interval 5–10080 minutes.
+- **Scheduling**: `Hub.RunAgentWorkflows` calls `ClaimDue` every 30s; inside a transaction it selects due rows with `FOR UPDATE SKIP LOCKED` and immediately pushes `next_run_at` to `now+interval`, so a slow Agent is never claimed twice; `MarkRun` only updates `last_run_at/last_error`.
+- **Execution**: the job sends the prompt as the owner's normal `chat` message (inbox/outbox reused), creates `agent_runs` and calls `runAgent`; the reply still goes through streaming, approval and the audit chain. Invalid membership, disabled/unbound Agent, E2EE, daily quota or a full concurrency gate writes `last_error` and skips the round without affecting other jobs.
+- **Interaction**: REST management plus the Agent manager dialog's "scheduled workflows in this conversation" list/create/enable/delete; write tools without a human approval time out after 2 minutes and are not executed while the run continues.
+- **Boundaries**: in-process scheduling on a single instance (consistent with ADR-0001); no cross-instance distributed lock; not second-accurate (30s poll plus claim-time advance); triggering does not depend on the owner being online (messages persist and push).
