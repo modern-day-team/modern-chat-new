@@ -80,7 +80,10 @@ const canSpeak = computed(() => !mutedUntil.value && !muteAllBlocked.value)
 const agents = useAgentsStore()
 const e2ee = useE2EEStore()
 const agentOpen = ref(false)
-const managerOpen = ref(false)
+const managerOpen = computed({
+  get: () => agents.managerOpen,
+  set: (v: boolean) => (v ? agents.openManager(agents.managerPreset) : agents.closeManager()),
+})
 const activeAgentId = ref<number | null>(null)
 
 /** 当前会话已绑定且启用的 Agent；为空时入口仍展示，引导去管理页绑定 */
@@ -131,7 +134,7 @@ function selectAgent(a: AgentBrief) {
 
 function openAgentManager() {
   agentOpen.value = false
-  managerOpen.value = true
+  agents.openManager(agents.managerPreset)
 }
 
 function fmtMuted(ts: string): string {
@@ -1048,7 +1051,11 @@ function onKeydown(e: KeyboardEvent) {
         </div>
       </div>
     </div>
-    <AgentManagerDialog v-model:visible="managerOpen" :conv-id="myConvId" />
+    <AgentManagerDialog
+      v-model:visible="managerOpen"
+      :conv-id="myConvId"
+      :preset="agents.managerPreset"
+    />
     <AgentApprovalDialog :approval="pendingApproval" @decision="onApprovalDecision" />
   </footer>
 </template>

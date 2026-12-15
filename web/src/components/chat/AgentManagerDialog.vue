@@ -10,11 +10,14 @@ import UiInputNumber from '@/components/ui/UiInputNumber.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useAgentsStore } from '@/stores/agents'
+import type { AgentPreset } from '@/core/agentPreset'
 import type { Agent } from '@/types/proto'
 
 const props = defineProps<{
   visible: boolean
   convId: number | null
+  /** 市场深链预填：只填表单，用户点「创建」才落库（人工确认） */
+  preset?: AgentPreset | null
 }>()
 
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>()
@@ -58,7 +61,12 @@ async function refresh() {
 watch(
   () => props.visible,
   (v) => {
-    if (v) void refresh()
+    if (!v) return
+    if (props.preset) {
+      form.name = props.preset.name
+      form.systemPrompt = props.preset.prompt
+    }
+    void refresh()
   },
   { immediate: true },
 )

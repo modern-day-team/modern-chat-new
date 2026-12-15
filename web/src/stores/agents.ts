@@ -2,6 +2,7 @@ import { reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { agentApi, type AgentCreateInput, type AgentUpdateInput } from '@/core/network/endpoints'
+import type { AgentPreset } from '@/core/agentPreset'
 import type { Agent, AgentAudit, AgentBrief } from '@/types/proto'
 
 /**
@@ -16,6 +17,10 @@ export const useAgentsStore = defineStore('agents', () => {
   const convAgents = reactive<Record<number, AgentBrief[]>>({})
   const convLoading = reactive<Record<number, boolean>>({})
   const auditRows = reactive<Record<number, AgentAudit[]>>({})
+  // 市场深链：管理弹窗打开状态与预填内容。由 ChatLayout 解析 query 后设置，
+  // MessageComposer 的弹窗读取；不自动创建，用户点「创建」才算确认。
+  const managerOpen = ref(false)
+  const managerPreset = ref<AgentPreset | null>(null)
 
   async function loadMine(force = false): Promise<Agent[]> {
     if (mineLoaded.value && !force) return mine.value
@@ -100,7 +105,18 @@ export const useAgentsStore = defineStore('agents', () => {
     return auditRows[agentId]
   }
 
+  function openManager(preset: AgentPreset | null = null) {
+    managerPreset.value = preset
+    managerOpen.value = true
+  }
+
+  function closeManager() {
+    managerOpen.value = false
+  }
+
   function reset() {
+    managerOpen.value = false
+    managerPreset.value = null
     mine.value = []
     mineLoaded.value = false
     for (const k of Object.keys(convAgents)) delete convAgents[Number(k)]
@@ -115,6 +131,10 @@ export const useAgentsStore = defineStore('agents', () => {
     convAgents,
     convLoading,
     auditRows,
+    managerOpen,
+    managerPreset,
+    openManager,
+    closeManager,
     loadMine,
     loadConvAgents,
     briefOf,

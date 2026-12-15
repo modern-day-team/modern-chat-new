@@ -26,6 +26,17 @@ interface MarketPlugin {
   deps?: string[]
 }
 
+/** agents.json 条目：由 scripts/sync-plugins.mjs 从 plugins/agents.json 原样同步 */
+interface MarketAgent {
+  id: string
+  name: string
+  nameEn?: string
+  description: string
+  descriptionEn?: string
+  systemPrompt: string
+  systemPromptEn?: string
+}
+
 /** index.json 条目：由 scripts/sync-plugins.mjs 从 plugins/examples 的 manifest 生成 */
 interface IndexEntry {
   file: string
@@ -133,6 +144,7 @@ const cat = ref<'all' | 'demo'>('all')
 
 /** manifest 真源（构建时由 sync-plugins.mjs 生成）；拉取失败回退内置清单 */
 const remote = ref<IndexEntry[]>([])
+const agents = ref<MarketAgent[]>([])
 
 onMounted(async () => {
   try {
@@ -142,6 +154,14 @@ onMounted(async () => {
     if (Array.isArray(data.plugins)) remote.value = data.plugins
   } catch {
     /* 回退到内置 PLUGINS */
+  }
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}content/plugins/agents.json`, { cache: 'no-cache' })
+    if (!res.ok) return
+    const data = (await res.json()) as MarketAgent[]
+    if (Array.isArray(data)) agents.value = data
+  } catch {
+    /* 没有 Agent 数据时整段不渲染 */
   }
 })
 
@@ -219,6 +239,24 @@ function installHref(p: MarketPlugin) {
 function sourceHref(p: MarketPlugin) {
   return `${REPO}/blob/main/plugins/examples/${p.file}`
 }
+
+/** Agent 市场：只预填元数据，用户在应用内确认创建后才落库 */
+function agentName(a: MarketAgent) {
+  return currentLang() === 'zh' ? a.name : (a.nameEn || a.name)
+}
+
+function agentDesc(a: MarketAgent) {
+  return currentLang() === 'zh' ? a.description : (a.descriptionEn || a.description)
+}
+
+function agentPrompt(a: MarketAgent) {
+  return currentLang() === 'zh' ? a.systemPrompt : (a.systemPromptEn || a.systemPrompt)
+}
+
+function agentHref(a: MarketAgent) {
+  const q = new URLSearchParams({ 'agent-name': agentName(a), 'agent-prompt': agentPrompt(a) })
+  return `${CHAT_APP}chat?${q.toString()}`
+}
 </script>
 
 <template>
@@ -228,6 +266,30 @@ function sourceHref(p: MarketPlugin) {
       <h1 class="mc-page-head__title">{{ t('mkt.h1') }}</h1>
       <p>{{ t('mkt.sub') }}</p>
     </header>
+
+    <section v-if="agents.length" class="mkt__agents">
+      <h2 class="mkt__agents-title">{{ t('mkt.agentsTitle') }}</h2>
+      <div class="mkt__grid mc-grid">
+        <article v-for="a in agents" :key="a.id" class="mkt__card mc-panel mc-col-4">
+          <header class="mkt__card-head">
+            <span class="mkt__icon"><UiIcon name="puzzle" :size="18" /></span>
+            <div>
+              <h3>{{ agentName(a) }}</h3>
+              <span class="mkt__ver mono">Agent</span>
+            </div>
+            <span class="pill pill--brand mkt__badge">{{ t('mkt.official') }}</span>
+          </header>
+          <p>{{ agentDesc(a) }}</p>
+          <pre class="mkt__agent-prompt">{{ agentPrompt(a) }}</pre>
+          <footer class="mkt__card-actions">
+            <a class="btn btn--primary btn--sm" :href="agentHref(a)">
+              <UiIcon name="puzzle" :size="14" />
+              {{ t('mkt.useAgent') }}
+            </a>
+          </footer>
+        </article>
+      </div>
+    </section>
 
     <section class="mkt__tools mc-row mc-row--wide">
       <label class="field">

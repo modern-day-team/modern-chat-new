@@ -154,6 +154,8 @@
 
     "mkt.h1": "插件市场",
     "mkt.sub": "示例插件可直接下载安装。每个插件都在沙箱里运行，安装时会列出它需要的权限。",
+    "mkt.agentsTitle": "Agent 市场",
+    "mkt.useAgent": "一键预填到应用",
     "mkt.search": "搜索插件、权限…",
     "mkt.cat.all": "全部",
     "mkt.cat.demo": "示例",
@@ -399,6 +401,8 @@
 
     "mkt.h1": "Plugin marketplace",
     "mkt.sub": "Example plugins you can download and install right away. Each runs in a sandbox, and installation lists the permissions it asks for.",
+    "mkt.agentsTitle": "Agent marketplace",
+    "mkt.useAgent": "Prefill in app",
     "mkt.search": "Search plugins or permissions…",
     "mkt.cat.all": "All",
     "mkt.cat.demo": "Examples",

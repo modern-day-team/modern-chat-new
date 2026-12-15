@@ -1052,3 +1052,10 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **隐私**：服务端只看到 `enc1.` 密文与元数据（发送者/时间/长度）；Agent 名称、颜色、正文都在密文内。代价是服务端无法做 Agent 审计/工具审批，端侧工具与沙箱属后续。
 - **零明文断言**：前端 `pushAgentEnvelope` 在发送前强制 `isCipher(wire)`，任何退回明文的路径直接失败、不发帧；`TestE2EEAgentEnvelopeStoresOnlyCiphertext`（真实 MySQL）断言消息正文原样存 `enc1.`、DB/搜索不含明文、会话预览为 `encrypted` 且内容为空。
 - **限制**：端侧回复的服务端 sender 是用户账号，展示靠客户端解析信封；不支持端侧流式（一次性回复）；旧客户端会看到 JSON；服务端搜索/预览/敏感词对 E2EE 仍按占位处理；`window.ai` 可用性依浏览器/地区而变。
+
+### 13.38 Agent 市场深链（P5 第二批，2026-12-15）
+
+- **单一真源**：`plugins/agents.json` 保存 Agent 市场数据（id/name/description/systemPrompt/quota/deepLink），由 `scripts/sync-plugins.mjs` 原样同步到 `website/public/content/plugins/agents.json`；`index.json` 继续只放 manifest 生成的 plugins，插件市场指纹校验不受影响，`--check` 同时拦住两类漂移。
+- **深链**：`/app/chat?agent-name=<名称>&agent-prompt=<系统提示词>`。`core/agentPreset.ts` 只解析与裁剪（name≤30、prompt≤4000），不导航、不落库；`ChatLayout` 消费后清掉 query（刷新不重弹）。
+- **人工确认**：深链只把名称/提示词预填到 `AgentManagerDialog`，用户必须点「创建」才 POST `/api/agents`；创建后自动绑定当前会话。深链不能绕过 owner/配额/审批校验。
+- **市场页**：官网 `/plugins` 页新增 Agent 区，读取 `agents.json`，展示名称/描述/提示词并生成深链；深链未登录时由登录页重定向，query 可能丢失（当前只在已登录聊天页消费）；不自动安装第三方 Agent 代码，只预填元数据。

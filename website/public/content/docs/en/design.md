@@ -987,6 +987,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Approval integration**: `sandbox_echo` is `external` risk and only runs after the P1 approval card is approved; rejection/timeout skips execution. Its result returns to the model as a tool message.
 - **Operations**: `/healthz` for probes and `/metrics` for `agentd_tool_total/errors/active`; the main service logs only "sandbox execution failed", never the input body.
 - **Boundaries**: agentd shares no database with the main service and does no cross-host scheduling; there is no module signature/source verification (admins place modules and restart); no per-module quota beyond the process gate/memory/timeout. Slow tools occupy only agentd slots and the run goroutine, not Hub message dispatch.
+
 ### 13.36 Agent SLO metrics (P5, first slice, 2026-12-15)
 
 - **Metrics**: `/api/metrics` adds `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`, `run_duration_seconds_sum/count`, `first_token_seconds_sum/count`, `tool_calls_total` and `approvals_total`. All are process-local atomics with no user/conversation labels, avoiding high cardinality.
@@ -1003,3 +1004,10 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Privacy**: the server sees only `enc1.` ciphertext and metadata (sender/time/length); Agent name, color and text stay inside the ciphertext. The trade-off is no server-side Agent audit/approval; on-device tools/sandbox are future work.
 - **Zero-plaintext assertion**: the frontend `pushAgentEnvelope` requires `isCipher(wire)` before sending; any plaintext fallback fails and sends no frame. `TestE2EEAgentEnvelopeStoresOnlyCiphertext` (real MySQL) asserts the body is stored as `enc1.`, the DB/search contains no plaintext, and the conversation preview is `encrypted` with empty content.
 - **Limits**: the server-side sender of an on-device reply is the user account, so rendering depends on the client parsing the envelope; no on-device streaming (single reply); older clients see JSON; search/preview/profanity remain placeholders for E2EE; `window.ai` availability varies by browser/region.
+
+### 13.38 Agent market deep link (P5, second slice, 2026-12-15)
+
+- **Single source**: `plugins/agents.json` holds the Agent market data (id/name/description/systemPrompt/quota/deepLink) and is copied verbatim to `website/public/content/plugins/agents.json` by `scripts/sync-plugins.mjs`; `index.json` stays plugins-only so the plugin market fingerprint check is unaffected, and `--check` now guards both sources.
+- **Deep link**: `/app/chat?agent-name=<name>&agent-prompt=<system prompt>`. `core/agentPreset.ts` only parses and clamps (name≤30, prompt≤4000), never navigates or persists; `ChatLayout` consumes it and strips the query so a refresh does not reopen it.
+- **Human confirmation**: the deep link only prefills `AgentManagerDialog`; the user must click Create to POST `/api/agents`, and the new Agent is bound to the current conversation. A deep link cannot bypass owner/quota/approval checks.
+- **Market page**: the website `/plugins` page now renders an Agent section from `agents.json`, showing name/description/prompt and generating deep links; unauthenticated deep links may lose the query through login redirect (currently consumed only on the logged-in chat page); no third-party Agent code is installed, only metadata is prefilled.

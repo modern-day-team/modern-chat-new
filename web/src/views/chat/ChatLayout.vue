@@ -11,6 +11,7 @@ import ConvSidebar from '@/components/chat/ConvSidebar.vue'
 import GroupPane from '@/components/chat/GroupPane.vue'
 import MessagePane from '@/components/chat/MessagePane.vue'
 import { readPluginInstallQuery } from '@/components/chat/pluginMarket'
+import { readAgentPresetQuery } from '@/core/agentPreset'
 import PaneResizer from '@/components/common/PaneResizer.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { lastSeenAnnouncementId, markAnnouncementSeen } from '@/composables/announcement'
@@ -18,6 +19,7 @@ import { showMessageNotification } from '@/composables/notifications'
 import { startPluginHost, stopPluginHost } from '@/composables/pluginHostLazy'
 import { useWebSocket } from '@/composables/useWebSocket'
 import { convApi } from '@/core/network/endpoints'
+import { useAgentsStore } from '@/stores/agents'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFavoritesStore } from '@/stores/favorites'
@@ -82,6 +84,24 @@ watch(
   () => route.query['plugin-install'],
   () => {
     if (route.query['plugin-install']) consumePresetInstall()
+  },
+)
+
+/** 消费 Agent 市场深链：预填管理弹窗，不自动创建（用户点「创建」才落库） */
+function consumeAgentPreset() {
+  const preset = readAgentPresetQuery(route.query as Record<string, unknown>)
+  if (!preset) return
+  useAgentsStore().openManager(preset)
+  const q = { ...route.query }
+  delete q['agent-name']
+  delete q['agent-prompt']
+  void router.replace({ query: q }).catch(() => undefined)
+}
+
+watch(
+  () => route.query['agent-name'],
+  () => {
+    if (route.query['agent-name']) consumeAgentPreset()
   },
 )
 const addFriendVisible = ref(false)
@@ -271,6 +291,7 @@ async function bootstrap() {
   // 只打开抽屉并预填 URL，不自动安装——权限确认框始终是人工闸门；
   // 未登录时路由守卫已先带 redirect 去登录，回来后这里才执行。
   consumePresetInstall()
+  consumeAgentPreset()
   bindGlobalListeners()
 }
 
