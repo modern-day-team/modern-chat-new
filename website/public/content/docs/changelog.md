@@ -31,6 +31,7 @@
 
 ### 变更
 
+- **AI 审查升级到 Gatekeeper 0.9.1**：工作流固定 `gatekeeper==0.9.1`（`0.8.7.post…` 已从私有索引移除）。0.9.x 模型接口改为显式单值：`GATEKEEPER_LLM_BASE_URL=https://ovone.ai/v1`、`GATEKEEPER_LLM_MODEL=deepseek-v4.1-flash`、`GATEKEEPER_LLM_API_KEY` 使用原故障转移链中实测更快的贵 key（`GATEKEEPER_EXPENSIVE_KEY`），其余请求参数走 `GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}`；门禁 access key 与模型 key 分离。原多 key / 多线路故障转移、流式与 CALL/TOTAL 预算等 0.8.x 调优变量移除，取代上一处 1000s 预算修复；保留 `GATEKEEPER_FILE_CONTEXT=0`、按路径的第二遍专项审查与 `.gatekeeper.yml` 忽略/策略。0.9.1 新增超大 diff 防护（默认 1 MiB 上限、≥64 KiB 删除文件折叠）、BEFORE/AFTER 结构化 diff、证据核对与人工裁定台账；门禁口径不变（`--ci --fail-closed`）。
 - **明确多实例只覆盖限流与踢线**：`message_outbox` 消费与 `message` / `conv_change` 广播都在本进程 Hub 内完成，Redis 不承担消息跨实例投递。README、设计文档与运维手册补充说明：多副本会丢失跨实例消息，生产需单实例或按会话/用户粘性路由。
 - **AI 审查与自动合并仅对项目成员开放**：`Merge Authorization` 校验 PR 必须来自本仓库且作者在 `DEVELOPERS` 白名单；fork / 外部作者 PR 直接失败，不进入 Gatekeeper 审查与 Auto Merge。项目成员 PR 在 CI + Gatekeeper + Merge Authorization 全绿后自动 Squash，恢复 required approvals 0；管理员保留紧急 bypass。
 - **AI 审查升级到 Gatekeeper 0.7.2**：工作流固定 `gatekeeper==0.7.2`，并用 `actions/setup-python`（固定到提交 SHA）显式指定 Python 3.12（Gatekeeper 要求 ≥3.12，不依赖 runner 默认解释器）。0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等；0.7.2 记录每次线路尝试（url / error / status / elapsed）并在异常路径写入 `degraded_reason`，上游 524/504 时无需翻 traceback 即可定位线路与耗时，同时切断慢失败、每条线路只试一次，避免 20 分钟 job 超时。顶层 `permissions` 补 `checks: write`，修复门禁读取 check-runs 的 403。门禁保持 `--ci --fail-closed`：只有「审查完成且无 critical」才算绿，上游故障或执行异常时 job 失败阻断合并，不再降级放行后在未审查的情况下自动合并；`GATEKEEPER_LLM_FAILOVER_AFTER=2` 暂保留为保守阈值。
