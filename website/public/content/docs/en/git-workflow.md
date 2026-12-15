@@ -39,6 +39,13 @@ Use `<type>/<scope>-<short-english-slug>`, lowercase kebab-case, no Chinese or s
 - Hotfixes also use a `hotfix/*` branch and an expedited PR — never a direct push to `main`.
 - The repository enables `delete_branch_on_merge`, so the remote head branch is deleted automatically after merge; locally run `git switch main && git pull --rebase && git branch -d <branch>`.
 
+### Change size and splitting
+
+- One PR solves one independently verifiable problem; aim for **20 files and 800 effective changed lines** or fewer (effective changes exclude generated copies under `website/public/content/docs/` and `website/public/content/plugins/`, lockfiles and `*.sha256` fingerprints).
+- Above **30 files or 1000 effective changed lines**, split into small, independently mergeable PRs. If contracts / migrations / cross-stack coupling genuinely prevent splitting, state the reason, review focus and suggested reading order in the PR body.
+- Split by independently mergeable phases or vertical slices (e.g. contracts and docs, backend capability, frontend integration, test hardening); every PR must build and pass tests on its own, keep docs and `CHANGELOG.md` updated, and never merge half-finished contracts or non-runnable states into `main`.
+- Mechanical large changes (bulk renames, formatting, dependency upgrades, generated-file refreshes) go in their own PR, separate from features or fixes.
+
 Component repos may have their own PR policy, but unmerged work is not a delivery.
 
 ## 2. Development loop
