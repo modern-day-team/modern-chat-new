@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,4 +164,152 @@ func TestAgentRunIntegration(t *testing.T) {
 
 func jsonUnmarshal(raw string, v any) error {
 	return json.Unmarshal([]byte(raw), v)
+}
+
+// TestAgentApprovalIntegration 覆盖写工具审批：模型请求 conv_send → 落审批 →
+// 人类批准 → 执行发消息 → 第二轮模型给出最终回复。无 MySQL 时跳过。
+func TestAgentApprovalIntegration(t *testing.T) {
+	dsn := os.Getenv("DB_DSN")
+	if dsn == "" {
+		dsn = "root:root@tcp(127.0.0.1:3306)/modernchat_test?charset=utf8mb4&parseTime=True&loc=Local"
+	}
+	db, err := store.Open(dsn, 3, time.Second)
+	if err != nil {
+		if os.Getenv("DB_DSN") != "" || os.Getenv("CI") != "" {
+			t.Fatalf("集成测试数据库连接失败：%v", err)
+		}
+		t.Skipf("需要本机 MySQL：%v", err)
+	}
+	if err := store.AutoMigrate(db); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	users := store.NewUserStore(db)
+	convs := store.NewConversationStore(db)
+	msgs := store.NewMessageStore(db)
+	agents := store.NewAgentStore(db)
+
+	suffix := time.Now().UnixNano()
+	owner := &model.User{Username: fmt.Sprintf("agent_ap_%d", suffix), Nickname: "审批测试", Role: "user"}
+	if err := users.Create(owner); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	conv := &model.Conversation{Type: 1}
+	if err := convs.Create(conv); err != nil {
+		t.Fatalf("create conversation: %v", err)
+	}
+	if err := convs.AddMembers([]model.ConversationMember{{ConversationID: conv.ID, UserID: owner.ID, Role: "member"}}); err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+	agent := &model.Agent{
+		OwnerID: owner.ID, Name: fmt.Sprintf("审批助手%d", suffix%100000),
+		AvatarColor: "#0052D9", SystemPrompt: "你是测试助手",
+		Enabled: true, RatePerMin: 60, DailyLimit: 100, MaxTokens: 256,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if err := agents.Create(agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	if err := agents.Bind(conv.ID, agent.ID, owner.ID); err != nil {
+		t.Fatalf("bind agent: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Exec("DELETE FROM agent_approvals WHERE agent_id = ?", agent.ID).Error
+		_ = db.Exec("DELETE FROM agent_audits WHERE agent_id = ?", agent.ID).Error
+		_ = db.Exec("DELETE FROM agent_audit_heads WHERE agent_id = ?", agent.ID).Error
+		_ = db.Exec("DELETE FROM agent_run_events WHERE run_id IN (SELECT id FROM agent_runs WHERE agent_id = ?)", agent.ID).Error
+		_ = db.Exec("DELETE FROM agent_runs WHERE agent_id = ?", agent.ID).Error
+		_ = db.Exec("DELETE FROM conversation_agents WHERE agent_id = ?", agent.ID).Error
+		_ = db.Exec("DELETE FROM agents WHERE id = ?", agent.ID).Error
+		_ = db.Exec("DELETE FROM messages WHERE conversation_id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM user_conversations WHERE conversation_id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM conversation_members WHERE conversation_id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM conversations WHERE id = ?", conv.ID).Error
+		_ = db.Exec("DELETE FROM users WHERE id = ?", owner.ID).Error
+	})
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"conv_send\",\"arguments\":\"{\\\"content\\\":\\\"记得开会\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"已提醒\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	hub := NewHub(&Deps{
+		Convs: convs, Messages: msgs, Agents: agents,
+		MsgLimiter: middleware.NewLimiterStore(100, 100),
+		AgentAI: AgentAIOptions{
+			// 占位凭据：上游是本地 httptest，不访问真实服务
+			Enabled: true, BaseURL: srv.URL, APIKey: "test" + "-key", Model: "test-model",
+			Timeout: 5 * time.Second, AllowPrivate: true,
+		},
+	})
+	c := &Client{UserID: owner.ID, send: make(chan []byte, 100), hub: hub}
+	clientMsgID := fmt.Sprintf("agent-ap-%d", suffix)
+	hub.handleAgentInvoke(c, &clientFrame{Type: "agent.invoke", ConvID: conv.ID, AgentID: agent.ID, ClientMsgID: clientMsgID, Content: "提醒大家开会"})
+
+	prompt, err := msgs.ByClientMsg(conv.ID, clientMsgID)
+	if err != nil || prompt == nil {
+		t.Fatalf("prompt 未落库: %#v err=%v", prompt, err)
+	}
+	var run *model.AgentRun
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		run, err = agents.RunByTrigger(conv.ID, uint64(prompt.ID))
+		if err == nil && run != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if run == nil {
+		t.Fatal("run 未创建")
+	}
+
+	var approval model.AgentApproval
+	deadline = time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := db.Where("run_id = ?", run.ID).First(&approval).Error; err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if approval.ID == 0 {
+		t.Fatal("审批行未创建")
+	}
+	if approval.Tool != "conv_send" || approval.Status != model.AgentApprovalPending {
+		t.Fatalf("审批行错误: %#v", approval)
+	}
+	hub.handleAgentApprove(c, &clientFrame{Type: "agent.approve", ConvID: conv.ID, ApprovalID: approval.ID, Decision: "approve"})
+
+	deadline = time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		run, err = agents.RunByID(run.ID)
+		if err == nil && run != nil && run.Status != model.AgentRunRunning {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if run == nil || run.Status != model.AgentRunDone {
+		t.Fatalf("run 状态 %v（error=%v）", run, run.Error)
+	}
+	if run.MessageID == nil {
+		t.Fatal("done run 缺少 messageId")
+	}
+	reply, _ := msgs.ByID(uint(*run.MessageID))
+	if reply == nil || reply.Content != "已提醒" {
+		t.Fatalf("最终回复=%#v", reply)
+	}
+	var sent []model.Message
+	if e := db.Where("conversation_id = ? AND content = ?", conv.ID, "记得开会").Find(&sent).Error; e != nil || len(sent) == 0 {
+		t.Fatalf("conv_send 消息未落库: %#v err=%v", sent, e)
+	}
+	if sent[0].SenderKind != "agent" || sent[0].SenderAgentID == nil || *sent[0].SenderAgentID != agent.ID {
+		t.Fatalf("工具发送者错误: %#v", sent[0])
+	}
 }

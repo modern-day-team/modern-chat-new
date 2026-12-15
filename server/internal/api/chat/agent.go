@@ -509,6 +509,41 @@ type agentRunEventView struct {
 	CreatedAt time.Time       `json:"createdAt"`
 }
 
+// canViewApprovalArgs 判断当前用户能否看到工具调用的参数快照：触发者本人或 owner/admin。
+func canViewApprovalArgs(run *model.AgentRun, member *model.ConversationMember) bool {
+	if run == nil || member == nil {
+		return false
+	}
+	if run.UserID == member.UserID {
+		return true
+	}
+	return member.Role == "owner" || member.Role == "admin"
+}
+
+// redactApprovalPayloads 复制事件并抹掉 tool_call.argsSummary，DB 行本身不改。
+func redactApprovalPayloads(rows []model.AgentRunEvent) []model.AgentRunEvent {
+	out := make([]model.AgentRunEvent, len(rows))
+	for i, e := range rows {
+		if e.Kind != "tool_call" || len(e.Payload) == 0 {
+			out[i] = e
+			continue
+		}
+		var p map[string]any
+		if json.Unmarshal([]byte(e.Payload), &p) != nil {
+			out[i] = e
+			continue
+		}
+		if _, ok := p["argsSummary"]; ok {
+			p["argsSummary"] = ""
+			if raw, mErr := json.Marshal(p); mErr == nil {
+				e.Payload = string(raw)
+			}
+		}
+		out[i] = e
+	}
+	return out
+}
+
 func eventViews(rows []model.AgentRunEvent) []agentRunEventView {
 	out := make([]agentRunEventView, 0, len(rows))
 	for _, e := range rows {
@@ -534,7 +569,8 @@ func (h *AgentHandler) RunDetail(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if _, ok := h.member(c, convID); !ok {
+	viewerMember, ok := h.member(c, convID)
+	if !ok {
 		return
 	}
 	runID, ok := parseRunID(c, "runId")
@@ -555,6 +591,11 @@ func (h *AgentHandler) RunDetail(c *gin.Context) {
 	if err != nil {
 		httpx.Internal(c, err)
 		return
+	}
+	// 审批参数快照（argsSummary）只对可审批人可见：触发者本人或 owner/admin。
+	// 普通成员重放 run 时抹掉，避免提前看到待发送正文摘要。
+	if !canViewApprovalArgs(run, viewerMember) {
+		events = redactApprovalPayloads(events)
 	}
 	c.JSON(http.StatusOK, gin.H{"run": run, "events": eventViews(events)})
 }

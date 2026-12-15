@@ -17,6 +17,7 @@ import (
 	"golang.org/x/time/rate"
 	"gorm.io/gorm"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/agenttool"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/plugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
@@ -80,8 +81,10 @@ func sha256Hex(s string) string {
 
 // agentChatMessage 是发给 OpenAI 兼容上游的单条消息。
 type agentChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string           `json:"role"`
+	Content    string           `json:"content"`
+	ToolCalls  []map[string]any `json:"tool_calls,omitempty"`
+	ToolCallID string           `json:"tool_call_id,omitempty"`
 }
 
 // parseAgentDelta 从一条 SSE data JSON 中取增量文本；兼容 delta.content 与
@@ -357,6 +360,7 @@ func (h *Hub) handleAgentCancel(c *Client, f *clientFrame) {
 	if !ok {
 		return
 	}
+	_, _ = h.deps.Agents.CancelPendingApprovals(run.ID, time.Now())
 	if v, ok := h.agentRunCancels.Load(run.ID); ok {
 		v.(context.CancelFunc)()
 	}
@@ -422,6 +426,26 @@ func (b *agentBatcher) flushLocked() error {
 	b.last = time.Now()
 	b.h.ToUsers(b.members, agentDeltaFrame(b.convID, b.runID, b.seq, text))
 	return nil
+}
+
+// AddEvent 追加一条非 delta 事件（tool_call / approval / tool_result），
+// 先冲刷当前文本批次，再以新的 seq 落库；广播帧由调用方带 seq 发送。
+func (b *agentBatcher) AddEvent(kind string, payload ginH) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.flushLocked(); err != nil {
+		return 0, err
+	}
+	b.seq++
+	ev := model.AgentRunEvent{
+		RunID: b.runID, Seq: b.seq, Kind: kind,
+		Payload: string(mustJSON(payload)), CreatedAt: time.Now(),
+	}
+	if err := b.h.deps.Agents.AppendEvents(b.runID, []model.AgentRunEvent{ev}, b.seq); err != nil {
+		return 0, err
+	}
+	b.last = time.Now()
+	return b.seq, nil
 }
 
 func (b *agentBatcher) Close() error {
@@ -519,6 +543,75 @@ func (h *Hub) runAgent(ctx context.Context, cancel context.CancelFunc, release f
 	}()
 
 	messages := h.buildAgentMessages(conv, agent, prompt)
+	registry := agenttool.Builtin()
+	batcher := newAgentBatcher(h, run, members)
+	var content strings.Builder
+	const maxToolRounds = 3
+	for round := 0; round < maxToolRounds; round++ {
+		calls, roundText, status, streamErr := h.streamAgentRound(ctx, batcher, &content, messages, agent, registry)
+		if streamErr != nil {
+			if flushErr := batcher.Close(); flushErr != nil && !errors.Is(flushErr, store.ErrAgentRunClosed) {
+				slog.Error("agent flush failed", "err", flushErr.Error(), "run", run.ID)
+			}
+			h.handleAgentStreamFailure(ctx, run, agent, members, content.String(), inputHash, batcher.Seq(), streamErr, status)
+			return
+		}
+		if len(calls) == 0 {
+			if flushErr := batcher.Close(); flushErr != nil {
+				if errors.Is(flushErr, store.ErrAgentRunClosed) {
+					return
+				}
+				slog.Error("agent flush failed", "err", flushErr.Error(), "run", run.ID)
+				h.finishAgentRun(run, agent, members, content.String(), model.AgentRunFailed, "流式写入失败", inputHash, batcher.Seq())
+				return
+			}
+			if content.Len() == 0 {
+				h.finishAgentRun(run, agent, members, "", model.AgentRunFailed, "AI 没有返回内容", inputHash, batcher.Seq())
+				return
+			}
+			h.finishAgentRun(run, agent, members, content.String(), model.AgentRunDone, "", inputHash, batcher.Seq())
+			return
+		}
+		for i := range calls {
+			if calls[i].ID == "" {
+				calls[i].ID = fmt.Sprintf("call_%d_%d", run.ID, i)
+			}
+		}
+		messages = append(messages, agentChatMessage{
+			Role: "assistant", Content: roundText, ToolCalls: toolCallsPayload(calls),
+		})
+		for _, call := range calls {
+			if ctx.Err() != nil {
+				if flushErr := batcher.Close(); flushErr != nil && !errors.Is(flushErr, store.ErrAgentRunClosed) {
+					slog.Error("agent flush failed", "err", flushErr.Error(), "run", run.ID)
+				}
+				latest, _ := h.deps.Agents.RunByID(run.ID)
+				if latest == nil || latest.Status != model.AgentRunRunning {
+					return
+				}
+				h.finishAgentRun(run, agent, members, content.String(), model.AgentRunCanceled, "已取消", inputHash, batcher.Seq())
+				return
+			}
+			result := h.runAgentTool(ctx, run, agent, conv, members, call, registry, batcher)
+			messages = append(messages, agentChatMessage{
+				Role: "tool", Content: result, ToolCallID: call.ID,
+			})
+		}
+	}
+	if flushErr := batcher.Close(); flushErr != nil {
+		if errors.Is(flushErr, store.ErrAgentRunClosed) {
+			return
+		}
+		slog.Error("agent flush failed", "err", flushErr.Error(), "run", run.ID)
+		h.finishAgentRun(run, agent, members, content.String(), model.AgentRunFailed, "流式写入失败", inputHash, batcher.Seq())
+		return
+	}
+	h.finishAgentRun(run, agent, members, content.String(), model.AgentRunFailed, "工具调用次数过多", inputHash, batcher.Seq())
+}
+
+// streamAgentRound 调一次上游并返回本轮的文本与工具调用；文本会同时进入
+// 全局 content 与增量批处理，工具调用由 accumulator 按 index 聚合。
+func (h *Hub) streamAgentRound(ctx context.Context, batcher *agentBatcher, all *strings.Builder, messages []agentChatMessage, agent *model.Agent, registry *agenttool.Registry) ([]agentToolCall, string, int, error) {
 	modelName := strings.TrimSpace(agent.Model)
 	if modelName == "" {
 		modelName = h.deps.AgentAI.Model
@@ -526,62 +619,369 @@ func (h *Hub) runAgent(ctx context.Context, cancel context.CancelFunc, release f
 	body, err := json.Marshal(ginH{
 		"model": modelName, "messages": messages, "temperature": 0.7,
 		"stream": true, "max_tokens": agent.MaxTokens,
+		"tools": registry.Definitions(), "tool_choice": "auto",
 	})
 	if err != nil {
-		h.finishAgentRun(run, agent, members, "", model.AgentRunFailed, "Agent 请求构造失败", inputHash, 0)
-		return
+		return nil, "", 0, err
 	}
-
-	batcher := newAgentBatcher(h, run, members)
-	var content strings.Builder
+	acc := newAgentToolCallAccumulator()
+	var round strings.Builder
 	onData := func(raw []byte) error {
-		text := parseAgentDelta(raw)
-		if text == "" {
-			return nil
+		chunk := parseAgentSSEChunk(raw)
+		if chunk.Content != "" {
+			round.WriteString(chunk.Content)
+			all.WriteString(chunk.Content)
+			if err := batcher.Add(chunk.Content); err != nil {
+				return err
+			}
 		}
-		content.WriteString(text)
-		return batcher.Add(text)
+		if len(chunk.ToolCalls) > 0 {
+			acc.Add(chunk.ToolCalls)
+		}
+		return nil
 	}
 	timeout := h.deps.AgentAI.Timeout
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	status, streamErr := plugin.SafeStreamRequest(ctx, h.deps.AgentAI.BaseURL, body,
+	status, err := plugin.SafeStreamRequest(ctx, h.deps.AgentAI.BaseURL, body,
 		map[string]string{"Authorization": "Bearer " + h.deps.AgentAI.APIKey},
 		4<<20, timeout, h.deps.AgentAI.AllowPrivate, onData)
-	if flushErr := batcher.Close(); flushErr != nil {
-		if errors.Is(flushErr, store.ErrAgentRunClosed) {
-			return // 已被取消/终态，取消方已广播
-		}
-		slog.Error("agent flush failed", "err", flushErr.Error(), "run", run.ID)
-		h.finishAgentRun(run, agent, members, content.String(), model.AgentRunFailed, "流式写入失败", inputHash, batcher.Seq())
+	if err != nil {
+		return nil, round.String(), status, err
+	}
+	return acc.Calls(), round.String(), status, nil
+}
+
+func (h *Hub) handleAgentStreamFailure(ctx context.Context, run *model.AgentRun, agent *model.Agent, members []uint, content, inputHash string, seq int, err error, status int) {
+	if errors.Is(err, store.ErrAgentRunClosed) {
 		return
 	}
-	if streamErr != nil {
-		if errors.Is(streamErr, store.ErrAgentRunClosed) {
+	if errors.Is(err, context.Canceled) {
+		latest, _ := h.deps.Agents.RunByID(run.ID)
+		if latest == nil || latest.Status != model.AgentRunRunning {
 			return
 		}
-		if errors.Is(streamErr, context.Canceled) {
-			latest, _ := h.deps.Agents.RunByID(run.ID)
-			if latest == nil || latest.Status != model.AgentRunRunning {
-				return
+		h.finishAgentRun(run, agent, members, "", model.AgentRunCanceled, "已取消", inputHash, seq)
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		h.finishAgentRun(run, agent, members, content, model.AgentRunTimeout, "Agent 响应超时", inputHash, seq)
+		return
+	}
+	slog.Warn("agent upstream failed", "status", status, "err", err.Error(), "run", run.ID)
+	h.finishAgentRun(run, agent, members, content, model.AgentRunFailed, "AI 上游不可用", inputHash, seq)
+}
+
+func toolCallsPayload(calls []agentToolCall) []map[string]any {
+	out := make([]map[string]any, 0, len(calls))
+	for _, c := range calls {
+		out = append(out, map[string]any{
+			"id": c.ID, "type": "function",
+			"function": map[string]any{"name": c.Name, "arguments": c.Arguments},
+		})
+	}
+	return out
+}
+
+// runAgentTool 校验并执行一次工具调用；写/外部副作用工具先落审批并等待人类决定。
+func (h *Hub) runAgentTool(ctx context.Context, run *model.AgentRun, agent *model.Agent, conv *model.Conversation, members []uint, call agentToolCall, registry *agenttool.Registry, batcher *agentBatcher) string {
+	tool, ok := registry.Get(call.Name)
+	if !ok {
+		seq, _ := batcher.AddEvent("tool_call", ginH{"tool": call.Name, "risk": "unknown", "argsSummary": ""})
+		if seq > 0 {
+			h.ToUsers(members, agentToolCallFrame(conv.ID, run.ID, 0, call.Name, "unknown", "", seq))
+		}
+		h.recordAgentAudit(run, agent, "tool.error", "unknown", "", "", "未知工具 "+call.Name)
+		return "未知工具：" + call.Name
+	}
+	args, err := tool.ParseArgs(call.Arguments)
+	if err != nil {
+		seq, _ := batcher.AddEvent("tool_call", ginH{"tool": tool.Name, "risk": string(tool.Risk), "argsSummary": ""})
+		if seq > 0 {
+			h.ToUsers(members, agentToolCallFrame(conv.ID, run.ID, 0, tool.Name, string(tool.Risk), "", seq))
+		}
+		h.recordAgentAudit(run, agent, "tool.error", string(tool.Risk), "", "", err.Error())
+		return "工具参数不合法：" + err.Error()
+	}
+	summary := summarizeToolArgs(tool.Name, args)
+	switch tool.Risk {
+	case agenttool.RiskRead:
+		seq, evErr := batcher.AddEvent("tool_call", ginH{"tool": tool.Name, "risk": string(tool.Risk), "argsSummary": summary})
+		if evErr != nil {
+			if errors.Is(evErr, store.ErrAgentRunClosed) {
+				return "运行已结束"
 			}
-			h.finishAgentRun(run, agent, members, "", model.AgentRunCanceled, "已取消", inputHash, batcher.Seq())
-			return
+			return "工具事件写入失败"
 		}
-		if errors.Is(streamErr, context.DeadlineExceeded) {
-			h.finishAgentRun(run, agent, members, content.String(), model.AgentRunTimeout, "Agent 响应超时", inputHash, batcher.Seq())
-			return
+		h.ToUsers(members, agentToolCallFrame(conv.ID, run.ID, 0, tool.Name, string(tool.Risk), summary, seq))
+		result := h.executeAgentTool(ctx, run, conv, members, tool.Name, args, seq)
+		h.recordAgentAudit(run, agent, "tool.call", string(tool.Risk), sha256Hex(call.Arguments), sha256Hex(result), tool.Name+" "+summary)
+		return result
+	case agenttool.RiskWrite, agenttool.RiskExternal:
+		return h.runApprovedTool(ctx, run, agent, conv, members, tool, call, args, summary, batcher)
+	default:
+		return "工具风险等级未知，未执行"
+	}
+}
+
+// agentApprovers 返回可审批该 run 工具调用的用户：触发者本人 + 会话 owner/admin。
+// 参数快照（argsSummary）包含待发送正文摘要，只能发给这些用户，不能广播给普通成员。
+func (h *Hub) agentApprovers(convID uint, requesterID uint) []uint {
+	ids := []uint{requesterID}
+	seen := map[uint]bool{requesterID: true}
+	members, err := h.MemberUserIDsCached(convID)
+	if err != nil {
+		return ids
+	}
+	for _, uid := range members {
+		if seen[uid] {
+			continue
 		}
-		slog.Warn("agent upstream failed", "status", status, "err", streamErr.Error(), "run", run.ID)
-		h.finishAgentRun(run, agent, members, content.String(), model.AgentRunFailed, "AI 上游不可用", inputHash, batcher.Seq())
-		return
+		m, mErr := h.deps.Convs.MemberOf(convID, uid)
+		if mErr != nil || m == nil {
+			continue
+		}
+		if m.Role == "owner" || m.Role == "admin" {
+			ids = append(ids, uid)
+			seen[uid] = true
+		}
 	}
-	if content.Len() == 0 {
-		h.finishAgentRun(run, agent, members, "", model.AgentRunFailed, "AI 没有返回内容", inputHash, batcher.Seq())
-		return
+	return ids
+}
+
+func (h *Hub) runApprovedTool(ctx context.Context, run *model.AgentRun, agent *model.Agent, conv *model.Conversation, members []uint, tool agenttool.Tool, call agentToolCall, args map[string]any, summary string, batcher *agentBatcher) string {
+	now := time.Now()
+	expires := now.Add(2 * time.Minute)
+	approval := &model.AgentApproval{
+		RunID: run.ID, AgentID: run.AgentID, ConversationID: run.ConversationID,
+		RequesterID: run.UserID, Tool: tool.Name, Risk: string(tool.Risk),
+		Args: string(mustJSON(args)), Status: model.AgentApprovalPending,
+		CreatedAt: now, ExpiresAt: &expires,
 	}
-	h.finishAgentRun(run, agent, members, content.String(), model.AgentRunDone, "", inputHash, batcher.Seq())
+	if err := h.deps.Agents.CreateApproval(approval); err != nil {
+		slog.Error("agent approval create", "err", err.Error(), "run", run.ID)
+		return "审批创建失败，工具未执行"
+	}
+	approvers := h.agentApprovers(conv.ID, run.UserID)
+	// 审批尚未决策而被放弃（运行结束/事件写入失败）时必须清掉，否则永久 pending。
+	abandon := func() {
+		if _, err := h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalCanceled, 0, time.Now()); err != nil {
+			slog.Warn("agent approval abandon", "err", err.Error(), "approval", approval.ID)
+		}
+	}
+	seq, evErr := batcher.AddEvent("tool_call", ginH{
+		"tool": tool.Name, "risk": string(tool.Risk), "argsSummary": summary, "approvalId": approval.ID,
+	})
+	if evErr != nil {
+		// 审批行刚创建、尚无任何事件/帧引用它，直接删除，避免留下孤儿 pending。
+		if _, dErr := h.deps.Agents.DeletePendingApproval(approval.ID); dErr != nil {
+			slog.Warn("agent approval rollback", "err", dErr.Error(), "approval", approval.ID)
+		}
+		if errors.Is(evErr, store.ErrAgentRunClosed) {
+			return "运行已结束"
+		}
+		return "工具事件写入失败"
+	}
+	h.ToUsers(approvers, agentToolCallFrame(conv.ID, run.ID, approval.ID, tool.Name, string(tool.Risk), summary, seq))
+	seq2, evErr := batcher.AddEvent("approval", ginH{
+		"approvalId": approval.ID, "status": model.AgentApprovalPending, "expiresAt": expires,
+	})
+	if evErr != nil {
+		abandon()
+		h.ToUsers(approvers, agentApprovalFrame(conv.ID, run.ID, approval.ID, model.AgentApprovalCanceled, nil, seq))
+		if errors.Is(evErr, store.ErrAgentRunClosed) {
+			return "运行已结束"
+		}
+		return "审批事件写入失败，工具未执行"
+	}
+	h.ToUsers(approvers, agentApprovalFrame(conv.ID, run.ID, approval.ID, model.AgentApprovalPending, &expires, seq2))
+	h.recordAgentAudit(run, agent, "tool.approval", model.AgentApprovalPending, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
+
+	decision := h.waitAgentApproval(ctx, approval.ID, expires)
+	if decision == model.AgentApprovalTimeout {
+		// 定时器与人工决策可能同时就绪：只有条件更新命中 pending 才算真正超时，
+		// 否则以库里已写入的终态（approved/rejected/canceled）为准，避免「已批准却被当作超时」。
+		ok, dErr := h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalTimeout, 0, time.Now())
+		if dErr != nil {
+			slog.Warn("agent approval timeout decide", "err", dErr.Error(), "approval", approval.ID)
+		}
+		if !ok {
+			cur, qErr := h.deps.Agents.ApprovalByID(approval.ID)
+			if qErr == nil && cur != nil {
+				decision = cur.Status
+			}
+		}
+	} else if decision == model.AgentApprovalCanceled {
+		_, _ = h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalCanceled, 0, time.Now())
+	}
+	if decision != model.AgentApprovalCanceled {
+		if seq3, evErr := batcher.AddEvent("approval", ginH{"approvalId": approval.ID, "status": decision}); evErr == nil {
+			h.ToUsers(approvers, agentApprovalFrame(conv.ID, run.ID, approval.ID, decision, nil, seq3))
+		}
+	}
+	action := "tool." + decision
+	status := decision
+	if decision == model.AgentApprovalApproved {
+		action, status = "tool.result", "ok"
+	}
+	if decision == model.AgentApprovalCanceled {
+		h.recordAgentAudit(run, agent, action, status, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
+		return "运行已取消"
+	}
+	if decision != model.AgentApprovalApproved {
+		h.recordAgentAudit(run, agent, action, status, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
+		return "用户未批准该操作（" + decision + "），未执行"
+	}
+	// 批准与 run 取消可能同时发生：执行前再确认 ctx 未取消，避免取消后仍发消息。
+	if ctx.Err() != nil {
+		h.recordAgentAudit(run, agent, "tool.canceled", model.AgentApprovalCanceled, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
+		return "运行已取消"
+	}
+	result := h.executeAgentTool(ctx, run, conv, members, tool.Name, args, batcher.Seq())
+	h.recordAgentAudit(run, agent, action, status, sha256Hex(call.Arguments), sha256Hex(result), tool.Name)
+	return result
+}
+
+func (h *Hub) waitAgentApproval(ctx context.Context, approvalID uint64, expires time.Time) string {
+	ch := make(chan string, 1)
+	h.agentApprovals.Store(approvalID, ch)
+	defer h.agentApprovals.Delete(approvalID)
+	timer := time.NewTimer(time.Until(expires))
+	defer timer.Stop()
+	return awaitApprovalDecision(ctx, ch, timer)
+}
+
+// awaitApprovalDecision 在人工决策、超时与取消之间取值。
+// 定时器与决策通道同时就绪时优先采用人工决策：超时是否真正生效由调用方用条件更新判定，
+// 避免「已批准却被当作超时未执行」。ctx 已取消时一律视为 canceled。
+func awaitApprovalDecision(ctx context.Context, ch <-chan string, timer *time.Timer) string {
+	select {
+	case d := <-ch:
+		if ctx.Err() != nil {
+			return model.AgentApprovalCanceled
+		}
+		return d
+	case <-timer.C:
+		// 超时与人工决策可能同时就绪，先取走非阻塞到达的决策。
+		select {
+		case d := <-ch:
+			if ctx.Err() != nil {
+				return model.AgentApprovalCanceled
+			}
+			return d
+		default:
+		}
+		return model.AgentApprovalTimeout
+	case <-ctx.Done():
+		return model.AgentApprovalCanceled
+	}
+}
+
+// executeAgentTool 执行内置工具；P1 只在进程内做有界 IO，不加载用户代码。
+func (h *Hub) executeAgentTool(ctx context.Context, run *model.AgentRun, conv *model.Conversation, members []uint, name string, args map[string]any, seq int) string {
+	if ctx.Err() != nil {
+		return "运行已取消"
+	}
+	switch name {
+	case "conv_search":
+		query, _ := args["query"].(string)
+		query = strings.TrimSpace(query)
+		if query == "" || utf8.RuneCountInString(query) > 50 {
+			return "参数不合法：query 需为 1-50 字符"
+		}
+		limit := 10
+		if v, ok := args["limit"].(float64); ok {
+			limit = int(v)
+		}
+		if limit < 1 {
+			limit = 1
+		}
+		if limit > 20 {
+			limit = 20
+		}
+		if h.deps.Messages == nil {
+			return "检索不可用"
+		}
+		hits, err := h.deps.Messages.Search(run.UserID, conv.ID, query, limit)
+		if err != nil {
+			return "检索失败"
+		}
+		if len(hits) == 0 {
+			return "没有找到匹配的消息"
+		}
+		var b strings.Builder
+		for _, r := range hits {
+			fmt.Fprintf(&b, "[%s] %s: %s\n", r.CreatedAt.Format("2006-01-02 15:04"), r.SenderNickname, textutil.TruncateRunes(r.Content, 200))
+		}
+		return b.String()
+	case "conv_send":
+		content, _ := args["content"].(string)
+		content = strings.TrimSpace(content)
+		if content == "" || utf8.RuneCountInString(content) > 5000 {
+			return "参数不合法：content 需为 1-5000 字符"
+		}
+		if h.deps.Messages == nil {
+			return "发送不可用"
+		}
+		agent, err := h.deps.Agents.ByID(run.AgentID)
+		if err != nil || agent == nil {
+			return "Agent 不存在"
+		}
+		aid := agent.ID
+		msg := &model.Message{
+			ConversationID: conv.ID, SenderID: 0, SenderKind: "agent",
+			SenderAgentID: &aid, SenderAgentName: agent.Name, SenderAgentAvatarColor: agent.AvatarColor,
+			ClientMsgID: fmt.Sprintf("at-%d-%d", run.ID, seq), MsgType: "text",
+			Content: content, CreatedAt: time.Now(),
+		}
+		var outbox *model.MessageOutbox
+		if h.OutboxEnabled() {
+			outbox = model.NewMessageOutbox(members, 0, msg.ClientMsgID, "")
+		}
+		if err := h.deps.Messages.CreateWithInbox(msg, members, outbox); err != nil {
+			return "发送失败"
+		}
+		if outbox == nil {
+			h.DispatchNow(msg, members, msg.ClientMsgID, "")
+		} else {
+			h.NotifyOutbox()
+		}
+		return fmt.Sprintf("已发送消息 #%d", msg.ID)
+	}
+	return "未知工具"
+}
+
+func summarizeToolArgs(tool string, args map[string]any) string {
+	if tool == "conv_send" {
+		if s, ok := args["content"].(string); ok {
+			return textutil.TruncateRunes(s, 500)
+		}
+	}
+	raw, _ := json.Marshal(args)
+	return textutil.TruncateRunes(string(raw), 500)
+}
+
+func agentToolCallFrame(convID uint, runID, approvalID uint64, tool, risk, summary string, seq int) ginH {
+	frame := ginH{
+		"type": "agent_tool_call", "convId": convID, "runId": runID,
+		"tool": tool, "risk": risk, "argsSummary": summary, "seq": seq,
+	}
+	if approvalID > 0 {
+		frame["approvalId"] = approvalID
+	}
+	return frame
+}
+
+func agentApprovalFrame(convID uint, runID, approvalID uint64, status string, expires *time.Time, seq int) ginH {
+	frame := ginH{
+		"type": "agent_approval", "convId": convID, "runId": runID,
+		"approvalId": approvalID, "status": status, "seq": seq,
+	}
+	if expires != nil {
+		frame["expiresAt"] = *expires
+	}
+	return frame
 }
 
 // finishAgentRun 落最终消息、置终态、写审计并广播 end/error。
@@ -673,5 +1073,79 @@ func (h *Hub) recordAgentAudit(run *model.AgentRun, agent *model.Agent, action, 
 	}
 	if err := h.deps.Agents.RecordAudit(a); err != nil {
 		slog.Warn("agent audit failed", "err", err.Error(), "run", run.ID)
+	}
+}
+
+// handleAgentApprove 处理 agent.approve：仅触发者或群主/管理员可批准/拒绝；
+// 决策写库后唤醒等待中的 run，由 run 侧统一回 agent_approval 帧并继续模型循环。
+func (h *Hub) handleAgentApprove(c *Client, f *clientFrame) {
+	if h == nil || h.deps == nil || h.deps.Agents == nil || h.deps.Convs == nil {
+		h.sendAgentInvokeError(c, f, "Agent 运行时未启用")
+		return
+	}
+	if f.ConvID == 0 || f.ApprovalID == 0 || (f.Decision != "approve" && f.Decision != "reject") {
+		h.sendAgentInvokeError(c, f, "审批参数不合法")
+		return
+	}
+	approval, err := h.deps.Agents.ApprovalByID(f.ApprovalID)
+	if err != nil {
+		slog.Error("agent approval lookup", "err", err.Error(), "approval", f.ApprovalID)
+		h.sendAgentInvokeError(c, f, "服务器开小差了，请稍后再试")
+		return
+	}
+	if approval == nil || approval.ConversationID != f.ConvID {
+		h.sendAgentInvokeError(c, f, "审批记录不存在")
+		return
+	}
+	member, err := h.deps.Convs.MemberOf(f.ConvID, c.UserID)
+	if err != nil {
+		slog.Error("agent approval member lookup", "err", err.Error(), "conv", f.ConvID)
+		h.sendAgentInvokeError(c, f, "服务器开小差了，请稍后再试")
+		return
+	}
+	if member == nil {
+		h.sendAgentInvokeError(c, f, "无权访问该会话")
+		return
+	}
+	run, err := h.deps.Agents.RunByID(approval.RunID)
+	if err != nil || run == nil || run.ConversationID != f.ConvID {
+		h.sendAgentInvokeError(c, f, "运行记录不存在")
+		return
+	}
+	if run.Status != model.AgentRunRunning {
+		_, _ = h.deps.Agents.DecideApproval(approval.ID, model.AgentApprovalCanceled, 0, time.Now())
+		h.sendAgentInvokeError(c, f, "运行已结束，审批已作废")
+		return
+	}
+	if run.UserID != c.UserID && member.Role != "owner" && member.Role != "admin" {
+		h.sendAgentInvokeError(c, f, "无权审批该操作")
+		return
+	}
+	if approval.Status != model.AgentApprovalPending {
+		return // 重复点击/已超时：幂等忽略
+	}
+	status := model.AgentApprovalApproved
+	if f.Decision == "reject" {
+		status = model.AgentApprovalRejected
+	}
+	ok, err := h.deps.Agents.DecideApproval(approval.ID, status, c.UserID, time.Now())
+	if err != nil {
+		slog.Error("agent approval decide", "err", err.Error(), "approval", approval.ID)
+		h.sendAgentInvokeError(c, f, "审批失败，请稍后再试")
+		return
+	}
+	if !ok {
+		return
+	}
+	if v, ok := h.agentApprovals.Load(approval.ID); ok {
+		select {
+		case v.(chan string) <- status:
+		default:
+		}
+		return
+	}
+	// 等待方已退出（例如服务重启）：仍把终态广播给会话，避免前端卡片永远 pending。
+	if members, mErr := h.MemberUserIDsCached(f.ConvID); mErr == nil && len(members) > 0 {
+		h.ToUsers(members, agentApprovalFrame(f.ConvID, run.ID, approval.ID, status, nil, run.LastSeq))
 	}
 }

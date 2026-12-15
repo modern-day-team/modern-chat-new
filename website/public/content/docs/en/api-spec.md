@@ -83,6 +83,9 @@ AgentRun        { id, convId, agentId, userId, triggerMessageId,
 AgentRunEvent   { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
 AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, status,
                   prevHash, hash, inputHash, outputHash, detail, createdAt }
+AgentApproval   { id, runId, agentId, conversationId, requesterId, tool, risk,
+                  status:"pending"|"approved"|"rejected"|"timeout"|"canceled",
+                  decidedBy?, createdAt, decidedAt?, expiresAt? }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // aggregated by name
@@ -308,6 +311,14 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 - Agent reply messages use `senderKind="agent"`, `senderId=0`, and a `senderAgentId/Name/AvatarColor` snapshot; the `message` frame's `from` adds `kind/agentId/nickname/avatarColor`. Agent output is untrusted text and never rendered with `v-html`.
 - Maintenance mode, bans and `token_version` checks apply to these frames exactly like other frames; `agent.invoke` does not bypass `checkConnState`.
 
+#### 3.3.3 Agent tool and approval frames (P1)
+
+- Uplink `{"type":"agent.approve","convId","approvalId","decision":"approve"|"reject"}`: only the invoker or a group owner/admin may decide; the decision is persisted before waking the run, and repeated clicks are idempotent.
+- Downlink `agent_tool_call {convId, runId, approvalId?, tool, risk:"read"|"write"|"external", argsSummary, seq}`: read-only tools omit `approvalId` and run automatically; write/external tools carry `approvalId` and wait for a human decision.
+- Downlink `agent_approval {convId, runId, approvalId, status:"pending"|"approved"|"rejected"|"timeout"|"canceled", expiresAt?, seq}`: `pending` renders the approval card; terminal states are broadcast by the run side.
+- Approval expires after 2 minutes. Timeout/cancel marks the tool result as not approved and continues the model loop; the tool itself never executes. Rejection/timeout leave no external side effects.
+- Tool events (`tool_call` / `approval` / `tool_result`) share `agent_run_events` with text deltas; replay restores approval cards by `(runId, seq)`. Tool results are handled as untrusted text like user messages.
+
 ## 4. Data Model & Validation
 
 All tables (users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes) — structures in design doc §5; here only validations and key indexes.
@@ -353,6 +364,7 @@ All tables (users / conversations / conversation_members / messages / user_conve
 | Agent messages | when `messages.sender_kind='agent'`, `sender_id=0` and `sender_agent_id` is set; unread counting matches normal messages |
 | Agent audit | one row per run start/end/failure/cancel; only sha256 of prompt/reply, never the text; from P1 a `prev_hash`/`hash` chain per Agent is appended under a row-locked head |
 | Agent output | treated as untrusted: interpolation only, no `v-html`; not routed through trusted chat-card/media channels |
+| Agent tool approval | `write`/`external` tools must create an `agent_approvals` row and be approved by the invoker or a group owner/admin; `read` runs automatically; approvals expire after 2 minutes and rejection/timeout does not execute; argument snapshots are visible only to approvers/owner |
 | friends | unique index `uk_friends_pair (user_id, friend_id)` (migration 0025); the same pair may hold two opposite-direction rows, but the same direction can't repeat. On accepting a friend the reverse row uses an upsert, so mutual applications don't collide on the index. Also `idx_friends_friend_status (friend_id, status)` (migration 0031) serves reverse lookups by `friend_id` |
 | email_codes | unique index `uk_email_codes_email_purpose (email, purpose)` (migration 0025); sending a code locks the row inside a transaction and resets the single row in place, so the cooldown can't be bypassed |
 | plugin file | ≤1MB; manifest is the code's first `/* {...} */` JSON comment: name 1–30, version `^\d+\.\d+\.\d+$`, permissions ⊆ the ten in §SDK (`message:read/send/render`, `ui:panel/actions/host/theme`, `conv:read`, `storage`, `net`), allowedHosts each a valid domain (supports `*.suffix`), ≤20 entries. **TypeScript is supported**: with `?lang=ts` or a URL ending in `.ts` it is transpiled to ES2020 with esbuild before storing, **syntax errors return 400 with the line number**; the manifest is parsed from the source |

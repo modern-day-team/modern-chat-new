@@ -334,3 +334,55 @@ func (s *AgentStore) Audits(agentID uint64, ownerID uint, limit int) ([]model.Ag
 		Order("id DESC").Limit(limit).Find(&rows).Error
 	return rows, err
 }
+
+// CreateApproval 落一条待审批的工具调用。
+func (s *AgentStore) CreateApproval(a *model.AgentApproval) error {
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = time.Now()
+	}
+	if a.Status == "" {
+		a.Status = model.AgentApprovalPending
+	}
+	return s.db.Create(a).Error
+}
+
+// ApprovalByID 取审批行；不存在返回 (nil, nil)。
+func (s *AgentStore) ApprovalByID(id uint64) (*model.AgentApproval, error) {
+	var row model.AgentApproval
+	err := s.db.Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// DecideApproval 把 pending 审批置为终态；返回是否命中（重复点击/已超时返回 false）。
+func (s *AgentStore) DecideApproval(id uint64, status string, by uint, at time.Time) (bool, error) {
+	updates := map[string]any{"status": status, "decided_at": at}
+	if by > 0 {
+		updates["decided_by"] = by
+	}
+	res := s.db.Model(&model.AgentApproval{}).
+		Where("id = ? AND status = ?", id, model.AgentApprovalPending).
+		Updates(updates)
+	return res.RowsAffected > 0, res.Error
+}
+
+// CancelPendingApprovals run 取消/结束时把仍挂着的审批统一置 canceled，避免永远 pending。
+func (s *AgentStore) CancelPendingApprovals(runID uint64, at time.Time) (int64, error) {
+	res := s.db.Model(&model.AgentApproval{}).
+		Where("run_id = ? AND status = ?", runID, model.AgentApprovalPending).
+		Updates(map[string]any{"status": model.AgentApprovalCanceled, "decided_at": at})
+	return res.RowsAffected, res.Error
+}
+
+// DeletePendingApproval 删除尚未决策的审批行（创建后事件写入失败时回滚，避免孤儿 pending）。
+// 已被决策的行不删除，保留审计语义。
+func (s *AgentStore) DeletePendingApproval(id uint64) (bool, error) {
+	res := s.db.Where("id = ? AND status = ?", id, model.AgentApprovalPending).
+		Delete(&model.AgentApproval{})
+	return res.RowsAffected > 0, res.Error
+}

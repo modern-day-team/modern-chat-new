@@ -85,9 +85,11 @@ type clientFrame struct {
 	MediaType string `json:"mediaType"`
 	SDP       string `json:"sdp"`
 	Candidate string `json:"candidate"`
-	// Agent 运行时：agent.invoke 带 agentId；agent.cancel 带 runId。
-	AgentID uint64 `json:"agentId"`
-	RunID   uint64 `json:"runId"`
+	// Agent 运行时：agent.invoke 带 agentId；agent.cancel/agent.approve 带 runId/approvalId。
+	AgentID    uint64 `json:"agentId"`
+	RunID      uint64 `json:"runId"`
+	ApprovalID uint64 `json:"approvalId"`
+	Decision   string `json:"decision"`
 }
 
 // Dispatch 上行帧路由：先复核连接状态，再按类型分发。
@@ -137,7 +139,7 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchCall(c, &f)
-	case "agent.invoke", "agent.cancel":
+	case "agent.invoke", "agent.cancel", "agent.approve":
 		// Agent 触发与取消：同一控制帧桶；触发还要再走消息限流（handleChat 内）。
 		if !c.allowCtrlFrame() {
 			if f.Type == "agent.invoke" {
@@ -145,10 +147,13 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			}
 			return
 		}
-		if f.Type == "agent.invoke" {
+		switch f.Type {
+		case "agent.invoke":
 			h.handleAgentInvoke(c, &f)
-		} else {
+		case "agent.cancel":
 			h.handleAgentCancel(c, &f)
+		default:
+			h.handleAgentApprove(c, &f)
 		}
 	default:
 		// 未知类型每帧回一个 error，同样是可被脚本放大的写压力，纳入同一令牌桶。

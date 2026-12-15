@@ -145,6 +145,8 @@ type Hub struct {
 	relatedCache sync.Map // userID -> *relatedEntry
 	// agentRunCancels runID -> context.CancelFunc：agent.cancel 取消上游流式请求。
 	agentRunCancels sync.Map
+	// agentApprovals approvalID -> chan string：agent.approve 唤醒等待中的 run。
+	agentApprovals sync.Map
 	// calls 一对一通话的 WS 信令状态（只内存，不落库；二期再考虑跨实例共享）
 	calls *callManager
 	// sessions 登录会话表。Hub 在 main 中先于 router 构造，SessionStore 由

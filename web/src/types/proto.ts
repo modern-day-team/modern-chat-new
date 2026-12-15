@@ -309,6 +309,20 @@ export interface AgentRunEvent {
   createdAt: string
 }
 
+export type AgentApprovalStatus = 'pending' | 'approved' | 'rejected' | 'timeout' | 'canceled'
+
+/** 前端审批卡片状态（不落消息表；由 agent_tool_call / agent_approval 驱动） */
+export interface AgentApprovalState {
+  approvalId: number
+  runId: number
+  convId: number
+  tool: string
+  risk: string
+  argsSummary: string
+  status: AgentApprovalStatus
+  expiresAt?: string
+}
+
 export interface AgentAudit {
   id: number
   runId: number
@@ -358,6 +372,8 @@ export type ClientFrame =
   | { type: 'agent.invoke'; convId: number; agentId: number; clientMsgId: string; content: string }
   /** 取消运行中的 Agent；仅触发者或群主/管理员 */
   | { type: 'agent.cancel'; convId: number; runId: number }
+  /** 审批写/外部副作用工具；仅触发者或群主/管理员 */
+  | { type: 'agent.approve'; convId: number; approvalId: number; decision: 'approve' | 'reject' }
   | { type: 'ping' }
 
 export type ServerFrame =
@@ -417,6 +433,27 @@ export type ServerFrame =
   | { type: 'agent_delta'; convId: number; runId: number; seq: number; text: string }
   /** 成功结束；最终回复同时以普通 message 帧广播 */
   | { type: 'agent_end'; convId: number; runId: number; messageId: number; seq: number; endedAt: string }
+  /** Agent 工具调用追踪；approvalId 仅写/外部副作用工具出现 */
+  | {
+      type: 'agent_tool_call'
+      convId: number
+      runId: number
+      approvalId?: number
+      tool: string
+      risk: string
+      argsSummary: string
+      seq: number
+    }
+  /** 审批状态：pending 需人类决策，approved/rejected/timeout/canceled 为终态 */
+  | {
+      type: 'agent_approval'
+      convId: number
+      runId: number
+      approvalId: number
+      status: AgentApprovalStatus
+      expiresAt?: string
+      seq: number
+    }
   /** invoke 级失败（无 runId）或 run 级失败/取消/超时；messageId 表示已保存部分回复 */
   | {
       type: 'agent_error'

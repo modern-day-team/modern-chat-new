@@ -39,6 +39,7 @@
     "call.hangup": { "type": "call.hangup", "callId": "c-3f2504e0" },
     "agent.invoke": { "type": "agent.invoke", "convId": 1, "agentId": 3, "clientMsgId": "3f2504e0-4f89-11d3-9a0c-0305e82c3301", "content": "@小助手 帮我总结一下今天的讨论" },
     "agent.cancel": { "type": "agent.cancel", "convId": 1, "runId": 9 },
+    "agent.approve": { "type": "agent.approve", "convId": 1, "approvalId": 12, "decision": "approve" },
     "ping": { "type": "ping" }
   },
   "serverToClient": {
@@ -81,6 +82,8 @@
     "agent_delta": { "type": "agent_delta", "convId": 1, "runId": 9, "seq": 1, "text": "好的，" },
     "agent_end": { "type": "agent_end", "convId": 1, "runId": 9, "messageId": 1026, "seq": 12, "endedAt": "2026-12-15T08:00:04Z" },
     "agent_error": { "type": "agent_error", "convId": 1, "runId": 9, "seq": 3, "reason": "AI 上游不可用" },
+    "agent_tool_call": { "type": "agent_tool_call", "convId": 1, "runId": 9, "approvalId": 12, "tool": "conv_send", "risk": "write", "argsSummary": "帮我提醒大家明天开会", "seq": 6 },
+    "agent_approval": { "type": "agent_approval", "convId": 1, "runId": 9, "approvalId": 12, "status": "pending", "expiresAt": "2026-12-15T08:02:00Z", "seq": 7 },
     "kicked": { "type": "kicked", "reason": "账号在其他设备登录" },
     "call.incoming": { "type": "call.incoming", "callId": "c-3f2504e0", "fromUserId": 7, "fromSid": "sid-7-1", "nickname": "小明", "avatar": "", "mediaType": "audio" },
     "call.accepted": { "type": "call.accepted", "callId": "c-3f2504e0", "fromSid": "sid-7-1" },

@@ -1019,3 +1019,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **内置工具**：P1 先注册两个——`conv_search`（会话内检索，风险 read，自动执行）与 `conv_send`（以 Agent 身份发消息，风险 write，必须审批）。执行语义由 `ws` 的 Agent 运行链路按 name 分派，注册表本身不做 IO。
 - **流式解析**：`ws.parseAgentSSEChunk` 同时解析 `delta.content` 与 `delta.tool_calls`（含 `finish_reason`）；`agentToolCallAccumulator` 按 `index` 聚合被拆成多个 chunk 的 `id/name/arguments`，`Calls()` 返回完整 JSON 参数供注册表校验。P1 只落解析库与单测，不改变现有 Agent 行为；工具执行、审批帧与审批卡片在 P1 第三批接入。
 - **边界**：工具名与参数 schema 是模型可见的不可信输入，执行前必须按注册表校验并限制参数长度；工具输出与用户消息一样按不可信数据处理。
+
+### 13.34 Agent 工具审批（P1 第三批，2026-12-15）
+
+- **工具循环**：`runAgent` 由单次 SSE 改为最多 3 轮「模型 → 工具 → 模型」循环。请求带 `tools`（`internal/agenttool` 的 schema）与 `tool_choice=auto`；`parseAgentSSEChunk` 聚合 `delta.tool_calls`，assistant 消息带 `tool_calls`，工具结果以 `role=tool` + `tool_call_id` 回填。超过 3 轮以「工具调用次数过多」收尾，已产生的文本仍落最终消息。
+- **审批**：`write`/`external` 工具先落 `agent_approvals`（迁移 0045），广播 `agent_tool_call` 与 `agent_approval{pending}`；触发者本人或群主/管理员通过 `agent.approve` 决策，`agent_approvals` 行锁 + 内存 waiter 唤醒 run。有效期 2 分钟，超时/取消将工具结果标为未批准并继续模型循环，工具本身绝不执行。
+- **执行**：P1 内置 `conv_search`（只读，自动执行，走 `MessageStore.Search`）与 `conv_send`（写，批准后以 Agent 身份落一条普通消息，复用收件箱/outbox）。工具输出与用户消息一样按不可信文本回填模型，不直接拼进 HTML。
+- **可重放**：`tool_call` / `approval` / `tool_result` 与文本增量共用 `agent_run_events` 的 seq；重连按 `(runId, seq)` 恢复审批卡片。`agent_audit_heads` 链记录 `tool.approval` / `tool.approved` / `tool.rejected` / `tool.timeout` / `tool.result`。
+- **边界**：工具仍在服务端进程内执行，无 WASM 隔离（P2 `agentd` + 沙箱）；服务重启后遗留 `running` run 不会自动恢复（与 P0 单实例口径一致），审批行由 pending 超时/取消清理；P1 不做多工具并发，顺序执行。

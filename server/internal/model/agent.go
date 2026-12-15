@@ -121,3 +121,32 @@ type AgentAuditHead struct {
 }
 
 func (AgentAuditHead) TableName() string { return "agent_audit_heads" }
+
+// Agent 工具审批状态。pending 是唯一可决策状态；其余均为终态。
+const (
+	AgentApprovalPending  = "pending"
+	AgentApprovalApproved = "approved"
+	AgentApprovalRejected = "rejected"
+	AgentApprovalTimeout  = "timeout"
+	AgentApprovalCanceled = "canceled"
+)
+
+// AgentApproval 写/外部副作用工具执行前的人类审批行。
+// Args 是模型原始参数的快照（可能含用户内容），只给审批人/owner；审批结果进审计链。
+type AgentApproval struct {
+	ID             uint64     `gorm:"primaryKey" json:"id"`
+	RunID          uint64     `gorm:"not null;index:idx_agent_approvals_run" json:"runId"`
+	AgentID        uint64     `gorm:"not null" json:"agentId"`
+	ConversationID uint       `gorm:"not null" json:"conversationId"`
+	RequesterID    uint       `gorm:"not null" json:"requesterId"`
+	Tool           string     `gorm:"size:64;not null" json:"tool"`
+	Risk           string     `gorm:"size:16;not null" json:"risk"`
+	Args           string     `gorm:"type:mediumtext;not null" json:"-"`
+	Status         string     `gorm:"size:16;not null;default:pending;index:idx_agent_approvals_status" json:"status"`
+	DecidedBy      *uint      `json:"decidedBy,omitempty"`
+	CreatedAt      time.Time  `gorm:"type:datetime(3)" json:"createdAt"`
+	DecidedAt      *time.Time `gorm:"type:datetime(3)" json:"decidedAt,omitempty"`
+	ExpiresAt      *time.Time `gorm:"type:datetime(3)" json:"expiresAt,omitempty"`
+}
+
+func (AgentApproval) TableName() string { return "agent_approvals" }

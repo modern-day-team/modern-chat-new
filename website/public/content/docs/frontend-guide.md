@@ -479,3 +479,9 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 - **入口**：输入框工具栏的 Agent 按钮列出当前会话已绑定且启用的 Agent；选中后显示「正在与 X 对话」chip，发送走 `agent.invoke`，正文仍以调用者普通消息落库。`AgentManagerDialog` 负责创建/启停/删除/绑定；绑定与解绑后服务端广播 `conv_change{meta:true}`，前端刷新 `AgentBrief` 缓存。
 - **安全与降级**：Agent 输出只走纯文本插值，不引入 Markdown/`v-html`；E2EE 会话禁用入口（服务端也会拒绝）；无 Agent/无绑定/接口异常时入口保持可用但给出明确空态，不白屏。
 - **验证**：`vue-tsc`、`oxlint`、`eslint`、`vitest`（192 项）与 `npm run build` 均通过；完整「注册→创建 Agent→绑定→流式回复」需 MySQL + AI 上游，属集成环境验证。
+
+#### 14.3.1 Agent 工具审批卡片（P1）
+
+- `agent_tool_call` 带 `approvalId` 时在 `stores/conversations.ts` 记录审批状态（`agentApprovals`），`agent_approval` 更新 `pending/approved/rejected/timeout/canceled`；`AgentApprovalDialog` 在 composer 内展示工具、风险、参数摘要与「批准/拒绝」，决策通过 `agent.approve` 上行。
+- 审批卡片不落消息表：重连由 `agent_runs` 的 `tool_call`/`approval` 事件按 `(runId, seq)` 恢复；关闭弹窗只是本地 dismiss，审批仍在服务端 pending，直到用户决策或 2 分钟超时。
+- 只读工具（`conv_search`）不弹卡片；Agent 的写操作只有批准后才执行，拒绝/超时把「未批准」作为工具结果回给模型，不产生外部副作用。
