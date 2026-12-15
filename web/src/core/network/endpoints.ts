@@ -8,6 +8,7 @@ import type {
   AgentBrief,
   AgentRun,
   AgentRunEvent,
+  AgentWorkflow,
   AuthPayload,
   Conversation,
   ConversationMember,
@@ -377,6 +378,27 @@ export const agentApi = {
       `/conversations/${convId}/agent-runs/${runId}`,
       { afterSeq },
     ),
+}
+
+export interface AgentWorkflowInput {
+  name: string
+  agentId: number
+  convId: number
+  prompt: string
+  intervalMinutes: number
+  enabled?: boolean
+}
+
+/** 定时任务路径集中拼接，避免调用处重复写模板串 */
+const workflowPath = (id: number) => `/agent-workflows/${id}`
+
+export const workflowApi = {
+  list: (convId?: number) =>
+    http.get<AgentWorkflow[]>('/agent-workflows', convId ? { convId } : undefined),
+  create: (body: AgentWorkflowInput) => http.post<AgentWorkflow>('/agent-workflows', body),
+  update: (id: number, body: { name?: string; prompt?: string; intervalMinutes?: number; enabled?: boolean }) =>
+    http.patch<AgentWorkflow>(workflowPath(id), body),
+  remove: (id: number) => http.delete<{ ok: true }>(workflowPath(id)),
 }
 
 // ===== 插件 =====

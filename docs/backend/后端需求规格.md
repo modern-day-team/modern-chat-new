@@ -86,6 +86,8 @@ AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, sta
 AgentApproval   { id, runId, agentId, conversationId, requesterId, tool, risk,
                   status:"pending"|"approved"|"rejected"|"timeout"|"canceled",
                   decidedBy?, createdAt, decidedAt?, expiresAt? }
+AgentWorkflow   { id, ownerId, agentId, convId, name, prompt, intervalMinutes, enabled,
+                  nextRunAt, lastRunAt?, lastError?, createdAt }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // 按 name 聚合
@@ -276,6 +278,10 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/conversations/:id/agent-runs` | 会话成员 | `?limit=1..50`（默认 20）→ `AgentRun[]`（新→旧）；断线后据此查找运行中的 run |
 | GET `/api/conversations/:id/agent-runs/:runId` | 会话成员 | `?afterSeq=0` → `{run: AgentRun, events: AgentRunEvent[]}`；events 按 seq 升序、只返回 seq>afterSeq 的增量 |
 | GET `/api/agents/:id/audits` | owner | `?limit=1..200`（默认 50）→ `{audits: AgentAudit[]}`；不返回 prompt/回复正文，只给哈希 |
+| GET `/api/agent-workflows` | 登录 | `?convId=`（可选）→ `AgentWorkflow[]`（当前用户创建，新→旧） |
+| POST `/api/agent-workflows` | 登录 | `{name,agentId,convId,prompt,intervalMinutes,enabled?}` → `AgentWorkflow`；name 1-30 且同 owner 唯一；interval 5-10080 分钟；须为会话成员、Agent owner 且已绑定；同 owner 同名 409 |
+| PATCH `/api/agent-workflows/:id` | owner | `{name?,prompt?,intervalMinutes?,enabled?}` → `AgentWorkflow`；改间隔/重新启用会把 nextRunAt 推到 now+interval |
+| DELETE `/api/agent-workflows/:id` | owner | `{ok:true}`；已发送消息保留 |
 | GET `/api/agents/:id/audits/verify` | owner | 校验该 Agent 的 append-only 哈希链 → `{ok, count, brokenAt?}`；`count` 为已验证的带 hash 行数，`brokenAt` 为断链处审计 id（尾部/链头不一致时为 head.last_id） |
 
 - **调用入口只走 WS `agent.invoke`**，不提供 REST 发消息接口；REST 只负责管理、绑定与重放。
@@ -388,6 +394,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | Agent 审计 | 每次 run 开始/结束/失败/取消各一行；只存 prompt/回复的 sha256，不存正文；P1 起按 Agent 建 `prev_hash`/`hash` 链，`agent_audit_heads` 行锁追加 |
 | Agent 输出 | 按不可信文本处理：只走插值渲染，禁用 `v-html`；不进入敏感词/chatcard 深校验以外的可信通道 |
 | Agent 工具审批 | `write`/`external` 工具必须落 `agent_approvals` 并经触发者或群主/管理员批准；`read` 自动执行；审批 2 分钟超时，拒绝/超时不执行；参数快照只给审批人/owner |
+| Agent 定时任务 | `name` 1-30 同 owner 唯一；`interval_minutes` 5-10080；调度器每 30s `SKIP LOCKED` 领取到期任务并立即推进 `next_run_at`；任务只以 owner 身份发一条 prompt 消息并启动 run；写工具无人审批会超时，不执行 |
 | friends | 唯一索引 `uk_friends_pair (user_id, friend_id)`（迁移 0025）；同对可存在两条方向相反记录，但同一方向不能重复。同意好友时反向记录使用 upsert，避免互发申请撞索引。另建 `idx_friends_friend_status (friend_id, status)`（迁移 0031）服务按 `friend_id` 的反查 |
 | email_codes | 唯一索引 `uk_email_codes_email_purpose (email, purpose)`（迁移 0025）；发码在事务内行锁并原地重置单行，冷却不可绕过 |
 | plugin 文件 | ≤1MB；manifest 为代码首个 `/* {...} */` JSON 注释：name 1–30、version `^\d+\.\d+\.\d+$`、permissions ⊆ §SDK 十项（`message:read/send/render`、`ui:panel/actions/host/theme`、`conv:read`、`storage`、`net`）、allowedHosts 每项合法域名（支持 `*.suffix`），≤20 项。**支持 TypeScript**：`?lang=ts` 或 URL 以 `.ts` 结尾时用 esbuild 转译为 ES2020 后入库，语**法错误返回 400 并带行号**；manifest 从源码解析 |

@@ -83,6 +83,8 @@ type Deps struct {
 	Tools *agenttool.Registry
 	// MCP 外部工具源；nil 时 MCP 工具不可用。
 	MCP *mcp.Manager
+	// Workflows 跨会话 Agent 定时任务；nil 时调度器不启动。
+	Workflows *store.AgentWorkflowStore
 	// ClusterBus 跨实例事件总线（可为 nil：单实例部署不广播踢线）
 	Broadcaster EventBroadcaster
 	// ClusterEvents 接收其它实例的踢线事件（可为 nil）

@@ -1067,3 +1067,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **注册**：启动时发现工具，模型可见名 `mcp_<server>_<tool>`（清洗非法字符、去重）；`agenttool.Tool` 新增 `Source/Server`，`runAgent` 使用 `Deps.Tools`（内置 + MCP）而不是每次重建内置注册表。
 - **执行**：MCP 工具 risk=external/write，经 P1 审批后由 `mcp.Manager.Call` 调 `tools/call`；文本内容拼接为工具结果。失败只影响本次工具调用，作为错误结果回给模型；MCP 不可用不阻塞启动。
 - **边界**：只支持 Streamable HTTP，不支持 stdio / SSE 长连接订阅；不做 MCP 资源（resources/prompts）与 sampling；不做工具级配额（进程级超时/并发由 Agent run 与 MCP 客户端 timeout 控制）；MCP server 不可用时不自动重连（重启主服务重新发现）。
+
+### 13.40 Agent 跨会话定时任务（P5 第三批，2026-12-15）
+
+- **表**：迁移 0046 `agent_workflows`（owner/agent/conversation/name/prompt/interval/enabled/next_run_at/last_run_at/last_error），同 owner 同名唯一，interval 5–10080 分钟。
+- **调度**：`Hub.RunAgentWorkflows` 每 30s 调用 `ClaimDue`，在事务内 `SELECT ... FOR UPDATE SKIP LOCKED` 领取到期行，并立即把 `next_run_at` 推到 `now+interval`——慢 Agent 不会被重复领取；`MarkRun` 只更新 `last_run_at/last_error`。
+- **执行**：任务以 owner 身份走普通 `chat` 链路落 prompt 消息（收件箱/outbox 全复用），再创建 `agent_runs` 并调用 `runAgent`；Agent 回复仍走流式、审批、审计链。会话成员失效、Agent 停用/解绑、E2EE、每日配额、并发满都会写 `last_error` 并跳过本轮，不影响其他任务。
+- **交互**：REST 管理 + Agent 管理弹窗的「当前会话定时任务」列表/创建/启停/删除；写工具无人审批会在 2 分钟后超时，任务继续但工具不执行。
+- **边界**：单实例进程内调度（与 ADR-0001 一致）；没有跨实例分布式锁；不保证精确到秒（30s 轮询 + 领取时推进）；任务触发与 owner 在线状态无关（消息会落库/推送）。

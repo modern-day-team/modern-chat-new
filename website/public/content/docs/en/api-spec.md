@@ -86,6 +86,8 @@ AgentAudit      { id, runId, agentId, conversationId, actorId, action, risk, sta
 AgentApproval   { id, runId, agentId, conversationId, requesterId, tool, risk,
                   status:"pending"|"approved"|"rejected"|"timeout"|"canceled",
                   decidedBy?, createdAt, decidedAt?, expiresAt? }
+AgentWorkflow   { id, ownerId, agentId, convId, name, prompt, intervalMinutes, enabled,
+                  nextRunAt, lastRunAt?, lastError?, createdAt }
 VersionInfo     { version, commit, buildTime }
 SearchHit       { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, createdAt }  // aggregated by name
@@ -256,6 +258,10 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 | GET `/api/conversations/:id/agent-runs` | conversation member | `?limit=1..50` (default 20) → `AgentRun[]` newest first; use it to find a running run after reconnect |
 | GET `/api/conversations/:id/agent-runs/:runId` | conversation member | `?afterSeq=0` → `{run: AgentRun, events: AgentRunEvent[]}`; events ascending, only seq>afterSeq |
 | GET `/api/agents/:id/audits` | owner | `?limit=1..200` (default 50) → `{audits: AgentAudit[]}`; hashes only, no prompt/reply text |
+| GET `/api/agent-workflows` | login | `?convId=` (optional) → `AgentWorkflow[]` created by the caller, newest first |
+| POST `/api/agent-workflows` | login | `{name,agentId,convId,prompt,intervalMinutes,enabled?}` → `AgentWorkflow`; name 1-30 unique per owner; interval 5-10080; caller must be a member, own the Agent and it must be bound; duplicate name → 409 |
+| PATCH `/api/agent-workflows/:id` | owner | `{name?,prompt?,intervalMinutes?,enabled?}` → `AgentWorkflow`; changing interval/re-enabling pushes nextRunAt to now+interval |
+| DELETE `/api/agent-workflows/:id` | owner | `{ok:true}`; already-sent messages are kept |
 | GET `/api/agents/:id/audits/verify` | owner | Verifies the append-only hash chain → `{ok, count, brokenAt?}`; `count` is the number of hashed rows verified, `brokenAt` the audit id where the chain breaks (or `last_id` for a head mismatch) |
 
 - **Invocation goes through WS `agent.invoke` only**; REST handles management, binding and replay.
@@ -368,6 +374,7 @@ All tables (users / conversations / conversation_members / messages / user_conve
 | Agent audit | one row per run start/end/failure/cancel; only sha256 of prompt/reply, never the text; from P1 a `prev_hash`/`hash` chain per Agent is appended under a row-locked head |
 | Agent output | treated as untrusted: interpolation only, no `v-html`; not routed through trusted chat-card/media channels |
 | Agent tool approval | `write`/`external` tools must create an `agent_approvals` row and be approved by the invoker or a group owner/admin; `read` runs automatically; approvals expire after 2 minutes and rejection/timeout does not execute; argument snapshots are visible only to approvers/owner |
+| Agent workflow | `name` 1-30 unique per owner; `interval_minutes` 5-10080; the scheduler claims due rows every 30s with `SKIP LOCKED` and immediately advances `next_run_at`; a job sends one prompt as the owner and starts a run; write tools without approval time out and do not execute |
 | friends | unique index `uk_friends_pair (user_id, friend_id)` (migration 0025); the same pair may hold two opposite-direction rows, but the same direction can't repeat. On accepting a friend the reverse row uses an upsert, so mutual applications don't collide on the index. Also `idx_friends_friend_status (friend_id, status)` (migration 0031) serves reverse lookups by `friend_id` |
 | email_codes | unique index `uk_email_codes_email_purpose (email, purpose)` (migration 0025); sending a code locks the row inside a transaction and resets the single row in place, so the cooldown can't be bypassed |
 | plugin file | ≤1MB; manifest is the code's first `/* {...} */` JSON comment: name 1–30, version `^\d+\.\d+\.\d+$`, permissions ⊆ the ten in §SDK (`message:read/send/render`, `ui:panel/actions/host/theme`, `conv:read`, `storage`, `net`), allowedHosts each a valid domain (supports `*.suffix`), ≤20 entries. **TypeScript is supported**: with `?lang=ts` or a URL ending in `.ts` it is transpiled to ES2020 with esbuild before storing, **syntax errors return 400 with the line number**; the manifest is parsed from the source |

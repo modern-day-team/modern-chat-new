@@ -323,6 +323,21 @@ export interface AgentApprovalState {
   expiresAt?: string
 }
 
+export interface AgentWorkflow {
+  id: number
+  ownerId: number
+  agentId: number
+  convId: number
+  name: string
+  prompt: string
+  intervalMinutes: number
+  enabled: boolean
+  nextRunAt: string
+  lastRunAt?: string
+  lastError?: string
+  createdAt: string
+}
+
 export interface AgentAudit {
   id: number
   runId: number

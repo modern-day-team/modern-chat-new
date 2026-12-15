@@ -315,9 +315,10 @@ func main() {
 			Timeout:      time.Duration(cfg.AITimeoutSeconds) * time.Second,
 			AllowPrivate: cfg.AIAllowPrivate,
 		},
-		Agentd: agentdClient,
-		Tools:  toolRegistry,
-		MCP:    mcpManager,
+		Agentd:    agentdClient,
+		Tools:     toolRegistry,
+		MCP:       mcpManager,
+		Workflows: store.NewAgentWorkflowStore(db),
 	}
 	if clusterBus != nil {
 		hubDeps.Broadcaster = clusterBus
@@ -334,6 +335,7 @@ func main() {
 	}
 	runtimeCtx, runtimeCancel := context.WithCancel(context.Background())
 	go serverPluginRuntime.Start(runtimeCtx)
+	go hub.RunAgentWorkflows(runtimeCtx)
 	// 插件 runtime 就绪后再消费 outbox，避免历史事件打到未初始化的插件宿主。
 	// outbox 使用独立可取消 ctx + WaitGroup：停机时先停止投递并等本轮 drain 结束，
 	// 再关闭 Hub/DB，避免 worker 在 store.Close 后仍持有事务。
