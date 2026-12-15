@@ -272,3 +272,75 @@ func safeOutboundHeader(k string, allowAuth bool) bool {
 	}
 	return k != "" && !strings.ContainsAny(k, "\r\n")
 }
+
+// SafeResponse 是 SafeRequestFull 的响应快照（含 header，供 MCP session 等使用）。
+type SafeResponse struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// SafeRequestFull 与 SafeRequest 共用 SSRF 客户端/请求头白名单，但保留响应头与非 2xx
+// 状态，供 MCP 等需要读取 Mcp-Session-Id / 自行解释错误体的调用方使用。
+// 仅管理员配置的端点使用，不暴露给用户插件。
+func SafeRequestFull(ctx context.Context, method, rawURL string, body []byte, headers map[string]string, maxBytes int64, timeout time.Duration, allowAuth, allowPrivate bool, allowedHosts []string) (*SafeResponse, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return nil, fmt.Errorf("%w: 仅支持 http/https 链接且不能携带用户名密码", ErrInvalid)
+	}
+	m := strings.ToUpper(method)
+	if !outboundMethods[m] {
+		return nil, fmt.Errorf("%w: 不支持的请求方法 %q", ErrInvalid, method)
+	}
+	// 初始 URL 也必须命中 allowedHosts：重定向检查只覆盖后续跳转，
+	// 不校验首跳等于把白名单开放给任意公网主机（MCP 等调用方依赖该约束）。
+	if len(allowedHosts) > 0 && !hostMatchesAllowed(u.Hostname(), allowedHosts) {
+		return nil, fmt.Errorf("%w: 目标主机不在 allowedHosts 中", ErrInvalid)
+	}
+	if maxBytes <= 0 {
+		maxBytes = 4 << 20
+	}
+	if timeout <= 0 {
+		timeout = outboundTimeout
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client, cleanup := newSafeOutboundClient(allowPrivate, timeout, allowedHosts)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var reader io.Reader
+	if len(body) > 0 {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, m, rawURL, reader)
+	if err != nil {
+		return nil, fmt.Errorf("%w: 链接不合法", ErrInvalid)
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		if safeOutboundHeader(k, allowAuth) {
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		slog.Warn("safe request full failed", "host", u.Host, "method", m, "err", err.Error())
+		return nil, fmt.Errorf("%w: 请求失败", ErrInvalid)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: 读取响应失败", ErrInvalid)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: 响应超过大小上限", ErrInvalid)
+	}
+	return &SafeResponse{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: data}, nil
+}

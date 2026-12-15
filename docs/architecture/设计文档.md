@@ -1059,3 +1059,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **深链**：`/app/chat?agent-name=<名称>&agent-prompt=<系统提示词>`。`core/agentPreset.ts` 只解析与裁剪（name≤30、prompt≤4000），不导航、不落库；`ChatLayout` 消费后清掉 query（刷新不重弹）。
 - **人工确认**：深链只把名称/提示词预填到 `AgentManagerDialog`，用户必须点「创建」才 POST `/api/agents`；创建后自动绑定当前会话。深链不能绕过 owner/配额/审批校验。
 - **市场页**：官网 `/plugins` 页新增 Agent 区，读取 `agents.json`，展示名称/描述/提示词并生成深链；深链未登录时由登录页重定向，query 可能丢失（当前只在已登录聊天页消费）；不自动安装第三方 Agent 代码，只预填元数据。
+
+### 13.39 MCP 外部工具源（P3，2026-12-15）
+
+- **配置**：`MCP_SERVERS` JSON（≤64KB），每个 server 含 `name/url/token/allowedHosts/timeoutSeconds/allowPrivate/risk`。`name` 全局唯一；URL host 必须命中 `allowedHosts`；`allowPrivate` 默认关闭；`risk` 只允许 `external`/`write`，MCP 工具一律走审批。
+- **协议**：`internal/mcp` 实现 Streamable HTTP 上的 JSON-RPC 2.0：`initialize`（保存 `Mcp-Session-Id`）→ `notifications/initialized` → `tools/list` → `tools/call`。响应兼容 `application/json` 与 `text/event-stream`（按 data 行聚合、按 id 取结果）。`plugin.SafeRequestFull` 复用 SSRF/请求头白名单，并新增首跳 host 校验——初始 URL 与重定向都必须命中 `allowedHosts`，白名单外域名 100% 拒绝。
+- **注册**：启动时发现工具，模型可见名 `mcp_<server>_<tool>`（清洗非法字符、去重）；`agenttool.Tool` 新增 `Source/Server`，`runAgent` 使用 `Deps.Tools`（内置 + MCP）而不是每次重建内置注册表。
+- **执行**：MCP 工具 risk=external/write，经 P1 审批后由 `mcp.Manager.Call` 调 `tools/call`；文本内容拼接为工具结果。失败只影响本次工具调用，作为错误结果回给模型；MCP 不可用不阻塞启动。
+- **边界**：只支持 Streamable HTTP，不支持 stdio / SSE 长连接订阅；不做 MCP 资源（resources/prompts）与 sampling；不做工具级配额（进程级超时/并发由 Agent run 与 MCP 客户端 timeout 控制）；MCP server 不可用时不自动重连（重启主服务重新发现）。

@@ -693,3 +693,59 @@ AGENTD_TIMEOUT_SECONDS=15
 - `GET /healthz` 免鉴权探活；`GET /metrics`（Bearer）导出 `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`。
 - 失败日志含 tool 与错误，不含输入正文；主服务侧只看到「沙箱执行失败」。
 - 常见失败：模块不存在（工具名与文件名不一致）、模块不是 WASI（缺少 `_start`）、内存/超时超限、并发满（1s 内未拿到闸门返回「agentd 繁忙」）。
+
+## 11. MCP 外部工具源
+
+ModernChat 支持把管理员配置的 MCP server（Streamable HTTP，JSON-RPC 2.0）作为 Agent 的外部工具源。启动时对每个 server 做 `initialize` + `tools/list`，把工具注册为模型可见的 `mcp_<server>_<tool>`；发现失败只跳过该 server，不阻塞主服务。
+
+**配置**（单个 server ≤ 30 行 JSON）：
+
+```bash
+MCP_SERVERS='{"servers":[
+  {"name":"weather","url":"https://mcp.example.com/mcp","token":"<optional>",
+   "allowedHosts":["mcp.example.com"],"timeoutSeconds":15}
+]}'
+```
+
+- `name`：`[a-z0-9_-]{1,32}`，全局唯一；用于工具名前缀。
+- `url`：`http(s)` 完整端点；**host 必须命中 `allowedHosts`**（支持 `*.example.com`），首跳与每一跳重定向都会复检；`allowPrivate=true` 才允许私网地址（默认关闭）。
+- `token`：可选 Bearer；只存服务端配置，不进入日志。
+- `risk`：默认 `external`，仅允许 `external`/`write`——MCP 工具一律走人类审批，不因 server 声明只读而自动执行。
+- `timeoutSeconds`：默认 15，上限 120。
+
+**安全边界**
+- MCP 请求复用 `plugin.SafeRequestFull`：拨号级 SSRF、DNS rebinding 防护、重定向逐跳白名单、响应体 4MB 上限。
+- 工具参数与结果都按不可信数据处理；工具结果只回填模型，不拼 HTML。
+- MCP server 不可用 / 超时 / 协议错误只影响该工具调用，Agent 会把错误作为工具结果继续回复；不会让聊天不可用。
+
+**排障**
+- 启动日志 `MCP tools discovered` 给出 server/工具数；失败日志含 server 名与错误。
+- 常见失败：`allowedHosts` 不匹配、TLS/DNS、MCP 版本不兼容、`tools/call` 返回 `isError`。
+- 修改 `MCP_SERVERS` 后需重启主服务（工具在启动时发现）。
+
+ModernChat 支持把管理员配置的 MCP server（Streamable HTTP，JSON-RPC 2.0）作为 Agent 的外部工具源。启动时对每个 server 做 `initialize` + `tools/list`，把工具注册为模型可见的 `mcp_<server>_<tool>`；发现失败只跳过该 server，不阻塞主服务。
+
+**配置**（单个 server ≤ 30 行 JSON）：
+
+```bash
+MCP_SERVERS='{"servers":[
+  {"name":"weather","url":"https://mcp.example.com/mcp","token":"<optional>",
+   "allowedHosts":["mcp.example.com"],"timeoutSeconds":15}
+]}'
+```
+
+- `name`：`[a-z0-9_-]{1,32}`，全局唯一；用于工具名前缀。
+- `url`：`http(s)` 完整端点；**host 必须命中 `allowedHosts`**（支持 `*.example.com`），首跳与每一跳重定向都会复检；`allowPrivate=true` 才允许私网地址（默认关闭）。
+- `token`：可选 Bearer；只存服务端配置，不进入日志。
+- `risk`：默认 `external`，仅允许 `external`/`write`——MCP 工具一律走人类审批，不因 server 声明只读而自动执行。
+- `timeoutSeconds`：默认 15，上限 120。
+
+**安全边界**
+- MCP 请求复用 `plugin.SafeRequestFull`：拨号级 SSRF、DNS rebinding 防护、重定向逐跳白名单、响应体 4MB 上限。
+- 工具参数与结果都按不可信数据处理；工具结果只回填模型，不拼 HTML。
+- MCP server 不可用 / 超时 / 协议错误只影响该工具调用，Agent 会把错误作为工具结果继续回复；不会让聊天不可用。
+
+**排障**
+- 启动日志 `MCP tools discovered` 给出 server/工具数；失败日志含 server 名与错误。
+- 常见失败：`allowedHosts` 不匹配、TLS/DNS、MCP 版本不兼容、`tools/call` 返回 `isError`。
+- 修改 `MCP_SERVERS` 后需重启主服务（工具在启动时发现）。

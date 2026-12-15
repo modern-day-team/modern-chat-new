@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -18,9 +19,11 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/agentd"
+	"github.com/modern-day-team/modern-chat-new/server/internal/agenttool"
 	"github.com/modern-day-team/modern-chat-new/server/internal/cluster"
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/logx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/mcp"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/router"
 	"github.com/modern-day-team/modern-chat-new/server/internal/serverplugin"
@@ -268,6 +271,27 @@ func main() {
 	if cfg.AgentdAddr != "" {
 		agentdClient = agentd.NewClient(cfg.AgentdAddr, cfg.AgentdToken, time.Duration(cfg.AgentdTimeoutSeconds)*time.Second)
 	}
+	// 工具注册表：内置 + 管理员配置的 MCP server（启动时发现；失败只跳过该 server）。
+	toolRegistry := agenttool.Builtin()
+	var mcpManager *mcp.Manager
+	if strings.TrimSpace(cfg.MCPServers) != "" {
+		mcpCfg, parseErr := mcp.ParseConfig(cfg.MCPServers)
+		if parseErr != nil {
+			slog.Warn("MCP_SERVERS 配置无效，外部工具源禁用", "err", parseErr.Error())
+		} else {
+			mcpManager = mcp.Discover(context.Background(), mcpCfg)
+			for _, t := range mcpManager.Tools() {
+				err := toolRegistry.Register(agenttool.Tool{
+					Name: t.ModelName, Description: t.Description, Risk: agenttool.Risk(t.Risk),
+					Parameters: t.InputSchema, Source: "mcp", Server: t.Server,
+				})
+				if err != nil {
+					slog.Warn("MCP 工具注册失败", "tool", t.ModelName, "err", err.Error())
+				}
+			}
+			slog.Info("MCP tools discovered", "servers", len(mcpCfg.Servers), "tools", len(mcpManager.Tools()))
+		}
+	}
 	hubDeps := &ws.Deps{
 		Convs:      pluginConvs,
 		Messages:   pluginMsgs,
@@ -292,6 +316,8 @@ func main() {
 			AllowPrivate: cfg.AIAllowPrivate,
 		},
 		Agentd: agentdClient,
+		Tools:  toolRegistry,
+		MCP:    mcpManager,
 	}
 	if clusterBus != nil {
 		hubDeps.Broadcaster = clusterBus

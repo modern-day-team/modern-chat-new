@@ -553,7 +553,10 @@ func (h *Hub) runAgent(ctx context.Context, cancel context.CancelFunc, release f
 	}()
 
 	messages := h.buildAgentMessages(conv, agent, prompt)
-	registry := agenttool.Builtin()
+	registry := h.deps.Tools
+	if registry == nil {
+		registry = agenttool.Builtin()
+	}
 	batcher := newAgentBatcher(h, run, members)
 	var content strings.Builder
 	const maxToolRounds = 3
@@ -726,7 +729,7 @@ func (h *Hub) runAgentTool(ctx context.Context, run *model.AgentRun, agent *mode
 			return "工具事件写入失败"
 		}
 		h.ToUsers(members, agentToolCallFrame(conv.ID, run.ID, 0, tool.Name, string(tool.Risk), summary, seq))
-		result := h.executeAgentTool(ctx, run, conv, members, tool.Name, args, seq)
+		result := h.executeAgentTool(ctx, run, conv, members, tool, args, seq)
 		h.recordAgentAudit(run, agent, "tool.call", string(tool.Risk), sha256Hex(call.Arguments), sha256Hex(result), tool.Name+" "+summary)
 		return result
 	case agenttool.RiskWrite, agenttool.RiskExternal:
@@ -850,7 +853,7 @@ func (h *Hub) runApprovedTool(ctx context.Context, run *model.AgentRun, agent *m
 		h.recordAgentAudit(run, agent, "tool.canceled", model.AgentApprovalCanceled, sha256Hex(call.Arguments), "", tool.Name+" "+summary)
 		return "运行已取消"
 	}
-	result := h.executeAgentTool(ctx, run, conv, members, tool.Name, args, batcher.Seq())
+	result := h.executeAgentTool(ctx, run, conv, members, tool, args, batcher.Seq())
 	h.recordAgentAudit(run, agent, action, status, sha256Hex(call.Arguments), sha256Hex(result), tool.Name)
 	return result
 }
@@ -891,11 +894,21 @@ func awaitApprovalDecision(ctx context.Context, ch <-chan string, timer *time.Ti
 }
 
 // executeAgentTool 执行内置工具；P1 只在进程内做有界 IO，不加载用户代码。
-func (h *Hub) executeAgentTool(ctx context.Context, run *model.AgentRun, conv *model.Conversation, members []uint, name string, args map[string]any, seq int) string {
+func (h *Hub) executeAgentTool(ctx context.Context, run *model.AgentRun, conv *model.Conversation, members []uint, tool agenttool.Tool, args map[string]any, seq int) string {
 	if ctx.Err() != nil {
 		return "运行已取消"
 	}
-	switch name {
+	if tool.Source == "mcp" {
+		if h.deps.MCP == nil {
+			return "MCP 未配置，外部工具不可用"
+		}
+		out, err := h.deps.MCP.Call(ctx, tool.Name, args)
+		if err != nil {
+			return "MCP 工具执行失败：" + err.Error()
+		}
+		return out
+	}
+	switch tool.Name {
 	case "conv_search":
 		query, _ := args["query"].(string)
 		query = strings.TrimSpace(query)

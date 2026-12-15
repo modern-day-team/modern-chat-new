@@ -340,6 +340,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - 审批有效期 2 分钟；超时/取消由 run 侧把工具结果标记为「未批准/超时」继续模型循环，工具本身绝不执行。拒绝/超时均不留外部副作用。
 - 工具事件（`tool_call` / `approval` / `tool_result`）与增量一起写 `agent_run_events`，重放按 `(runId, seq)` 恢复审批卡片；工具结果与用户消息一样按不可信文本处理。
 - **WASM 沙箱工具**：`sandbox_echo`（risk=external）经审批后由独立 `agentd` 进程执行；服务端只发 `{tool,input}`，不加载用户代码。agentd 以 `<tool>.wasm` 从 `AGENTD_WASM_DIR` 加载，WASI stdin/stdout 传参，带内存/超时/并发/输出上限；未配置 `AGENTD_ADDR` 时返回「agentd 未配置」。
+- **MCP 外部工具**：`MCP_SERVERS` JSON 配置（≤64KB），启动时 `initialize` + `tools/list` 发现工具，模型可见名为 `mcp_<server>_<tool>`；所有 MCP 工具按 `external`/`write` 风险走审批。每个 server 必须配置 `allowedHosts`，首跳与重定向都复检，白名单外域名 100% 拒绝；MCP 不可用时只跳过该 server，不影响内置工具。
 
 ## 4. 数据模型与校验规则
 
@@ -495,6 +496,8 @@ AI_ALLOW_PRIVATE=false      # 允许私网端点（本地 Ollama 等）
 AGENTD_ADDR=                # 如 127.0.0.1:8091
 AGENTD_TOKEN=               # 服务端与 agentd 共享 Bearer token
 AGENTD_TIMEOUT_SECONDS=15
+# MCP 外部工具源（JSON；每个 server 必须带 allowedHosts，risk 默认 external）
+MCP_SERVERS=
 METRICS_TOKEN=              # 非空时 /api/metrics 需 Bearer
 BACKUP_INTERVAL_HOURS=0     # 0=关闭定时备份
 BACKUP_RETAIN=7

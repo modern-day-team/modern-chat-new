@@ -104,6 +104,8 @@ type Config struct {
 	AgentdAddr           string
 	AgentdToken          string
 	AgentdTimeoutSeconds int
+	// MCPServers 是管理员配置的 MCP server JSON（空=不启用外部工具源）。
+	MCPServers string
 	// AIEnabled 是否已配置可用的服务端 AI 代理。
 
 	// Web Push（VAPID）；两项都配置才启用
@@ -319,6 +321,7 @@ func Load() (Config, error) {
 		AgentdAddr:           getv("AGENTD_ADDR", ""),
 		AgentdToken:          os.Getenv("AGENTD_TOKEN"),
 		AgentdTimeoutSeconds: getInt("AGENTD_TIMEOUT_SECONDS", 15),
+		MCPServers:           os.Getenv("MCP_SERVERS"),
 		VAPIDPublicKey:       getv("VAPID_PUBLIC_KEY", ""),
 		VAPIDPrivateKey:      getv("VAPID_PRIVATE_KEY", ""),
 		VAPIDSubject:         getv("VAPID_SUBJECT", "mailto:admin@localhost"),

@@ -979,7 +979,6 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Execution**: P1 ships `conv_search` (read-only, auto-executed via `MessageStore.Search`) and `conv_send` (write, after approval sends a normal message as the Agent through the existing inbox/outbox). Tool output is fed back to the model as untrusted text, never concatenated into HTML.
 - **Replay**: `tool_call` / `approval` / `tool_result` share the `agent_run_events` seq with text deltas; reconnect restores approval cards by `(runId, seq)`. `agent_audit_heads` records `tool.approval` / `tool.approved` / `tool.rejected` / `tool.timeout` / `tool.result`.
 - **Boundaries**: tools still execute in the server process without WASM isolation (P2 `agentd` + sandbox); runs left `running` after a restart are not resumed (consistent with the P0 single-instance stance) and pending approvals are cleaned by timeout/cancel; P1 executes tools sequentially, not concurrently.
-
 ### 13.35 Agent WASM sandbox agentd (P2, 2026-12-15)
 
 - **Process boundary**: adds a standalone `cmd/agentd`, HTTP + `AGENTD_TOKEN` Bearer auth, bound to loopback/internal networks only; the main service calls it through `internal/agentd.Client`. Without `AGENTD_ADDR`, `sandbox_echo` is unavailable while built-in `conv_search` / `conv_send` stay in-process, avoiding a big-bang migration of every tool.
@@ -1011,3 +1010,11 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Deep link**: `/app/chat?agent-name=<name>&agent-prompt=<system prompt>`. `core/agentPreset.ts` only parses and clamps (name≤30, prompt≤4000), never navigates or persists; `ChatLayout` consumes it and strips the query so a refresh does not reopen it.
 - **Human confirmation**: the deep link only prefills `AgentManagerDialog`; the user must click Create to POST `/api/agents`, and the new Agent is bound to the current conversation. A deep link cannot bypass owner/quota/approval checks.
 - **Market page**: the website `/plugins` page now renders an Agent section from `agents.json`, showing name/description/prompt and generating deep links; unauthenticated deep links may lose the query through login redirect (currently consumed only on the logged-in chat page); no third-party Agent code is installed, only metadata is prefilled.
+
+### 13.39 MCP external tool sources (P3, 2026-12-15)
+
+- **Config**: `MCP_SERVERS` JSON (≤64KB), each server with `name/url/token/allowedHosts/timeoutSeconds/allowPrivate/risk`. Names are globally unique; the URL host must match `allowedHosts`; `allowPrivate` is off by default; `risk` only allows `external`/`write`, so MCP tools always go through approval.
+- **Protocol**: `internal/mcp` implements JSON-RPC 2.0 over Streamable HTTP: `initialize` (stores `Mcp-Session-Id`) → `notifications/initialized` → `tools/list` → `tools/call`. Responses support both `application/json` and `text/event-stream` (data lines aggregated, selected by id). `plugin.SafeRequestFull` reuses the SSRF/header guard and adds an initial-host check — both the first hop and redirects must match `allowedHosts`, so domains outside the whitelist are rejected 100%.
+- **Registration**: tools are discovered at startup and exposed to the model as `mcp_<server>_<tool>` (sanitized and deduplicated); `agenttool.Tool` gains `Source/Server`, and `runAgent` uses `Deps.Tools` (built-ins + MCP) instead of rebuilding the builtin registry every run.
+- **Execution**: MCP tools are `external`/`write` risk and run via `mcp.Manager.Call` only after P1 approval; text content is concatenated as the tool result. Failures affect only that tool call and return an error result to the model; an unavailable MCP server never blocks startup.
+- **Boundaries**: Streamable HTTP only, no stdio / long-lived SSE subscriptions; no MCP resources/prompts or sampling; no per-tool quota (timeouts bounded by the Agent run and MCP client); no automatic reconnect — restart the main service to rediscover.
