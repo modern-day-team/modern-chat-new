@@ -1,0 +1,19 @@
+--- FAIL: TestRenderHTTPSeriesSorted (0.00s)
+    handler_test.go:48: HTTP metrics mismatch:
+        --- got ---
+        # HELP modernchat_http_requests_total HTTP 请求总数（按路由与状态码）
+        # TYPE modernchat_http_requests_total counter
+        modernchat_http_requests_total{method="GET",path="/b",status="OK"} 3
+        modernchat_http_requests_total{method="GET",path="/a",status="Internal Server Error"} 4
+        modernchat_http_requests_total{method="GET",path="/a",status="OK"} 1
+        modernchat_http_requests_total{method="POST",path="/a",status="Bad Request"} 2
+        --- want ---
+        # HELP modernchat_http_requests_total HTTP 请求总数（按路由与状态码）
+        # TYPE modernchat_http_requests_total counter
+        modernchat_http_requests_total{method="GET",path="/a",status="Internal Server Error"} 4
+        modernchat_http_requests_total{method="GET",path="/a",status="OK"} 1
+        modernchat_http_requests_total{method="POST",path="/a",status="Bad Request"} 2
+        modernchat_http_requests_total{method="GET",path="/b",status="OK"} 3
+FAIL
+FAIL	github.com/modern-day-team/modern-chat-new/server/internal/metrics	2.255s
+FAIL

@@ -182,8 +182,8 @@ func (h *Hub) dispatchControl(c *Client, f *clientFrame) {
 	}
 }
 
-// validPlainContentLength 按用户可见字符数校验明文长度。
-// 基线实现保留原热路径的 rune 切片语义，供后续单变量测量直接调用。
+// validPlainContentLength 按 Unicode 码点数校验明文长度。
+// RuneCountInString 与 len([]rune(raw)) 的计数语义一致，但只需扫描一次且不构造切片。
 func validPlainContentLength(raw string, maxLen int) bool {
 	n := utf8.RuneCountInString(raw)
 	return n >= 1 && n <= maxLen
