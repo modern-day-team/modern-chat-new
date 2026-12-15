@@ -1,0 +1,26 @@
+goos: windows
+goarch: amd64
+pkg: github.com/modern-day-team/modern-chat-new/server/internal/metrics
+cpu: Intel(R) Core(TM) Ultra 5 125H
+BenchmarkRender/http_series_0-18         	   40963	     28999 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   42490	     28720 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   41660	     28242 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   42177	     31384 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   43160	     29641 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   40776	     29411 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   43813	     29838 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   40340	     31542 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   32934	     34548 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_0-18         	   38002	     31657 ns/op	   11206 B/op	      13 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    120666 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    110142 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    109849 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10525	    108137 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    110765 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    108817 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    104944 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    111665 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    105089 ns/op	   68473 B/op	      23 allocs/op
+BenchmarkRender/http_series_128-18       	   10000	    119843 ns/op	   68473 B/op	      23 allocs/op
+PASS
+ok  	github.com/modern-day-team/modern-chat-new/server/internal/metrics	29.620s

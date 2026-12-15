@@ -182,6 +182,13 @@ func (h *Hub) dispatchControl(c *Client, f *clientFrame) {
 	}
 }
 
+// validPlainContentLength 按 Unicode 码点数校验明文长度。
+// RuneCountInString 与 len([]rune(raw)) 的计数语义一致，但只需扫描一次且不构造切片。
+func validPlainContentLength(raw string, maxLen int) bool {
+	n := utf8.RuneCountInString(raw)
+	return n >= 1 && n <= maxLen
+}
+
 // handleChat 发消息链路（§9.1）。
 // isEncryptedContent 识别 content 内的 E2EE 信封（协议内自描述前缀，WS/REST 字段零变更）。
 func isEncryptedContent(s string) bool { return strings.HasPrefix(s, "enc1.") }
@@ -262,7 +269,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 			h.sendError(c, "加密消息内容不合法或过大", f.ClientMsgID)
 			return
 		}
-	} else if len([]rune(f.Content)) < 1 || len([]rune(f.Content)) > maxLen {
+	} else if !validPlainContentLength(f.Content, maxLen) {
 		h.sendError(c, fmt.Sprintf("消息需为 1-%d 个字符", maxLen), f.ClientMsgID)
 		return
 	}
@@ -682,7 +689,7 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 			h.sendError(c, "加密消息内容不合法或过大")
 			return
 		}
-	} else if len([]rune(f.Content)) < 1 || len([]rune(f.Content)) > maxLen {
+	} else if !validPlainContentLength(f.Content, maxLen) {
 		h.sendError(c, fmt.Sprintf("消息需为 1-%d 个字符", maxLen))
 		return
 	}

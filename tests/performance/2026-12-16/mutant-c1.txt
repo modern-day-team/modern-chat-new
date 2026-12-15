@@ -1,0 +1,19 @@
+2026/12/16 05:22:51 INFO ws kicked user conns uid=7 conns=1
+2026/12/16 05:22:51 INFO ws kicked user conns uid=9 conns=1
+2026/12/16 05:22:51 INFO ws kicked session conns sid=sid-x conns=1
+2026/12/16 05:22:51 INFO ws kicked session conns sid=sid-y conns=1
+2026/12/16 05:22:51 INFO ws kicked user conns uid=3 conns=1
+--- FAIL: TestValidPlainContentLength (0.00s)
+    --- FAIL: TestValidPlainContentLength/single_ascii (0.00s)
+        dispatch_test.go:70: validPlainContentLength("a", 1) = false, want true
+    --- FAIL: TestValidPlainContentLength/single_cjk (0.00s)
+        dispatch_test.go:70: validPlainContentLength("你", 1) = false, want true
+2026/12/16 05:22:51 INFO ws kicked user conns uid=7 conns=1
+2026/12/16 05:22:51 INFO ws kicked user conns uid=42 conns=2
+2026/12/16 05:22:51 WARN ws slow consumer, closing conn uid=9
+2026/12/16 05:22:51 WARN ws origin rejected origin=http://evil.example.com remote=""
+2026/12/16 05:22:51 WARN ws origin rejected origin=http://localhost:5173.evil.com remote=""
+2026/12/16 05:22:51 WARN ws origin rejected origin=http://localhost:5174 remote=""
+FAIL
+FAIL	github.com/modern-day-team/modern-chat-new/server/internal/ws	2.927s
+FAIL

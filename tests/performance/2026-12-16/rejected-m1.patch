@@ -1,0 +1,36 @@
+diff --git a/server/internal/metrics/metrics.go b/server/internal/metrics/metrics.go
+index ee1cfa5..32f99ba 100644
+--- a/server/internal/metrics/metrics.go
++++ b/server/internal/metrics/metrics.go
+@@ -19,6 +19,7 @@ import (
+ 	"net/netip"
+ 	"runtime"
+ 	"sort"
++	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"sync/atomic"
+@@ -249,12 +250,21 @@ func render() string {
+ 
+ 	b.WriteString("# HELP modernchat_http_requests_total HTTP 请求总数（按路由与状态码）\n")
+ 	b.WriteString("# TYPE modernchat_http_requests_total counter\n")
++	var line []byte
+ 	for _, k := range keys {
+ 		mu.RLock()
+ 		n := httpCounts[k].Load()
+ 		mu.RUnlock()
+-		fmt.Fprintf(&b, "modernchat_http_requests_total{method=%q,path=%q,status=%q} %d\n",
+-			k.Method, k.Path, k.Status, n)
++		line = append(line[:0], "modernchat_http_requests_total{method="...)
++		line = strconv.AppendQuote(line, k.Method)
++		line = append(line, ",path="...)
++		line = strconv.AppendQuote(line, k.Path)
++		line = append(line, ",status="...)
++		line = strconv.AppendQuote(line, k.Status)
++		line = append(line, "} "...)
++		line = strconv.AppendUint(line, n, 10)
++		line = append(line, '\n')
++		_, _ = b.Write(line)
+ 	}
+ 
+ 	online := 0

@@ -1,0 +1,25 @@
+goos: windows
+goarch: amd64
+pkg: github.com/modern-day-team/modern-chat-new/server/internal/ws
+cpu: Intel(R) Core(TM) Ultra 5 125H
+                                      │ ../docs/ops/performance/2026-12-16/baseline-061ab18-content.txt │ ../docs/ops/performance/2026-12-16/candidate-c1-content.txt │
+                                      │                             sec/op                              │               sec/op                 vs base                │
+ValidPlainContentLength/ascii_1000-18                                                       800.2n ± 6%                          376.7n ± 10%  -52.92% (p=0.000 n=10)
+ValidPlainContentLength/cjk_1000-18                                                         6.200µ ± 2%                          3.526µ ±  5%  -43.13% (p=0.000 n=10)
+geomean                                                                                     2.227µ                               1.152µ        -48.26%
+
+                                      │ ../docs/ops/performance/2026-12-16/baseline-061ab18-content.txt │ ../docs/ops/performance/2026-12-16/candidate-c1-content.txt │
+                                      │                              B/op                               │                B/op                 vs base                 │
+ValidPlainContentLength/ascii_1000-18                                                      0.000 ± 0%                             0.000 ± 0%       ~ (p=1.000 n=10) ¹
+ValidPlainContentLength/cjk_1000-18                                                        0.000 ± 0%                             0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                                                               ²                                       +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+
+                                      │ ../docs/ops/performance/2026-12-16/baseline-061ab18-content.txt │ ../docs/ops/performance/2026-12-16/candidate-c1-content.txt │
+                                      │                            allocs/op                            │             allocs/op               vs base                 │
+ValidPlainContentLength/ascii_1000-18                                                      0.000 ± 0%                             0.000 ± 0%       ~ (p=1.000 n=10) ¹
+ValidPlainContentLength/cjk_1000-18                                                        0.000 ± 0%                             0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                                                               ²                                       +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean

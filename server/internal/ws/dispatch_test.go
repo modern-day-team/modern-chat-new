@@ -47,6 +47,55 @@ func TestValidChatCard(t *testing.T) {
 	}
 }
 
+func TestValidPlainContentLength(t *testing.T) {
+	invalidUTF8 := string([]byte{0xff, 'a'})
+	cases := []struct {
+		name string
+		raw  string
+		max  int
+		want bool
+	}{
+		{name: "empty", raw: "", max: 10, want: false},
+		{name: "single ascii", raw: "a", max: 1, want: true},
+		{name: "single cjk", raw: "你", max: 1, want: true},
+		{name: "ascii", raw: "hello", max: 5, want: true},
+		{name: "cjk boundary", raw: "你好", max: 2, want: true},
+		{name: "cjk over", raw: "你好", max: 1, want: false},
+		{name: "invalid utf8 boundary", raw: invalidUTF8, max: 2, want: true},
+		{name: "invalid utf8 over", raw: invalidUTF8, max: 1, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validPlainContentLength(tc.raw, tc.max); got != tc.want {
+				t.Fatalf("validPlainContentLength(%q, %d) = %v, want %v", tc.raw, tc.max, got, tc.want)
+			}
+		})
+	}
+}
+
+var contentLengthBenchOK bool
+
+func BenchmarkValidPlainContentLength(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "ascii_1000", raw: strings.Repeat("a", 1000)},
+		{name: "cjk_1000", raw: strings.Repeat("你", 1000)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			if !validPlainContentLength(tc.raw, 1000) {
+				b.Fatal("benchmark input must be valid")
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				contentLengthBenchOK = validPlainContentLength(tc.raw, 1000)
+			}
+		})
+	}
+}
+
 func TestIsSafeMsgType(t *testing.T) {
 	good := []string{"text", "weather", "image-v2", "a_b", "chatcard"}
 	for _, s := range good {

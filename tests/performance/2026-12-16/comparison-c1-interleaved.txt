@@ -1,0 +1,25 @@
+goos: windows
+goarch: amd64
+pkg: github.com/modern-day-team/modern-chat-new/server/internal/ws
+cpu: Intel(R) Core(TM) Ultra 5 125H
+                                      │ ../tests/performance/2026-12-16/interleaved-c1-baseline.txt │ ../tests/performance/2026-12-16/interleaved-c1-candidate.txt │
+                                      │                           sec/op                            │                sec/op                 vs base                │
+ValidPlainContentLength/ascii_1000-18                                                   926.9n ± 4%                           363.9n ±  6%  -60.74% (p=0.000 n=10)
+ValidPlainContentLength/cjk_1000-18                                                     7.160µ ± 7%                           3.527µ ± 12%  -50.74% (p=0.000 n=10)
+geomean                                                                                 2.576µ                                1.133µ        -56.02%
+
+                                      │ ../tests/performance/2026-12-16/interleaved-c1-baseline.txt │ ../tests/performance/2026-12-16/interleaved-c1-candidate.txt │
+                                      │                            B/op                             │                B/op                  vs base                 │
+ValidPlainContentLength/ascii_1000-18                                                  0.000 ± 0%                              0.000 ± 0%       ~ (p=1.000 n=10) ¹
+ValidPlainContentLength/cjk_1000-18                                                    0.000 ± 0%                              0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                                                           ²                                        +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean
+
+                                      │ ../tests/performance/2026-12-16/interleaved-c1-baseline.txt │ ../tests/performance/2026-12-16/interleaved-c1-candidate.txt │
+                                      │                          allocs/op                          │              allocs/op               vs base                 │
+ValidPlainContentLength/ascii_1000-18                                                  0.000 ± 0%                              0.000 ± 0%       ~ (p=1.000 n=10) ¹
+ValidPlainContentLength/cjk_1000-18                                                    0.000 ± 0%                              0.000 ± 0%       ~ (p=1.000 n=10) ¹
+geomean                                                                                           ²                                        +0.00%                ²
+¹ all samples are equal
+² summaries must be >0 to compute geomean

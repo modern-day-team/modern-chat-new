@@ -1,0 +1,26 @@
+goos: windows
+goarch: amd64
+pkg: github.com/modern-day-team/modern-chat-new/server/internal/ws
+cpu: Intel(R) Core(TM) Ultra 5 125H
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3655930	       325.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3352274	       388.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3374742	       360.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3449767	       340.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3788175	       370.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3432864	       378.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 2705436	       378.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3437356	       375.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3856278	       396.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/ascii_1000-18         	 3116402	       380.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  398558	      3687 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  355483	      3113 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  285292	      3638 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  378796	      3345 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  344511	      3430 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  404475	      3346 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  384675	      3616 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  412881	      3522 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  287695	      3530 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValidPlainContentLength/cjk_1000-18           	  323064	      4044 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/modern-day-team/modern-chat-new/server/internal/ws	33.209s
