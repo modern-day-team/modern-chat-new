@@ -603,18 +603,18 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ## 9. CI 与 AI PR 审查
 
-仓库通过 `.github/workflows/ai-review.yml` 在**项目成员的同仓库 PR** 打开/更新时调用 `gatekeeper==0.8.7.post121536966159`（从 CNB 私有 PyPI 索引安装；版本号以工作流固定值为准）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等；0.7.2 记录每次线路尝试（url / error / status / elapsed）并在异常路径写入 `degraded_reason`，同时切断慢失败、每条线路只试一次；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
+仓库通过 `.github/workflows/ai-review.yml` 在**项目成员的同仓库 PR** 打开/更新时调用 `gatekeeper==0.9.1`（从 CNB 私有 PyPI 索引安装；版本号以工作流固定值为准）分析 diff、回贴中文审查评论并给出门禁信号。Gatekeeper 是 CLI，不修改代码、不自动合并。0.4.0 在 0.3.1 的深度审查与文件上下文之上，增加 OSV 依赖扫描、风险分级与 `.gatekeeper.yml` policy；0.6.0 增加 `--fail-closed`、`--incremental`、SARIF、独立 verifier，并把 YAML 与 `package-lock.json` / `poetry.lock` / `Cargo.lock` 纳入依赖扫描；0.7.0 增加多 key / 多线路 LLM 故障转移与启动延迟探测、DeepSeek 推理档位、语言与框架专项规则、技能开关，并把默认规则文件扩展到 `AGENTS.md` 等；0.7.2 记录每次线路尝试（url / error / status / elapsed）并在异常路径写入 `degraded_reason`，同时切断慢失败、每条线路只试一次；0.9.x 改为显式单模型接口（`GATEKEEPER_LLM_BASE_URL` / `GATEKEEPER_LLM_API_KEY` / `GATEKEEPER_LLM_MODEL` 必填，其余参数走 `GATEKEEPER_LLM_EXTRA`），移除多 key / 多线路故障转移与流式/调用预算调优，新增超大 diff 防护（默认 1 MiB 上限、折叠 >64 KiB 的删除文件）、BEFORE/AFTER 结构化 diff、证据核对与人工裁定台账；仓库继续用 `.gatekeeper.yml` 保持「仅 critical 阻断」。
 
 ### 9.1 配置
 
-1. **Settings → Secrets and variables → Actions → New repository secret**：新增 `GATEKEEPER_ACCESS_KEY`，值为 Gatekeeper 访问 key（同时用于模型调用）。
-2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.8.7.post121536966159`（与 `.github/workflows/ai-review.yml` 的固定值保持一致）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
+1. **Settings → Secrets and variables → Actions → New repository secret**：`GATEKEEPER_ACCESS_KEY` 仅用于门禁软锁鉴权（0.9.x 起不再兼作模型 key，必须与内置哈希匹配）；`SENSENOVA_API_KEY` 由工作流作为 `GATEKEEPER_LLM_API_KEY` 使用（SenseNova OpenAI 兼容接口，0.9.x 单 key、无故障转移）。
+2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.9.1`（与 `.github/workflows/ai-review.yml` 的固定值保持一致）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
-6. 0.7.2 已切断慢失败，每条线路只试一次，并把每次尝试（url / error / status / elapsed）写进异常路径的 `degraded_reason`；工作流仍显式设 `GATEKEEPER_LLM_FAILOVER_AFTER=2` 作为保守阈值，需要时可调回默认 `12`。上游全线路失败时按 `--fail-closed` 让 job 失败阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并。
+6. 模型调用失败或执行异常时由 `--fail-closed` 让 job 失败并阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并；0.9.x 为单线路、单 key，不再配置 `GATEKEEPER_LLM_FAILOVER_AFTER`，失败原因仍写入评论与 `--json`。
 7. 工作流顶层 `permissions` 必须含 `checks: write`：Gatekeeper 需要读取 check-runs 信号，缺该项时日志出现 403，`--fail-closed` 虽能挡住合并，但门禁信号本身缺失。
-8. 整轮模型调用预算 `GATEKEEPER_LLM_TOTAL_SECONDS=1000`、单次调用上限 `GATEKEEPER_LLM_CALL_SECONDS=240`：大 PR（十几万到几十万字符 prompt）下便宜 key 两条线路各被 240s 切断后仍需给贵 key 兜底留足时间（实测约 90~200s），600s 整轮预算会在第三次尝试中途触发 `BudgetExceeded`；1000s 加安装与回贴仍低于 20 分钟 job 上限。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取。
+8. 模型参数全部显式给出：`GATEKEEPER_LLM_BASE_URL=https://token.sensenova.cn/v1`、`GATEKEEPER_LLM_MODEL=sensenova-6.8-flash-lite`、`GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}`（SenseNova 接受 reasoning_effort 压低思考长度；单次请求 300s，SDK 重试 2 次仍低于 20 分钟 job 上限）；保留 `GATEKEEPER_FILE_CONTEXT=0` 与按路径的 `GATEKEEPER_DEEP_REVIEW_PATHS`。0.8.x 的 `GATEKEEPER_LLM_TOTAL_SECONDS` / `CALL_SECONDS` / `FAILOVER_AFTER` / `REASONING_EFFORT` 与多 key 链在 0.9.x 已不存在。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取；超大 diff 默认超过 1 MiB 直接返回 2（`GATEKEEPER_MAX_DIFF_BYTES`），不调用模型。
 
 ### 9.2 触发与行为
 
