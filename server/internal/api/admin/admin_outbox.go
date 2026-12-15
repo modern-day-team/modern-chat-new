@@ -62,7 +62,8 @@ func (h *AdminHandler) ReplayOutbox(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "死信重放不可用"})
 		return
 	}
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	// ID 按 32 位解析：与其他路径参数口径一致，避免 32 位平台上 uint 静默截断。
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil || id == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "事件 ID 无效"})
 		return

@@ -128,6 +128,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Metrics endpoint closed by default in production**: `/api/metrics` returns 401 when `GIN_MODE=release` and `METRICS_TOKEN` is empty; anonymous scraping remains available only in development.
 - **Frontend dependency security update**: `web` and `website` lockfiles now use `vue-i18n` 11.4.28, `cross-spawn` 7.1.2 and `minimatch` 11.0.12, covering Dependabot's cross-spawn Windows command injection (critical), vue-i18n sanitizer bypass (high) and minimatch cache-key issue (low).
 - **Presigned uploads now bound to file size**: S3 storage signs a POST policy with `content-length-range`; `/upload/presign` returns `postUrl` / `postFields` and the new frontend uploads via POST multipart. A client can no longer declare a small file and upload a large object; the old PUT `uploadUrl` remains for legacy clients only.
+- **Dead-letter replay ID parsing bounded to 32 bits**: `POST /api/admin/outbox/:id/replay` parsed the ID as 64-bit and then converted it to `uint`, silently truncating into the ID of a different row on 32-bit platforms (CodeQL `go/incorrect-integer-conversion` alert #44). It now parses 32-bit like every other path parameter, rejects out-of-range values with 400, and has a regression test.
 
 
 ### Project structure

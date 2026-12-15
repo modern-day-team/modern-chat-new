@@ -119,6 +119,7 @@
 - **邮箱枚举/轰炸/注入**：注册发码不再回显邮箱已注册；找回密码统一 200 且异步发信；登录对不存在用户执行 dummy bcrypt；发信风控与验证码计数使用规范化邮箱（去 `+` 别名）；邮件模板变量统一 HTML 转义。
 - **插件消息校验对齐 WS**：插件 message.send 补单聊拉黑、系统会话禁写、`file` 媒体归属与 `chatcard` 结构校验；全员禁言期间普通成员不能再编辑消息。
 - **预签名 PUT 下线**：`/api/upload/presign` 只返回带 `content-length-range` 的 POST policy，不再返回无长度约束的 PUT 地址；前端删除旧 PUT 直传代码。
+- **死信重放 ID 解析限定 32 位**：`POST /api/admin/outbox/:id/replay` 此前按 64 位解析再转 `uint`，32 位平台会静默截断成另一条记录的 ID（CodeQL `go/incorrect-integer-conversion` 告警 #44）；现与其它路径参数统一按 32 位解析，越界值直接 400，并补回归用例。
 
 ## [0.13.2] — 2026-12-11
 

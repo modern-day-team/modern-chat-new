@@ -64,6 +64,16 @@ func TestReplayOutboxValidation(t *testing.T) {
 		t.Fatalf("invalid id status = %d", w.Code)
 	}
 
+	// 超出 32 位的 id（2^32）：入口直接拒绝，避免转 uint 时截断
+	w = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "id", Value: "4294967296"}}
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/admin/outbox/4294967296/replay", nil)
+	h.ReplayOutbox(c)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("overflow id status = %d", w.Code)
+	}
+
 	// 非 failed 行：幂等 replayed=false
 	w = httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(w)
