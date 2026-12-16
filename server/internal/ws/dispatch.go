@@ -783,20 +783,23 @@ func (h *Hub) checkConnState(c *Client, convID uint) bool {
 	if time.Since(time.Unix(0, c.connStateAt.Load())) < connStateTTL {
 		return true
 	}
-	reason, err := h.loadConnState(c)
-	if err != nil {
-		slog.Error("ws conn state lookup", "err", err.Error(), "uid", c.UserID)
+	key := connStateKey{uid: c.UserID, sid: c.sid, tv: c.tv}
+	result, checkedAt := h.cachedConnState(key, func() (string, error) {
+		return h.loadConnState(c)
+	})
+	if result.err != nil {
+		slog.Error("ws conn state lookup", "err", result.err.Error(), "uid", c.UserID)
 		h.sendError(c, "服务器开小差了，请稍后再试")
 		return false
 	}
-	if reason != "" {
+	if result.reason != "" {
 		slog.Warn("ws frame rejected: conn state changed",
-			"uid", c.UserID, "conv", convID, "sid", c.sid, "reason", reason)
-		h.denyConn(c, convID, reason)
+			"uid", c.UserID, "conv", convID, "sid", c.sid, "reason", result.reason)
+		h.denyConn(c, convID, result.reason)
 		return false
 	}
-	// 全部通过才缓存复核时刻；失败分支都要断连，无需缓存。
-	c.connStateAt.Store(time.Now().UnixNano())
+	// 记录真实查库时刻而非 now：共享缓存的末尾命中不能把下一次复核继续向后推。
+	c.connStateAt.Store(checkedAt.UnixNano())
 	return true
 }
 

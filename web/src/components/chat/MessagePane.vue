@@ -12,7 +12,7 @@ import { useE2EEStore } from '@/stores/e2ee'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { pluginHost, whenPluginHost } from '@/composables/pluginHostLazy'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { formatDateLabel, formatHm } from '@/composables/format'
+import { formatHm } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
 import { downloadFile } from '@/composables/download'
 import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR, UNKNOWN_AVATAR_COLOR } from '@/config/avatar'
@@ -24,7 +24,8 @@ import { useFavoritesStore } from '@/stores/favorites'
 import MessageRow from './MessageRow.vue'
 import { messageRowKey, type MessageRowCtx } from './messageRowContext'
 import { buildMergeCard, MERGE_MAX_ITEMS } from './mergeCard'
-import { canRecallMessage, recallNoticeDeadline, recallNoticeVisible } from './messageRules'
+import { canRecallMessage, recallNoticeDeadline } from './messageRules'
+import { DisplayItemBuilder } from './displayItems'
 import { ensureRendered } from './pluginRenders'
 import { useLayoutStore } from '@/stores/layout'
 import { usePrefsStore } from '@/stores/prefs'
@@ -56,13 +57,6 @@ const unseenCount = ref(0)
 const conv = computed(() => convStore.currentConv)
 const messages = computed(() => convStore.currentMessages)
 
-interface DisplayItem {
-  key: string
-  kind: 'date' | 'msg'
-  label?: string
-  msg?: Message
-}
-
 // ===== 撤回提示 =====
 //
 // 撤回后先显示「XXX 撤回了一条消息」，满 3 分钟把整条提示从聊天记录移除。
@@ -70,10 +64,6 @@ interface DisplayItem {
 // 历史遗留的撤回消息没有时间信息，按「已过期」处理（不再显示）。
 const nowTick = ref(Date.now())
 let recallTimer: ReturnType<typeof setTimeout> | undefined
-
-function recallVisible(m: Message): boolean {
-  return recallNoticeVisible(m, nowTick.value)
-}
 
 // 精确调度到最近的到期时刻，不做每秒轮询（有 2000 条历史的会话也不该空转）。
 // nowTick 到期后 computed 重算，提示随之下线。
@@ -103,38 +93,15 @@ watch(
   { immediate: true },
 )
 
-// createdAt 是不可变的 ISO 时间戳：toDateString() 涉及 ICU 本地化，2000 条历史
-// 每来一条消息就重算全是浪费。按时间戳缓存，内存上限约等于会话内消息数。
-const dateKeyCache = new Map<string, string>()
-function dateKey(ts: string): string {
-  let v = dateKeyCache.get(ts)
-  if (v === undefined) {
-    v = new Date(ts).toDateString()
-    if (dateKeyCache.size > 5000) dateKeyCache.clear()
-    dateKeyCache.set(ts, v)
-  }
-  return v
-}
-
-const displayItems = computed<DisplayItem[]>(() => {
-  const out: DisplayItem[] = []
-  let lastDate = ''
-  for (const m of messages.value) {
-    // 过期（或无时间的）撤回提示：整条从聊天记录里移除
-    if (!recallVisible(m)) continue
-    const d = dateKey(m.createdAt)
-    if (d !== lastDate) {
-      lastDate = d
-      out.push({
-        key: `date-${d}`,
-        kind: 'date',
-        label: formatDateLabel(m.createdAt, t('message.today'), t('message.yesterday')),
-      })
-    }
-    out.push({ key: m.clientMsgId || `msg-${m.id}`, kind: 'msg', msg: m })
-  }
-  return out
-})
+const displayItemBuilder = new DisplayItemBuilder()
+const displayItems = computed(() =>
+  displayItemBuilder.build(
+    messages.value,
+    nowTick.value,
+    t('message.today'),
+    t('message.yesterday'),
+  ),
+)
 
 // ===== 滚动 =====
 
