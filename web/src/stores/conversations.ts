@@ -1,7 +1,7 @@
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 
-import { convApi, agentApi } from '@/core/network/endpoints'
+import { convApi, agentApi, type MessagesPage } from '@/core/network/endpoints'
 import { uuid } from '@/core/network/uuid'
 import type { AgentApprovalState, AgentRun, Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
 import { MessagePlugin } from '@/components/ui/feedback'
@@ -13,6 +13,7 @@ import { isEncrypted as isCipher } from '@/core/crypto/message'
 import { decodeAgentEnvelope, encodeAgentEnvelope, type AgentEnvelope } from '@/core/ondevice/envelope'
 import { runOnDeviceAgent } from '@/core/ondevice/agent'
 import { recallNoticeVisible } from '@/components/chat/messageRules'
+import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
@@ -36,11 +37,39 @@ export function needsBackfill(conv: Pick<Conversation, 'unreadCount' | 'lastRead
   return !!conv && conv.unreadCount > 0 && (conv.lastReadMessageId ?? 0) > 0
 }
 
+/**
+ * 断线补齐最多取 10 页（约 1000 条），但先只收集、不碰 store。
+ * 原实现每页都 mergeServerPage：排序、索引重建与 Vue 更新各做 10 次；
+ * 网络串行无法避免，本地合并必须收敛成一次。
+ */
+export async function collectBackfillMessages(
+  afterId: number,
+  topLoaded: number,
+  fetchPage: (after: number) => Promise<MessagesPage>,
+): Promise<{ messages: Message[]; afterId: number }> {
+  let after = afterId
+  const messages: Message[] = []
+  for (let page = 0; page < 10; page++) {
+    const result = await fetchPage(after)
+    const incoming = result.messages ?? []
+    if (!incoming.length) break
+    messages.push(...incoming)
+    const next = incoming[incoming.length - 1]?.id ?? after
+    if (next <= after) break
+    after = next
+    // 已接上本地最新一条：再往上只会有 WS 帧增量，不在这里重复拉
+    if (topLoaded > 0 && after >= topLoaded) break
+    if (!result.hasMore) break
+  }
+  return { messages, afterId: after }
+}
+
 /** 会话列表 + 消息缓存 + 收发件状态机（§9.1 链路的前端侧） */
 export const useConversationsStore = defineStore('conversations', () => {
   const auth = useAuthStore()
 
   const conversations = ref<Conversation[]>([])
+  const orderedConversations = shallowRef<Conversation[]>([])
   const currentConvId = ref<number | null>(null)
   /**
    * 各会话的未发送草稿。
@@ -141,6 +170,23 @@ export const useConversationsStore = defineStore('conversations', () => {
     return convIdx.get(convId)
   }
 
+  function rebuildConversationOrder() {
+    orderedConversations.value = sortSidebarConversations(conversations.value)
+  }
+
+  /**
+   * 单个会话的最后消息/置顶状态变化后，只移动这一项。
+   * 侧栏不再在 computed 里对整表排序；调用点都是本 store 的写入口，
+   * 避免每个 WS 帧重新扫描/排序 500 个会话。
+   */
+  function reorderConversation(convId: number) {
+    const conv = convById(convId)
+    if (!conv) return
+    const next = orderedConversations.value.slice()
+    insertConversationOrder(next, conv)
+    orderedConversations.value = next
+  }
+
   /** 消息定位（热路径替代 list.find(m => m.id === ...)） */
   function msgById(convId: number, id: number): Message | undefined {
     return msgIdx.get(convId)?.get(id)
@@ -233,6 +279,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       c.pinned = r.pinned
       c.muted = r.muted
       c.archived = r.archived
+      reorderConversation(convId)
     }
   }
 
@@ -257,6 +304,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     await convApi.remove(convId)
     conversations.value = conversations.value.filter((c) => c.id !== convId)
     rebuildConvIndex()
+    rebuildConversationOrder()
     if (currentConvId.value === convId) currentConvId.value = null
     delete messagesByConv[convId]
     dropMsgIndex(convId)
@@ -282,6 +330,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       c.lastMessagePreview = null
       c.lastMessageType = null
       c.lastReadMessageId = r.clearedBeforeId
+      reorderConversation(convId)
     }
     await loadConversations()
   }
@@ -348,6 +397,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     const list = await convApi.list()
     conversations.value = Array.isArray(list) ? list : []
     rebuildConvIndex()
+    rebuildConversationOrder()
     // 服务端若返回精简字段，保证本地状态字段完整
     for (const c of conversations.value) {
       if (hasMoreByConv[c.id] === undefined) hasMoreByConv[c.id] = true
@@ -363,6 +413,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (idx >= 0) conversations.value[idx] = { ...conversations.value[idx], ...conv }
     else conversations.value.push(conv)
     rebuildConvIndex()
+    reorderConversation(conv.id)
   }
 
   /** 用户资料变更（昵称/头像）后就地更新会话 peer 与成员缓存，无需重新拉取 */
@@ -1030,20 +1081,11 @@ export const useConversationsStore = defineStore('conversations', () => {
     const list = messagesByConv[convId] ?? []
     const lastRead = conv.lastReadMessageId ?? 0
     const topLoaded = maxMessageId(list)
-    let after = lastRead
-    for (let i = 0; i < 10; i++) {
-      const page = await convApi.messagesAfter(convId, after, 100)
-      const incoming = page.messages ?? []
-      if (!incoming.length) break
-      mergeServerPage(convId, incoming)
-      const next = incoming[incoming.length - 1]?.id ?? after
-      if (next <= after) break
-      after = next
-      // 已接上本地最新一条：再往上只会有 WS 帧增量，不在这里重复拉
-      if (topLoaded > 0 && after >= topLoaded) break
-      if (!page.hasMore) break
-    }
-    conv.lastReadMessageId = Math.max(conv.lastReadMessageId ?? 0, after)
+    const batch = await collectBackfillMessages(lastRead, topLoaded, (after) =>
+      convApi.messagesAfter(convId, after, 100),
+    )
+    if (batch.messages.length) mergeServerPage(convId, batch.messages)
+    conv.lastReadMessageId = Math.max(conv.lastReadMessageId ?? 0, batch.afterId)
   }
 
   /** 重连后调用：重拉会话列表与当前会话最新消息（断线期间的增量无法从帧恢复） */
@@ -1185,6 +1227,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       conv.lastMessageAt = msg.createdAt
       conv.lastMessagePreview = msg.content
       conv.lastMessageType = msg.msgType
+      reorderConversation(convId)
     }
   }
 
@@ -1338,6 +1381,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       conv.lastMessageAt = frame.createdAt
       conv.lastMessagePreview = frame.content
       conv.lastMessageType = frame.msgType
+      reorderConversation(convId)
     }
     return true
   }
@@ -1518,6 +1562,7 @@ export const useConversationsStore = defineStore('conversations', () => {
               conv.lastMessagePreview = last.isRecalled ? '' : last.content
               conv.lastMessageType = last.isRecalled ? 'recalled' : last.msgType
               conv.lastMessageAt = last.createdAt
+              reorderConversation(frame.convId)
             } else {
               void loadConversations().catch(() => undefined)
             }
@@ -1680,6 +1725,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         sentConv.lastMessageAt = frame.createdAt
         sentConv.lastMessagePreview = frame.content
         sentConv.lastMessageType = frame.msgType
+        reorderConversation(convId)
       }
       // 不要把发送水位直接写成 frame.id：该会话此前可能还有未读（例如把消息
       // 转发到一个尚未打开的会话），提前记下水位会让之后打开会话时跳过 read
@@ -1732,6 +1778,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       // 漏更新会在收到媒体消息后短暂显示一串 /uploads/... 地址
       conv.lastMessageType = frame.msgType
       if (!autoRead) conv.unreadCount += 1
+      reorderConversation(convId)
       // 单聊：收到即回送达回执，发送方据此显示「已送达」
       if (conv.type === 1) sendFrame({ type: 'delivered', messageId: frame.id })
     }
@@ -1744,6 +1791,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     useE2EEStore().resetRuntime()
     useAgentsStore().reset()
     conversations.value = []
+    orderedConversations.value = []
     currentConvId.value = null
     filter.value = 'all'
     editingMessage.value = null
@@ -1775,6 +1823,7 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   return {
     conversations,
+    orderedConversations,
     convById,
     currentConvId,
     currentConv,

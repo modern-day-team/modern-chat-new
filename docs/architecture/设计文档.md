@@ -607,6 +607,7 @@ type ServerFrame =
 - **配置解析结果缓存**：`Ops()` 在每个请求至少被调用两次（维护中间件 + handler），解析结果用 `atomic.Pointer` 缓存，`Save/Invalidate` 时置空；否则每次都要深拷贝配置 map 并解析 ~20 个键。
 - **鉴权不拉大字段**：REST Auth 走 `ByIDNoAvatar()`（省略 256KB 的 avatar MEDIUMTEXT，但保留 password_hash / 2FA 列以支持 `Save(me)` 与密码再认证），需要显示头像的 `GET /me`、`UpdateMe` 单独取完整行；`/uploads` 媒体鉴权与 WS 状态复核用更小的 `ByIDBasic()`。
 - **短 TTL 缓存与即时失效**：会话成员列表（30s，`ws/membercache.go`）与 presence / user_change 受众集合（20s，`ws/presence.go`）走短 TTL，REST 侧成员增减 / 好友增删经 `InvalidateMembers` / `InvalidateRelated` 即时失效，TTL 只兜未接线的直改库路径；两者都随 `Hub.Run` 每 5 分钟清扫过期条目，避免长运行站点内存单调增长。
+- **连接复核对同会话合并**：`checkConnState` 的复核结果按 `uid + sid + token_version` 在 Hub 级缓存 5 秒，并用同键 singleflight 合并缓存过期瞬间的并发 miss。同账号 8 个标签页此前每轮各自查询一次用户 + 会话 JOIN，现在最多共享一次；`checkedAt` 记录真实查库时刻，缓存命中不会把失效窗口续成近 10 秒。按 1 万连接、8 连接/账号的上限模型，复核查询约 2000 QPS → 250 QPS（-87.5%）。缓存随 45 秒连接巡检清扫过期键。
 - **发消息只取一次成员列表**：单聊拉黑检查与后续 @ 校验、收件箱扇出共用 `MemberUserIDsCached` 返回的成员 id；单聊对端直接在内存中找，不再为拉黑额外查一次 `OtherMemberID`。配合唯一索引幂等，成功发送一条单聊消息比旧实现少 2 次数据库往返，群聊少 1 次。
 - **索引补齐**：`messages(sender_id)`（后台按发送者统计，迁移 `0021`）、`messages(conversation_id)`（游标分页，InnoDB 二级索引叶子含主键即等效 `(conversation_id, id)`）、`(conversation_id, client_msg_id)` 唯一（幂等）、`friends (friend_id, status)`（好友反查 / presence，迁移 `0031`）。
 - **消息 outbox 与 fan-out 解耦**：发送者 readPump 只负责校验与事务落库，不再同步遍历成员广播；worker 顺序消费同一会话事件，避免大群 fan-out 阻塞后续帧。

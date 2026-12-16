@@ -168,6 +168,11 @@ type Hub struct {
 	// router 创建后经 Serve 传入，因此只能在握手时回填（见 setSessions）；
 	// 连接级复核与定时巡检据此判断 sid 是否已被撤销。
 	sessions atomic.Pointer[store.SessionStore]
+	// connStates / connStateFlights 是同一登录会话（uid+sid+tv）的连接复核
+	// 共享缓存。同账号多标签页此前各自每 5 秒查一次完全相同的用户+会话行；
+	// 共享后最多一次，缓存命中仍以真实查库时刻计算，不延长安全失效窗口。
+	connStates       sync.Map // connStateKey -> *connStateCacheEntry
+	connStateFlights *connStateFlights
 	// quotaMu 保护按来源 IP 的并发连接计数与握手限流桶。
 	quotaMu    sync.Mutex
 	ipConns    map[string]int
@@ -227,10 +232,11 @@ func newShard() *shard { return &shard{conns: make(map[uint]map[*Client]struct{}
 func NewHub(deps *Deps) *Hub {
 	h := &Hub{
 		deps: deps, done: make(chan struct{}), outboxWake: make(chan struct{}, 1),
-		calls:          newCallManager(),
-		memberFlights:  newUintSliceFlight(),
-		relatedFlights: newUintSliceFlight(),
-		ipConns:        make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
+		calls:            newCallManager(),
+		memberFlights:    newUintSliceFlight(),
+		relatedFlights:   newUintSliceFlight(),
+		connStateFlights: newConnStateFlights(),
+		ipConns:          make(map[string]int), ipLimiters: make(map[string]*ipLimiterEntry),
 	}
 	for i := range h.shards {
 		h.shards[i] = newShard()
@@ -305,6 +311,7 @@ func (h *Hub) evictExpiredMembers() {
 		}
 		return true
 	})
+	h.evictExpiredConnStates(now)
 }
 
 // evictIdleIPs 清理长时间未握手的来源 IP 限流桶（并发连接计数为 0 时整条删除，
@@ -342,6 +349,9 @@ type connStateResult struct {
 // requestKick 关闭，不投递 error 帧 —— Unregister 会并发关闭 c.send，
 // 锁外 trySend 有 send on closed channel 的风险，而 requestKick 只关信号 channel。
 func (h *Hub) sweepConns() {
+	// 连接复核缓存生命周期与巡检同频清理；TTL 只有 5 秒，不清理会保留
+	// 大量已撤销/已断开的会话键。每 45 秒扫一次比等 5 分钟更稳。
+	h.evictExpiredConnStates(time.Now())
 	var conns []*Client
 	for i := range h.shards {
 		s := h.shards[i]
@@ -353,30 +363,25 @@ func (h *Hub) sweepConns() {
 		}
 		s.mu.RUnlock()
 	}
-	// 同一账号的多端（最多 maxConnsPerUser 条）共享同一 uid/sid/tv 的判定结果：
-	// 一轮巡检只查一次库，避免 8 个标签页放大成 8 次查询。
-	cache := make(map[connStateKey]connStateResult)
 	for _, c := range conns {
 		if time.Since(time.Unix(0, c.connStateAt.Load())) < connStateTTL {
 			continue // 刚由上行帧复核过
 		}
 		key := connStateKey{uid: c.UserID, sid: c.sid, tv: c.tv}
-		res, ok := cache[key]
-		if !ok {
-			res.reason, res.err = h.loadConnState(c)
-			cache[key] = res
-			if res.err != nil {
-				slog.Warn("ws conn sweep lookup failed, skip", "uid", c.UserID, "err", res.err.Error())
-			}
-			if res.reason != "" {
-				slog.Warn("ws conn swept: state changed", "uid", c.UserID, "sid", c.sid, "reason", res.reason)
-			}
+		res, checkedAt := h.cachedConnState(key, func() (string, error) {
+			return h.loadConnState(c)
+		})
+		if res.err != nil {
+			slog.Warn("ws conn sweep lookup failed, skip", "uid", c.UserID, "err", res.err.Error())
+		}
+		if res.reason != "" {
+			slog.Warn("ws conn swept: state changed", "uid", c.UserID, "sid", c.sid, "reason", res.reason)
 		}
 		if res.err != nil {
 			continue
 		}
 		if res.reason == "" {
-			c.connStateAt.Store(time.Now().UnixNano())
+			c.connStateAt.Store(checkedAt.UnixNano())
 			continue
 		}
 		c.requestKick(true)

@@ -210,6 +210,9 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 分包 | `manualChunks` 只固定框架核心为 `vendor`；后台页按路由分包，不进首屏 | 首屏 **14 请求 / 269.0 KB**（gzip **90.7 KB**，2026-12-14 实测；初版基线 gzip 133.0 KB）；聊天路由 chunk **29.25 KB gzip**（拆分 E2EE / Agent / 加好友弹窗前 33.14 KB）；登录页扫码库 **8.6 KB gzip**、插件宿主 **11.3 KB gzip**、声明式渲染器 **6.8 KB gzip** 均按需 |
 | 传输压缩 | 构建生成 `.gz` / `.br`，nginx `gzip_static on` 优先发预压缩文件 | 首屏 **269.0 KB → 90.7 KB gzip**（-66.3%） |
 | 长列表 | 消息流用 `vue-virtual-scroller`；实测 2000 条历史只渲染 21 个 DOM | 已在 `MessagePane` |
+| 消息流 item | `DisplayItemBuilder` 按稳定 key 复用日期 / 消息 item；新消息只替换变化的 `msg` 指针，不再为 800 条缓存重建 800+ 个对象，DynamicScroller 不会把全量条目判成新数据 | 已在 `MessagePane`；撤回、日期分隔、历史裁剪与语言切换有回归 |
+| 会话侧栏 | `lastMessageAt` / 置顶变化在 store 写入点单条重排（移除 + 二分插入），不再由侧栏 computed 全量 `sort`；每行拆成 `ConversationRow`，草稿、presence、预览与未读只在对应行更新 | 500 行更新基准 **5.17 → 0.083 ms**；500 会话、5000 次增量重排 **226.5 → 76.8 ms** |
+| 断线补拉 | 仍按游标串行取最多 10 页，但先收集、最后只 `mergeServerPage` 一次，避免每页排序、索引重建和 Vue 更新 | 10 页 / 1000 条、300 轮合并基准 **1207.6 → 184.3 ms（-84.7%）**；顺序、去重、`hasMore`、裁剪语义不变 |
 | 图片 | 头像加 `loading="lazy" + decoding="async"`（100 个会话原本同时发 100 个请求）；消息图片**不能** lazy（与 DynamicScroller 测量冲突，见 §8.2） | 已处理 |
 | 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive` | 已处理 |
 | 动画 | 只改 `transform` / `opacity`（网格动效用 `background-position`），不触发重排 | 统一在 `main.css` 关键帧 |
@@ -431,6 +434,9 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 - 主 web：10 条路由全部 `() => import()`；框架核心固定 `vendor`；`tdesign-icons-vue-next` 按名导入（不 `import *`），由 Rollup 合并进引用它的路由 chunk；TDesign 组件仍跟随引用它的路由分包（首屏登录页不下载后台 Table/Drawer）。
 - 2026-12-14 首屏优化：`App.vue` 不再静态引入会话状态机（未读角标改走轻量 `stores/badge`，少下 `conversations` chunk gzip 17.9 KB）；TDesign locale 中文复用组件库内置 `zh_CN`、英文才按需加载 2.3 KB gzip；侧栏搜索结果去掉 TDesign `List`；`ConfigProvider` 下沉到认证/后台视图内的 `TdConfig`，聊天/落地页入口不再加载 TDesign core（gzip 23.6 KB）；`VideoPlayer`/`MergeForwardCard`/`ImageLightbox` 改为异步组件，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主改为 `pluginHostLazy`（无启用插件不下载，gzip 11.3 KB）；插件消息的 `DeclarativeNodes` 改为异步组件（仅插件消息渲染时加载，gzip 6.8 KB）。首屏 14 请求、gzip 133.0→90.7 KB（-31.8%）。
 - 2026-12-16 聊天低频弹窗继续拆分：`E2EEPanel`、`AgentManagerDialog`、`AgentApprovalDialog`、`AddFriendDialog` 改用异步组件并只在打开时挂载；聊天路由 JS gzip 33.14→29.25 KB、CSS gzip 7.96→7.23 KB。Agent 管理与审批不在首屏时为 Agent 付费，端侧 E2EE 面板也只在用户点开设置后加载。
+- 2026-12-16 消息流 item 继续收敛：`DisplayItemBuilder` 复用日期与消息项对象，单条新消息不再新建 800+ 个 `DisplayItem`；稳定引用让 `DynamicScroller` 只处理真正变化的末条消息，避免全量 item 失效。
+- 2026-12-16 会话侧栏拆热路径：排序缓存移入 `stores/conversations`，WS 消息只把当前会话移动到正确位置；`ConversationRow` 隔离行内草稿、presence、预览与未读更新。侧栏不再在每次消息到达时对整表 `sort` + 重渲所有行。
+- 2026-12-16 断线补齐收敛写入：`collectBackfillMessages` 先收集最多 10 页，`catchUp` 最后只合并一次；网络仍串行，但本地排序、索引与渲染从 10 次降为 1 次。
 - 插件声明式渲染器的 `Select`（约 140 KB）原先经 `MessageRow` 静态引入被拉进聊天首屏，改为 `DeclarativeSelect.vue` 挂载时 `import('tdesign-vue-next/es/select')` 按需加载，仅插件渲染 `select` 节点时加载；实测 `select` chunk 从首屏关键路径移出，懒加载 chunk 104 KB（gzip 32 KB），首屏不再为罕见插件控件买单。
 - 官网：三个页面改路由懒加载；`marked` 动态 import 并模块级缓存；页面 CSS（home/docs/market）由各自 View import，首屏 CSS 只留令牌/基础/外壳。取消被抬高的 `chunkSizeWarningLimit: 900`，让大包重新暴露。
 - 实测：官网首屏 JS 244KB 单包 → `index 34KB + vue-vendor 151KB`（vendor 可长期缓存），`marked 37KB` 仅文档页加载；首屏 CSS 37.6KB → 22.2KB。

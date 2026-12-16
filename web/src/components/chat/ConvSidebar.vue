@@ -3,7 +3,6 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopup from '@/components/ui/UiPopup.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
-import UiBadge from '@/components/ui/UiBadge.vue'
 import { computed, ref } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { AddIcon, ChatIcon, SearchIcon, UserCircleIcon } from 'tdesign-icons-vue-next'
@@ -11,15 +10,15 @@ import { AddIcon, ChatIcon, SearchIcon, UserCircleIcon } from 'tdesign-icons-vue
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { dayOffset, formatHm, formatMonthDay } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
-import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR } from '@/config/avatar'
+import { GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { convApi, searchApi, userApi } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
 import { useWsStore } from '@/stores/ws'
 import type { Conversation, SearchHit, User } from '@/types/proto'
+import ConversationRow from './ConversationRow.vue'
 
 /** 会话 / 联系人列表栏（第二栏，视图由图标栏驱动） */
 const props = defineProps<{ view: 'chats' | 'contacts' }>()
@@ -181,26 +180,6 @@ function convName(c: Conversation): string {
   return c.type === 1 ? (c.peer?.nickname ?? '') : (c.name ?? '')
 }
 
-function convAvatar(c: Conversation): { name: string; color: string; avatar?: string } {
-  return c.type === 1
-    ? {
-        name: c.peer?.nickname ?? '?',
-        color: c.peer?.avatarColor ?? AVATAR_FALLBACK_COLOR,
-        avatar: c.peer?.avatarThumb || c.peer?.avatar,
-      }
-    : { name: c.name ?? '#', color: GROUP_AVATAR_COLOR, avatar: c.avatar }
-}
-
-function fmtTime(ts: string | null): string {
-  if (!ts) return ''
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return ''
-  const off = dayOffset(d)
-  if (off === 0) return formatHm(d)
-  if (off === 1) return t('message.yesterday')
-  return formatMonthDay(d)
-}
-
 // ===== 新建（加好友 / 建群）=====
 // 信息架构：这两个是高频动作，常驻列表栏顶部，不再藏进图标栏的二级菜单。
 const newMenuVisible = ref(false)
@@ -235,26 +214,6 @@ async function doCreateGroup() {
   } finally {
     creatingGroup.value = false
   }
-}
-
-/**
- * 会话列表的预览文案。
- * 图片/语音的 content 是文件地址，直接显示会在列表里出现一串 /uploads/xxx.png，
- * 这里按 msgType 换成占位文案。
- */
-function previewText(c: Conversation): string {
-  // 撤回要先判：服务端给的是「空内容 + recalled 类型」，
-  // 顺序反了会被下面的「空内容 → 暂无消息」挡住
-  if (c.lastMessageType === 'recalled') return t('message.recalledPreview')
-  if (c.lastMessageType === 'encrypted') return t('message.encryptedPreview')
-  if (!c.lastMessagePreview) return t('chat.noMessage')
-  if (c.lastMessageType === 'image') return t('chat.previewImage')
-  if (c.lastMessageType === 'audio') return t('chat.previewVoice')
-  if (c.lastMessageType === 'sticker') return t('chat.previewSticker')
-  if (c.lastMessageType === 'video') return t('chat.previewVideo')
-  if (c.lastMessageType === 'file') return t('message.quoteFile')
-  if (c.lastMessageType === 'chatcard') return t('message.quoteCard')
-  return c.lastMessagePreview
 }
 
 // ===== 会话右键菜单 =====
@@ -363,19 +322,8 @@ function confirmDelete(c: Conversation) {
 }
 
 const sortedConvs = computed(() => {
-  const pinned = new Set(convStore.pinnedIds)
-  // type=3 是系统公告会话：公告走弹窗提醒，不在会话列表里展示
-  let list = convStore.conversations.filter((c) => c.type !== 3).sort((a, b) => {
-    // 置顶优先，其余按最后消息时间倒序
-    const pa = pinned.has(a.id) ? 1 : 0
-    const pb = pinned.has(b.id) ? 1 : 0
-    if (pa !== pb) return pb - pa
-    // ISO8601 UTC 字符串的字典序 == 时间序；localeCompare 走 ICU 比较，
-    // 200 会话每条消息重排 = 上万次 ICU 调用，直接比字符串即可。
-    const ba = b.lastMessageAt ?? ''
-    const aa = a.lastMessageAt ?? ''
-    return ba > aa ? 1 : ba < aa ? -1 : 0
-  })
+  // 系统公告会话在 store 维护的顺序缓存里已排除
+  let list = convStore.orderedConversations
   const f = convStore.filter
   if (f === 'archived') {
     list = list.filter((c) => c.archived)
@@ -491,58 +439,14 @@ const sortedConvs = computed(() => {
 
     <!-- 会话列表 -->
     <div v-else-if="props.view === 'chats'" class="mc-sidebar__list">
-      <button
+      <ConversationRow
         v-for="c in sortedConvs"
         :key="c.id"
-        type="button"
-        class="mc-conv-item"
-        :class="{ active: c.id === convStore.currentConvId, 'is-pinned': c.pinned }"
-        :aria-current="c.id === convStore.currentConvId ? 'true' : undefined"
-        @click="convStore.openConversation(c.id)"
-        @contextmenu.prevent="openConvMenu($event, c)"
-      >
-        <AvatarBadge
-          :name="convAvatar(c).name"
-          :src="convAvatar(c).avatar"
-          :color="convAvatar(c).color"
-          :online="c.type === 1 && c.peer ? ws.onlineUsers.has(c.peer.id) : false"
-        />
-        <span class="mc-conv-item__mid">
-          <span class="mc-conv-item__name">
-            {{ convName(c) }}
-            <!-- 免打扰：名称后一个小铃铛划掉，让人一眼看出「这个不响」 -->
-            <svg
-              v-if="c.muted"
-              class="mc-conv-item__mute"
-              width="11"
-              height="11"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 3.5a2 2 0 0 1 2 2v5.2l2.2 2.6a1 1 0 0 1-.77 1.64H8.57a1 1 0 0 1-.77-1.64L10 10.7V5.5a2 2 0 0 1 2-2Z"
-                stroke="currentColor"
-                stroke-width="1.5"
-              />
-              <path d="M4 4l16 16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            </svg>
-          </span>
-          <span class="mc-conv-item__preview text-secondary">
-            <span v-if="c.mentionUnread" class="mc-conv-item__mention">{{ t('chat.someoneAtMe') }}</span>
-            <span v-else-if="convStore.draftOf(c.id)" class="mc-conv-item__draft">
-              {{ t('chat.draft') }}
-            </span>
-            {{ previewText(c) }}
-          </span>
-        </span>
-        <span class="mc-conv-item__right">
-          <span class="text-placeholder mc-conv-item__time num">{{ fmtTime(c.lastMessageAt) }}</span>
-          <!-- 免打扰：只显示小圆点，不显示数字（避免用未读数制造焦虑） -->
-          <span v-if="c.muted && c.unreadCount > 0" class="mc-conv-item__dot" aria-hidden="true" />
-          <UiBadge v-else-if="c.unreadCount > 0" :count="c.unreadCount" size="small" />
-        </span>
-      </button>
+        :conversation="c"
+        :active="c.id === convStore.currentConvId"
+        @select="convStore.openConversation"
+        @menu="openConvMenu"
+      />
       <div v-if="!sortedConvs.length" class="mc-sidebar__empty">
         <ChatIcon />
         <p>{{ t('chat.noConversation') }}</p>
@@ -559,7 +463,7 @@ const sortedConvs = computed(() => {
         <div class="mc-sidebar__group-label">{{ t('friends.requests') }}</div>
         <div v-for="r in friendsStore.pendingRequests" :key="r.id" class="mc-friend-item">
           <AvatarBadge :name="r.from.nickname" :src="r.from.avatarThumb || r.from.avatar" :color="r.from.avatarColor" :size="32" />
-          <span class="mc-conv-item__name">{{ r.from.nickname }}</span>
+          <span class="mc-sidebar__friend-name">{{ r.from.nickname }}</span>
           <div class="mc-friend-item__actions">
             <UiButton
               size="small"
@@ -592,7 +496,7 @@ const sortedConvs = computed(() => {
           :size="32"
           :online="ws.onlineUsers.has(f.friend.id)"
         />
-        <span class="mc-conv-item__name">{{ f.friend.nickname }}</span>
+        <span class="mc-sidebar__friend-name">{{ f.friend.nickname }}</span>
         <div class="mc-friend-item__actions">
           <UiButton size="small" variant="text" @click="openFriendChat(f.friend.id)">{{ t('friends.send') }}</UiButton>
           <UiButton size="small" variant="text" theme="danger" @click="removeFriend(f.friend.id, f.friend.nickname)">
@@ -813,128 +717,13 @@ const sortedConvs = computed(() => {
   text-overflow: ellipsis;
 }
 
-.mc-conv-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border: none;
-  border-radius: var(--mc-radius-md);
-  background: transparent;
-  /* 注：曾尝试 content-visibility: auto + contain-intrinsic-size 跳过
-     屏幕外项的渲染，实测 100 个会话时 scrollHeight 会从估算值跳变到实测值
-     （滚动条"跳一下"），收益不抵副作用，已回退。消息列表由 DynamicScroller
-     负责虚拟化；会话列表在 100 项量级下 DOM 约 950 节点，实测无卡顿。 */
-  box-sizing: border-box;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background-color var(--mc-dur-fast) var(--mc-ease-out),
-    color var(--mc-dur-fast) var(--mc-ease-out),
-    box-shadow var(--mc-dur-fast) var(--mc-ease-out);
-}
-
-.mc-conv-item:hover {
-  background: var(--td-bg-color-secondarycontainer);
-}
-
-.mc-conv-item:hover :deep(.mc-avatar) {
-  transform: scale(1.04);
-}
-
-/* 选中态用中性灰阶，品牌色留给未读数据；头像加一圈弱高亮作为第二重提示 */
-.mc-conv-item.active {
-  background: var(--td-bg-color-container-active, #ebebeb);
-}
-
-.mc-conv-item.active :deep(.mc-avatar) {
-  box-shadow: 0 0 0 2px var(--mc-selection);
-}
-
-/* 置顶：左侧一条品牌色细线。
-   用 inset 阴影而不是 ::before —— 容器是 flex，伪元素加绝对定位在这里不稳。 */
-.mc-conv-item.is-pinned {
-  box-shadow: inset 2px 0 0 var(--td-brand-color);
-}
-
-.mc-conv-item:focus-visible {
-  outline: 2px solid var(--td-brand-color);
-  outline-offset: -2px;
-}
-
-.mc-conv-item__mid {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.mc-conv-item__name {
+.mc-sidebar__friend-name {
   display: block;
-  /* 之前没定义字号，靠继承拿到 16px（比预览的 12px 大了一档多）。
-     列表标题按规范用 emphasis 档：14px / 500。 */
   font-size: var(--mc-fs-emphasis);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.mc-conv-item.active .mc-conv-item__name {
-  font-weight: 600;
-}
-
-.mc-conv-item__preview {
-  display: block;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mc-conv-item__right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.mc-conv-item__time {
-  font-size: 11px;
-}
-
-/* 免打扰 / @我 / 草稿 三个小标记 */
-.mc-conv-item__mute {
-  flex-shrink: 0;
-  margin-left: 4px;
-  vertical-align: -1px;
-  color: var(--td-text-color-placeholder);
-}
-
-.mc-conv-item__mention,
-.mc-conv-item__draft {
-  margin-right: 3px;
-}
-
-.mc-conv-item__mention {
-  color: var(--td-error-color);
-}
-
-.mc-conv-item__draft {
-  color: var(--td-brand-color);
-}
-
-/* 免打扰只显示小圆点 */
-.mc-conv-item__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--td-error-color);
 }
 
 .mc-friend-item {
