@@ -589,7 +589,7 @@ type ServerFrame =
 ## 9. 后端核心：发消息链路、性能与扩展
 
 ### 9.1 发消息链路
-1. 校验：会话成员、封禁状态、限流；`client_msg_id` 幂等去重。
+1. 校验：会话成员、封禁状态、限流。`client_msg_id` 的幂等由唯一索引兜底：正常新消息直接进入写事务，只有命中唯一键冲突（并发重发 / 断线重试）时才回查并回放原消息，避免每条正常消息先做一次无效 SELECT。
 2. 同一事务写 `messages`（拿 id）、批量 upsert 成员的 `user_conversations`（last_message；非发送者 `unread_count+1`）与一条 `message_outbox` 事件。
 3. 后台 outbox worker 消费事件：fan-out `message` 帧；未读接收者额外推 `conv_change`；离线成员发 Web Push；触发 `message:new` 插件事件。
 4. 打开会话上报 read 时：清 `unread_count`、写 `last_read_message_id`，并向其他在线成员推 `read` 帧。
@@ -607,6 +607,7 @@ type ServerFrame =
 - **配置解析结果缓存**：`Ops()` 在每个请求至少被调用两次（维护中间件 + handler），解析结果用 `atomic.Pointer` 缓存，`Save/Invalidate` 时置空；否则每次都要深拷贝配置 map 并解析 ~20 个键。
 - **鉴权不拉大字段**：REST Auth 走 `ByIDNoAvatar()`（省略 256KB 的 avatar MEDIUMTEXT，但保留 password_hash / 2FA 列以支持 `Save(me)` 与密码再认证），需要显示头像的 `GET /me`、`UpdateMe` 单独取完整行；`/uploads` 媒体鉴权与 WS 状态复核用更小的 `ByIDBasic()`。
 - **短 TTL 缓存与即时失效**：会话成员列表（30s，`ws/membercache.go`）与 presence / user_change 受众集合（20s，`ws/presence.go`）走短 TTL，REST 侧成员增减 / 好友增删经 `InvalidateMembers` / `InvalidateRelated` 即时失效，TTL 只兜未接线的直改库路径；两者都随 `Hub.Run` 每 5 分钟清扫过期条目，避免长运行站点内存单调增长。
+- **发消息只取一次成员列表**：单聊拉黑检查与后续 @ 校验、收件箱扇出共用 `MemberUserIDsCached` 返回的成员 id；单聊对端直接在内存中找，不再为拉黑额外查一次 `OtherMemberID`。配合唯一索引幂等，成功发送一条单聊消息比旧实现少 2 次数据库往返，群聊少 1 次。
 - **索引补齐**：`messages(sender_id)`（后台按发送者统计，迁移 `0021`）、`messages(conversation_id)`（游标分页，InnoDB 二级索引叶子含主键即等效 `(conversation_id, id)`）、`(conversation_id, client_msg_id)` 唯一（幂等）、`friends (friend_id, status)`（好友反查 / presence，迁移 `0031`）。
 - **消息 outbox 与 fan-out 解耦**：发送者 readPump 只负责校验与事务落库，不再同步遍历成员广播；worker 顺序消费同一会话事件，避免大群 fan-out 阻塞后续帧。
 - 每连接 send channel（256）+ 写超时，慢消费者踢出；读/写 pump 分离。

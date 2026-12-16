@@ -8,7 +8,6 @@ import { ArrowLeftIcon, ChatIcon } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import MessageComposer from './MessageComposer.vue'
-import E2EEPanel from './E2EEPanel.vue'
 import { useE2EEStore } from '@/stores/e2ee'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { pluginHost, whenPluginHost } from '@/composables/pluginHostLazy'
@@ -40,6 +39,8 @@ const prefs = usePrefsStore()
 
 /** 图片灯箱只在点开预览时使用，按需加载，不让所有聊天首屏为它买单 */
 const ImageLightbox = defineAsyncComponent(() => import('@/components/common/ImageLightbox.vue'))
+/** E2EE 设置面板同样是低频路径：未打开时连面板代码都不下载 */
+const E2EEPanel = defineAsyncComponent(() => import('./E2EEPanel.vue'))
 const ws = useWsStore()
 const siteStore = useSiteStore()
 const e2eePanelVisible = ref(false)
@@ -1334,7 +1335,7 @@ provide(messageRowKey, {
         </div>
       </div>
     </Teleport>
-    <E2EEPanel v-model:visible="e2eePanelVisible" />
+    <E2EEPanel v-if="e2eePanelVisible" v-model:visible="e2eePanelVisible" />
   </section>
 </template>
 

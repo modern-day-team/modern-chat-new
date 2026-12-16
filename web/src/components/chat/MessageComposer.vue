@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopup from '@/components/ui/UiPopup.vue'
@@ -14,9 +14,11 @@ import { useConversationsStore } from '@/stores/conversations'
 import { useE2EEStore } from '@/stores/e2ee'
 import { useSiteStore } from '@/stores/site'
 import type { AgentBrief, ConversationMember } from '@/types/proto'
-import AgentApprovalDialog from './AgentApprovalDialog.vue'
-import AgentManagerDialog from './AgentManagerDialog.vue'
 import UploadProgressStack from './UploadProgressStack.vue'
+
+/** Agent 管理与审批都是低频弹窗：只在真正打开时加载，不占聊天首屏 */
+const AgentManagerDialog = defineAsyncComponent(() => import('./AgentManagerDialog.vue'))
+const AgentApprovalDialog = defineAsyncComponent(() => import('./AgentApprovalDialog.vue'))
 
 const convStore = useConversationsStore()
 /**
@@ -1052,11 +1054,16 @@ function onKeydown(e: KeyboardEvent) {
       </div>
     </div>
     <AgentManagerDialog
+      v-if="managerOpen"
       v-model:visible="managerOpen"
       :conv-id="myConvId"
       :preset="agents.managerPreset"
     />
-    <AgentApprovalDialog :approval="pendingApproval" @decision="onApprovalDecision" />
+    <AgentApprovalDialog
+      v-if="pendingApproval"
+      :approval="pendingApproval"
+      @decision="onApprovalDecision"
+    />
   </footer>
 </template>
 
