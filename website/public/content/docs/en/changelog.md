@@ -6,7 +6,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
-## [Unreleased]
+## [0.14.0] — 2026-12-16
 
 ### Fixed
 - **E2EE table names did not match migrations**: GORM derived `e2_ee_*` names for `E2EEIdentity` / `E2EEConvKey` / `E2EEProtectedURL`, while migration 0042 creates `e2ee_*`. Development AutoMigrate silently created its own tables, but production databases built from migrations failed all identity, wrapped-key and protected-media queries with `Table doesn't exist`. The three models now declare explicit `TableName()` values, their index names match the migration, and a regression test locks the naming down.

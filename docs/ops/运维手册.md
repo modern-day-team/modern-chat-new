@@ -476,7 +476,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 2. **WS 压测**：`scripts/baseline-ws.k6.js`（需 k6 ≥ 0.50，在独立压测机运行，**不要压生产的唯一实例**）：
 
    ```bash
-   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.13.2' \
+   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.14.0' \
    K6_TOKEN='<已登录用户 JWT>' \
    k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
    ```
