@@ -55,6 +55,13 @@ type shard struct {
 	conns map[uint]map[*Client]struct{} // userID -> 该用户全部连接
 }
 
+// onlineCounter 用户当前连接数。放在 sync.Map 里供 ToUsers 在取分片锁前
+// 快速跳过离线用户：presence / user_change 的相关受众可达上万，其中大部分
+// 并不在线，逐个获取分片锁只为读一个空 map 是纯浪费。
+type onlineCounter struct {
+	n atomic.Int32
+}
+
 // Deps Hub 依赖：stores + 消息限流器。
 type Deps struct {
 	Convs      *store.ConversationStore
@@ -144,6 +151,10 @@ type EventSubscriber interface {
 // Hub 在线连接注册表（按用户分片锁）。
 type Hub struct {
 	shards [ShardCount]*shard
+	// onlineUsers 用户级在线连接计数（uid -> *onlineCounter）。与 shards 的
+	// 变更在同一条分片锁内置维护；ToUsers 读取时允许短暂陈旧：即使读到 1
+	// 后连接恰好注销，后续分片锁内也会看到空集并跳过，不会向已关闭 channel 投递。
+	onlineUsers sync.Map
 	// presenceMu 上下线广播的分片互斥（F1）：同一用户的 online/offline 广播
 	// 串行化，避免重连竞态导致好友端在线状态颠倒。
 	presenceMu [ShardCount]sync.Mutex
@@ -454,10 +465,15 @@ func (h *Hub) releaseIPSlot(ip string) {
 func (h *Hub) Register(c *Client) {
 	s := h.shards[c.UserID%ShardCount]
 	s.mu.Lock()
-	if s.conns[c.UserID] == nil {
-		s.conns[c.UserID] = make(map[*Client]struct{})
+	set := s.conns[c.UserID]
+	if set == nil {
+		set = make(map[*Client]struct{})
+		s.conns[c.UserID] = set
 	}
-	s.conns[c.UserID][c] = struct{}{}
+	if _, exists := set[c]; !exists {
+		set[c] = struct{}{}
+		h.addOnlineLocked(c.UserID)
+	}
 	s.mu.Unlock()
 	slog.Debug("ws register", "uid", c.UserID)
 }
@@ -471,11 +487,18 @@ func (h *Hub) Register(c *Client) {
 func (h *Hub) Unregister(c *Client) {
 	s := h.shards[c.UserID%ShardCount]
 	s.mu.Lock()
+	wasRegistered := false
 	if set, ok := s.conns[c.UserID]; ok {
-		delete(set, c)
-		if len(set) == 0 {
-			delete(s.conns, c.UserID)
+		if _, exists := set[c]; exists {
+			delete(set, c)
+			wasRegistered = true
+			if len(set) == 0 {
+				delete(s.conns, c.UserID)
+			}
 		}
+	}
+	if wasRegistered {
+		h.removeOnlineLocked(c.UserID)
 	}
 	// 持写锁期间关闭：ToUsers 只在读锁内投递，二者互斥；且连接已从
 	// 注册表摘除，不会再有新的投递落到这个已关闭的 channel 上。
@@ -488,6 +511,27 @@ func (h *Hub) Unregister(c *Client) {
 	// 断线（含被踢）结束该设备参与的通话并通知对端。必须在分片锁外调用：
 	// endCallForDevice 内部会取其它分片锁做广播，锁内调用会死锁。
 	h.endCallForDevice(c.UserID, c.sid, "disconnect")
+}
+
+// addOnlineLocked / removeOnlineLocked 必须由对应分片的写锁保护。
+// 同一用户的所有连接都落在同一分片，因此计数不会被并发交错破坏。
+func (h *Hub) addOnlineLocked(uid uint) {
+	v, ok := h.onlineUsers.Load(uid)
+	if !ok {
+		v = &onlineCounter{}
+		h.onlineUsers.Store(uid, v)
+	}
+	v.(*onlineCounter).n.Add(1)
+}
+
+func (h *Hub) removeOnlineLocked(uid uint) {
+	v, ok := h.onlineUsers.Load(uid)
+	if !ok {
+		return
+	}
+	if v.(*onlineCounter).n.Add(-1) <= 0 {
+		h.onlineUsers.Delete(uid)
+	}
 }
 
 // KickUser 强制断开某用户的全部既有连接（封禁 / 重置密码后 tv 已失效）。
@@ -611,10 +655,8 @@ func (c *Client) requestKick(flush bool) {
 
 // Online 用户是否有在线连接。
 func (h *Hub) Online(userID uint) bool {
-	s := h.shards[userID%ShardCount]
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.conns[userID]) > 0
+	v, ok := h.onlineUsers.Load(userID)
+	return ok && v.(*onlineCounter).n.Load() > 0
 }
 
 // ToUsers 向一组在线用户的全部连接推帧（序列化一次）。
@@ -632,6 +674,11 @@ func (h *Hub) ToUsers(userIDs []uint, frame any) {
 	// slow 收集跨分片发现的慢消费者：锁外关闭，避免在 RLock 内 close。
 	var slow []*Client
 	for _, uid := range userIDs {
+		// 离线用户直接跳过，不获取分片锁：presence 的相关受众常以万计，
+		// 其中在线者只是少数，逐个锁空 map 会成为重连风暴的放大器。
+		if v, ok := h.onlineUsers.Load(uid); !ok || v.(*onlineCounter).n.Load() <= 0 {
+			continue
+		}
 		s := h.shards[uid%ShardCount]
 		s.mu.RLock()
 		for c := range s.conns[uid] {
@@ -679,6 +726,11 @@ func (h *Hub) Close() {
 		}
 		s.mu.Unlock()
 	}
+	// 注册表已清空：在线索引一并释放，避免 Close 后残留计数。
+	h.onlineUsers.Range(func(key, _ any) bool {
+		h.onlineUsers.Delete(key)
+		return true
+	})
 	for _, c := range all {
 		// 优雅停机：先发一个 1001(going away) 关闭帧并带上重试提示，让客户端
 		// 区分「服务端排水」与「网络闪断」——前者可立即按退避重连，不必等握手

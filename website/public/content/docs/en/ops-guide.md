@@ -450,7 +450,7 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 
 Every performance change must be compared against a baseline under the **same load and deployment shape** — averages alone are not evidence. The baseline has three parts:
 
-1. **Microbenchmarks**: `cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics`. Covers rate-limit `NormalizeIP` (IPv4/IPv6/invalid) and metrics `render`; compare `ns/op` and `B/op` for regressions.
+1. **Microbenchmarks**: `cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics ./internal/ws`. Covers rate-limit `NormalizeIP` (IPv4/IPv6/invalid), metrics `render`, WS plaintext length validation and fanout routing; compare `ns/op`, `B/op` and `allocs/op` for regressions.
 2. **WS load test**: `scripts/baseline-ws.k6.js` (k6 ≥ 0.50, run on a separate load machine, **never against the sole production instance**):
 
    ```bash

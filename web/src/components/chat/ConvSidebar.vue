@@ -3,9 +3,11 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopup from '@/components/ui/UiPopup.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { AddIcon, ChatIcon, SearchIcon, UserCircleIcon } from 'tdesign-icons-vue-next'
+import { RecycleScroller } from 'vue-virtual-scroller'
+import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
@@ -337,6 +339,46 @@ const sortedConvs = computed(() => {
   return list
 })
 
+// 固定行高 + 复用可见行：500 个会话不再常驻 500 棵 DOM 子树。行高由
+// ConversationRow 的 60px + cell 上下各 2px 组成，改样式时要同步改这里。
+const CONV_ITEM_SIZE = 64
+const convScroller = ref<{
+  scrollToItem: (index: number, options?: ScrollToOptions) => void
+} | null>(null)
+let visibleStart = 0
+let visibleEnd = 20
+
+function onScrollerUpdate(
+  _start: number,
+  _end: number,
+  nextVisibleStart: number,
+  nextVisibleEnd: number,
+) {
+  visibleStart = nextVisibleStart
+  visibleEnd = nextVisibleEnd
+}
+
+function revealActiveConversation(force = false) {
+  if (props.view !== 'chats') return
+  const id = convStore.currentConvId
+  if (id == null) return
+  void nextTick(() => {
+    const index = sortedConvs.value.findIndex((c) => c.id === id)
+    // 点击已在视口内的会话时不要把它强行滚到顶部；只有当前项在视口外
+    // （或刚切回会话视图）才定位。
+    if (index >= 0 && (force || index < visibleStart || index >= visibleEnd)) {
+      convScroller.value?.scrollToItem(index)
+    }
+  })
+}
+
+watch(() => convStore.currentConvId, () => revealActiveConversation())
+watch(() => props.view, () => {
+  visibleStart = 0
+  visibleEnd = 20
+  revealActiveConversation(true)
+})
+
 </script>
 
 <template>
@@ -438,16 +480,31 @@ const sortedConvs = computed(() => {
     </div>
 
     <!-- 会话列表 -->
-    <div v-else-if="props.view === 'chats'" class="mc-sidebar__list">
-      <ConversationRow
-        v-for="c in sortedConvs"
-        :key="c.id"
-        :conversation="c"
-        :active="c.id === convStore.currentConvId"
-        @select="convStore.openConversation"
-        @menu="openConvMenu"
-      />
-      <div v-if="!sortedConvs.length" class="mc-sidebar__empty">
+    <div v-else-if="props.view === 'chats'" class="mc-sidebar__list mc-sidebar__list--virtual">
+      <RecycleScroller
+        v-if="sortedConvs.length"
+        ref="convScroller"
+        class="mc-sidebar__scroller"
+        :items="sortedConvs"
+        :item-size="CONV_ITEM_SIZE"
+        key-field="id"
+        :buffer="400"
+        @update="onScrollerUpdate"
+      >
+        <template #before><div class="mc-sidebar__edge" /></template>
+        <template #default="{ item }">
+          <div class="mc-sidebar__conv-cell">
+            <ConversationRow
+              :conversation="item"
+              :active="item.id === convStore.currentConvId"
+              @select="convStore.openConversation"
+              @menu="openConvMenu"
+            />
+          </div>
+        </template>
+        <template #after><div class="mc-sidebar__edge mc-sidebar__edge--after" /></template>
+      </RecycleScroller>
+      <div v-else class="mc-sidebar__empty">
         <ChatIcon />
         <p>{{ t('chat.noConversation') }}</p>
       </div>
@@ -594,6 +651,32 @@ const sortedConvs = computed(() => {
   overflow-y: auto;
   padding: 6px 8px 12px;
   animation: mc-fade-up var(--mc-dur-base) var(--mc-ease-out);
+}
+
+.mc-sidebar__list--virtual {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.mc-sidebar__scroller {
+  flex: 1;
+  min-height: 0;
+}
+
+.mc-sidebar__conv-cell {
+  height: 64px;
+  padding: 2px 8px;
+  box-sizing: border-box;
+}
+
+.mc-sidebar__edge {
+  height: 6px;
+}
+
+.mc-sidebar__edge--after {
+  height: 12px;
 }
 
 .mc-sidebar__group-label {

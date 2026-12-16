@@ -101,6 +101,13 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const identity = ref<string | null>(null)
   // 会话密钥缓存：convId -> base64url(CK)
   const convKeys = ref<Record<number, string>>({})
+  // 同一会话的取钥请求合并：打开含 30–100 条密文历史的会话时，
+  // mergeServerPage 会逐条触发 decrypt，旧实现会并发发出同样数量的
+  // getConvKey 请求。in-flight 只保留到 Promise 落定，失败也允许下一条重试。
+  const keyFlights = new Map<number, Promise<boolean>>()
+  // 登出/擦除时递增，丢弃仍在途的取钥结果，避免旧账号的会话密钥在
+  // 重新登录后回填到同一 convId 的内存缓存。
+  let runtimeEpoch = 0
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
   const enabled = ref<Record<number, boolean>>({})
 
@@ -166,8 +173,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 检查某会话是否启用 E2EE，并同步本地开关。 */
   async function refreshEnabled(convId: number): Promise<boolean> {
+    const epoch = runtimeEpoch
     try {
       const info = await e2eeApi.getConvKey(convId)
+      if (epoch !== runtimeEpoch) return false
       enabled.value[convId] = info.enabled
       return info.enabled
     } catch {
@@ -188,11 +197,9 @@ export const useE2EEStore = defineStore('e2ee', () => {
    * 若服务端尚无封装（首次开启），生成 CK 并为每位成员包装分发。
    * 返回是否成功拿到可用的会话密钥。
    */
-  async function ensureKey(convId: number): Promise<boolean> {
-    const cached = convKeys.value[convId]
-    if (cached) return true
+  async function loadKey(convId: number): Promise<boolean> {
     if (!identity.value) return false
-    const myPriv = base64UrlToBytes(identity.value)
+    const epoch = runtimeEpoch
 
     let info: Awaited<ReturnType<typeof e2eeApi.getConvKey>>
     try {
@@ -200,14 +207,23 @@ export const useE2EEStore = defineStore('e2ee', () => {
     } catch {
       return false
     }
+    if (epoch !== runtimeEpoch) return false
     enabled.value[convId] = info.enabled
 
     if (info.found && info.fromPublicKey && info.wrappedKey) {
-      const { unwrapConversationKey } = await loadConversationCrypto()
-      const ck = await unwrapConversationKey(info.wrappedKey, myPriv, info.fromPublicKey, convId)
-      convKeys.value[convId] = bytesToBase64Url(ck)
-      writeLocal(ckKey(convId), convKeys.value[convId])
-      return true
+      try {
+        const myPriv = base64UrlToBytes(identity.value)
+        const { unwrapConversationKey } = await loadConversationCrypto()
+        const ck = await unwrapConversationKey(info.wrappedKey, myPriv, info.fromPublicKey, convId)
+        if (epoch !== runtimeEpoch) return false
+        convKeys.value[convId] = bytesToBase64Url(ck)
+        writeLocal(ckKey(convId), convKeys.value[convId])
+        return true
+      } catch {
+        // 密钥封装损坏 / 身份不匹配：不要抛出未处理 rejection，调用方按
+        // 「暂时无法解密」占位；下次打开会话仍可重试。
+        return false
+      }
     }
 
     // 已有本地 CK（换设备尚未分发的兜底）：直接采用
@@ -219,18 +235,36 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return false
   }
 
+  function ensureKey(convId: number): Promise<boolean> {
+    if (convKeys.value[convId]) return Promise.resolve(true)
+    const inflight = keyFlights.get(convId)
+    if (inflight) return inflight
+    const flight = loadKey(convId)
+    keyFlights.set(convId, flight)
+    const cleanup = () => {
+      // 只清理自己：极端情况下登出/重登后同 key 已经有新的 flight。
+      if (keyFlights.get(convId) === flight) keyFlights.delete(convId)
+    }
+    void flight.then(cleanup, cleanup)
+    return flight
+  }
+
   /** 开启会话 E2EE：生成 CK、为所有成员包装分发、通知服务端开启。 */
   async function enable(convId: number): Promise<boolean> {
     if (!identity.value) return false
+    const epoch = runtimeEpoch
     const [{ publicKeyOf }, { generateConversationKey, wrapConversationKey }] = await Promise.all([
       loadIdentityCrypto(),
       loadConversationCrypto(),
     ])
+    if (epoch !== runtimeEpoch || !identity.value) return false
     const myPriv = base64UrlToBytes(identity.value)
     const myPub = publicKeyOf(myPriv)
     const members = await convApi.members(convId)
+    if (epoch !== runtimeEpoch) return false
     const ids = members.map((m) => m.userId).filter((id) => id > 0)
     const pubsResp = await e2eeApi.getIdentities(ids)
+    if (epoch !== runtimeEpoch) return false
     const ck = generateConversationKey()
     const keys: { toUserId: number; wrappedKey: string }[] = []
     for (const uid of ids) {
@@ -240,8 +274,11 @@ export const useE2EEStore = defineStore('e2ee', () => {
       keys.push({ toUserId: uid, wrappedKey: wrapped })
     }
     if (!keys.length) return false
+    if (epoch !== runtimeEpoch) return false
     await e2eeApi.putConvKeys(convId, myPub, keys)
+    if (epoch !== runtimeEpoch) return false
     await e2eeApi.setEnabled(convId, true)
+    if (epoch !== runtimeEpoch) return false
     convKeys.value[convId] = bytesToBase64Url(ck)
     writeLocal(ckKey(convId), convKeys.value[convId])
     enabled.value[convId] = true
@@ -306,9 +343,11 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 登出清理全部内存密钥（本机加密 blob 保留，下次登录解锁）。 */
   function resetRuntime() {
+    runtimeEpoch += 1
     identity.value = null
     convKeys.value = {}
     enabled.value = {}
+    keyFlights.clear()
   }
 
   /** 彻底清除本机身份与所有会话密钥（危险操作）。 */
