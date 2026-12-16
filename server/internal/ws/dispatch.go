@@ -273,7 +273,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, fmt.Sprintf("消息需为 1-%d 个字符", maxLen), f.ClientMsgID)
 		return
 	}
-	content := []rune(f.Content)
+	content := f.Content
 	if f.MsgType == "chatcard" && len(f.Content) > maxCardContentBytes {
 		h.sendError(c, "聊天记录内容过大，请减少选中消息", f.ClientMsgID)
 		return
@@ -290,7 +290,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, "msgType 不合法", f.ClientMsgID)
 		return
 	}
-	if !cipher && msgType == "text" && hitBlockedWord(ops.BlockedWords, string(content)) {
+	if !cipher && msgType == "text" && hitBlockedWord(ops.BlockedWords, content) {
 		h.sendError(c, "消息包含敏感词，请修改后重发", f.ClientMsgID)
 		return
 	}
@@ -300,7 +300,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	// 必须放在归属校验之前，否则归一化后的地址会被 Owns 判成外链，整条消息被拒。
 	if !cipher {
 		if n, ok := h.deps.Storage.(service.URLNormalizer); ok && n != nil {
-			content = []rune(n.NormalizeURL(string(content)))
+			content = n.NormalizeURL(content)
 		}
 	}
 	ownsMedia := func(s string) bool {
@@ -311,7 +311,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	}
 	// 卡片的 content 是 JSON 快照：敏感词藏在 JSON 字段里，普通文本分支拦不到；
 	// 快照里的媒体 URL 也必须校验归属，否则可借卡片加载外部资源。
-	if !cipher && msgType == "chatcard" && !validChatCard(string(content), ops.BlockedWords, ownsMedia) {
+	if !cipher && msgType == "chatcard" && !validChatCard(content, ops.BlockedWords, ownsMedia) {
 		h.sendError(c, "聊天记录内容不合法，请减少选中消息后重试", f.ClientMsgID)
 		return
 	}
@@ -319,7 +319,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	// 不校验的话用户可以塞 https://evil.com/x.mp4，接收方客户端会去加载外部资源
 	// （泄露 IP、可被打点统计），而消息看起来完全正常。
 	if !cipher && (msgType == "image" || msgType == "audio" || msgType == "sticker" || msgType == "video" || msgType == "file") {
-		if !ownsMedia(string(content)) {
+		if !ownsMedia(content) {
 			h.sendError(c, "媒体消息的内容必须是本站上传地址", f.ClientMsgID)
 			return
 		}
@@ -372,7 +372,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		SenderID:       c.UserID,
 		ClientMsgID:    f.ClientMsgID,
 		MsgType:        msgType,
-		Content:        string(content),
+		Content:        content,
 		ReplyToID:      replyTo,
 		Mentions:       mentions,
 		Forwarded:      f.Forwarded,
@@ -693,12 +693,12 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		h.sendError(c, fmt.Sprintf("消息需为 1-%d 个字符", maxLen))
 		return
 	}
-	content := []rune(f.Content)
-	if !cipher && hitBlockedWord(ops.BlockedWords, string(content)) {
+	content := f.Content
+	if !cipher && hitBlockedWord(ops.BlockedWords, content) {
 		h.sendError(c, "消息包含敏感词，请修改后重发")
 		return
 	}
-	now, err := h.deps.Messages.UpdateContent(msg.ID, string(content))
+	now, err := h.deps.Messages.UpdateContent(msg.ID, content)
 	if err != nil {
 		slog.Error("ws edit update", "err", err.Error(), "msg", msg.ID)
 		h.sendError(c, "服务器开小差了，请稍后再试")
@@ -712,7 +712,7 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		"type":     "message_update",
 		"id":       msg.ID,
 		"convId":   msg.ConversationID,
-		"content":  string(content),
+		"content":  content,
 		"editedAt": now.UTC().Format(time.RFC3339Nano),
 	})
 	slog.Debug("message edited", "msg", msg.ID, "conv", msg.ConversationID, "uid", c.UserID)
@@ -731,7 +731,7 @@ func (h *Hub) handleReaction(c *Client, f *clientFrame) {
 		return
 	}
 	emoji := strings.TrimSpace(f.Emoji)
-	if n := len([]rune(emoji)); n < 1 || n > 4 {
+	if n := utf8.RuneCountInString(emoji); n < 1 || n > 4 {
 		h.sendError(c, "表情不合法")
 		return
 	}
