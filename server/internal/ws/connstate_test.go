@@ -2,6 +2,7 @@ package ws
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -102,5 +103,98 @@ func TestCachedConnStateCachesExplicitRejection(t *testing.T) {
 	}
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("明确拒绝结果应在 TTL 内共享，实际查库 %d 次", got)
+	}
+}
+
+func TestConnStateFlightsPanicWakesWaitersAndCleansUp(t *testing.T) {
+	g := newConnStateFlights()
+	key := connStateKey{uid: 15, sid: "sid-15", tv: 1}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	leaderDone := make(chan struct{})
+	leaderResult := make(chan connStateResult, 1)
+	var calls atomic.Int64
+
+	go func() {
+		defer close(leaderDone)
+		result, _ := g.Do(key, func() (connStateResult, time.Time) {
+			calls.Add(1)
+			close(entered)
+			<-release
+			panic("lookup panic")
+		})
+		leaderResult <- result
+	}()
+	<-entered
+
+	const waiters = 16
+	results := make(chan connStateResult, waiters)
+	var ready sync.WaitGroup
+	var done sync.WaitGroup
+	ready.Add(waiters)
+	done.Add(waiters)
+	for i := 0; i < waiters; i++ {
+		go func() {
+			defer done.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					results <- connStateResult{err: errors.New("waiter unexpectedly became leader")}
+				}
+			}()
+			ready.Done()
+			result, _ := g.Do(key, func() (connStateResult, time.Time) {
+				calls.Add(1)
+				panic("waiter became leader")
+			})
+			results <- result
+		}()
+	}
+	ready.Wait()
+	// 让 16 个 waiter 都进入 <-c.done；leader 释放后它们必须被唤醒。
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+
+	finished := make(chan struct{})
+	go func() {
+		done.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("conn state flight panic 后等待者永久阻塞")
+	}
+	close(results)
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("panic 后只应执行一次查询，实际 %d 次", got)
+	}
+	<-leaderDone
+	gotLeader := <-leaderResult
+	if gotLeader.err == nil {
+		t.Fatal("leader 也应收到控制面错误，不能把 panic 当复核成功")
+	}
+	if !strings.Contains(gotLeader.err.Error(), "panic") {
+		t.Fatalf("leader 错误应说明 panic，实际 %v", gotLeader.err)
+	}
+	for result := range results {
+		if result.err == nil {
+			t.Fatal("waiters 应收到控制面错误，而不是被当作复核成功")
+		}
+	}
+
+	var nextCalls atomic.Int64
+	result, checkedAt := g.Do(key, func() (connStateResult, time.Time) {
+		nextCalls.Add(1)
+		return connStateResult{}, time.Now()
+	})
+	if result.err != nil {
+		t.Fatalf("panic 清理后下一次查询应成功：%v", result.err)
+	}
+	if checkedAt.IsZero() {
+		t.Fatal("下一次查询应返回真实 checkedAt")
+	}
+	if got := nextCalls.Load(); got != 1 {
+		t.Fatalf("panic 清理后应允许新 flight，实际执行 %d 次", got)
 	}
 }

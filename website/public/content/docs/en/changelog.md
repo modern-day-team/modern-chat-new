@@ -8,6 +8,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- **WS connection-state flight panic no longer blocks waiters forever**: if the leader of `connStateFlights.Do` panicked (or called `runtime.Goexit`) during the lookup, the in-flight entry was never removed and `done` was never closed, leaving other connections in the same session blocked on `<-c.done` forever. Deferred cleanup now always removes the entry and wakes waiters, converts the panic into a control-plane error shared by the leader and all waiters, and follows the existing failure path of not caching the result and retrying on the next frame. A race regression test covers 16 concurrent waiters, the leader's error result and re-issuing the same key. No database migration is required.
+
 ### Performance
 
 - **WS send path saves another 1–2 database round trips**: normal new messages no longer perform an upfront `ByClientMsg` idempotency SELECT. The `(conversation_id, client_msg_id)` unique index remains the source of truth, and the original message is only re-read after an actual conflict from a concurrent resend or reconnect retry. Direct-chat block checks reuse the member list already needed by the frame to derive the peer instead of calling `OtherMemberID` again. A successful direct message saves 2 database round trips and a group message saves 1, while idempotent replay, reply previews, block checks and blocked-word validation keep the same behavior. Real-MySQL integration: all 17 tests pass, including `clientMsgId` replay and direct-chat blocking.

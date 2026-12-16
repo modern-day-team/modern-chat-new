@@ -1,6 +1,9 @@
 package ws
 
 import (
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -31,7 +34,10 @@ func newConnStateFlights() *connStateFlights {
 	return &connStateFlights{calls: make(map[connStateKey]*connStateCall)}
 }
 
-func (g *connStateFlights) Do(key connStateKey, fn func() (connStateResult, time.Time)) (connStateResult, time.Time) {
+func (g *connStateFlights) Do(
+	key connStateKey,
+	fn func() (connStateResult, time.Time),
+) (result connStateResult, checkedAt time.Time) {
 	g.mu.Lock()
 	if c, ok := g.calls[key]; ok {
 		g.mu.Unlock()
@@ -42,13 +48,36 @@ func (g *connStateFlights) Do(key connStateKey, fn func() (connStateResult, time
 	g.calls[key] = c
 	g.mu.Unlock()
 
-	c.result, c.checkedAt = fn()
+	completed := false
+	defer func() {
+		// fn panic / Goexit 时也必须删除 in-flight 项并唤醒等待者，否则同会话
+		// 的其它连接会永久阻塞在 <-c.done。这里把异常转换为错误结果，沿用
+		// checkConnState 的「查询失败不缓存、下一帧重试」路径。命名返回值
+		// 保证 leader 与等待者看到同一份失败结果，不会把 panic 当成功放行。
+		if !completed {
+			panicValue := recover()
+			if panicValue == nil {
+				slog.Error("conn state flight aborted")
+				result = connStateResult{err: fmt.Errorf("conn state lookup aborted")}
+			} else {
+				slog.Error("conn state flight panic",
+					"panic", panicValue, "stack", string(debug.Stack()))
+				result = connStateResult{err: fmt.Errorf("conn state lookup panic: %v", panicValue)}
+			}
+			checkedAt = time.Now()
+			c.result, c.checkedAt = result, checkedAt
+		}
 
-	g.mu.Lock()
-	delete(g.calls, key)
-	g.mu.Unlock()
-	close(c.done)
-	return c.result, c.checkedAt
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+
+	result, checkedAt = fn()
+	completed = true
+	c.result, c.checkedAt = result, checkedAt
+	return result, checkedAt
 }
 
 // cachedConnState 返回连接状态复核结果和「真实查库时刻」。
