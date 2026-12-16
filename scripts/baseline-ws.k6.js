@@ -8,7 +8,7 @@
  *   3. drain        —— 服务端优雅停机（Hub.Close 发 1001）：客户端能否按退避快速重连。
  *
  * 运行（本机未装 k6，需在压测机执行；不要在生产的唯一实例上跑）：
- *   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.13.2' \
+ *   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.14.0' \
  *   K6_TOKEN='<已登录用户的 JWT>' \
  *   k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
  *   万级连接：K6_VUS=10000 K6_START_VUS=50 k6 run ...（需分布式来源 IP）

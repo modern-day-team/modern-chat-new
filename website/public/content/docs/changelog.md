@@ -6,7 +6,7 @@
 
 ---
 
-## [未发布]
+## [0.14.0] — 2026-12-16
 
 ### 修复
 - **E2EE 表名与迁移不一致**：GORM 默认把 `E2EEIdentity` / `E2EEConvKey` / `E2EEProtectedURL` 命名为 `e2_ee_*`，而迁移 0042 建的是 `e2ee_*`。开发期 AutoMigrate 自建同名表掩盖了问题，生产按迁移建库后身份、密钥封装与受保护媒体查询都会报 `Table doesn't exist`。三个模型现在显式 `TableName()`，索引名也与迁移对齐，并补回归测试锁住命名。
