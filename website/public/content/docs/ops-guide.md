@@ -472,7 +472,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 任何性能优化都要在**同一负载、同一部署形态**下对比基线，不能只看平均分。基线由三部分组成：
 
-1. **微基准**：`cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics`。覆盖限流 `NormalizeIP`（IPv4/IPv6/非法）与 `/api/metrics` 的 `render`，对比 `ns/op` 与 `B/op` 是否退化。
+1. **微基准**：`cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics ./internal/ws`。覆盖限流 `NormalizeIP`（IPv4/IPv6/非法）、`/api/metrics` 的 `render`、WS 明文长度校验与扇出路由，对比 `ns/op`、`B/op` 与 `allocs/op` 是否退化。
 2. **WS 压测**：`scripts/baseline-ws.k6.js`（需 k6 ≥ 0.50，在独立压测机运行，**不要压生产的唯一实例**）：
 
    ```bash

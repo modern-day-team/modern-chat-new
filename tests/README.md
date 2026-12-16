@@ -7,7 +7,7 @@
 | 类型 | 位置 | 运行方式 |
 |---|---|---|
 | 后端单测 | `server/internal/**/*_test.go`（与被测包同目录） | `cd server && go test ./...` |
-| 后端微基准 | `server/internal/**/*_bench_test.go` | `cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics` |
+| 后端微基准 | `server/internal/**/*_bench_test.go` | `cd server && go test -run '^$' -bench . -benchmem ./internal/middleware ./internal/metrics ./internal/ws` |
 | WS 压测/故障注入 | `scripts/baseline-ws.k6.js`（k6 ≥ 0.50，独立压测机） | `K6_WS_URL=... K6_TOKEN=... k6 run scripts/baseline-ws.k6.js`，详见运维手册 §6.1 |
 | 后端集成 | `server/tests/integration/`（`//go:build integration`） | `cd server && DB_DSN=... go test -tags integration ./tests/integration/` |
 | 前端单测 | `web/src/**/*.test.ts`（Vitest + happy-dom） | `cd web && npm test` |
