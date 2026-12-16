@@ -169,3 +169,25 @@ func TestIsEncryptedContent(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstOtherMemberID(t *testing.T) {
+	cases := []struct {
+		name   string
+		member []uint
+		self   uint
+		want   uint
+	}{
+		{name: "peer after self", member: []uint{7, 9}, self: 7, want: 9},
+		{name: "peer before self", member: []uint{9, 7}, self: 7, want: 9},
+		{name: "self only", member: []uint{7}, self: 7, want: 0},
+		{name: "empty", member: nil, self: 7, want: 0},
+		{name: "skip zero id", member: []uint{0, 9}, self: 7, want: 9},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := firstOtherMemberID(tc.member, tc.self); got != tc.want {
+				t.Fatalf("firstOtherMemberID(%v, %d) = %d, want %d", tc.member, tc.self, got, tc.want)
+			}
+		})
+	}
+}

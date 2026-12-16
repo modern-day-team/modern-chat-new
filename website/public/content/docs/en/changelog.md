@@ -6,6 +6,13 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
+## [Unreleased]
+
+### Performance
+
+- **WS send path saves another 1–2 database round trips**: normal new messages no longer perform an upfront `ByClientMsg` idempotency SELECT. The `(conversation_id, client_msg_id)` unique index remains the source of truth, and the original message is only re-read after an actual conflict from a concurrent resend or reconnect retry. Direct-chat block checks reuse the member list already needed by the frame to derive the peer instead of calling `OtherMemberID` again. A successful direct message saves 2 database round trips and a group message saves 1, while idempotent replay, reply previews, block checks and blocked-word validation keep the same behavior. Real-MySQL integration: all 17 tests pass, including `clientMsgId` replay and direct-chat blocking.
+- **Low-frequency chat dialogs load on demand**: the E2EE settings panel, Agent manager, Agent approval and add-friend dialogs now use `defineAsyncComponent` plus `v-if`, so their chunks are not requested until first opened. Chat-route JS drops from **33.14 to 29.25 KB gzip** and CSS from **7.96 to 7.23 KB gzip**; E2EE, Agent manager, Agent approval and add-friend become separate chunks.
+
 ## [0.14.0] — 2026-12-16
 
 ### Fixed

@@ -5,7 +5,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { CallIcon, CameraIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
 
-import AddFriendDialog from '@/components/chat/AddFriendDialog.vue'
 import AppRail from '@/components/chat/AppRail.vue'
 import ConvSidebar from '@/components/chat/ConvSidebar.vue'
 import GroupPane from '@/components/chat/GroupPane.vue'
@@ -36,6 +35,7 @@ const FavoriteDrawer = defineAsyncComponent(() => import('@/components/chat/Favo
 const NotificationDrawer = defineAsyncComponent(() => import('@/components/chat/NotificationDrawer.vue'))
 const PluginDrawer = defineAsyncComponent(() => import('@/components/chat/PluginDrawer.vue'))
 const CallOverlay = defineAsyncComponent(() => import('@/components/call/CallOverlay.vue'))
+const AddFriendDialog = defineAsyncComponent(() => import('@/components/chat/AddFriendDialog.vue'))
 import { useWsStore } from '@/stores/ws'
 import type { ServerFrame } from '@/types/proto'
 
@@ -477,7 +477,7 @@ onUnmounted(() => {
     />
     <FavoriteDrawer v-model="favoriteDrawerVisible" />
     <NotificationDrawer v-model="notificationDrawerVisible" />
-    <AddFriendDialog v-model:visible="addFriendVisible" />
+    <AddFriendDialog v-if="addFriendVisible" v-model:visible="addFriendVisible" />
     <AnnouncementDialog
       v-if="announcementVisible"
       v-model:visible="announcementVisible"

@@ -233,25 +233,6 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 			return
 		}
 	}
-	// 单聊拉黑：任一方向拉黑后双方都不能再发送（拉黑即互不打扰）
-	if conv != nil && conv.Type == 1 && h.deps.Moderation != nil {
-		peerID, pErr := h.deps.Convs.OtherMemberID(f.ConvID, c.UserID)
-		if pErr != nil {
-			slog.Error("ws single peer lookup", "err", pErr.Error(), "conv", f.ConvID)
-			h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
-			return
-		}
-		if peerID > 0 {
-			if blocked, bErr := h.deps.Moderation.BlockedEither(c.UserID, peerID); bErr != nil {
-				slog.Error("ws block lookup", "err", bErr.Error())
-				h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
-				return
-			} else if blocked {
-				h.sendError(c, "你们已互相拉黑，无法发送消息", f.ClientMsgID)
-				return
-			}
-		}
-	}
 	// 消息长度上限与敏感词可在后台调整，默认 1000 / 无敏感词
 	ops := store.DefaultOps()
 	if h.deps.Settings != nil {
@@ -325,28 +306,27 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		}
 	}
 
-	// 幂等：同 client_msg_id 直接回放原消息
-	if existing, err := h.deps.Messages.ByClientMsg(f.ConvID, f.ClientMsgID); err != nil {
-		slog.Error("ws idempotent lookup", "err", err.Error())
-		h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
-		return
-	} else if existing != nil {
-		// 回放也要带上引用摘要：断线重发时前端会用这一帧替换本地乐观消息，
-		// 缺了 replyTo 引用块就会凭空消失
-		one := []model.Message{*existing}
-		if aErr := h.deps.Messages.AttachReply(one); aErr == nil {
-			existing.ReplyTo = one[0].ReplyTo
-		}
-		c.trySend(mustJSON(messageFrame(existing, f.ClientMsgID)))
-		return
-	}
-
-	// 成员列表：@ 校验与收件箱冗余都要用，只取一次
+	// 成员列表：@ 校验、收件箱冗余与单聊拉黑校验共用，只取一次。
+	// 单聊对端直接从这份列表推导，不再为拉黑检查额外跑一次 OtherMemberID；
+	// 成员缓存由 REST 成员变更入口即时失效，30 秒 TTL 只是直改库的兜底。
 	memberIDs, err := h.MemberUserIDsCached(f.ConvID)
 	if err != nil {
 		slog.Error("ws members", "err", err.Error())
 		h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
 		return
+	}
+	// 单聊拉黑：任一方向拉黑后双方都不能再发送（拉黑即互不打扰）
+	if conv != nil && conv.Type == 1 && h.deps.Moderation != nil {
+		if peerID := firstOtherMemberID(memberIDs, c.UserID); peerID > 0 {
+			if blocked, bErr := h.deps.Moderation.BlockedEither(c.UserID, peerID); bErr != nil {
+				slog.Error("ws block lookup", "err", bErr.Error())
+				h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
+				return
+			} else if blocked {
+				h.sendError(c, "你们已互相拉黑，无法发送消息", f.ClientMsgID)
+				return
+			}
+		}
 	}
 
 	// 引用必须指向同一条会话里的消息：
@@ -382,6 +362,8 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	if h.OutboxEnabled() {
 		outbox = model.NewMessageOutbox(memberIDs, c.UserID, f.ClientMsgID, "")
 	}
+	// 幂等由 (conversation_id, client_msg_id) 唯一索引兜底：正常新消息直接写，
+	// 不再先发一条 SELECT；只有并发重发 / 断线重试命中唯一键时才回查原消息。
 	if err := h.deps.Messages.CreateWithInbox(msg, memberIDs, outbox); err != nil {
 		// 并发重发命中唯一键：回查已落库的那条并回放，避免用户看到假失败。
 		if errors.Is(err, store.ErrDuplicateMessage) {
@@ -404,6 +386,17 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		// 事务已提交：立刻唤醒 worker，别等 2s 兜底轮询。
 		h.NotifyOutbox()
 	}
+}
+
+// firstOtherMemberID 从成员列表取单聊对端。缓存列表在成员变更入口会即时失效，
+// 这里只做纯内存扫描；返回 0 表示会话里已没有另一位成员。
+func firstOtherMemberID(memberIDs []uint, selfID uint) uint {
+	for _, id := range memberIDs {
+		if id != 0 && id != selfID {
+			return id
+		}
+	}
+	return 0
 }
 
 // pushItem 一条消息的离线推送载荷与收件人（已剔除在线用户）。
