@@ -9,6 +9,7 @@
 ## [未发布]
 
 ### 修复
+- **E2EE 表名与迁移不一致**：GORM 默认把 `E2EEIdentity` / `E2EEConvKey` / `E2EEProtectedURL` 命名为 `e2_ee_*`，而迁移 0042 建的是 `e2ee_*`。开发期 AutoMigrate 自建同名表掩盖了问题，生产按迁移建库后身份、密钥封装与受保护媒体查询都会报 `Table doesn't exist`。三个模型现在显式 `TableName()`，索引名也与迁移对齐，并补回归测试锁住命名。
 - **Gatekeeper 大 PR 审查预算不足**：9 个 Agent 系列 PR 全部因 `BudgetExceeded` 无法完成审查——便宜 key 两条线路各被 240s 单次上限切断后，整轮 600s 预算只剩约 120s，贵 key 兜底（实测约 90~200s）被中途掐断。整轮预算提高到 `GATEKEEPER_LLM_TOTAL_SECONDS=1000`（仍低于 20 分钟 job 上限），保留 240s 单次上限与便宜 key 优先策略；`.gatekeeper.yml` 新增忽略 `website/public/content/docs/*.md`（sync-docs 生成副本）、`website/public/content/plugins/**`（sync-plugins 生成副本）与 `contracts/*.sha256`（指纹），真源仍全量送审，减少大 PR 的 diff 体积与重复意见。
 - **E2EE 会话列名与迁移不一致**：`Conversation.E2EEEnabled` 未显式声明列名，GORM 按驼峰拆成 `e2_ee_enabled`，而迁移 0042 建的是 `e2ee_enabled`。开发期 AutoMigrate 自建列掩盖了问题，生产按迁移建库后所有建会话/查会话报 `Unknown column 'e2_ee_enabled'`。现在模型显式 `column:e2ee_enabled`，与迁移/实体形状一致；已用真实 MySQL 跑 `MIGRATE=true` + 建群验证。
 
