@@ -51,7 +51,7 @@ func validWorkflowPrompt(raw string) (string, bool) {
 // List GET /api/agent-workflows?convId=
 func (h *AgentWorkflowHandler) List(c *gin.Context) {
 	me := middleware.UserFrom(c)
-	convID := uint(httpx.ParseUint64(c.Query("convId")))
+	convID := httpx.ParseUint32(c.Query("convId"))
 	if convID > 0 {
 		if m, _ := h.convs.MemberOf(convID, me.ID); m == nil {
 			httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
