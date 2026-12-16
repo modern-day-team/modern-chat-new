@@ -291,21 +291,30 @@ type E2EEIdentity struct {
 	UpdatedAt time.Time `gorm:"type:datetime(3)" json:"-"`
 }
 
+// TableName 显式指定表名（迁移 0042 建的是 e2ee_identities）。
+func (E2EEIdentity) TableName() string { return "e2ee_identities" }
+
 // E2EEConvKey 会话密钥的单成员封装：包装方公钥 ECDH 目标成员后 AES-GCM 加密的 CK。
 // (conversation_id, to_user_id) 唯一：每个成员在该会话至多一份当前密钥。
 type E2EEConvKey struct {
 	ID             uint      `gorm:"primaryKey" json:"-"`
 	ConversationID uint      `gorm:"uniqueIndex:uk_e2ee_conv_key,priority:1;not null" json:"-"`
-	ToUserID       uint      `gorm:"uniqueIndex:uk_e2ee_conv_key,priority:2;index;not null" json:"-"`
+	ToUserID       uint      `gorm:"uniqueIndex:uk_e2ee_conv_key,priority:2;index:idx_e2ee_conv_key_user;not null" json:"-"`
 	FromPublicKey  string    `gorm:"size:64;not null" json:"-"`
 	WrappedKey     string    `gorm:"type:text;not null" json:"-"`
 	CreatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
 }
 
+// TableName 显式指定表名（迁移 0042 建的是 e2ee_conv_keys）。
+func (E2EEConvKey) TableName() string { return "e2ee_conv_keys" }
+
 // E2EEProtectedURL 加密会话里被引用、服务端无法从密文抽取的媒体 URL。
 // GC 把它当引用保留，避免加密会话的图片/文件在 24h 后被误删。
 type E2EEProtectedURL struct {
 	URL            string    `gorm:"primaryKey;size:512" json:"-"`
-	ConversationID uint      `gorm:"index;not null" json:"-"`
+	ConversationID uint      `gorm:"index:idx_e2ee_protected_conv;not null" json:"-"`
 	CreatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
 }
+
+// TableName 显式指定表名（迁移 0042 建的是 e2ee_protected_urls）。
+func (E2EEProtectedURL) TableName() string { return "e2ee_protected_urls" }
