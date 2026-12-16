@@ -4,17 +4,27 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import {
-  generateIdentityKey, publicKeyOf, backupIdentity, restoreIdentity,
-  generateConversationKey, wrapConversationKey, unwrapConversationKey,
-  encryptContent, decryptContent, isEncrypted,
-  bytesToBase64Url, base64UrlToBytes,
-} from '@/core/crypto'
+import { bytesToBase64Url, base64UrlToBytes } from '@/core/crypto/encoding'
+import { decryptContent, encryptContent, isEncrypted } from '@/core/crypto/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
 
 const IK_KEY = 'mc_e2ee_ik'
 const IDB_NAME = 'modernchat-e2ee'
 const IDB_STORE = 'identity'
+
+type IdentityCrypto = typeof import('@/core/crypto/identity')
+type ConversationCrypto = typeof import('@/core/crypto/conversation')
+
+let identityCryptoPromise: Promise<IdentityCrypto> | null = null
+let conversationCryptoPromise: Promise<ConversationCrypto> | null = null
+
+function loadIdentityCrypto(): Promise<IdentityCrypto> {
+  return (identityCryptoPromise ??= import('@/core/crypto/identity'))
+}
+
+function loadConversationCrypto(): Promise<ConversationCrypto> {
+  return (conversationCryptoPromise ??= import('@/core/crypto/conversation'))
+}
 
 interface LocalIdentityRecord {
   id: 'self'
@@ -104,6 +114,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 创建身份（首次使用）：本地生成 X25519，上传公钥与口令加密的备份。 */
   async function createIdentity(passphrase: string): Promise<void> {
+    const { generateIdentityKey, backupIdentity } = await loadIdentityCrypto()
     const pair = generateIdentityKey()
     const backup = await backupIdentity(pair.privateKey, passphrase)
     await e2eeApi.putIdentity(pair.publicKey, backup)
@@ -114,6 +125,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 跨设备恢复：从服务端取备份 blob，用口令解开私钥并校验服务端公钥。 */
   async function restoreFromBackup(passphrase: string): Promise<boolean> {
+    const { restoreIdentity, publicKeyOf } = await loadIdentityCrypto()
     const info = await e2eeApi.getIdentity()
     if (!info.registered) return false
     const priv = await restoreIdentity(info.backup, passphrase)
@@ -132,6 +144,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
    * 副本则用它重新生成加密 blob 并清理明文。解锁后公钥必须匹配记录值。
    */
   async function unlockLocal(passphrase: string): Promise<boolean> {
+    const { restoreIdentity, publicKeyOf, backupIdentity } = await loadIdentityCrypto()
     const record = await loadLocalIdentity()
     if (record) {
       const priv = await restoreIdentity(record.blob, passphrase)
@@ -190,6 +203,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     enabled.value[convId] = info.enabled
 
     if (info.found && info.fromPublicKey && info.wrappedKey) {
+      const { unwrapConversationKey } = await loadConversationCrypto()
       const ck = await unwrapConversationKey(info.wrappedKey, myPriv, info.fromPublicKey, convId)
       convKeys.value[convId] = bytesToBase64Url(ck)
       writeLocal(ckKey(convId), convKeys.value[convId])
@@ -208,6 +222,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 开启会话 E2EE：生成 CK、为所有成员包装分发、通知服务端开启。 */
   async function enable(convId: number): Promise<boolean> {
     if (!identity.value) return false
+    const [{ publicKeyOf }, { generateConversationKey, wrapConversationKey }] = await Promise.all([
+      loadIdentityCrypto(),
+      loadConversationCrypto(),
+    ])
     const myPriv = base64UrlToBytes(identity.value)
     const myPub = publicKeyOf(myPriv)
     const members = await convApi.members(convId)
@@ -240,6 +258,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
   async function redistribute(convId: number): Promise<boolean> {
     const cached = convKeys.value[convId] ?? readLocal(ckKey(convId))
     if (!cached || !identity.value) return false
+    const [{ publicKeyOf }, { wrapConversationKey }] = await Promise.all([
+      loadIdentityCrypto(),
+      loadConversationCrypto(),
+    ])
     const ck = base64UrlToBytes(cached)
     const myPriv = base64UrlToBytes(identity.value)
     const myPub = publicKeyOf(myPriv)
