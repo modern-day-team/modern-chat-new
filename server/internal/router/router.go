@@ -592,6 +592,8 @@ func New(d Deps) *gin.Engine {
 		admin.DELETE("/update/watch", updateH.WatchDisable)
 		admin.POST("/update/watch/enable", updateH.WatchEnable)   // deprecated
 		admin.POST("/update/watch/disable", updateH.WatchDisable) // deprecated
+		// 开机自启（源码 / 二进制部署可开关；Docker 部署不可用）
+		admin.PUT("/update/boot", updateH.BootSet)
 		// 更新方式偏好（二进制 / 源码）与自动更新启停（站长）
 		admin.PATCH("/update-settings", updateH.SetMode) // deprecated：更新方式偏好
 		// 目录布局（源码 / 编译物 / 前端页面）与一键部署

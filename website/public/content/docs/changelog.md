@@ -12,6 +12,7 @@
 
 - **版本更新页：部署方式识别、一键部署与实时源码更新（默认关闭）**：新增 `UPDATE_SOURCE_DIR` / `UPDATE_BINARY_DIR` / `UPDATE_FRONTEND_DIR` / `UPDATE_GIT_URL` / `UPDATE_UNIT` 配置与 systemd 单元自动探测，版本更新页展示部署方式（源码 / 二进制 / Docker）与目录设置；支持一键部署（确认弹窗倒计时 → 站长密码校验 → 实时进度）；「实时源码更新」区块位于「保存设置」按钮上方，开启前有风险提示与密码校验，开启后每 120 秒检查 GitHub 并自动更新。
 - **GitHub 账号绑定**：版本更新页可配置 GitHub OAuth App 的 Client ID / Client Secret，或直接填写个人访问令牌（PAT）连接；连接后显示 GitHub 用户名与头像，凭据仅存本机会话文件（0600）。
+- **开机自启开关**：版本更新页新增「开机自启」开关，同时展示识别到的 systemd 单元与当前 `is-enabled` 状态；开启 / 关闭都需站长密码二次校验，并写入审计日志（`web_update_boot`）。Docker 部署或未识别到 systemd 单元时开关禁用并说明原因。开关直接操作 `systemctl enable` / `disable`，不写偏好文件，源码更新后的 `git reset --hard` 不会重置该状态。
 - **文件消息支持内联预览**：从「文件」入口上传的图片、音频、视频现在直接显示在聊天流里，无需先下载再打开。图片按扩展名（png / jpg / jpeg / webp / gif / bmp / avif）直接渲染；音频用播放器展示；视频沿用站内播放器。`.webm` 既可能是音频也可能是视频，消息体又不带 MIME，因此先用 `preload="metadata"` 探测轨道：有画面轨按视频加载，无画面轨按音频加载。加载失败一律回退为原有的下载卡片，行为与之前一致。
 
 ### 修复
@@ -22,6 +23,8 @@
 - **系统设置页样式丢失**：`AdminSettingsPanel` 拆为子组件后，`.mc-settings*` 等规则仍在父组件 `scoped` 样式块内，子组件内部元素匹配不到，设置页各分区版式崩坏；现将相关规则移入非 scoped 的 `<style>` 块。
 - **登录设备 IP 显示为 `127.0.0.1:端口`**：WS 握手时把 `r.RemoteAddr`（回环地址 + 临时端口）写回 `user_sessions.ip`，现改用 `ClientIP()`；前端同时剥离端口，回环地址仍显示「本机」。
 - **后台保存 SMTP 设置会清掉腾讯云 SES 的 region / 发件人**：`reloadSMTP` 不再用数据库空值覆盖 `TENCENT_SES_*` 环境变量。
+- **版本更新后自动重启报 `Access denied`**：服务以非 root 身份运行时 `systemctl restart` 需要提权，`restartInstance` 此前只调一次 `systemctl restart`，失败即放弃。现按 `systemctl restart` → `sudo -n systemctl restart` → `sudo -n systemctl --no-block restart` → 进程自重启（SIGTERM，由 systemd `Restart=always` 拉起）逐级降级，并保留可读的降级日志。未识别到 systemd 单元时不再向自身发信号（裸机直启不会因自动更新而永久下线），此时更新标记为「已安装，需手动重启」。
+- **后台用户详情弹窗缺少空态**：用户已被删除或接口返回空数据时，弹窗只剩加载占位文案；现补「该用户信息已不可用，请关闭后重试」提示。
 - **WS 连接复核 panic 不再永久阻塞等待者**：`connStateFlights.Do` 的 leader 执行复核时若发生 panic（或 `runtime.Goexit`），此前不会清理 in-flight 项也不会关闭 `done`，同会话其它连接会永久阻塞在 `<-c.done`。现在 defer 统一回收并唤醒等待者，把异常转换为控制面错误，leader 与等待者拿到同一份失败结果，按「查询失败不缓存」在下一帧重试。新增 race 回归测试覆盖 16 个并发等待者、leader 错误返回与同键重新发起；无需数据库迁移。
 
 ### 性能
