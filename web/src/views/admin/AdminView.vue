@@ -2177,7 +2177,15 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
         <!-- Docker 部署：在线更新不可用 -->
         <div v-if="updateStatus && isDockerDeploy" class="mc-admin__update-block">
-          <p class="text-placeholder">{{ t('admin.updateDockerUnsupported') }}</p>
+          <p class="text-placeholder">{{ t('admin.updateUnavailable') }}</p>
+        </div>
+
+        <!-- 其他部署方式但服务端判定不可在线更新（如未配置更新源） -->
+        <div
+          v-else-if="updateStatus && !updateAvailable"
+          class="mc-admin__update-block"
+        >
+          <p class="text-placeholder">{{ t('admin.updateUnavailable') }}</p>
         </div>
 
         <template v-else-if="updateStatus">
