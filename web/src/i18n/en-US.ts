@@ -38,7 +38,7 @@ export default {
     actionRegister: 'Create account and continue',
     passwordHelp: 'At least 6 characters; mix letters and digits',
     forgot: 'Forgot password?',
-    signupLink: 'Create one',
+    signupLink: 'Sign up',
     loginLink: 'Sign in',
     haveAccount: 'Already have an account?',
     registerOk: 'Account created. Welcome!',
@@ -258,6 +258,8 @@ export default {
     videoDownload: 'Download video',
     videoSaved: 'Video saved',
     videoSaveFailed: 'Failed to save video',
+    hevcUnsupported:
+      'The device or browser has no HEVC decoder enabled/installed, so this file has been treated as a plain file. Download it to view.',
     videoFullscreen: 'Fullscreen',
     videoExitFullscreen: 'Exit fullscreen',
     sendVoice: 'Send voice',
