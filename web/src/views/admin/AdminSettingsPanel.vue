@@ -135,7 +135,9 @@ async function saveSettings() {
   try {
     const r = await adminApi.saveSettings(settingsForm.value)
     void MessagePlugin.success(
-      r.redisNeedsRestart ? t('admin.settingsSavedNeedRestart') : t('admin.settingsSaved'),
+      r.redisNeedsRestart || r.storageNeedsRestart
+        ? t('admin.settingsSavedNeedRestart')
+        : t('admin.settingsSaved'),
     )
     settingsForm.value.smtp.pass = ''
     settingsForm.value.smtp.apiKey = ''
@@ -629,6 +631,8 @@ onBeforeUnmount(() => {})
     </div>
   </section>
 
+  <!-- 供父组件在「保存设置」按钮上方插入自定义区块（如实时源码更新） -->
+  <slot name="before-save" />
   <!-- 保存 -->
   <div class="mc-settings__save">
     <UiButton theme="primary" :loading="savingSettings" :disabled="!settingsLoaded || settingsLoading" @click="saveSettings">

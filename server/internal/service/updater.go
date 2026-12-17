@@ -74,6 +74,20 @@ type Updater struct {
 	jobsMu sync.Mutex
 	jobs   []UpdateJob
 	jobID  string // 当前（或最近一次）任务 id
+
+	// 目录布局与部署方式探测（见 updater_dirs.go）。
+	dirsMu      sync.RWMutex
+	sourceDir   string // 源码目录（原地构建的工作区，默认 rootDir）
+	binaryDir   string // 编译物目录（默认 rootDir/bin）
+	frontendDir string // 前端页面持续目录（默认 rootDir/web/dist）
+	gitURL      string // 源码仓库地址（空则用官方仓库）
+	unit        string // 承载本进程的 systemd 单元名（探测或显式配置）
+
+	// GitHub 登录态（见 updater_github.go）。
+	ghMu           sync.Mutex
+	ghState        *githubSession
+	ghClientID     string
+	ghClientSecret string
 }
 
 const (
@@ -194,9 +208,12 @@ func (u *Updater) isReleaseMode() bool {
 	return err != nil
 }
 
-// systemdOK systemd 模板单元是两种更新方式自重启的唯一可靠方式。
+// systemdOK 本进程是否由 systemd 托管（在线更新的自重启与重启后拉起都依赖它）。
+//
+// 不再硬编码 install.sh 的模板单元 modernchat@.service：单元名由 detectUnit
+// 探测（见 updater_dirs.go），否则任何自定义单元的部署都会被误判为不可用。
 func (u *Updater) systemdOK() bool {
-	if _, err := os.Stat("/etc/systemd/system/modernchat@.service"); err != nil {
+	if u.Unit() == "" {
 		return false
 	}
 	_, err := os.Stat("/run/systemd/system")
@@ -204,19 +221,26 @@ func (u *Updater) systemdOK() bool {
 }
 
 // modeCapable 部署是否具备指定更新方式的产物条件：
-//   - release（二进制更新）：bin/modernchat-server 存在，发行包直接替换二进制
-//   - source（源码更新）：.git 存在，拉取源码后本地编译
+//   - release（二进制更新）：编译物目录里有 modernchat-server，发行包直接替换二进制
+//   - source（源码更新）：配了源码仓库地址（可先克隆再构建）或源码目录已是 git 仓库，
+//     两者满足其一即可——后者覆盖「刚部署、还没有 .git」的一键部署入口。
 func (u *Updater) modeCapable(mode string) bool {
-	if u.rootDir == "" {
-		return false
-	}
 	switch mode {
 	case "release":
-		_, err := os.Stat(filepath.Join(u.rootDir, "bin", "modernchat-server"))
-		return err == nil
+		bin := u.BinaryDir()
+		if bin == "" {
+			return false
+		}
+		return fileExists(filepath.Join(bin, "modernchat-server"))
 	case "source":
-		_, err := os.Stat(filepath.Join(u.rootDir, ".git"))
-		return err == nil
+		if g := u.GitURL(); g != "" && gitURLAllowed(g) == nil {
+			return true
+		}
+		src := u.SourceDir()
+		if src == "" {
+			return false
+		}
+		return fileExists(filepath.Join(src, ".git"))
 	}
 	return false
 }
@@ -228,14 +252,22 @@ func (u *Updater) ModeAvailable(mode string) bool {
 
 // rootDirOK 是否支持图形化更新：systemd 部署 + 至少一种更新方式可用。
 func (u *Updater) rootDirOK() bool {
-	if u.rootDir == "" || !u.systemdOK() {
+	if !u.systemdOK() {
 		return false
 	}
 	return u.modeCapable("release") || u.modeCapable("source")
 }
 
-// Available 是否支持图形化更新（Docker / 裸机 nohup 部署返回 false）。
-func (u *Updater) Available() bool { return u.rootDirOK() }
+// Available 是否支持图形化更新。
+//
+// 只有容器内一律不可用；二进制 / 裸机部署也允许进入面板——此时提供「一键部署」
+// （拉全量源码、装工具链、编译、安装），由前端按 DeployKind 分流交互。
+func (u *Updater) Available() bool {
+	if u.rootDir == "" {
+		return false
+	}
+	return u.DeployKind() != DeployDocker
+}
 
 // RootDir 安装目录（日志展示用）。
 func (u *Updater) RootDir() string { return u.rootDir }
@@ -266,7 +298,16 @@ func (u *Updater) effectiveModeLocked() string {
 		}
 		return pref
 	}
-	// 无持久化偏好：产品默认二进制更新，不可用时退回源码更新
+	// 无持久化偏好：按部署形态决定默认值——systemd 部署默认源码更新（本功能的主
+	// 用途就是实时跟进源码），否则默认二进制更新，最后再按产物形态兜底。
+	if u.systemdOK() {
+		if u.ModeAvailable("source") {
+			return "source"
+		}
+		if u.ModeAvailable("release") {
+			return "release"
+		}
+	}
 	if u.ModeAvailable("release") {
 		return "release"
 	}
@@ -493,24 +534,28 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if out, err := u.run(ctx, u.rootDir, "git", "fetch", "origin", "main"); err != nil {
+	srcDir := u.SourceDir()
+	if srcDir == "" {
+		srcDir = u.rootDir
+	}
+	if out, err := u.run(ctx, srcDir, "git", "fetch", "origin", "main"); err != nil {
 		return res, fmt.Errorf("git fetch 失败：%s", tail(out, err))
 	}
 	local := u.BuiltSHA()
 	if strings.TrimSpace(local) == "" {
 		// 没有构建记录的老环境：回退安装目录的 git HEAD。
-		head, err := u.gitOutput(u.rootDir, "rev-parse", "HEAD")
+		head, err := u.gitOutput(srcDir, "rev-parse", "HEAD")
 		if err != nil {
 			return res, err
 		}
 		local = head
 	}
-	remote, err := u.gitOutput(u.rootDir, "rev-parse", "origin/main")
+	remote, err := u.gitOutput(srcDir, "rev-parse", "origin/main")
 	if err != nil {
 		return res, err
 	}
-	tag, _ := u.gitOutput(u.rootDir, "describe", "--tags", "--always", "origin/main")
-	msg, _ := u.gitOutput(u.rootDir, "log", "-1", "--format=%s", "origin/main")
+	tag, _ := u.gitOutput(srcDir, "describe", "--tags", "--always", "origin/main")
+	msg, _ := u.gitOutput(srcDir, "log", "-1", "--format=%s", "origin/main")
 
 	res.Local = short(local)
 	res.Remote = short(remote)
@@ -808,7 +853,9 @@ func (u *Updater) runReleaseUpdate() {
 	u.log("%s", "==> 更新完成，新版本："+tag)
 	go func() {
 		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		u.restartInstance()
+		if !u.restartInstance() {
+			u.markRestartSkipped()
+		}
 	}()
 }
 
@@ -1075,24 +1122,37 @@ func (u *Updater) fetchText(url string) (string, error) {
 
 // swapDist dist ↔ dist.new 原子交换（rename 同分区原子；nginx 按路径打开文件）。
 func swapDist(webDir string) error {
-	dist := filepath.Join(webDir, "dist")
-	distNew := filepath.Join(webDir, "dist.new")
-	distOld := filepath.Join(webDir, "dist.old")
-	if _, err := os.Stat(distNew); err != nil {
-		return fmt.Errorf("构建产物缺失：dist.new")
+	return swapDir(filepath.Join(webDir, "dist"))
+}
+
+// swapDir 把一个持续目录与它的 .new 兄弟目录原子交换：dir ↔ dir.new，
+// 旧目录先挪到 dir.old 再删。前端页面目录可配置，故按目标目录直接交换，
+// 不再假设它一定叫 <root>/web/dist。
+func swapDir(dir string) error {
+	dirNew := dir + ".new"
+	dirOld := dir + ".old"
+	if _, err := os.Stat(dirNew); err != nil {
+		return fmt.Errorf("构建产物缺失：%s", dirNew)
 	}
-	if err := os.RemoveAll(distOld); err != nil {
+	if err := os.RemoveAll(dirOld); err != nil {
 		return err
 	}
-	if _, err := os.Stat(dist); err == nil {
-		if err := os.Rename(dist, distOld); err != nil {
+	if _, err := os.Stat(dir); err == nil {
+		if err := os.Rename(dir, dirOld); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(distNew, dist); err != nil {
+	if err := os.Rename(dirNew, dir); err != nil {
+		// 新目录没能就位：先把旧目录原样换回来，否则线上前端页面直接丢失。
+		if _, statErr := os.Stat(dir); statErr != nil {
+			if backErr := os.Rename(dirOld, dir); backErr != nil {
+				return fmt.Errorf("切换前端目录失败（%v），且回滚旧目录失败（%v）；旧页面保留在 %s，请手动改回 %s", err, backErr, dirOld, dir)
+			}
+			return fmt.Errorf("切换前端目录失败：%v；已回滚到旧页面", err)
+		}
 		return err
 	}
-	return os.RemoveAll(distOld)
+	return os.RemoveAll(dirOld)
 }
 
 // installSourceArtifacts 源码模式产物替换。只安装本次实际构建的侧：
@@ -1135,18 +1195,33 @@ func installSourceArtifactsSelective(root, webDir string, backend, frontend bool
 			hadCur = true
 		}
 		if err := os.Rename(binNew, binCur); err != nil {
+			msg := fmt.Sprintf("后端二进制替换失败：%v", err)
 			if hadCur {
-				_ = os.Rename(binBak, binCur)
+				if backErr := os.Rename(binBak, binCur); backErr != nil {
+					msg += fmt.Sprintf("；且回滚旧二进制失败（%v），旧二进制保留在 %s，请手动改回 %s", backErr, binBak, binCur)
+				}
 			}
-			return fmt.Errorf("后端二进制替换失败：%v", err)
+			return fmt.Errorf("%s", msg)
 		}
 	}
 	if frontend {
 		if err := swapDist(webDir); err != nil {
 			if backend {
-				_ = os.Rename(binCur, binNew)
+				// 前端切换失败：把刚换上的新二进制退回 .new，再把旧二进制还原；
+				// 回滚失败必须显式暴露，不能静默留下一半新一半旧的状态。
+				rollbackErrs := make([]string, 0, 2)
+				if backErr := os.Rename(binCur, binNew); backErr != nil {
+					slog.Warn("回滚新二进制失败", "err", backErr, "from", binCur, "to", binNew)
+					rollbackErrs = append(rollbackErrs, fmt.Sprintf("新二进制回滚失败（%v），保留在 %s，请手动改回 %s", backErr, binCur, binNew))
+				}
 				if hadCur {
-					_ = os.Rename(binBak, binCur)
+					if backErr := os.Rename(binBak, binCur); backErr != nil {
+						slog.Warn("回滚旧二进制失败", "err", backErr, "from", binBak, "to", binCur)
+						rollbackErrs = append(rollbackErrs, fmt.Sprintf("旧二进制回滚失败（%v），保留在 %s，请手动改回 %s", backErr, binBak, binCur))
+					}
+				}
+				if len(rollbackErrs) > 0 {
+					return fmt.Errorf("%v；二进制回滚不完整：%s", err, strings.Join(rollbackErrs, "；"))
 				}
 			}
 			return err
@@ -1160,27 +1235,89 @@ func installSourceArtifactsSelective(root, webDir string, backend, frontend bool
 
 // restartInstance 触发当前实例重启。
 //
-// 首选 systemctl restart（有 polkit 授权时最干净）。生产部署以 www 身份运行，
-// 而 polkit 0.105 的 localauthority 不加载 rules.d 下的 JS 规则、无法按 unit
-// 收窄放行，这一步通常失败；退化方案是向自身发送 SIGTERM 触发优雅停机，由
-// unit 的 Restart=always 拉起新二进制（不需要任何特权）。
-func (u *Updater) restartInstance() {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	out, err := u.run(ctx, u.rootDir, "systemctl", "restart", "modernchat@"+u.port+".service")
-	cancel()
-	if err == nil {
-		return
+// 依次尝试 systemctl restart → sudo -n systemctl restart →
+// sudo -n systemctl --no-block restart 三条路径；全部失败时退化为向自身发送
+// SIGTERM 触发优雅停机，由 unit 的 Restart=always 拉起新二进制（不需要任何特权）。
+//
+// 生产部署以 www 身份运行，直接 systemctl 会被 systemd 拒绝（Access denied），
+// 故 sudo 两条是主机侧 sudoers 白名单放行后的主路径；--no-block 版本可让调用方
+// 在单元被停掉之前先拿到成功。
+//
+// 返回 false 表示「无法自动重启」：调用方必须据此把状态收尾为「需手动重启」，
+// 不能把任务标成更新完成（否则前端会误报新版本已生效）。
+// 返回 true 表示已重启（systemctl/sudo systemctl 成功，或已发出 SIGTERM）。
+func (u *Updater) restartInstance() bool {
+	unit := u.unitName()
+	if unit == "" {
+		// 裸机 / nohup 部署没有 systemd 单元：SIGTERM 之后无人拉起进程，
+		// 服务会永久下线。这里只提示，绝不向自身发信号。
+		u.log("%s", "!! 未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
+		return false
 	}
-	u.log("!! systemctl restart 不可用：%s", tail(out, err))
-	u.log("%s", "==> 改为进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
+
+	// 方式 1：直接 systemctl restart（以 root 运行时可用）。
+	reason := ""
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := u.run(ctx, u.rootDir, "systemctl", "restart", unit)
+		cancel()
+		if err == nil {
+			u.log("%s", "==> 已通过 systemctl 重启 systemd 单元："+unit)
+			return true
+		}
+		reason = tail(out, err)
+	}
+
+	// 方式 2/3：服务以非 root 运行时 systemctl 会被 systemd 拒绝（Access denied）。
+	// 主机侧 sudoers 白名单放行本 unit 的 restart 后，可用 sudo -n 重试。
+	// --no-block 版本让 systemctl 客户端在单元被停掉之前先返回成功，
+	// 避免客户端随单元一起被杀、拿不到退出码而误判为失败。
+	if sudo := u.which("sudo"); sudo != "" {
+		for _, args := range [][]string{
+			{"-n", "systemctl", "restart", unit},
+			{"-n", "systemctl", "--no-block", "restart", unit},
+		} {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			out, err := u.run(ctx, u.rootDir, sudo, args...)
+			cancel()
+			if err == nil {
+				u.log("%s", "==> 已通过 sudo systemctl 重启 systemd 单元："+unit)
+				return true
+			}
+			reason = tail(out, err)
+		}
+	} else {
+		reason = "未找到 sudo 可执行文件"
+	}
+
+	// 所有 systemctl 路径都不可用时退化为进程自重启：这是正常降级，
+	// 用普通信息级别记录（非 root 下的 Access denied 不再打 !! 误报）。
+	u.log("%s", "==> systemctl 重启不可用（"+reason+"），改用进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
 	if p, perr := os.FindProcess(os.Getpid()); perr == nil {
 		if serr := p.Signal(syscall.SIGTERM); serr != nil {
 			u.log("!! 发送 SIGTERM 失败：%v", serr)
+			return false
 		}
+	} else {
+		u.log("!! 获取自身进程句柄失败：%v", perr)
+		return false
 	}
 	// 优雅停机通常 1–2 秒完成；保留兜底强退，避免信号被忽略时新版本永不上线。
 	time.Sleep(20 * time.Second)
 	os.Exit(0)
+	// 不可达：os.Exit 不会返回。保留 return 只为满足签名，重启成功后进程已经退出。
+	return true
+}
+
+// markRestartSkipped 把任务收尾为「产物已安装、需手动重启」：phase 落到
+// "restart_skipped"（编译与安装确实成功，但新版本尚未生效），并清空 busy，
+// 让前端停止等待自动重连、直接展示手动重启提示。
+func (u *Updater) markRestartSkipped() {
+	u.mu.Lock()
+	u.phase = "restart_skipped"
+	u.busy = false
+	u.mu.Unlock()
+	u.log("%s", "!! 新版本已安装，但需要手动重启服务后才会生效（当前未识别到可自动重启的方式）")
 }
 
 // ==================== 源码模式 ====================
@@ -1286,6 +1423,329 @@ func (u *Updater) markBuiltSHA(sha string) {
 	}
 }
 
+// prepareSourceRepo 确保实时更新的源码目录是一个可拉取的 git 仓库：目录不是
+// 仓库时把源码仓库克隆到目录里（首次部署时目录可能还是空的或不存在）。
+//
+// 注意：源码目录本身可能是「安装目录 /data/modern-chat-new」这类混合布局（.env
+// 在 server/ 下），因此这里只在目录里**缺少 .git 且缺少 server/ 与 web/ 两个
+// 源码目录**时才克隆，绝不清空目录——已有的一半布局保持原样，等待栈上构建。
+func (u *Updater) prepareSourceRepo() (string, error) {
+	srcDir := u.SourceDir()
+	if srcDir == "" {
+		return "", fmt.Errorf("未配置源码目录")
+	}
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		return "", fmt.Errorf("创建源码目录失败：%v", err)
+	}
+	if dirExists(filepath.Join(srcDir, ".git")) {
+		return "", nil
+	}
+	if dirExists(filepath.Join(srcDir, "server")) && dirExists(filepath.Join(srcDir, "web")) {
+		// 源码已在目录里，只是没有 git 元数据（例如手工上传）。把它初始化为跟踪
+		// 上游 main 的仓库，之后即可正常 fetch/reset 做增量更新。
+		base := u.sourceWorkspaceBase()
+		if err := os.MkdirAll(base, 0o755); err != nil {
+			return "", fmt.Errorf("创建源码工作区根目录失败：%v", err)
+		}
+		if err := u.gitInitInto(srcDir); err != nil {
+			return "", err
+		}
+		return "", nil
+	}
+	// 目录里没有源码：克隆到临时目录再搬到源码目录（保持临时目录可丢弃）。
+	base := u.sourceWorkspaceBase()
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", fmt.Errorf("创建源码工作区根目录失败：%v", err)
+	}
+	work, err := os.MkdirTemp(base, "src-clone-")
+	if err != nil {
+		return "", fmt.Errorf("创建源码工作区失败：%v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	repoURL, err := u.sourceRepoURL()
+	if err != nil {
+		_ = os.RemoveAll(work)
+		return "", err
+	}
+	u.log("==> 克隆源码仓库到 %s", srcDir)
+	cloneInto := filepath.Join(work, "repo")
+	out, err := u.run(ctx, work, "env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--branch", "main", "--depth", "1", repoURL, cloneInto)
+	if err != nil {
+		_ = os.RemoveAll(work)
+		return "", fmt.Errorf("git clone 失败：%s", tail(out, err))
+	}
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		_ = os.RemoveAll(work)
+		return "", fmt.Errorf("读取源码目录失败：%v", err)
+	}
+	if len(entries) == 0 {
+		if err := os.Remove(srcDir); err != nil {
+			_ = os.RemoveAll(work)
+			return "", fmt.Errorf("清空源码目录失败：%v", err)
+		}
+		if err := os.Rename(cloneInto, srcDir); err != nil {
+			_ = os.RemoveAll(work)
+			return "", fmt.Errorf("放置源码目录失败：%v", err)
+		}
+	} else {
+		// 目录里已有其它文件（.env 等配置）：逐项搬进去，不覆盖已有文件。
+		if err := copyDirNoOverwrite(cloneInto, srcDir); err != nil {
+			_ = os.RemoveAll(work)
+			return "", err
+		}
+	}
+	_ = os.RemoveAll(work)
+	return cloneInto, nil
+}
+
+// gitInitInto 把已存在的源码目录初始化为跟踪上游的 git 仓库（无 .git 的手工
+// 上传布局）。
+func (u *Updater) gitInitInto(srcDir string) error {
+	u.log("==> 源码目录缺少 .git，初始化为上游仓库的跟踪仓库")
+	// git fetch 是网络操作，必须带超时，否则远端不可达时整个更新任务会永久挂起。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if out, err := u.run(ctx, srcDir, "git", "init", "-b", "main"); err != nil {
+		return fmt.Errorf("git init 失败：%s", tail(out, err))
+	}
+	repoURL, err := u.sourceRepoURL()
+	if err != nil {
+		return err
+	}
+	if out, err := u.run(ctx, srcDir, "git", "remote", "add", "origin", repoURL); err != nil {
+		return fmt.Errorf("git remote 失败：%s", tail(out, err))
+	}
+	if out, err := u.run(ctx, srcDir, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
+		return fmt.Errorf("git fetch 失败：%s", tail(out, err))
+	}
+	if out, err := u.run(ctx, srcDir, "git", "reset", "--mixed", "FETCH_HEAD"); err != nil {
+		return fmt.Errorf("git reset 失败：%s", tail(out, err))
+	}
+	return nil
+}
+
+// refreshSourceRepo 把源码目录同步到远端 main 的最新提交（增量拉取）。
+// 工作区文件被 reset --hard 覆盖回仓库内容（保留未跟踪文件与 build 产物目录）。
+func (u *Updater) refreshSourceRepo(srcDir string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	u.log("==> 拉取源码更新（git fetch origin main）")
+	out, err := u.run(ctx, srcDir, "env", "GIT_TERMINAL_PROMPT=0", "git", "fetch", "--depth", "1", "origin", "main")
+	if err != nil {
+		return "", fmt.Errorf("git fetch 失败：%s", tail(out, err))
+	}
+	if out, err := u.run(ctx, srcDir, "git", "reset", "--hard", "FETCH_HEAD"); err != nil {
+		return "", fmt.Errorf("git reset 失败：%s", tail(out, err))
+	}
+	_ = out
+	headRaw, _ := u.gitOutput(srcDir, "rev-parse", "FETCH_HEAD")
+	head := strings.TrimSpace(headRaw)
+	return head, nil
+}
+
+// copyDirNoOverwrite 递归复制目录，目标已存在的文件跳过（保留服务器上的 .env 等）。
+func copyDirNoOverwrite(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		sp := filepath.Join(src, e.Name())
+		dp := filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			if err := copyDirNoOverwrite(sp, dp); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := os.Stat(dp); err == nil {
+			continue
+		}
+		raw, err := os.ReadFile(sp)
+		if err != nil {
+			return err
+		}
+		info, _ := e.Info()
+		perm := os.FileMode(0o644)
+		if info != nil {
+			perm = info.Mode().Perm()
+		}
+		if err := os.WriteFile(dp, raw, perm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// buildSource 在源码目录里按变更范围选择性编译并安装产物，返回新的 HEAD 是否已
+// 安装。force 为 true 时忽略变更范围，全部重建（首次部署、一键部署用）。
+// 调用方负责 busy/日志阶段；此处不切换 phase，也不重启实例。
+func (u *Updater) buildSource(srcRoot string, force bool) (installedBackend bool, err error) {
+	root := u.rootDir
+	webDir := filepath.Join(root, "web")
+	serverDir := filepath.Join(srcRoot, "server")
+	webSrcDir := filepath.Join(srcRoot, "web")
+	binDir := u.BinaryDir()
+	frontDir := u.FrontendDir()
+	if binDir == "" {
+		binDir = filepath.Join(root, "bin")
+	}
+	if frontDir == "" {
+		frontDir = webDir + string(os.PathSeparator) + "dist"
+	}
+
+	workTmp := filepath.Join(u.sourceWorkspaceBase(), "tmp")
+	_ = os.MkdirAll(workTmp, 0o755)
+	// systemd 服务的 PATH 通常不含 /usr/local/go/bin，直接 exec "go" 会报
+	// 「executable file not found in $PATH」。这里把探测到的工具目录补进 PATH。
+	// 同时把 Go / npm 的缓存固定到工作区内：服务以 www 身份运行，HOME 可能是
+	// nologin 账户下不可写的位置，系统级 npm 缓存目录（如宝塔的
+	// /www/server/nodejs/cache）也往往属 root，默认配置会让 npm ci 直接失败。
+	cacheBase := filepath.Join(u.sourceWorkspaceBase(), "buildcache")
+	_ = os.MkdirAll(cacheBase, 0o755)
+	npmCache := filepath.Join(cacheBase, "npm")
+	_ = os.MkdirAll(npmCache, 0o755)
+	buildEnv := []string{
+		"TMPDIR=" + workTmp,
+		"GOTMPDIR=" + workTmp,
+		"PATH=" + u.buildPath(),
+		"GOCACHE=" + filepath.Join(cacheBase, "go-build"),
+		"GOMODCACHE=" + filepath.Join(cacheBase, "go-mod"),
+		"GOPATH=" + filepath.Join(cacheBase, "gopath"),
+		"npm_config_cache=" + npmCache,
+		"npm_config_update_notifier=false",
+	}
+
+	commit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
+	commit = strings.TrimSpace(commit)
+	if commit == "" {
+		commit = "unknown"
+	}
+	u.setJobTarget(commit)
+	base := u.BuiltSHA()
+	if base == "" {
+		if d := u.SourceDir(); d != "" {
+			if head, _ := u.gitOutput(d, "rev-parse", "HEAD"); strings.TrimSpace(head) != "" {
+				base = strings.TrimSpace(head)
+			}
+		}
+	}
+	scope := BuildScope{Backend: true, Frontend: true}
+	if !force && base != "" && base != commit {
+		scope = u.decideBuildScope(srcRoot, base, commit)
+	}
+	if !scope.Backend && !scope.Frontend {
+		u.log("%s", "==> 源码无变更，跳过构建")
+		u.markBuiltSHA(commit)
+		return false, nil
+	}
+
+	commitShort := short(commit)
+	u.mu.Lock()
+	u.phase = "building"
+	u.mu.Unlock()
+
+	if scope.Backend {
+		u.log("%s", "==> 编译服务端（受影响的 Go 包）")
+		if !dirExists(serverDir) {
+			return false, fmt.Errorf("源码目录缺少 server 子目录：%s", srcRoot)
+		}
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			return false, fmt.Errorf("创建编译物目录失败：%v", err)
+		}
+		ver := time.Now().Format("20060102.150405")
+		build := fmt.Sprintf(
+			`-s -w -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.BuildTime=%s`,
+			ver, commitShort, time.Now().Format(time.RFC3339),
+		)
+		outBin := filepath.Join(binDir, ".modernchat-server.new")
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Minute)
+		out, err := u.runIn(ctx2, serverDir, buildEnv, "go", "build", "-trimpath", "-ldflags", build, "-o", outBin, "./cmd/server")
+		cancel2()
+		if err != nil {
+			return false, fmt.Errorf("go build 失败：%s", tail(out, err))
+		}
+	}
+
+	if scope.Frontend {
+		u.log("%s", "==> 编译前端（Vue 增量构建）")
+		if !dirExists(webSrcDir) {
+			return false, fmt.Errorf("源码目录缺少 web 子目录：%s", srcRoot)
+		}
+		ctx3, cancel3 := context.WithTimeout(context.Background(), 10*time.Minute)
+		out, err := u.runIn(ctx3, webSrcDir, buildEnv, "npm", "ci", "--no-audit", "--no-fund")
+		cancel3()
+		if err != nil {
+			return false, fmt.Errorf("npm ci 失败：%s", tail(out, err))
+		}
+		ctx4, cancel4 := context.WithTimeout(context.Background(), 10*time.Minute)
+		out, err = u.runIn(ctx4, webSrcDir, buildEnv, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
+		cancel4()
+		if err != nil {
+			return false, fmt.Errorf("vite build 失败：%s", tail(out, err))
+		}
+		_ = out
+		ctx5, cancel5 := context.WithTimeout(context.Background(), 5*time.Minute)
+		u.runIn(ctx5, webSrcDir, buildEnv, "node", "scripts/precompress.mjs", "dist")
+		cancel5()
+
+		// 把产物准备成 frontDir.new，再与 frontDir 原子交换。
+		frontNew := frontDir + ".new"
+		_ = os.RemoveAll(frontNew)
+		if err := os.MkdirAll(filepath.Dir(frontDir), 0o755); err != nil {
+			return false, fmt.Errorf("创建前端目录的父目录失败：%v", err)
+		}
+		if err := os.Rename(filepath.Join(webSrcDir, "dist"), frontNew); err != nil {
+			if err := copyDirNoOverwrite(filepath.Join(webSrcDir, "dist"), frontNew); err != nil {
+				return false, fmt.Errorf("搬运前端产物失败：%v", err)
+			}
+		}
+		if err := swapDir(frontDir); err != nil {
+			return false, fmt.Errorf("切换前端目录失败：%v", err)
+		}
+		u.log("==> 前端页面已安装到 %s", frontDir)
+	}
+
+	if scope.Backend {
+		binNew := filepath.Join(binDir, ".modernchat-server.new")
+		binCur := filepath.Join(binDir, "modernchat-server")
+		binBak := filepath.Join(binDir, ".modernchat-server.old")
+		if !fileExists(binNew) {
+			return false, fmt.Errorf("后端产物缺失：%s", binNew)
+		}
+		hadCur := false
+		if fileExists(binCur) {
+			if err := os.Rename(binCur, binBak); err != nil {
+				return false, fmt.Errorf("备份当前二进制失败：%v", err)
+			}
+			hadCur = true
+		}
+		if err := os.Rename(binNew, binCur); err != nil {
+			msg := fmt.Sprintf("后端二进制替换失败：%v", err)
+			if hadCur {
+				if backErr := os.Rename(binBak, binCur); backErr != nil {
+					msg += fmt.Sprintf("；且回滚旧二进制失败（%v），旧二进制保留在 %s，请手动改回 %s", backErr, binBak, binCur)
+				}
+			}
+			return false, fmt.Errorf("%s", msg)
+		}
+		_ = os.Remove(binBak)
+		u.log("==> 服务端二进制已安装到 %s", binCur)
+	}
+
+	if !scope.Backend && !scope.Frontend {
+		// 两侧都没构建（理论上不会走到这里）
+	} else {
+		u.markBuiltSHA(commit)
+	}
+	return scope.Backend, nil
+}
+
 func (u *Updater) runSourceUpdate() {
 	defer u.finishJob()
 	defer func() {
@@ -1297,183 +1757,46 @@ func (u *Updater) runSourceUpdate() {
 		u.mu.Unlock()
 	}()
 
-	root := u.rootDir
-	webDir := filepath.Join(root, "web")
+	srcDir := u.SourceDir()
+	if srcDir == "" {
+		u.fail("未配置源码目录")
+		return
+	}
 
-	// 1) 一次性工作区：把 main 分支克隆到临时目录，编译结束后整目录删除，
-	//    服务器上不保留「获取的仓库」与 node_modules / dist 等生成文件。
-	u.log("==> 准备源码工作区（克隆 main 分支到临时目录，编译完成后自动删除）")
-	work, err := u.newSourceWorkspace()
+	// 1) 源码目录：首次部署可能还没有仓库，先克隆/初始化，再做增量同步。
+	if _, err := u.prepareSourceRepo(); err != nil {
+		u.fail("%v", err)
+		return
+	}
+	u.mu.Lock()
+	u.phase = "checking"
+	u.mu.Unlock()
+	if _, err := u.refreshSourceRepo(srcDir); err != nil {
+		u.fail("%v", err)
+		return
+	}
+
+	// 2) 构建 + 安装产物（只在变更范围内构建）。
+	backendChanged, err := u.buildSource(srcDir, false)
 	if err != nil {
 		u.fail("%v", err)
 		return
 	}
-	cleaned := false
-	defer func() {
-		if !cleaned {
-			u.cleanupSourceWorkspace(work)
-		}
-	}()
-	srcRoot := filepath.Join(work, "src")
-	serverDir := filepath.Join(srcRoot, "server")
-	webSrcDir := filepath.Join(srcRoot, "web")
 
-	// 构建临时目录固定在工作区内：不依赖服务的私有 /tmp（可能被清理工具删掉，
-	// 导致 go build 报 mkdir /tmp/go-build...: no such file or directory），
-	// 且编译结束随工作区一并删除，不在服务器留残留。
-	workTmp := filepath.Join(work, "tmp")
-	if err := os.MkdirAll(workTmp, 0o755); err != nil {
-		u.fail("创建构建临时目录失败：%v", err)
-		return
-	}
-	buildEnv := []string{"TMPDIR=" + workTmp, "GOTMPDIR=" + workTmp}
-
-	// 2) 先算本次要编译哪些侧：只改后端就只编后端，只改前端就只编前端，只改
-	//    文档等不参与构建的文件则两侧都不编（详见 selective.go）。
-	fullCommit, _ := u.gitOutput(srcRoot, "rev-parse", "HEAD")
-	fullCommit = strings.TrimSpace(fullCommit)
-	// 记录本次任务的目标 commit，任务历史列表据此显示真实版本号。
-	u.setJobTarget(fullCommit)
-	base := strings.TrimSpace(u.BuiltSHA())
-	baseSource := "构建记录 update-built-sha"
-	if base == "" {
-		// 没有构建记录时回退安装目录 HEAD（老部署升级上来时的首帧）。
-		// 安装目录已不再 git pull，其 HEAD 可能落后于线上二进制，仅作兜底；
-		// 该基线来源会写进日志，便于解释为何触发了全量编译。
-		baseSource = "安装目录 git HEAD（回退，可能已过期）"
-		base, _ = u.gitOutput(root, "rev-parse", "HEAD")
-		base = strings.TrimSpace(base)
-	}
-	if base == "" {
-		baseSource = "无（首次更新，全量编译）"
-	}
-	scope := u.decideBuildScope(srcRoot, base, fullCommit)
-	scope.BaseSource = baseSource
-	u.logBuildScope(scope)
-
-	// 没有任何一侧需要编译：只推进已构建 commit 记录（避免实时监控反复触发），
-	// 不替换任何线上产物、不重启进程。
-	if !scope.Backend && !scope.Frontend {
-		if fullCommit != "" {
-			u.markBuiltSHA(fullCommit)
-		}
-		u.cleanupSourceWorkspace(work)
-		cleaned = true
-		u.log("%s", "==> 本次无需要编译的变更，更新结束（未重启服务）")
-		return
-	}
-
-	u.mu.Lock()
-	u.phase = "building"
-	u.mu.Unlock()
-
-	// ver 供最终日志展示；后端未重编时保持旧值语义，这里默认按目标 commit 展示。
-	ver := fullCommit
-	commit := short(fullCommit)
-
-	// 3) 后端（仅在有后端变更时）：构建到临时名再 mv 原子替换（老进程继续用老 inode）
-	if scope.Backend {
-		if described, _ := u.gitOutput(srcRoot, "describe", "--tags", "--always"); strings.TrimSpace(described) != "" {
-			ver = strings.TrimSpace(described)
-		}
-		if ver == "" {
-			ver = commit
-		}
-		u.log("%s", "==> 构建后端 "+ver)
-		if err := os.MkdirAll(filepath.Join(root, "bin"), 0o755); err != nil {
-			u.fail("创建 bin 目录失败：%v", err)
-			return
-		}
-		ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Minute)
-		build := fmt.Sprintf(
-			"-s -w -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=%s -X github.com/modern-day-team/modern-chat-new/server/internal/version.BuildTime=%s",
-			ver, commit, time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		)
-		out, err := u.runIn(ctx2, serverDir, buildEnv, "go", "build", "-trimpath", "-ldflags", build, "-o", filepath.Join(root, "bin", ".modernchat-server.new"), "./cmd/server")
-		cancel2()
-		if err != nil {
-			u.fail("go build 失败：%s", tail(out, err))
-			return
-		}
-		// 注意：这里只产出 bin/.modernchat-server.new，不立即替换运行中的二进制；
-		// 前端（若有变更）也构建成功后才统一原子替换，避免半成品。
-	} else {
-		u.log("%s", "==> 未检测到后端变更，跳过 go build（节省编译时间）")
-	}
-
-	// 4) 前端（仅在有前端变更时）：在克隆出的源码树里构建，再把产物搬到 dist.new
-	if scope.Frontend {
-		u.log("==> 构建前端（npm ci + vite build，约 1-3 分钟）")
-		ctx3, cancel3 := context.WithTimeout(context.Background(), 20*time.Minute)
-		out, err := u.runIn(ctx3, webSrcDir, buildEnv, "npm", "ci", "--no-audit", "--no-fund")
-		if err == nil {
-			out, err = u.runIn(ctx3, webSrcDir, buildEnv, "npx", "vite", "build", "--outDir", "dist", "--emptyOutDir")
-		}
-		if err == nil {
-			out, err = u.runIn(ctx3, webSrcDir, buildEnv, "node", "scripts/precompress.mjs", "dist")
-		}
-		cancel3()
-		if err != nil {
-			u.fail("前端构建失败：%s", tail(out, err))
-			return
-		}
-		// 产物搬到安装目录（同一分区，rename 原子），随后统一原子替换
-		if err := os.RemoveAll(filepath.Join(webDir, "dist.new")); err != nil {
-			u.fail("清理旧 dist.new 失败：%v", err)
-			return
-		}
-		if err := os.Rename(filepath.Join(webSrcDir, "dist"), filepath.Join(webDir, "dist.new")); err != nil {
-			u.fail("前端产物搬运失败：%v", err)
-			return
-		}
-	} else {
-		u.log("%s", "==> 未检测到前端变更，跳过 npm ci + vite build（节省构建时间）")
-	}
-
-	u.mu.Lock()
-	u.phase = "swapping"
-	u.mu.Unlock()
-	switch {
-	case scope.Backend && scope.Frontend:
-		u.log("%s", "==> 编译完成（后端二进制与前端产物均已生成）；即将原子替换并重启实例（页面会短暂断开并自动重连）")
-	case scope.Backend:
-		u.log("%s", "==> 编译完成（仅后端）；即将原子替换并重启实例（页面会短暂断开并自动重连）")
-	default:
-		u.log("%s", "==> 编译完成（仅前端）；即将原子替换静态资源（无需重启后端进程）")
-	}
-	if err := installSourceArtifactsSelective(root, webDir, scope.Backend, scope.Frontend); err != nil {
-		u.fail("产物替换失败：%v", err)
-		return
-	}
-
-	// 记录本次已部署的 commit：安装目录不再 git pull，其 HEAD 不再代表线上版本，
-	// 检查更新与实时监控都以此文件为准（缺失时才回退 git HEAD）。
-	if fullCommit != "" {
-		u.markBuiltSHA(fullCommit)
-	}
-
-	// 清理一次性工作区（克隆的仓库副本 + node_modules + 构建产物）。
-	// 必须同步执行且早于重启：restartInstance 的兜底路径会 os.Exit(0)，
-	// 放到 defer 里会被中途截断，导致残留。
-	u.cleanupSourceWorkspace(work)
-	cleaned = true
-
-	// 5) 只有后端变更才需要重启：Go 进程不托管前端，nginx 直接读取 web/dist，
-	//    仅前端变更切换静态资源即可，无需打断在线会话。
-	if !scope.Backend {
+	// 3) 后端变更才重启实例。
+	if !backendChanged {
 		u.log("%s", "==> 仅前端变更，静态资源已切换，无需重启后端进程")
 		return
 	}
-
-	// 6) 自重启：优先 systemd restart；不可用时由进程自退，让 systemd 拉起新二进制。
 	u.mu.Lock()
 	u.phase = "restarting"
 	u.mu.Unlock()
-	u.log("%s", fmt.Sprintf("==> 重启实例 modernchat@%s（优雅停机，客户端自动重连）", u.port))
-	u.log("%s", "==> 更新完成，新版本："+ver+" ("+commit+")")
+	u.log("%s", "==> 重启实例（优雅停机，客户端自动重连）")
 	go func() {
 		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		u.restartInstance()
+		if !u.restartInstance() {
+			u.markRestartSkipped()
+		}
 	}()
 }
 
@@ -1510,6 +1833,13 @@ func (u *Updater) run(ctx context.Context, dir string, name string, args ...stri
 // 清理（systemd 不会重建正在运行实例的目录），进程在 /tmp 下 mkdir 会报
 // 「no such file or directory」，源码更新就会卡在 go build 创建 work dir 这一步。
 func (u *Updater) runIn(ctx context.Context, dir string, extraEnv []string, name string, args ...string) (string, error) {
+	// systemd 单元的 PATH 不含 /usr/local/go/bin，直接 exec.LookPath("go") 会失败，
+	// 故先按 which（PATH + 常见安装前缀）解析成绝对路径再执行。
+	if !strings.ContainsRune(name, os.PathSeparator) && !strings.Contains(name, "/") {
+		if resolved := u.which(name); resolved != "" {
+			name = resolved
+		}
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	if len(extraEnv) > 0 {

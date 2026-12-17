@@ -135,20 +135,40 @@ function jumpToBottom() {
   scrollToBottom()
 }
 
+// 同一 tick 里连续到达多条消息时，只保留最后一次贴底请求；否则每条消息
+// 都会排一次 nextTick + 两帧校正，10 条突发就是 30 次 scrollHeight/scrollTop
+// 布局读写。token 用于切会话/卸载时丢弃已经过期的校正链。
+let scrollToken = 0
+let scrollScheduled = false
+
 function scrollToBottom() {
+  if (scrollScheduled) return
+  scrollScheduled = true
+  const token = ++scrollToken
   const pin = () => {
     const el = scrollerRef.value?.$el as HTMLElement | undefined
     if (el) el.scrollTop = el.scrollHeight
   }
   void nextTick(() => {
+    if (token !== scrollToken) return
+    scrollScheduled = false
     pin()
     // DynamicScroller 先按 min-item-size 估算、之后才实测真实高度，
     // 首帧的 scrollHeight 会偏小 —— 只滚一次常常停在历史中段，补两帧校正
     requestAnimationFrame(() => {
+      if (token !== scrollToken) return
       pin()
-      requestAnimationFrame(pin)
+      requestAnimationFrame(() => {
+        if (token !== scrollToken) return
+        pin()
+      })
     })
   })
+}
+
+function cancelScrollToBottom() {
+  scrollToken += 1
+  scrollScheduled = false
 }
 
 // 用「最后一条已落库消息 id」判断新消息：上翻加载历史是前置插入，末条 id 不变，
@@ -614,6 +634,7 @@ onBeforeUnmount(() => {
   clearTimeout(flashTimer)
   window.clearTimeout(jumpTimer)
   if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  cancelScrollToBottom()
 })
 
 // ===== 消息右键菜单 =====
@@ -1137,13 +1158,6 @@ provide(messageRowKey, {
         <DynamicScrollerItem
           :item="item"
           :active="active"
-          :size-dependencies="[
-            item.msg?.content,
-            item.msg?.reactions?.length,
-            item.msg?.replyTo,
-            item.msg?.isRecalled,
-            item.msg?.forwarded,
-          ]"
         >
           <template v-if="item.kind === 'date'">
             <div class="mc-msgpane__date text-placeholder">{{ item.label }}</div>

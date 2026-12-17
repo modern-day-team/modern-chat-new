@@ -58,6 +58,18 @@ var fileTypes = map[string]string{
 	"image/png":        ".png",
 	"image/webp":       ".webp",
 	"image/gif":        ".gif",
+	// 常见音视频也允许作为「文件」发送：聊天窗口已能内联预览，
+	// 用户不必先判断该用图片、视频还是语音入口。
+	"audio/mpeg":      ".mp3",
+	"audio/ogg":       ".ogg",
+	"audio/mp4":       ".m4a",
+	"audio/wave":      ".wav",
+	"audio/x-wav":     ".wav",
+	"audio/webm":      ".webm",
+	"video/mp4":       ".mp4",
+	"video/webm":      ".webm",
+	"video/quicktime": ".mov",
+	"video/x-m4v":     ".m4v",
 }
 
 // 允许的类型（MIME → 扩展名）。
@@ -136,6 +148,16 @@ func NewStorage(cfg StorageConfig) (Storage, error) {
 	if cfg.Kind == "s3" {
 		if cfg.Endpoint == "" || cfg.Bucket == "" || cfg.AccessKey == "" || cfg.SecretKey == "" {
 			return NewLocalStorage(cfg.DataDir)
+		}
+		// 腾讯云 COS 走官方 SDK：厂商在签名细节（如 key 的 URL 编码、地域域名解析）
+		// 上并不完全等同 S3 协议，用官方客户端比套 minio-go 更稳。
+		// 其余 S3 兼容厂商仍走 minio-go，避免为一个厂商引入回归面。
+		if strings.EqualFold(cfg.Provider, ProviderTencentCOS) {
+			s, err := newCOSStorage(cfg)
+			if err != nil {
+				return nil, err
+			}
+			return s, nil
 		}
 		s, err := newS3Storage(cfg)
 		if err != nil {
@@ -621,6 +643,18 @@ func extFor(kind, mime string, data []byte) (string, bool) {
 	// application/octet-stream，不兜底就一律「不支持的文件格式」。
 	if kind == "video" {
 		if ext := guessVideoExt(data); ext != "" {
+			return ext, true
+		}
+	}
+	// 以「文件」发送的音视频：手机/相机导出的 mp4 常被判成 application/octet-stream，
+	// 不兜底就会一律「不支持的文件格式」。必须先试视频再试音频——
+	// guessAudioExt 对任何 ftyp 容器都返回 .m4a，先试音频会把视频存成音频。
+	if kind == "file" &&
+		(mime == "application/octet-stream" || mime == "application/ogg" || strings.HasPrefix(mime, "video/")) {
+		if ext := guessVideoExt(data); ext != "" {
+			return ext, true
+		}
+		if ext := guessAudioExt(data); ext != "" {
 			return ext, true
 		}
 	}

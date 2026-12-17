@@ -191,14 +191,29 @@ func (m *Mailer) SendAnnounce(to, title, content, path string) error {
 // SendTest 给指定地址发一封测试邮件，返回具体错误供后台展示。
 // 与找回密码不同：这里必须把失败原因暴露给站长，否则配错了也看不出。
 //
-// SES 是模板发送制，没有「测试模板」可说，所以只测 SMTP/API 通道；
-// 只配了 SES 时明确告诉站长去走真实流程验证（发一次验证码或找回密码）。
+// SES 是模板发送制，没有「测试模板」：借用「通知」模板（TENCENT_SES_TEMPLATE_NOTICE）
+// 发一封内容固定的测试信，验证的仍是真实链路（凭据 / 地域 / 发件域 / 模板审核）。
+// 未配置通知模板时才回退到 SMTP / API 通道。
 func (m *Mailer) SendTest(to string) error {
 	cfg := m.Config()
-	if !cfg.Enabled() {
-		if m.sesReady() {
-			return errors.New("已配置腾讯云 SES 模板通道（后台不提供测试发送）；请用「忘记密码」或验证码流程验证")
+	if m.sesReady() {
+		ses := m.sesConfig()
+		if ses.TemplateNotice != "" {
+			err := sendSES(ses, config.SESPurposeNotice, to, "ModernChat 邮件测试",
+				sesNoticeData(to, "", "ModernChat 邮件测试",
+					"这是一封来自 ModernChat 后台的测试邮件，收到它说明腾讯云 SES 通道可用。", "/app"))
+			if err != nil {
+				slog.Error("mail send failed", "to", to, "channel", "ses", "purpose", "test", "err", err.Error())
+				return fmt.Errorf("腾讯云 SES 发送失败：%w", err)
+			}
+			slog.Info("mail sent", "to", to, "channel", "ses", "purpose", "test")
+			return nil
 		}
+		if !cfg.Enabled() {
+			return errors.New("已配置腾讯云 SES 凭据，但未配置通知模板 ID（TENCENT_SES_TEMPLATE_NOTICE），无法发送测试邮件")
+		}
+	}
+	if !cfg.Enabled() {
 		return errors.New("SMTP 尚未配置（host / from 为空）")
 	}
 	return deliver(cfg, to, "ModernChat 邮件测试",

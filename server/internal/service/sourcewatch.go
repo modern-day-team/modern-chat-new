@@ -150,12 +150,14 @@ func (s *SourceWatcher) Start() bool {
 	}
 	if !s.updater.ModeAvailable("source") {
 		s.state.Available = false
-		s.state.SkipReason = "当前不是源码（git clone）部署，实时源码更新不可用"
+		s.state.SkipReason = "当前部署不具备源码构建条件（需要源码目录或源码仓库地址）"
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(s.updater.RootDir(), ".git")); err != nil {
+	// 源码目录还不是 git 仓库时也可用：首次启用会用「一键部署」把源码拉到
+	// 配置的源码目录（见 updater_bootstrap.go），拉到后即可增量更新。
+	if _, err := os.Stat(filepath.Join(s.updater.SourceDir(), ".git")); err != nil && s.updater.GitURL() == "" {
 		s.state.Available = false
-		s.state.SkipReason = "仓库根目录缺少 .git，实时源码更新不可用"
+		s.state.SkipReason = "源码目录缺少 .git 且未配置源码仓库地址，实时源码更新不可用"
 		return false
 	}
 	s.state.Available = true
@@ -391,7 +393,7 @@ func (s *SourceWatcher) localHeadSHA() (string, error) {
 	if sha := s.updater.BuiltSHA(); sha != "" {
 		return sha, nil
 	}
-	out, err := s.updater.gitOutput(s.updater.RootDir(), "rev-parse", "HEAD")
+	out, err := s.updater.gitOutput(s.updater.SourceDir(), "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("读取本地 commit 失败：%w", err)
 	}

@@ -589,7 +589,12 @@ export const adminApi = {
   /** 系统设置：SMTP / Redis / 对象存储（敏感项只回 hasXxx） */
   settings: () => http.get<AdminSettings>('/admin/settings'),
   saveSettings: (payload: AdminSettingsPayload) =>
-    http.put<{ ok: true; redisNeedsRestart: boolean; storageApplied: boolean }>(
+    http.put<{
+      ok: true
+      redisNeedsRestart: boolean
+      storageNeedsRestart: boolean
+      storageApplied: boolean
+    }>(
       '/admin/settings',
       payload,
     ),
@@ -648,6 +653,23 @@ export const adminApi = {
   updateWatchEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
   updateWatchDisable: () => http.post<{ enabled: boolean }>('/admin/update/watch/disable', {}),
+  /** 开机自启（源码 / 二进制部署可开关；启用 / 关闭需当前登录密码） */
+  updateBootSet: (enabled: boolean, password: string) =>
+    http.put<{ ok: boolean; boot: AdminBootState }>('/admin/update/boot', { enabled, password }),
+  /** 目录配置：源码目录 / 编译物目录 / 前端页面目录（仅站长） */
+  updateSetDirs: (body: { sourceDir: string; binaryDir: string; frontendDir: string }) =>
+    http.put<AdminUpdateSettings>('/admin/update/dirs', body),
+  /** 一键部署：拉全量源码 + 安装工具链 + 全量编译（仅站长，需当前登录密码） */
+  updateBootstrap: (password: string) =>
+    http.post<{ ok: boolean }>('/admin/update/bootstrap', { password }),
+  /** GitHub 登录：返回授权页地址，前端 window.open 跳转 */
+  updateGithubLogin: () => http.get<{ url: string; redirect: string }>('/admin/update/github/login'),
+  updateGithubLogout: () => http.delete<AdminGitHubState>('/admin/update/github'),
+  // 直接在后台配置 GitHub 账号：保存 OAuth App 凭据 / 用个人访问令牌（PAT）直连
+  updateGithubSetApp: (body: { clientId: string; clientSecret: string }) =>
+    http.put<AdminGitHubState>('/admin/update/github/app', body),
+  updateGithubConnectToken: (body: { token: string }) =>
+    http.post<AdminGitHubState>('/admin/update/github/token', body),
 
   /** 服务端插件：list 返回计数视图，install 直接把 manifest JSON 字符串作为 raw body */
   serverPlugins: {
@@ -699,7 +721,7 @@ export interface AdminAutoUpdateState {
 export interface AdminUpdateStatus {
   available: boolean
   busy: boolean
-  phase: string // idle / pulling / building / swapping / restarting / done / failed
+  phase: string // idle / pulling / building / swapping / restarting / restart_skipped / done / failed
   log: AdminUpdateLogWindow
   error?: string
   version: string
@@ -709,6 +731,50 @@ export interface AdminUpdateStatus {
   progress?: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
   watch?: AdminSourceWatchState
+  /** 部署方式：source=源码部署 / binary=二进制部署 / docker=Docker / none=未知 */
+  deploy?: string
+  /** 目录配置与工具链状态 */
+  settings?: AdminUpdateSettings
+  /** GitHub 登录态 */
+  github?: AdminGitHubState
+  /** 开机自启（源码 / 二进制部署可开关） */
+  boot?: AdminBootState
+}
+
+/** 在线更新：开机自启状态 */
+export interface AdminBootState {
+  available: boolean
+  enabled: boolean
+  unit: string
+  reason?: string
+}
+
+/** 在线更新：目录配置与工具链状态 */
+export interface AdminUpdateSettings {
+  deploy: string
+  unit: string
+  sourceDir: string
+  binaryDir: string
+  frontendDir: string
+  gitUrl: string
+  sourceReady: boolean
+  binaryReady: boolean
+  goAvailable: boolean
+  nodeReady: boolean
+  savedAt?: string
+}
+
+/** 在线更新：GitHub 登录态（不含令牌） */
+export interface AdminGitHubState {
+  clientId: string
+  configured: boolean
+  loggedIn: boolean
+  login: string
+  name?: string
+  avatarUrl?: string
+  htmlUrl?: string
+  connectedAt?: string
+  scopes?: string
 }
 
 /** 更新日志窗口：只带一页（默认 30 行），before 游标向前分页 */
@@ -837,6 +903,8 @@ export interface AdminSettings {
     region: string
     bucket: string
     accessKey: string
+    /** AccessKey 已保存（完整回显，仅作状态标记） */
+    hasAccessKey: boolean
     hasSecretKey: boolean
     /** 对外访问前缀（CDN），留空按 endpoint/bucket 拼 */
     publicBase: string
@@ -851,7 +919,7 @@ export interface AdminSettings {
   security: SecurityRules
   smtpEnabled: boolean
   redisEnabled: boolean
-  /** 对象存储是否已配置（配了 Endpoint + Bucket 即为 true） */
+  /** 对象存储是否已生效（endpoint/bucket/AK/SK 四项齐全才为 true） */
   storageApplied: boolean
   /** Redis 限流器在启动时构造，改动需重启 */
   redisNeedsRestart: boolean
@@ -942,6 +1010,7 @@ export interface AdminSettingsPayload {
     region: string
     bucket: string
     accessKey: string
+    hasAccessKey?: boolean
     secretKey?: string
     publicBase?: string
   }

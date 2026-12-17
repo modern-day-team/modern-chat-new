@@ -99,18 +99,6 @@ type redisSetting struct {
 	HasPass bool `json:"hasPass"`
 }
 
-// maskAccessKey 只回显末 4 位。AccessKey 单独不能签名，但配合泄露的
-// SecretKey 就能接管存储桶；后台只需要「已配置」与末尾便于核对。
-func maskAccessKey(v string) string {
-	if v == "" {
-		return ""
-	}
-	if len(v) <= 4 {
-		return "****"
-	}
-	return "****" + v[len(v)-4:]
-}
-
 type storageSetting struct {
 	// present 记录本次请求实际提交了哪些字段
 	present      sectionFields `json:"-"`
@@ -119,6 +107,7 @@ type storageSetting struct {
 	Region       string        `json:"region"`
 	Bucket       string        `json:"bucket"`
 	AccessKey    string        `json:"accessKey"`
+	HasAccessKey bool          `json:"hasAccessKey"`
 	SecretKey    string        `json:"secretKey,omitempty"`
 	HasSecretKey bool          `json:"hasSecretKey"`
 	// PublicBase 对外访问前缀（CDN 域名），留空按 endpoint/bucket 拼
@@ -240,17 +229,21 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 			HasPass: all[store.KeyRedisPass] != "",
 		},
 		Storage: storageSetting{
-			Provider:     all[store.KeyStorageProvider],
-			Endpoint:     all[store.KeyStorageEndpoint],
-			Region:       all[store.KeyStorageRegion],
-			Bucket:       all[store.KeyStorageBucket],
-			AccessKey:    maskAccessKey(all[store.KeyStorageAccessKey]),
+			Provider: all[store.KeyStorageProvider],
+			Endpoint: all[store.KeyStorageEndpoint],
+			Region:   all[store.KeyStorageRegion],
+			Bucket:   all[store.KeyStorageBucket],
+			// AccessKey 只是身份标识（能签名的是 SecretKey），与腾讯云 SES 的
+			// SecretId 一样完整回显：掩码回显会被表单原样回传，导致 key 永远存不进去。
+			AccessKey:    all[store.KeyStorageAccessKey],
+			HasAccessKey: all[store.KeyStorageAccessKey] != "",
 			HasSecretKey: all[store.KeyStorageSecretKey] != "",
 			PublicBase:   all[store.KeyStoragePublicBase],
 		},
-		SMTPEnabled:       h.mailer.Config().Enabled(),
-		RedisEnabled:      all[store.KeyRedisAddr] != "",
-		StorageApplied:    all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "",
+		SMTPEnabled:  h.mailer.Config().Enabled(),
+		RedisEnabled: all[store.KeyRedisAddr] != "",
+		StorageApplied: all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "" &&
+			all[store.KeyStorageAccessKey] != "" && all[store.KeyStorageSecretKey] != "",
 		RedisNeedsRestart: true,
 	}
 
@@ -436,12 +429,20 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	slog.Warn("system settings saved", "by", middleware.UserFrom(c).ID, "sections", len(updates))
 
 	redisNeedsRestart := req.Redis != nil && strings.TrimSpace(req.Redis.Addr) != ""
-	storageApplied := req.Storage != nil && strings.TrimSpace(req.Storage.Endpoint) != "" &&
-		strings.TrimSpace(req.Storage.Bucket) != ""
+	// 对象存储实例在进程启动时构造，保存新配置后必须重启服务才生效。
+	// 不提示的话，站长会看到「已生效」却仍在上传本地磁盘，误以为配置没保存。
+	storageNeedsRestart := req.Storage != nil
+	// 「已生效」必须四项齐全（endpoint/bucket/AK/SK）：缺任一凭证时
+	// service.NewStorage 会回退本地磁盘，页面却显示云存储已生效，会误导排查。
+	storageApplied := h.settings.Get(store.KeyStorageEndpoint) != "" &&
+		h.settings.Get(store.KeyStorageBucket) != "" &&
+		h.settings.Get(store.KeyStorageAccessKey) != "" &&
+		h.settings.Get(store.KeyStorageSecretKey) != ""
 	c.JSON(http.StatusOK, gin.H{
-		"ok":                true,
-		"redisNeedsRestart": redisNeedsRestart,
-		"storageApplied":    storageApplied,
+		"ok":                  true,
+		"redisNeedsRestart":   redisNeedsRestart,
+		"storageNeedsRestart": storageNeedsRestart,
+		"storageApplied":      storageApplied,
 	})
 }
 
@@ -523,13 +524,21 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		}
 		if s.present.has("accessKey") {
 			v := strings.TrimSpace(s.AccessKey)
-			// 回显的是 ****abcd：原样提交表示「不改」，不能用掩码覆盖真实 key。
-			if !strings.HasPrefix(v, "****") {
+			// AccessKey 完整回显，留空表示「不改」。
+			// 兼容老版本残留的掩码值（****abcd）：那是掩码不是真实 key，直接丢弃，
+			// 否则会覆盖库里的真实 AccessKey。
+			if strings.HasPrefix(v, "****") {
+				v = ""
+			}
+			if v != "" {
 				updates[store.KeyStorageAccessKey] = v
 			}
 		}
 		if s.present.has("secretKey") {
-			updates[store.KeyStorageSecretKey] = s.SecretKey
+			// SecretKey 只写不读：留空表示「不改」（store 层也会跳过空值，不会清空已存密钥）。
+			if v := strings.TrimSpace(s.SecretKey); v != "" {
+				updates[store.KeyStorageSecretKey] = v
+			}
 		}
 		if s.present.has("publicBase") {
 			updates[store.KeyStoragePublicBase] = strings.TrimSpace(s.PublicBase)
@@ -618,7 +627,8 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 	}
 	s, err := service.NewStorage(cfg)
 	if err != nil {
-		httpx.Internal(c, err)
+		slog.Warn("storage test init failed", "provider", ss.Provider, "err", err.Error())
+		httpx.Fail(c, http.StatusBadRequest, "对象存储配置无效，请检查端点、Bucket 与密钥后重试")
 		return
 	}
 	probe, ok := s.(interface{ Probe() error })
@@ -627,7 +637,8 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 		return
 	}
 	if err := probe.Probe(); err != nil {
-		httpx.Internal(c, err)
+		slog.Warn("storage test probe failed", "provider", ss.Provider, "err", err.Error())
+		httpx.Fail(c, http.StatusBadRequest, "存储连通性测试失败，请检查配置或服务端日志")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "provider": ss.Provider, "endpoint": service.ResolveEndpoint(ss.Provider, ss.Endpoint, service.ResolveRegion(ss.Provider, ss.Region))})
@@ -654,7 +665,7 @@ func (h *AdminHandler) TestSMTP(c *gin.Context) {
 	h.reloadSMTP() // 确保用最新配置
 	if err := h.mailer.SendTest(to); err != nil {
 		slog.Warn("smtp test failed", "to", to, "err", err.Error())
-		httpx.Fail(c, http.StatusBadRequest, "发送失败，请检查邮件服务器配置")
+		httpx.Fail(c, http.StatusBadRequest, fmt.Sprintf("发送失败：%s", err.Error()))
 		return
 	}
 	h.audit(c, "test_smtp", "system", 0, "SMTP", "to="+to)
@@ -671,15 +682,25 @@ func (h *AdminHandler) reloadSMTP() {
 	}
 	h.mailer.SetConfig(cfg)
 
-	// 同时把库里的 SES 模板配置套到 Mailer（旧版 SES 配置仍走环境变量）
+	// 同时把库里的 SES 模板配置套到 Mailer。
+	// 凭据以环境变量为准（config.go 明确「SES 凭据只来自环境变量」），
+	// 库里残留的旧凭据只在环境变量缺失时兜底，否则一次后台保存就会用旧密钥覆盖新密钥。
 	ses := h.cfg.SES
-	if cfg.SESSecretID != "" {
+	if ses.SecretID == "" && cfg.SESSecretID != "" {
 		ses.SecretID = cfg.SESSecretID
 	}
-	if cfg.SESSecretKey != "" {
+	if ses.SecretKey == "" && cfg.SESSecretKey != "" {
 		ses.SecretKey = cfg.SESSecretKey
 	}
-	ses.Region = cfg.SESRegion
+	// 区域为空时不能覆盖环境变量：否则 sendSES 会回落到 ap-guangzhou，
+	// 而 SES 模板是按区域隔离的，结果是「模板找不到」。
+	if cfg.SESRegion != "" {
+		ses.Region = cfg.SESRegion
+	}
+	// 发件人同理：环境变量没配时用后台填的发件地址。
+	if ses.From == "" && cfg.From != "" {
+		ses.From = cfg.From
+	}
 	if cfg.SESTemplateID != "" {
 		ses.TemplateCode = cfg.SESTemplateID
 	}

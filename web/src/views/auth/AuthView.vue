@@ -730,8 +730,9 @@ onBeforeUnmount(() => {
             </button>
             <RouterLink to="/forgot">{{ t('auth.forgot') }}</RouterLink>
             <!-- 站点关闭注册时不再露出入口；聚合登录启用时注册走聚合中心，本站也不露出 -->
+            <!-- 不依赖 site.loaded：站点配置加载慢或失败时入口必须照常可见，后端仍会二次校验 allowRegister -->
             <button
-              v-if="site.loaded && site.config.allowRegister && !ssoEnabled"
+              v-if="site.config.allowRegister && !ssoEnabled"
               type="button"
               class="auth-card__link-btn"
               @click="switchMode('register')"

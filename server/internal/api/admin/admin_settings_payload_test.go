@@ -16,14 +16,20 @@ func TestCollectSettingsUpdatesPresence(t *testing.T) {
 	}
 
 	// 2) 只带 storage：只能出现 storage.* 键，其它分区一个都不能有
+	// AccessKey/SecretKey 是「留空表示不改」的写入字段：空提交不产生键。
 	only := collectSettingsUpdates(settingsPayload{
 		Storage: &storageSetting{Provider: "cos", Bucket: "b", PublicBase: "https://cdn.example.com"},
 	})
 	if only[store.KeyStorageBucket] != "b" {
 		t.Fatalf("storage bucket not written: %v", only)
 	}
-	if len(only) != 7 {
-		t.Fatalf("storage section should write exactly 7 keys, got %d: %v", len(only), only)
+	if len(only) != 5 {
+		t.Fatalf("storage section should write exactly 5 keys, got %d: %v", len(only), only)
+	}
+	for _, k := range []string{store.KeyStorageAccessKey, store.KeyStorageSecretKey} {
+		if _, ok := only[k]; ok {
+			t.Fatalf("empty credential %q must not be written (it means unchanged)", k)
+		}
 	}
 	for _, k := range []string{
 		store.KeySMTPHost, store.KeyRedisAddr, store.KeySiteName,
@@ -39,6 +45,20 @@ func TestCollectSettingsUpdatesPresence(t *testing.T) {
 	cleared := collectSettingsUpdates(settingsPayload{Storage: &storageSetting{}})
 	if v, ok := cleared[store.KeyStoragePublicBase]; !ok || v != "" {
 		t.Fatalf("explicit empty publicBase should be written to clear CDN, got %q ok=%v", v, ok)
+	}
+
+	// 3b) 凭证写入语义：非空 AccessKey 写入；SecretKey 留空不写
+	cred := collectSettingsUpdates(settingsPayload{Storage: &storageSetting{AccessKey: "AKID123", SecretKey: "  "}})
+	if cred[store.KeyStorageAccessKey] != "AKID123" {
+		t.Fatalf("non-empty accessKey should be written, got %v", cred)
+	}
+	if _, ok := cred[store.KeyStorageSecretKey]; ok {
+		t.Fatalf("blank secretKey must not be written, got %v", cred)
+	}
+	// 3c) 老客户端回传的掩码值丢弃，避免覆盖真实 AccessKey
+	masked := collectSettingsUpdates(settingsPayload{Storage: &storageSetting{AccessKey: "****abcd"}})
+	if _, ok := masked[store.KeyStorageAccessKey]; ok {
+		t.Fatalf("legacy mask value must be dropped, got %v", masked)
 	}
 
 	// 4) site 未带 callEnabled 时不写该键（避免误关通话）

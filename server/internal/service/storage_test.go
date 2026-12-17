@@ -106,6 +106,40 @@ func TestDetectTypeVideoSizeLimit(t *testing.T) {
 	}
 }
 
+// 「文件」入口也要认常见音视频：手机/相机导出的 mp4 常被判成 octet-stream，
+// 只靠 MIME 表会一律拒绝；且必须先试视频，否则 ftyp 容器会被 guessAudioExt 存成 .m4a。
+func TestDetectTypeFileAcceptsMedia(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"mp4", []byte("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00"), ".mp4"},
+		{"m4v-brand mp42", []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00"), ".mp4"},
+		{"webm", []byte("\x1a\x45\xdf\xa3video-payload"), ".webm"},
+		{"mov", []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00"), ".mov"},
+		{"m4a 纯音频", []byte("\x00\x00\x00\x1cftypM4A \x00\x00\x00\x00M4A mp42"), ".m4a"},
+		{"ogg", []byte("OggS\x00\x02payload"), ".ogg"},
+		{"mp3", []byte("ID3\x04\x00\x00payload"), ".mp3"},
+	}
+	for _, c := range cases {
+		ext, err := detectType("file", c.data, 0)
+		if err != nil {
+			t.Fatalf("%s: file upload rejected: %v", c.name, err)
+		}
+		if ext != c.want {
+			t.Fatalf("%s: got %q, want %q", c.name, ext, c.want)
+		}
+	}
+	// 文本伪装成音视频仍然拒绝：类型只由文件头决定。
+	if _, err := detectType("file", []byte("hello, plain text payload"), 0); err != nil {
+		t.Fatalf("text still allowed: %v", err)
+	}
+	if _, err := detectType("file", []byte("<!doctype html><script>alert(1)</script>"), 0); err == nil {
+		t.Fatal("html must stay rejected for kind=file")
+	}
+}
+
 // `.webm` 既可能是语音也可能是视频：对象存储的 Content-Type 必须按 kind 区分，
 // 否则视频会被标成 audio/webm，浏览器拿到后按音频处理、画面出不来。
 func TestMimeOfExtDistinguishesWebm(t *testing.T) {

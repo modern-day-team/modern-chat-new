@@ -289,9 +289,22 @@ function sessionIcon(s: UserSession) {
   return LaptopIcon
 }
 
+/** 去掉 IP 里可能带的临时端口（历史数据里出现过 127.0.0.1:52400 / [::1]:443）。 */
+function stripIpPort(raw: string): string {
+  const s = (raw || '').trim()
+  const bracket = s.match(/^\[([^\]]+)\]:\d+$/)
+  if (bracket) return bracket[1] ?? s
+  // 普通 host:port 只匹配不含冒号的 host（IPv4 / 域名）；裸 IPv6（::1、fe80::1）
+  // 自带多个冒号，若用 /^(.+):\d+$/ 会被误截成 ":"，必须原样返回。
+  const plain = s.match(/^([^:]+):\d+$/)
+  if (plain) return plain[1] ?? s
+  return s
+}
+
 function sessionIp(s: UserSession): string {
-  if (!s.ip || s.ip === '::1' || s.ip === '127.0.0.1') return t('settings.localMachine')
-  return s.ip
+  const ip = stripIpPort(s.ip)
+  if (!ip || ip === '::1' || ip === '127.0.0.1') return t('settings.localMachine')
+  return ip
 }
 
 /** 会话时间：今天/昨天显示相对日期，更早显示本地日期，原始 ISO 放 title。 */
@@ -981,7 +994,7 @@ function goBack() {
                   {{ t('settings.currentDeviceTag') }}
                 </UiTag>
               </span>
-              <span class="session-item__meta" :title="`${s.appVersion || '-'} | ${s.ip || '-'} | ${s.lastSeenAt}`">
+              <span class="session-item__meta" :title="`${s.appVersion || '-'} | ${sessionIp(s)} | ${s.lastSeenAt}`">
                 {{ s.appVersion || '-' }} | {{ sessionIp(s) }} | {{ sessionTime(s.lastSeenAt) }}
               </span>
             </div>
