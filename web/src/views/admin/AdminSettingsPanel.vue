@@ -135,7 +135,9 @@ async function saveSettings() {
   try {
     const r = await adminApi.saveSettings(settingsForm.value)
     void MessagePlugin.success(
-      r.redisNeedsRestart ? t('admin.settingsSavedNeedRestart') : t('admin.settingsSaved'),
+      r.redisNeedsRestart || r.storageNeedsRestart
+        ? t('admin.settingsSavedNeedRestart')
+        : t('admin.settingsSaved'),
     )
     settingsForm.value.smtp.pass = ''
     settingsForm.value.smtp.apiKey = ''
