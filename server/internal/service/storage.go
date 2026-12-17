@@ -149,6 +149,16 @@ func NewStorage(cfg StorageConfig) (Storage, error) {
 		if cfg.Endpoint == "" || cfg.Bucket == "" || cfg.AccessKey == "" || cfg.SecretKey == "" {
 			return NewLocalStorage(cfg.DataDir)
 		}
+		// 腾讯云 COS 走官方 SDK：厂商在签名细节（如 key 的 URL 编码、地域域名解析）
+		// 上并不完全等同 S3 协议，用官方客户端比套 minio-go 更稳。
+		// 其余 S3 兼容厂商仍走 minio-go，避免为一个厂商引入回归面。
+		if strings.EqualFold(cfg.Provider, ProviderTencentCOS) {
+			s, err := newCOSStorage(cfg)
+			if err != nil {
+				return nil, err
+			}
+			return s, nil
+		}
 		s, err := newS3Storage(cfg)
 		if err != nil {
 			return nil, err

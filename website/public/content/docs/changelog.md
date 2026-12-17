@@ -13,10 +13,13 @@
 - **版本更新页：部署方式识别、一键部署与实时源码更新（默认关闭）**：新增 `UPDATE_SOURCE_DIR` / `UPDATE_BINARY_DIR` / `UPDATE_FRONTEND_DIR` / `UPDATE_GIT_URL` / `UPDATE_UNIT` 配置与 systemd 单元自动探测，版本更新页展示部署方式（源码 / 二进制 / Docker）与目录设置；支持一键部署（确认弹窗倒计时 → 站长密码校验 → 实时进度）；「实时源码更新」区块位于「保存设置」按钮上方，开启前有风险提示与密码校验，开启后每 120 秒检查 GitHub 并自动更新。
 - **GitHub 账号绑定**：版本更新页可配置 GitHub OAuth App 的 Client ID / Client Secret，或直接填写个人访问令牌（PAT）连接；连接后显示 GitHub 用户名与头像，凭据仅存本机会话文件（0600）。
 - **开机自启开关**：版本更新页新增「开机自启」开关，同时展示识别到的 systemd 单元与当前 `is-enabled` 状态；开启 / 关闭都需站长密码二次校验，并写入审计日志（`web_update_boot`）。Docker 部署或未识别到 systemd 单元时开关禁用并说明原因。开关直接操作 `systemctl enable` / `disable`，不写偏好文件，源码更新后的 `git reset --hard` 不会重置该状态。
+- **腾讯云 COS 接入官方 SDK**：对象存储 provider 选择 `cos` 时改用 `github.com/tencentyun/cos-go-sdk-v5` 直连（其它 S3 兼容厂商仍走 minio-go），桶域名按地域推导，公开地址统一由 `publicBase`（如 CDN 域名）生成；上传失败显式报错，不再静默落回本地磁盘。
 - **文件消息支持内联预览**：从「文件」入口上传的图片、音频、视频现在直接显示在聊天流里，无需先下载再打开。图片按扩展名（png / jpg / jpeg / webp / gif / bmp / avif）直接渲染；音频用播放器展示；视频沿用站内播放器。`.webm` 既可能是音频也可能是视频，消息体又不带 MIME，因此先用 `preload="metadata"` 探测轨道：有画面轨按视频加载，无画面轨按音频加载。加载失败一律回退为原有的下载卡片，行为与之前一致。
 
 ### 修复
 
+- **后台对象存储 AccessKey 显示成掩码，保存后真实 key 丢失**：设置接口此前回显 `****末4位`，前端把掩码当值回填，用户一改就变成 `****abcd新KEY`，后端又静默丢掉带 `****` 前缀的提交，库里的 AccessKey 始终为空。现在 AccessKey 完整回显（它只是身份标识，真正能签名的是 SecretKey），留空表示不修改；SecretKey 仍只写不读，用「已保存」标记。
+- **对象存储配置不完整时设置页误报「已生效」**：生效判断原先只看 endpoint + bucket，缺 AccessKey / SecretKey 时 `NewStorage` 会回退本地磁盘，页面却显示云存储已生效。现改为四项齐全才算生效。
 - **登录页缺少「注册账号」入口**：注册入口的渲染条件依赖 `site.loaded`，站点配置加载慢或加载失败时按钮始终不出现；现在不再等待站点配置加载完成（后端 `allowRegister` 仍会二次校验），入口文案由「立即注册」改为「注册账号」。
 
 - **后台「发送测试邮件」在腾讯云 SES 通道下必定失败**：`Mailer.SendTest` 只要配置走 SES 就直接返回「后台不提供测试发送」，且 handler 把真实原因吞成固定的「发送失败，请检查邮件服务器配置」。现在 SES 借「通知」模板（`TENCENT_SES_TEMPLATE_NOTICE`）真实投递一封测试信，未配通知模板时才回退 SMTP / API；失败时返回通道原始错误（不回显凭证），配置错了能直接看出来。
