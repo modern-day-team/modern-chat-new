@@ -444,7 +444,7 @@ modernchat-new/
 | POST | `/api/admin/invites` `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | 批量生成邀请码（`expiresDays=0` 永久） |
 | POST | `/api/admin/invites/:id/disable` `{disabled}` | 停用 / 启用（不删除，保留审计线索） |
 | GET/PUT | `/api/admin/settings` | 系统设置（邮件通道 smtp/api/ses / Redis / 对象存储 / 站点 / 聊天规则 / 上传上限 / 登录安全 / 敏感词 / 存储配额）。密钥类只回 `hasXxx`、留空表示不修改；数值越界返回 400 而非静默收敛 |
-| POST | `/api/admin/settings/smtp/test` `{to}` | 用当前通道发测试邮件；失败只回笼统中文错误，具体原因落服务端日志（避免回显凭证） |
+| POST | `/api/admin/settings/smtp/test` `{to}` | 用当前通道（SES 借通知模板 / API / SMTP）发测试邮件；失败返回通道原始错误便于排查（不回显凭证），同时落服务端日志 |
 | GET | `/api/admin/storage/stats` | 本地附件用量（文件数 / 字节 / 孤儿数） |
 | POST | `/api/admin/storage/gc` `{dryRun}` | 清理未被消息 / 表情 / 群文件 / 头像引用的孤儿文件 |
 | GET/POST | `/api/admin/backups` | 备份文件列表 / 立即备份（依赖 `mysqldump`） |

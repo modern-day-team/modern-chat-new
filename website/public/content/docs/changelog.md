@@ -15,6 +15,7 @@
 
 ### 修复
 
+- **后台「发送测试邮件」在腾讯云 SES 通道下必定失败**：`Mailer.SendTest` 只要配置走 SES 就直接返回「后台不提供测试发送」，且 handler 把真实原因吞成固定的「发送失败，请检查邮件服务器配置」。现在 SES 借「通知」模板（`TENCENT_SES_TEMPLATE_NOTICE`）真实投递一封测试信，未配通知模板时才回退 SMTP / API；失败时返回通道原始错误（不回显凭证），配置错了能直接看出来。
 - **系统设置页样式丢失**：`AdminSettingsPanel` 拆为子组件后，`.mc-settings*` 等规则仍在父组件 `scoped` 样式块内，子组件内部元素匹配不到，设置页各分区版式崩坏；现将相关规则移入非 scoped 的 `<style>` 块。
 - **登录设备 IP 显示为 `127.0.0.1:端口`**：WS 握手时把 `r.RemoteAddr`（回环地址 + 临时端口）写回 `user_sessions.ip`，现改用 `ClientIP()`；前端同时剥离端口，回环地址仍显示「本机」。
 - **后台保存 SMTP 设置会清掉腾讯云 SES 的 region / 发件人**：`reloadSMTP` 不再用数据库空值覆盖 `TENCENT_SES_*` 环境变量。
