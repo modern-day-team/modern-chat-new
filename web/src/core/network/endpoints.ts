@@ -898,6 +898,8 @@ export interface AdminSettings {
     region: string
     bucket: string
     accessKey: string
+    /** AccessKey 已保存（完整回显，仅作状态标记） */
+    hasAccessKey: boolean
     hasSecretKey: boolean
     /** 对外访问前缀（CDN），留空按 endpoint/bucket 拼 */
     publicBase: string
@@ -912,7 +914,7 @@ export interface AdminSettings {
   security: SecurityRules
   smtpEnabled: boolean
   redisEnabled: boolean
-  /** 对象存储是否已配置（配了 Endpoint + Bucket 即为 true） */
+  /** 对象存储是否已生效（endpoint/bucket/AK/SK 四项齐全才为 true） */
   storageApplied: boolean
   /** Redis 限流器在启动时构造，改动需重启 */
   redisNeedsRestart: boolean
@@ -1003,6 +1005,7 @@ export interface AdminSettingsPayload {
     region: string
     bucket: string
     accessKey: string
+    hasAccessKey?: boolean
     secretKey?: string
     publicBase?: string
   }

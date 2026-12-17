@@ -99,18 +99,6 @@ type redisSetting struct {
 	HasPass bool `json:"hasPass"`
 }
 
-// maskAccessKey 只回显末 4 位。AccessKey 单独不能签名，但配合泄露的
-// SecretKey 就能接管存储桶；后台只需要「已配置」与末尾便于核对。
-func maskAccessKey(v string) string {
-	if v == "" {
-		return ""
-	}
-	if len(v) <= 4 {
-		return "****"
-	}
-	return "****" + v[len(v)-4:]
-}
-
 type storageSetting struct {
 	// present 记录本次请求实际提交了哪些字段
 	present      sectionFields `json:"-"`
@@ -119,6 +107,7 @@ type storageSetting struct {
 	Region       string        `json:"region"`
 	Bucket       string        `json:"bucket"`
 	AccessKey    string        `json:"accessKey"`
+	HasAccessKey bool          `json:"hasAccessKey"`
 	SecretKey    string        `json:"secretKey,omitempty"`
 	HasSecretKey bool          `json:"hasSecretKey"`
 	// PublicBase 对外访问前缀（CDN 域名），留空按 endpoint/bucket 拼
@@ -240,17 +229,21 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 			HasPass: all[store.KeyRedisPass] != "",
 		},
 		Storage: storageSetting{
-			Provider:     all[store.KeyStorageProvider],
-			Endpoint:     all[store.KeyStorageEndpoint],
-			Region:       all[store.KeyStorageRegion],
-			Bucket:       all[store.KeyStorageBucket],
-			AccessKey:    maskAccessKey(all[store.KeyStorageAccessKey]),
+			Provider: all[store.KeyStorageProvider],
+			Endpoint: all[store.KeyStorageEndpoint],
+			Region:   all[store.KeyStorageRegion],
+			Bucket:   all[store.KeyStorageBucket],
+			// AccessKey 只是身份标识（能签名的是 SecretKey），与腾讯云 SES 的
+			// SecretId 一样完整回显：掩码回显会被表单原样回传，导致 key 永远存不进去。
+			AccessKey:    all[store.KeyStorageAccessKey],
+			HasAccessKey: all[store.KeyStorageAccessKey] != "",
 			HasSecretKey: all[store.KeyStorageSecretKey] != "",
 			PublicBase:   all[store.KeyStoragePublicBase],
 		},
-		SMTPEnabled:       h.mailer.Config().Enabled(),
-		RedisEnabled:      all[store.KeyRedisAddr] != "",
-		StorageApplied:    all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "",
+		SMTPEnabled:  h.mailer.Config().Enabled(),
+		RedisEnabled: all[store.KeyRedisAddr] != "",
+		StorageApplied: all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "" &&
+			all[store.KeyStorageAccessKey] != "" && all[store.KeyStorageSecretKey] != "",
 		RedisNeedsRestart: true,
 	}
 
@@ -436,8 +429,12 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	slog.Warn("system settings saved", "by", middleware.UserFrom(c).ID, "sections", len(updates))
 
 	redisNeedsRestart := req.Redis != nil && strings.TrimSpace(req.Redis.Addr) != ""
-	storageApplied := req.Storage != nil && strings.TrimSpace(req.Storage.Endpoint) != "" &&
-		strings.TrimSpace(req.Storage.Bucket) != ""
+	// 「已生效」必须四项齐全（endpoint/bucket/AK/SK）：缺任一凭证时
+	// service.NewStorage 会回退本地磁盘，页面却显示云存储已生效，会误导排查。
+	storageApplied := h.settings.Get(store.KeyStorageEndpoint) != "" &&
+		h.settings.Get(store.KeyStorageBucket) != "" &&
+		h.settings.Get(store.KeyStorageAccessKey) != "" &&
+		h.settings.Get(store.KeyStorageSecretKey) != ""
 	c.JSON(http.StatusOK, gin.H{
 		"ok":                true,
 		"redisNeedsRestart": redisNeedsRestart,
@@ -523,13 +520,21 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		}
 		if s.present.has("accessKey") {
 			v := strings.TrimSpace(s.AccessKey)
-			// 回显的是 ****abcd：原样提交表示「不改」，不能用掩码覆盖真实 key。
-			if !strings.HasPrefix(v, "****") {
+			// AccessKey 完整回显，留空表示「不改」。
+			// 兼容老版本残留的掩码值（****abcd）：那是掩码不是真实 key，直接丢弃，
+			// 否则会覆盖库里的真实 AccessKey。
+			if strings.HasPrefix(v, "****") {
+				v = ""
+			}
+			if v != "" {
 				updates[store.KeyStorageAccessKey] = v
 			}
 		}
 		if s.present.has("secretKey") {
-			updates[store.KeyStorageSecretKey] = s.SecretKey
+			// SecretKey 只写不读：留空表示「不改」（store 层也会跳过空值，不会清空已存密钥）。
+			if v := strings.TrimSpace(s.SecretKey); v != "" {
+				updates[store.KeyStorageSecretKey] = v
+			}
 		}
 		if s.present.has("publicBase") {
 			updates[store.KeyStoragePublicBase] = strings.TrimSpace(s.PublicBase)
