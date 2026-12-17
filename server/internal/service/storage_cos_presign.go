@@ -157,6 +157,12 @@ func (s *COSStorage) PresignPost(ctx context.Context, key, contentType string, m
 	if strings.TrimSpace(s.secretID) == "" || strings.TrimSpace(s.secretKey) == "" {
 		return "", nil, ErrPresignNotSupported
 	}
+	// host 为空时 cosPostEndpoint 会拼出 "https:///"：policy 与签名都合法，
+	// 但浏览器会在真正上传时以网络错误失败，表现为「presign 成功、上传必然失败」。
+	// 在签发阶段就明确判为不支持，让调用方回退服务器中转。
+	if strings.TrimSpace(s.host) == "" {
+		return "", nil, ErrPresignNotSupported
+	}
 	ttl = clampPresignTTL(ttl)
 	if ttl%time.Second != 0 {
 		ttl = ttl.Truncate(time.Second)
@@ -164,13 +170,17 @@ func (s *COSStorage) PresignPost(ctx context.Context, key, contentType string, m
 	if ttl < time.Second {
 		ttl = time.Second
 	}
-	now := time.Now
+	clock := time.Now
 	if s.now != nil {
-		now = s.now
+		clock = s.now
 	}
-	keyTime := cosKeyTime(now(), ttl)
+	// 只取一次时钟：q-key-time 的结束时间与 policy expiration 都由它推导。
+	// 若两次取 now() 跨过整秒边界，KeyTime 会早于 expiration 最多约一秒，
+	// 签名在这段窗口里提前失效。
+	now := clock()
+	keyTime := cosKeyTime(now, ttl)
 
-	raw, err := buildCOSPostPolicy(s.bucket, key, contentType, minSize, maxSize, ttl, now(), s.secretID, keyTime)
+	raw, err := buildCOSPostPolicy(s.bucket, key, contentType, minSize, maxSize, ttl, now, s.secretID, keyTime)
 	if err != nil {
 		return "", nil, err
 	}

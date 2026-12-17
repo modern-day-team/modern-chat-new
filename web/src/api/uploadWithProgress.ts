@@ -250,6 +250,20 @@ interface Envelope<T> {
   code?: number | string
 }
 
+/** 上传接口返回里的字段子集：只关心本地缓存要用的 url。 */
+interface UploadResultLike {
+  url?: string
+}
+
+/**
+ * 把 unwrapEnvelope 的结果收窄成 UploadResultLike。
+ * 响应体可能不是对象（纯文本、null），这里统一给出一个可安全取字段的视图。
+ */
+function asUploadResult<T>(body: T): UploadResultLike {
+  if (body && typeof body === 'object') return body as UploadResultLike
+  return {}
+}
+
 function unwrapEnvelope<T>(text: string): T {
   if (!text) return undefined as unknown as T
   let payload: unknown
@@ -367,7 +381,7 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
     if (!response.ok) throw new Error(errorMessageOf(text, response.status))
     const body = unwrapEnvelope<T>(text)
     // 中转路径同样记录本地缓存：服务端已把文件落库/落桶，URL 与 Blob 一一对应。
-    const uploadedUrl = (body as unknown as { url?: unknown })?.url
+    const uploadedUrl = asUploadResult(body).url
     if (typeof uploadedUrl === 'string' && uploadedUrl) void cacheUploadedBlob(uploadedUrl, input.blob)
     return body
   }
