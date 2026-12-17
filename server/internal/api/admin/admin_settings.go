@@ -654,7 +654,7 @@ func (h *AdminHandler) TestSMTP(c *gin.Context) {
 	h.reloadSMTP() // 确保用最新配置
 	if err := h.mailer.SendTest(to); err != nil {
 		slog.Warn("smtp test failed", "to", to, "err", err.Error())
-		httpx.Fail(c, http.StatusBadRequest, "发送失败，请检查邮件服务器配置")
+		httpx.Fail(c, http.StatusBadRequest, fmt.Sprintf("发送失败：%s", err.Error()))
 		return
 	}
 	h.audit(c, "test_smtp", "system", 0, "SMTP", "to="+to)

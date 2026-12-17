@@ -220,7 +220,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]`；码为 crypto/rand 12 字节 hex（24 位） |
 | PATCH `/api/admin/invites/:id` | `{disabled}` | `{ok:true}`；规范端点；停用 / 启用，不删除（保留审计线索） |
 | POST `/api/admin/invites/:id/disable` | `{disabled}` | 旧动作端点（deprecated，保留兼容） |
-| POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；用当前通道（SMTP / API / SES）发测试邮件；失败返回 400「发送失败，请检查邮件服务器配置」，具体原因只落服务端日志（不回显凭证）；写审计 `test_smtp` |
+| POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；用当前通道（SES 通知模板 / API / SMTP）发测试邮件；失败返回 400「发送失败：<具体原因>」，原因是通道返回的原始错误（不回显凭证），同时落服务端日志；写审计 `test_smtp` |
 | GET `/api/admin/storage/stats` | — | `{files,bytes,referenced,orphans,orphanBytes}`；仅本地存储 |
 | DELETE `/api/admin/storage/orphans` | `?dryRun=true\|false` | `{ok:true,dryRun,deleted,freedBytes}`；删除未被消息 / 表情 / 群文件 / 头像引用的文件（规范端点） |
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | 旧动作端点（deprecated，保留兼容） |
