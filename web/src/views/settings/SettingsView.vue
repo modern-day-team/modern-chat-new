@@ -292,10 +292,12 @@ function sessionIcon(s: UserSession) {
 /** 去掉 IP 里可能带的临时端口（历史数据里出现过 127.0.0.1:52400 / [::1]:443）。 */
 function stripIpPort(raw: string): string {
   const s = (raw || '').trim()
-  const bracket = s.match(/^\[(.+)\]:\d+$/)
-  if (bracket) return bracket[1]
-  const plain = s.match(/^(.+):\d+$/)
-  if (plain) return plain[1]
+  const bracket = s.match(/^\[([^\]]+)\]:\d+$/)
+  if (bracket) return bracket[1] ?? s
+  // 普通 host:port 只匹配不含冒号的 host（IPv4 / 域名）；裸 IPv6（::1、fe80::1）
+  // 自带多个冒号，若用 /^(.+):\d+$/ 会被误截成 ":"，必须原样返回。
+  const plain = s.match(/^([^:]+):\d+$/)
+  if (plain) return plain[1] ?? s
   return s
 }
 

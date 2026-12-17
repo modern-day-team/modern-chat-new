@@ -497,7 +497,7 @@ func New(d Deps) *gin.Engine {
 	// GitHub OAuth 回调必须免鉴权：浏览器从 github.com 跳回本站时不会带上
 	// Authorization 头。安全性由一次性 state 保证（服务端保存、10 分钟过期、
 	// 恒定时间比较、用后即删），且回调只写入本机 GitHub 会话文件。
-	ghCallbackH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users)
+	ghCallbackH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users, d.Cfg)
 	api.GET("/admin/update/github/callback", ghCallbackH.GitHubCallback)
 
 	// 站长
@@ -578,7 +578,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/backups", opsH.RunBackup)
 
 		// 在线更新（图形化；Docker / 裸机部署自动不可用，WEB_UPDATE=false 可整体关闭）
-		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users)
+		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users, d.Cfg)
 		admin.GET("/update/status", updateH.Status)
 		admin.GET("/update/check", updateH.Check)
 		admin.POST("/update-jobs", updateH.Start)

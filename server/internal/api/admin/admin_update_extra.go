@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +17,9 @@ import (
 func (h *AdminUpdateHandler) SetDirs(c *gin.Context) {
 	if h.updater == nil {
 		httpx.Fail(c, http.StatusBadRequest, "在线更新未装配")
+		return
+	}
+	if !h.ensureAvailable(c) {
 		return
 	}
 	if !h.requireOwner(c) {
@@ -33,18 +38,33 @@ func (h *AdminUpdateHandler) SetDirs(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.audit(c, "update.settings", "保存目录配置：源码 "+req.SourceDir+"，编译物 "+req.BinaryDir+"，前端 "+req.FrontendDir)
+	h.audit(c, "update.settings", fmt.Sprintf("保存目录配置：源码 %s，编译物 %s，前端 %s", req.SourceDir, req.BinaryDir, req.FrontendDir))
 	c.JSON(http.StatusOK, h.updater.Settings())
 }
 
 // Bootstrap 一键部署：源码目录里还没有完整源码时先克隆；缺 Go / Node.js 时
 // 用 apt 安装；随后全量编译服务端与前端并安装产物。
+// 需要站长当前登录密码二次确认（与实时源码更新开关一致）。
 func (h *AdminUpdateHandler) Bootstrap(c *gin.Context) {
 	if h.updater == nil {
 		httpx.Fail(c, http.StatusBadRequest, "在线更新未装配")
 		return
 	}
+	if !h.ensureAvailable(c) {
+		return
+	}
 	if !h.requireOwner(c) {
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Password) == "" {
+		httpx.Fail(c, http.StatusBadRequest, "请输入当前登录密码")
+		return
+	}
+	if !h.checkPassword(middleware.UserFrom(c), req.Password) {
+		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
 		return
 	}
 	if !h.ensureNotWatchBlocked(c) {
@@ -59,16 +79,19 @@ func (h *AdminUpdateHandler) Bootstrap(c *gin.Context) {
 }
 
 // requestBaseURL 取本站对外地址，用于拼回调 redirect_uri。
-func requestBaseURL(c *gin.Context) string {
-	scheme := "https"
-	if proto := c.GetHeader("X-Forwarded-Proto"); proto != "" {
-		scheme = proto
+// 只信任启动时的配置（FRONTEND_URL 第一个来源，其次 SSO_SITE_URL），
+// 绝不读取 Host / X-Forwarded-* 请求头：否则攻击者可伪造 Host 让 GitHub
+// 把授权码发到自己的域名（redirect_uri 劫持）。
+func (h *AdminUpdateHandler) requestBaseURL() (string, bool) {
+	for _, u := range h.cfg.FrontendURLs {
+		if u = strings.TrimSuffix(strings.TrimSpace(u), "/"); u != "" {
+			return u, true
+		}
 	}
-	host := c.GetHeader("X-Forwarded-Host")
-	if host == "" {
-		host = c.Request.Host
+	if u := strings.TrimSuffix(strings.TrimSpace(h.cfg.SSOSiteURL), "/"); u != "" {
+		return u, true
 	}
-	return scheme + "://" + host
+	return "", false
 }
 
 // GitHubLoginURL 返回 GitHub 授权页地址（前端 window.open 跳转）。
@@ -80,7 +103,12 @@ func (h *AdminUpdateHandler) GitHubLoginURL(c *gin.Context) {
 	if !h.requireOwner(c) {
 		return
 	}
-	redirect := requestBaseURL(c) + "/api/admin/update/github/callback"
+	base, ok := h.requestBaseURL()
+	if !ok {
+		httpx.Fail(c, http.StatusBadRequest, "未配置站点对外地址（FRONTEND_URL / SSO_SITE_URL），无法登录 GitHub")
+		return
+	}
+	redirect := base + "/api/admin/update/github/callback"
 	target, err := h.updater.GitHubBegin(redirect)
 	if err != nil {
 		httpx.Fail(c, http.StatusBadRequest, err.Error())
@@ -101,7 +129,12 @@ func (h *AdminUpdateHandler) GitHubCallback(c *gin.Context) {
 		c.String(http.StatusBadRequest, "GitHub 授权未返回 code")
 		return
 	}
-	redirect := requestBaseURL(c) + "/api/admin/update/github/callback"
+	base, ok := h.requestBaseURL()
+	if !ok {
+		c.String(http.StatusBadRequest, "未配置站点对外地址（FRONTEND_URL / SSO_SITE_URL），无法完成 GitHub 登录")
+		return
+	}
+	redirect := base + "/api/admin/update/github/callback"
 	st, err := h.updater.GitHubComplete(code, state, redirect)
 	if err != nil {
 		c.String(http.StatusBadRequest, err.Error())

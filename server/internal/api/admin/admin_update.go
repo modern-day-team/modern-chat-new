@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -24,10 +25,11 @@ type AdminUpdateHandler struct {
 	auto    *service.AutoScheduler
 	watch   *service.SourceWatcher
 	users   *store.UserStore
+	cfg     config.Config
 }
 
-func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher, users *store.UserStore) *AdminUpdateHandler {
-	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch, users: users}
+func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher, users *store.UserStore, cfg config.Config) *AdminUpdateHandler {
+	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch, users: users, cfg: cfg}
 }
 
 // audit 记录更新操作（写失败不影响主流程）。
@@ -77,11 +79,11 @@ func (h *AdminUpdateHandler) ensureNotWatchBlocked(c *gin.Context) bool {
 // updateStatusView 更新状态 + 自动更新运行态（合并成单个响应，前端一次拿到）。
 type updateStatusView struct {
 	service.StatusView
-	Auto        service.AutoUpdateState  `json:"auto"`
-	Watch       service.SourceWatchState `json:"watch"`
-	Deploy      string                   `json:"deploy"`
-	Settings    service.UpdateSettingsView `json:"settings"`
-	GitHub      service.GitHubState      `json:"github"`
+	Auto     service.AutoUpdateState    `json:"auto"`
+	Watch    service.SourceWatchState   `json:"watch"`
+	Deploy   string                     `json:"deploy"`
+	Settings service.UpdateSettingsView `json:"settings"`
+	GitHub   service.GitHubState        `json:"github"`
 }
 
 // Status 更新状态与最近日志（前端每 5s 轮询）。

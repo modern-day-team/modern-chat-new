@@ -651,8 +651,9 @@ export const adminApi = {
   /** 目录配置：源码目录 / 编译物目录 / 前端页面目录（仅站长） */
   updateSetDirs: (body: { sourceDir: string; binaryDir: string; frontendDir: string }) =>
     http.put<AdminUpdateSettings>('/admin/update/dirs', body),
-  /** 一键部署：拉全量源码 + 安装工具链 + 全量编译（仅站长） */
-  updateBootstrap: () => http.post<{ ok: boolean }>('/admin/update/bootstrap', {}),
+  /** 一键部署：拉全量源码 + 安装工具链 + 全量编译（仅站长，需当前登录密码） */
+  updateBootstrap: (password: string) =>
+    http.post<{ ok: boolean }>('/admin/update/bootstrap', { password }),
   /** GitHub 登录：返回授权页地址，前端 window.open 跳转 */
   updateGithubLogin: () => http.get<{ url: string; redirect: string }>('/admin/update/github/login'),
   updateGithubLogout: () => http.delete<AdminGitHubState>('/admin/update/github'),

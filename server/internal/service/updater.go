@@ -84,9 +84,9 @@ type Updater struct {
 	unit        string // 承载本进程的 systemd 单元名（探测或显式配置）
 
 	// GitHub 登录态（见 updater_github.go）。
-	ghMu          sync.Mutex
-	ghState       *githubSession
-	ghClientID    string
+	ghMu           sync.Mutex
+	ghState        *githubSession
+	ghClientID     string
 	ghClientSecret string
 }
 
@@ -1226,7 +1226,10 @@ func (u *Updater) restartInstance() {
 		}
 		u.log("!! systemctl restart %s 不可用：%s", unit, tail(out, err))
 	} else {
-		u.log("%s", "!! 未识别到 systemd 单元，跳过 systemctl restart")
+		// 裸机 / nohup 部署没有 systemd 单元：SIGTERM 之后无人拉起进程，
+		// 服务会永久下线。这里只提示，绝不向自身发信号。
+		u.log("%s", "!! 未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
+		return
 	}
 	u.log("%s", "==> 改为进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
 	if p, perr := os.FindProcess(os.Getpid()); perr == nil {
@@ -1418,16 +1421,19 @@ func (u *Updater) prepareSourceRepo() (string, error) {
 // 上传布局）。
 func (u *Updater) gitInitInto(srcDir string) error {
 	u.log("==> 源码目录缺少 .git，初始化为上游仓库的跟踪仓库")
-	if out, err := u.run(context.Background(), srcDir, "git", "init", "-b", "main"); err != nil {
+	// git fetch 是网络操作，必须带超时，否则远端不可达时整个更新任务会永久挂起。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if out, err := u.run(ctx, srcDir, "git", "init", "-b", "main"); err != nil {
 		return fmt.Errorf("git init 失败：%s", tail(out, err))
 	}
-	if out, err := u.run(context.Background(), srcDir, "git", "remote", "add", "origin", u.sourceRepoURL()); err != nil {
+	if out, err := u.run(ctx, srcDir, "git", "remote", "add", "origin", u.sourceRepoURL()); err != nil {
 		return fmt.Errorf("git remote 失败：%s", tail(out, err))
 	}
-	if out, err := u.run(context.Background(), srcDir, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
+	if out, err := u.run(ctx, srcDir, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
 		return fmt.Errorf("git fetch 失败：%s", tail(out, err))
 	}
-	if out, err := u.run(context.Background(), srcDir, "git", "reset", "--mixed", "FETCH_HEAD"); err != nil {
+	if out, err := u.run(ctx, srcDir, "git", "reset", "--mixed", "FETCH_HEAD"); err != nil {
 		return fmt.Errorf("git reset 失败：%s", tail(out, err))
 	}
 	return nil
@@ -1701,7 +1707,6 @@ func (u *Updater) runSourceUpdate() {
 		u.restartInstance()
 	}()
 }
-
 
 // ==================== 公共工具 ====================
 

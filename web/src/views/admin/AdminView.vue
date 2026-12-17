@@ -331,10 +331,16 @@ function confirmWatchWarn() {
   onWatchWarnPassed()
 }
 
-function closeWatchPassword() {
-  watchPassword.value = ''
+/** 只关闭密码弹框并停掉倒计时：密码保留在 watchPassword 里，后续
+ * 一键部署（Bootstrap）与启用实时源码更新都还要用它向后端二次校验。 */
+function dismissWatchPassword() {
   watchConfirmSeconds.value = 0
   stopWatchConfirmTimer()
+}
+
+function closeWatchPassword() {
+  watchPassword.value = ''
+  dismissWatchPassword()
 }
 
 const watchWarnConfirmLabel = computed(() =>
@@ -459,7 +465,12 @@ async function pollBootstrap() {
 /** 一键部署完成后：用第一步验证过的密码启用实时源码更新（后端每 120 秒轮询 GitHub） */
 async function finishWatchBootstrap() {
   const pwd = watchPassword.value
-  if (!pwd) return
+  if (!pwd) {
+    // 密码在进入下一步前被清空（例如刷新页面）时，不能让实时更新「看起来开了其实没开」
+    void MessagePlugin.error(t('admin.updateWatchPasswordRequired'))
+    await fetchUpdateStatus()
+    return
+  }
   try {
     await adminApi.updateWatchEnable(pwd)
     watchPassword.value = ''
@@ -525,7 +536,8 @@ async function submitWatchDirs() {
   watchDirsSubmitting.value = true
   try {
     await adminApi.updateSetDirs({ sourceDir, binaryDir, frontendDir })
-    await adminApi.updateBootstrap()
+    // 一键部署在后端会用站长当前密码二次确认（与启用实时源码更新一致）
+    await adminApi.updateBootstrap(watchPassword.value)
   } catch (e) {
     void MessagePlugin.error(te(e))
     watchDirsSubmitting.value = false
@@ -792,8 +804,9 @@ async function submitWatchEnable() {
     return
   }
   if (watchPurpose.value === 'watch') {
-    // 密码只在前端暂存（submitWatchDirs 成功后用于启用），不在此刻提交给后端
-    closeWatchPassword()
+    // 密码只在前端暂存（submitWatchDirs 提交一键部署、finishWatchBootstrap 启用时
+    // 由后端分别校验）。这里只关弹框停倒计时，绝不能清空密码。
+    dismissWatchPassword()
     openWatchDirs()
     return
   }

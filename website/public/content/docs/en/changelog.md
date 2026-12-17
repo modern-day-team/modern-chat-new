@@ -8,9 +8,17 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Update page: deployment detection, one-click deploy and live source updates (off by default)**: new `UPDATE_SOURCE_DIR` / `UPDATE_BINARY_DIR` / `UPDATE_FRONTEND_DIR` / `UPDATE_GIT_URL` / `UPDATE_UNIT` settings plus systemd unit auto-detection. The update page shows whether the instance runs from source, a bare binary or Docker, and lets the owner set the directories. One-click deploy confirms with a countdown, verifies the owner's current password, then runs the full fetch/install/build/restart pipeline with a live log. The "live source update" panel sits directly above the Save button; enabling it requires a risk notice and password verification, and once enabled the server checks GitHub every 120 seconds and updates automatically when new code appears.
+- **GitHub account linking**: the update page accepts a GitHub OAuth App's Client ID / Client Secret, or a personal access token (PAT) directly. Once connected it shows the GitHub username and avatar; credentials are stored only in a local session file with mode `0600`.
+
 ### Fixed
 
 - **WS connection-state flight panic no longer blocks waiters forever**: if the leader of `connStateFlights.Do` panicked (or called `runtime.Goexit`) during the lookup, the in-flight entry was never removed and `done` was never closed, leaving other connections in the same session blocked on `<-c.done` forever. Deferred cleanup now always removes the entry and wakes waiters, converts the panic into a control-plane error shared by the leader and all waiters, and follows the existing failure path of not caching the result and retrying on the next frame. A race regression test covers 16 concurrent waiters, the leader's error result and re-issuing the same key. No database migration is required.
+- **Admin settings page lost its styling**: after `AdminSettingsPanel` was split into a child component, rules such as `.mc-settings*` stayed inside the parent's `scoped` style block and no longer matched elements rendered by the child, breaking the layout of every settings section. Those rules now live in a non-scoped `<style>` block.
+- **Login-device IP showed as `127.0.0.1:port`**: the WS handshake wrote `r.RemoteAddr` (loopback address plus ephemeral port) into `user_sessions.ip`; it now uses `ClientIP()`. The frontend also strips the port and still displays "this machine" for loopback addresses.
+- **Saving SMTP settings in the admin wiped Tencent SES region / sender**: `reloadSMTP` no longer overwrites `TENCENT_SES_*` environment values with empty database values.
 
 ### Performance
 
