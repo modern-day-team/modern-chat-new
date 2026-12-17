@@ -155,7 +155,9 @@ func Serve(
 		clientType := middleware.SanitizeHeader(firstNonEmpty(q.Get("clientType"), r.Header.Get("X-Client-Type")))
 		appVersion := middleware.SanitizeHeader(firstNonEmpty(q.Get("appVersion"), r.Header.Get("X-Client-Version")))
 		// 与 REST Auth 同口径：先 lazy 登记，再做一次 JOIN 校验未撤销状态。
-		if err := sessionStore.TouchOnly(cl.UID, sid, platform, clientType, appVersion, r.RemoteAddr); err != nil {
+		// 记录真实客户端 IP：clientIP 已由 c.ClientIP() 按可信代理解析 XFF，
+		// 且不含临时端口；不能再用 r.RemoteAddr（反代回环时会写成 127.0.0.1:临时端口）。
+		if err := sessionStore.TouchOnly(cl.UID, sid, platform, clientType, appVersion, clientIP); err != nil {
 			slog.Warn("ws touch session failed", "err", err.Error())
 		}
 		u, err = users.ByIDSession(cl.UID, sid)

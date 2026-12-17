@@ -671,15 +671,25 @@ func (h *AdminHandler) reloadSMTP() {
 	}
 	h.mailer.SetConfig(cfg)
 
-	// 同时把库里的 SES 模板配置套到 Mailer（旧版 SES 配置仍走环境变量）
+	// 同时把库里的 SES 模板配置套到 Mailer。
+	// 凭据以环境变量为准（config.go 明确「SES 凭据只来自环境变量」），
+	// 库里残留的旧凭据只在环境变量缺失时兜底，否则一次后台保存就会用旧密钥覆盖新密钥。
 	ses := h.cfg.SES
-	if cfg.SESSecretID != "" {
+	if ses.SecretID == "" && cfg.SESSecretID != "" {
 		ses.SecretID = cfg.SESSecretID
 	}
-	if cfg.SESSecretKey != "" {
+	if ses.SecretKey == "" && cfg.SESSecretKey != "" {
 		ses.SecretKey = cfg.SESSecretKey
 	}
-	ses.Region = cfg.SESRegion
+	// 区域为空时不能覆盖环境变量：否则 sendSES 会回落到 ap-guangzhou，
+	// 而 SES 模板是按区域隔离的，结果是「模板找不到」。
+	if cfg.SESRegion != "" {
+		ses.Region = cfg.SESRegion
+	}
+	// 发件人同理：环境变量没配时用后台填的发件地址。
+	if ses.From == "" && cfg.From != "" {
+		ses.From = cfg.From
+	}
 	if cfg.SESTemplateID != "" {
 		ses.TemplateCode = cfg.SESTemplateID
 	}

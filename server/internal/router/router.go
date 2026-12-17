@@ -494,6 +494,12 @@ func New(d Deps) *gin.Engine {
 		authed.Any("/ext/:plugin/*path", extLimit, serverPluginH.Dynamic)
 	}
 
+	// GitHub OAuth 回调必须免鉴权：浏览器从 github.com 跳回本站时不会带上
+	// Authorization 头。安全性由一次性 state 保证（服务端保存、10 分钟过期、
+	// 恒定时间比较、用后即删），且回调只写入本机 GitHub 会话文件。
+	ghCallbackH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users)
+	api.GET("/admin/update/github/callback", ghCallbackH.GitHubCallback)
+
 	// 站长
 	admin := api.Group("/admin", middleware.Auth(users, d.Cfg.JWTSecret, sessions), middleware.Ban(), middleware.Admin())
 	{
@@ -587,7 +593,16 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/update/watch/enable", updateH.WatchEnable)   // deprecated
 		admin.POST("/update/watch/disable", updateH.WatchDisable) // deprecated
 		// 更新方式偏好（二进制 / 源码）与自动更新启停（站长）
-		admin.PATCH("/update-settings", updateH.SetMode)
+		admin.PATCH("/update-settings", updateH.SetMode) // deprecated：更新方式偏好
+		// 目录布局（源码 / 编译物 / 前端页面）与一键部署
+		admin.PUT("/update/dirs", updateH.SetDirs)
+		admin.POST("/update/bootstrap", updateH.Bootstrap)
+		// GitHub 登录（OAuth App）：授权地址 + 登出（回调见免鉴权组，浏览器跳转不带 Authorization）
+		admin.GET("/update/github/login", updateH.GitHubLoginURL)
+		admin.DELETE("/update/github", updateH.GitHubLogout)
+		// 在后台直接配置 GitHub 账号：OAuth App 凭据 或 个人访问令牌（PAT）直连
+		admin.PUT("/update/github/app", updateH.GitHubSetApp)
+		admin.POST("/update/github/token", updateH.GitHubConnectToken)
 		admin.PUT("/update/auto", updateH.AutoEnable)
 		admin.DELETE("/update/auto", updateH.AutoDisable)
 		admin.POST("/update/mode", updateH.SetMode)             // deprecated

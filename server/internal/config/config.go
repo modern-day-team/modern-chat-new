@@ -82,6 +82,21 @@ type Config struct {
 	// 匿名调用 api.github.com 限流 60 次/小时/IP，配置后提升到 5000 次/小时，
 	// 并支持私有仓库的 Release 检查。仅用于更新请求头，不落日志。
 	GithubToken string
+	// 实时源码更新的目录布局（均可选；空值按安装目录推导，且后台保存的配置优先）：
+	//   - UpdateSourceDir 源码目录（含 .git 的仓库根，原地构建）
+	//   - UpdateBinaryDir 编译物目录（服务端二进制的安装位置）
+	//   - UpdateFrontendDir 前端页面目录（web/dist 的安装位置）
+	//   - UpdateGitURL 源码仓库地址（默认 https://github.com/<repo>.git）
+	//   - UpdateUnit systemd 单元名（默认自动探测）
+	UpdateSourceDir   string
+	UpdateBinaryDir   string
+	UpdateFrontendDir string
+	UpdateGitURL      string
+	UpdateUnit        string
+	// GitHub 登录（OAuth App，GITHUB_OAUTH_CLIENT_ID / _CLIENT_SECRET）。
+	// 配置后「版本更新」页可登录 GitHub 并显示账号名；令牌仅用于读取 /user。
+	GitHubClientID     string
+	GitHubClientSecret string
 	// SSO 统一登录（聚合登录中心，见 handler/sso.go）：
 	//   - SSOSiteURL 本站对外地址（如 https://chat.example.com，用于拼回调与回跳页）
 	//   - SSOAppBase 前端挂载前缀（默认 /app；前端部署在站点根时设为空）
@@ -307,6 +322,17 @@ func Load() (Config, error) {
 		ReleaseDLURL:      os.Getenv("RELEASE_DL_URL"),
 		ReleaseRepoGithub: os.Getenv("RELEASE_REPO_GITHUB"),
 		GithubToken:       os.Getenv("GITHUB_TOKEN"),
+		// 目录布局（实时源码更新）：空值时按安装目录推导
+		// （源码 = 安装目录；编译物 = 安装目录/bin；前端页面 = 安装目录/web/dist）；
+		// 站长在后台保存的目录配置优先于这两项。
+		UpdateSourceDir:   os.Getenv("UPDATE_SOURCE_DIR"),
+		UpdateBinaryDir:   os.Getenv("UPDATE_BINARY_DIR"),
+		UpdateFrontendDir: os.Getenv("UPDATE_FRONTEND_DIR"),
+		UpdateGitURL:      os.Getenv("UPDATE_GIT_URL"),
+		UpdateUnit:        os.Getenv("UPDATE_UNIT"),
+		// GitHub 登录（OAuth App）：配置后「版本更新」页可登录并显示 GitHub 账号
+		GitHubClientID:     os.Getenv("GITHUB_OAUTH_CLIENT_ID"),
+		GitHubClientSecret: os.Getenv("GITHUB_OAUTH_CLIENT_SECRET"),
 		// 统一登录（聚合登录中心）：全部配置才启用，见 SSOEnabled
 		SSOSiteURL:           os.Getenv("SSO_SITE_URL"),
 		SSOAppBase:           getv("SSO_APP_BASE", "/app"),
