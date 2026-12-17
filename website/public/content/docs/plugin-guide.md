@@ -250,6 +250,7 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
   - `plugins/examples/page-kit.plugin.js` —— SDK v3 完整页面示例，演示 `addPage` + 用户级服务端 `data` KV
   - `plugins/examples/ai-chat.plugin.js` —— SDK v4 AI 对话页面，演示 `api.ai.*` 服务端代理
   - `plugins/examples/power-kit.plugin.js` —— SDK v5 综合能力示例，演示会话/消息/文件 API 与新控件
+  - `plugins/examples/markdown.plugin.js` —— Markdown 消息示例，演示 `markdown` 组件由宿主安全渲染富文本
 
 ---
 
@@ -304,7 +305,7 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
 
 ## S2b. WASM manifest 与宿主 ABI
 
-WASM 示例见 `plugins/server-examples/qr-kit/`（源码 + manifest + 构建脚本）。目录内执行：
+WASM 示例见 `plugins/server-examples/qr-kit/`（源码 + manifest + 构建脚本）与 `plugins/server-examples/host-kit/`（宿主 KV / HTTP / 消息 / 会话 / 用户能力）。目录内执行：
 
 ```bash
 GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .

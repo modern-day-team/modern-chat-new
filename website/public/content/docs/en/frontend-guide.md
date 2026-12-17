@@ -23,7 +23,7 @@ The frontend is a Vue 3 SPA that **does not depend on any server rendering**: al
 | Long lists | vue-virtual-scroller | ^3.0.5 |
 
 
-Design principle: **keep the kernel thin**. Accounts / friends / conversations / text + image + audio + video messages / the plugin runtime belong to the kernel; emoji reactions, Markdown, theme skins, bots and similar enhancements come from plugins. The frontend only provides 11 whitelist declarative components for plugin rendering (`text / image / button / input / card / list / divider / link / table / progress / badge`).
+Design principle: **keep the kernel thin**. Accounts / friends / conversations / text + image + audio + video messages / the plugin runtime belong to the kernel; emoji reactions, Markdown, theme skins, bots and similar enhancements come from plugins. The frontend provides **22** whitelist declarative components for plugin rendering (`text / image / button / input / select / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload / markdown`; the list matches `ALLOWED_COMPONENTS` in `web/src/composables/plugin/uiDesc.ts`).
 
 ---
 
@@ -32,51 +32,44 @@ Design principle: **keep the kernel thin**. Accounts / friends / conversations /
 ```
 web/src/
 ├── main.ts                 # App assembly: pinia / i18n / router; no global TDesign registration (see §7)
-├── App.vue                 # Root: RouterView + global styles
+├── App.vue                 # Root: RouterView + global styles + unread badge
 ├── core/
-│   └── network/            # network layer (single outbound; business only goes through it)
-│       ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token
-│       ├── endpoints.ts    # REST use-case registry: auth/user/conv/friend/plugin/admin
-│       └── ws.ts           # WebSocket transport kernel: connect/heartbeat/backoff/handshake stats
-├── features/               # business modules (independent, non-invasive; each has a README boundary)
-│   ├── chat/               # chat (existing components/chat migrates in gradually)
-│   ├── contacts/           # contacts (friend graph; presented inside the chat sidebar today)
-│   └── settings/           # settings (appearance / preferences / account security)
-├── stores/                 # Pinia (see §3)
-│   ├── auth.ts             # token + current user + isAdmin
-│   ├── ws.ts               # WS business state machine: online set, offline banner, frame dispatch, session probe
-│   ├── conversations.ts    # conversation list, message cache, unread, filters, sending & optimistic messages
-│   ├── friends.ts          # friends & requests
-│   ├── favorites.ts        # favorite id set and drawer data
-│   ├── plugins.ts          # plugin list
-│   ├── layout.ts           # widths / docking / drawer mode of the three zones (localStorage)
-│   ├── site.ts             # public site config (30s polling, paused while hidden)
-│   └── prefs.ts            # language / theme / auth-page background / site-wide page background preferences (persisted)
+│   ├── network/            # single outbound network layer (business only goes through it)
+│   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token
+│   │   ├── endpoints.ts    # REST use-case registry: auth/user/conv/friend/plugin/admin/agent/e2ee…
+│   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/handshake stats
+│   │   └── safeRedirect.ts # in-site redirect whitelist
+│   ├── crypto/             # E2EE: X25519 identity, conversation key wrapping, AES-GCM envelope, passphrase backup
+│   ├── ondevice/           # on-device Agent: encrypted envelope and built-in browser model adapter
+│   └── agentPreset.ts      # Agent market deep-link parsing
+├── api/uploadWithProgress.ts # XHR helper with upload progress
+├── features/               # business modules (each has README boundary rules: chat / contacts / settings)
+├── stores/                 # Pinia (see §3): auth / ws / conversations / friends / favorites / e2ee / agents / badge /
+│                           # plugins / layout / site / prefs
 ├── composables/
-│   ├── useWebSocket.ts     # connection lifecycle: connect on mount, disconnect on unmount, bind uplink outlets
-│   ├── plugin/             # plugin host submodules: uiDesc (desc validation) / permissions (maps)
-│   │                       # / sandbox (CSP & boot HTML); usePluginHost.ts orchestrates
+│   ├── useWebSocket.ts     # connect on mount, disconnect on unmount, bind uplink outlets
+│   ├── plugin/             # uiDesc (desc validation) / permissions / sandbox (CSP & boot HTML)
+│   ├── pluginHostLazy.ts   # do not download the host chunk when no plugin is enabled
 │   ├── usePluginHost.ts    # plugin host orchestration: iframe sandbox lifecycle, postMessage protocol, event bus
 │   ├── notifications.ts    # desktop notifications / Web Push toggle & delivery
 │   ├── announcement.ts     # local read position of the site-wide announcement
 │   ├── localCache.ts       # local cache stats & cleanup (Cache Storage; never touches preferences)
-│   ├── format.ts           # single home for time/duration formatting (formatHm / formatDateLabel / formatDuration…)
-│   ├── clipboard.ts        # clipboard write with an execCommand fallback (works on plain http intranets)
+│   ├── format.ts / clipboard.ts / download.ts
 │   ├── useOverlay.ts       # overlay focus trap / body scroll lock
 │   └── useAppI18n.ts       # t / te (error message mapping)
 ├── components/
-│   ├── chat/               # AppRail / GroupPane / ConvSidebar / MessagePane /
-│   │                       # MessageComposer / DetailPanel / PluginDrawer / FavoriteDrawer /
-│   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage /
-│   │                       # ProfileCard / AddFriendDialog / AvatarBadge
-│   ├── common/             # AuthScene (auth-page background scene) / QuickPrefs (language · theme · background)
-│   │                       # AppBackgroundPicker (site-wide page background: color + texture)
-│   │                       # PaneResizer (drag a zone wider) / ContextMenu (right-click menu)
-│   ├── ui/                 # in-house control layer (see §8.1): UiButton / UiInput / UiTag / UiBadge
-│   │                       # UiSelect / UiSlider / UiSwitch / UiCheckbox / UiInputNumber
-│   │                       # UiTooltip / UiPopup / UiDialog / UiDrawer
-│   └── declarative/        # plugin declarative UI renderers (11 whitelist components)
-├── views/                  # Auth / Forgot / Settings / Legal / ChatLayout / admin
+│   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane / MessageRow /
+│   │                       # MessageComposer / DetailPanel / PluginDrawer / FavoriteDrawer / NotificationDrawer /
+│   │                       # AnnouncementDialog / VoiceMessage / VideoPlayer / MergeForwardCard / ProfileCard /
+│   │                       # AddFriendDialog / UploadProgressStack / E2EEPanel / AgentManagerDialog / AgentApprovalDialog
+│   ├── common/             # AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer /
+│   │                       # ContextMenu / ImageLightbox / TdConfig
+│   ├── call/               # CallOverlay + logic.ts (WebRTC one-to-one calls)
+│   ├── admin/              # OwnerTransferPanel
+│   ├── ui/                 # 15 in-house Ui* controls + SettingsRow / SettingsSegmented
+│   └── declarative/        # declarative UI renderer (22 whitelist components incl. markdown parser) + plugin panels
+├── views/                  # auth (Auth/Forgot/QrConfirm/SsoCallback/Maintenance) / chat (ChatLayout/Join/
+│                           # PluginPage/ServerPluginPage) / settings / legal / admin
 ├── router/index.ts         # routes + auth & site-admin guards
 ├── i18n/                   # zh-CN.ts / en-US.ts / errors.ts (Chinese server errors → English)
 ├── content/legal.ts        # Terms / Privacy texts
@@ -104,12 +97,14 @@ components/declarative    plugin declarative-UI renderer (kernel)
 
 | store | Responsibility | Key points |
 |---|---|---|
-| `auth` | token, current user, isAdmin | token stored at `localStorage.mc_token`, read/written by `api/client.ts`; `/uploads/**` now requires login and is served with `Cache-Control: private, max-age=3600`; logout also calls `POST /api/auth/logout` to clear the same-origin `mc_auth` cookie (clearing localStorage alone would leave `/uploads` directly openable in the same browser for 7 days after logout) |
+| `auth` | token, current user, isAdmin | token stored at `localStorage.mc_token`, read/written by `core/network/http.ts`; `/uploads/**` requires login and is served with `Cache-Control: private, max-age=3600`; logout also calls `POST /api/auth/logout` to clear the same-origin `mc_auth` cookie (clearing localStorage alone would leave `/uploads` directly openable in the same browser for 7 days after logout) |
 | `ws` | connection state, online set, frames | `send()` returns a **boolean**: when the connection is unavailable the caller must mark the message failed, never silently drop it |
 | `conversations` | conversation list, per-conversation message cache, unread, send queue | optimistic messages + `clientMsgId` idempotency; `resync()` fills data after reconnects |
 | `friends` | friends, incoming requests, request count | decoupled from `conversations`; friend changes push separately |
 | `favorites` | favorite id set (drives the right-click "favorite / unfavorite" entry) | fetch 200 ids at once, decide locally |
 | `e2ee` | identity key, conversation keyring, encrypt/decrypt and E2EE toggle | the identity private key lives in memory only after unlock; the persistent copy is a passphrase-encrypted blob in `indexedDB: modernchat-e2ee/identity`, so a refresh requires unlocking again; legacy `localStorage.mc_e2ee_ik` is migrated and cleared on unlock. Conversation CKs keep the existing local cache; `e2ee_state` frames switch the toggle in place |
+| `agents` | Agent REST, conversation bindings and audit cache | decoupled from `conversations`: AgentBrief cache and manager dialog state live here, streaming runs and messages stay in `conversations` |
+| `badge` | tab unread badge count | lightweight store; `App.vue` does not statically import `conversations`, the unread total is owned by `badge` |
 | `plugins` | plugin list (enable / disable / global takedown) | works with the plugin host `usePluginHost` |
 | `layout` | widths, docked / drawer, expanded state of the group pane / conversation list / detail panel | `localStorage.mc_layout`, persisted across reloads |
 | `site` | `GET /api/site` public config | 30s polling, paused while the page is hidden, shallow compare to avoid full-screen re-renders |
@@ -124,7 +119,7 @@ view ──calls──▶ store ──HTTP──▶ api/*  ──▶ backend
 ```
 
 - Reads go through REST, writes through store actions; views never `fetch` directly
-- Downlink WS frames dispatch in `ws.ts`: `message` / `message_update` / `recall` / `reaction` / `message_delivered` / `message_admin_deleted` / `read` / `typing` / `presence` / `user_change` / `conv_change` / `kicked` / `error`
+- Downlink WS frames dispatch in `ws.ts`: `message` / `message_update` / `recall` / `reaction` / `message_delivered` / `message_admin_deleted` / `read` / `typing` / `presence` / `user_change` / `conv_change` / `e2ee_state` / `agent_start` / `agent_delta` / `agent_end` / `agent_tool_call` / `agent_approval` / `agent_error` / `kicked` / `error`; `call.*` call signaling is dispatched on the side in `onFrame()`
 - **`user_change` is consumed directly by `ws.ts`**: it updates both `conversations` (direct-chat peers + group member caches) and `friends` (friends / requests), while the user's other devices also update `auth.user`; otherwise nickname/avatar changes would require a page refresh even though the server broadcasts the frame
 - **`conv_change` is incremental only**: a plain frame (just a new message) no longer refetches `/api/conversations` — the `message` frame has already updated the last message / unread count locally; only a `meta` frame (member / group name / announcement changes) or a conversation **not yet present locally** triggers a refetch. The old behaviour fired a full list request plus a whole-array reference swap for every message from someone else (re-rendering the list, group pane and chat page)
 
@@ -142,7 +137,7 @@ view ──calls──▶ store ──HTTP──▶ api/*  ──▶ backend
 - **Every uplink frame is revalidated on the server**: a ban / invalidated `token_version` makes any uplink frame (even `ping`) return `error` and disconnect. The client must treat a `kicked` frame and "auth-type disconnects" as **requiring a fresh login**, not just as an ordinary dropout to retry with exponential backoff — otherwise it loops forever between "reconnected" and "kicked again"
 - **Handshake token**: the frontend still uses `?token=`; the server already falls back to the same-origin `mc_auth` cookie when it is missing. Migrating to a cookie handshake keeps the token out of access logs, but requires the frontend and the API to be deployed on the same domain
 
-Uplink frames: `chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing` (backend spec §3.3).
+Uplink frames: `chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing` / `ping`, plus `call.*` (call signaling) and `agent.invoke` / `agent.cancel` / `agent.approve` (backend spec §3.3).
 - **Direct chat delivery**: after receiving a direct chat message the client automatically sends `delivered`; the sender renders "Delivered" from it
 - **Emoji reactions**: `toggleReaction()` sends `reaction`; locally the `{emoji,count,mine}` triple is maintained incrementally from broadcasts
 - A single uplink frame is capped at 64 KB (server `maxMsgSize`), so the frontend needs no extra truncation; the input area still pre-validates against `site.maxMessageLength`
@@ -241,11 +236,12 @@ Guards live in `router/index.ts`: on refresh, `auth.fetchMe()` runs first to lea
 |---|---|---|
 | Design tokens | `assets/main.css` | 7 font-size steps / 4 radius steps / 3 duration steps / 3 easing curves (incl. spring) / 3 shadow steps / overlay material |
 | Atomic classes | `uno.config.ts` | colors **all map to `--td-*` / `--mc-*`**, light/dark follows automatically; radius maps `--mc-radius-*` (avoiding a clash with uno's built-in 8px) |
-| Controls | `components/ui/` | 13 in-house components, see the list below |
+| Controls | `components/ui/` | 15 in-house `Ui*` components + 2 settings helpers, see the list below |
 
 ```
 UiButton  UiInput  UiTag  UiBadge  UiSelect  UiSlider  UiSwitch
-UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
+UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDialogHost
+UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 ```
 
 **Two hard constraints when writing UnoCSS** (both learned the hard way):
@@ -340,7 +336,7 @@ These two modules are the **only** allowed entry points; new pages must not re-i
 - **Bare `fetch` is dead**: plugins must switch to `mc.request` (the repository's SDK object is named `api`, and its method is `api.request`), sent by the host page under both `allowedHosts` and the target site's CORS. The SDK object injected by the host is named `api`, so plugin code calls `api.request(url, opts)` (typed as `McApi`); `mc.request` refers to this same method. The host-side `request` accepts http(s) only, and `hostAllowed` matches exactly or by `*.` suffix
 - **Concurrent startup**: the code of all enabled plugins is fetched **concurrently** (`Promise.all`) and only then mounted in order — serial `await` would make the Nth plugin wait for all the earlier ones (5 plugins × 200ms ≈ 1 second); a single plugin failing only logs and toasts, without blocking the rest
 - Communication goes through `postMessage`; the host validates origin & message structure before processing
-- Plugin UI uses **declarative descriptions** (`components/declarative/index.ts`): plugins only say "put a button / text / image here"; the host renders with whitelist components, so plugins never get arbitrary HTML; there are 11 whitelist components (including the three data-display ones `table` / `progress` / `badge`)
+- Plugin UI uses **declarative descriptions** (`components/declarative/index.ts`): plugins only say "put a button / text / image here"; the host renders with whitelist components, so plugins never get arbitrary HTML; there are 22 whitelist components defined by `ALLOWED_COMPONENTS` in `composables/plugin/uiDesc.ts` (including the host-rendered `markdown` rich-text component, which forbids `v-html` and allows only `http(s)` links)
 - **Extension points**: menu items registered through `registerMessageAction` are appended to the message right-click menu (key prefix `plug:<pluginId>:<actionId>`, and `MessagePane` only dispatches events to the registrant); `conv:read` provides a read-only context (`me/conv/messages.recent`), `ui:host` provides `nav.*` and `toast`. **`messages.recent` only exposes persisted, visible messages** (optimistic/failed ones are filtered out and recalled messages get an empty `content`), so plugins can never obtain the recalled body
 - **Language**: plugins can be written in TypeScript; the server transpiles them to plain JS, so no compilation happens on the sandbox side; type declarations live in `plugins/modernchat-sdk.d.ts`
 - Uninstalling a plugin tears down the iframe, removes event listeners and cleans up state (panel and menu actions included), returning to the plain-text kernel
@@ -349,14 +345,9 @@ These two modules are the **only** allowed entry points; new pages must not re-i
 
 ## 10. Testing Status & Suggestions
 
-**Status**: the frontend **has no automated tests yet** (0 spec files); quality gates are `vue-tsc` + `oxlint` + `eslint` + build. Type checking catches most static errors but not runtime issues like "binding direction wrong" or "state out of sync" (historically, `PluginDrawer`'s `v-model` bug passed type checks and only surfaced on real clicks).
+**Status**: the frontend now has Vitest automated tests (`npm test` runs `vitest run --pool=forks`; under Node 26 the default threads pool hangs, so forks is required). There are 26 spec files covering E2EE crypto & on-device Agent envelopes, conversation ordering/backfill, message rules/virtual-list item reuse/merge-forward snapshots/plugin market, plugin sandbox/permissions/UI description validation, network layer/reconnect/safe redirect, formatting/download/local cache/overlay controls/call logic/deep-link parsing.
 
-**Suggested priorities**:
-
-1. `stores/conversations.ts` — optimistic messages, `clientMsgId` idempotency, frame dedupe, `markRead` reporting
-2. `stores/ws.ts` — reconnect & `resync` triggering conditions
-3. `components/chat/AvatarBadge.vue` / `ProfileCard.vue` — avatar fallbacks & upload branches
-4. `i18n` — key-set consistency between Chinese & English (a script could diff the two files' keys)
+Quality gates are `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + build. Add a spec when fixing a bug or adding a feature instead of relying on type checking alone (historically `PluginDrawer`'s `v-model` bug passed type checks and only surfaced on real clicks).
 
 ---
 
@@ -364,7 +355,7 @@ These two modules are the **only** allowed entry points; new pages must not re-i
 
 - **Types**: `web/src/types/proto.ts` maps 1:1 to `server/internal/model/view.go` (field names, types, enums); changing one side requires changing the other
 - **WS frames**: `proto.ts`'s `ClientFrame` / `ServerFrame` correspond to the backend's uplink/downlink handling in `ws/dispatch.go`
-- **Errors**: the backend returns `{ error, code? }`; `api/client.ts` normalizes it into `ApiError`; Chinese errors map to English in `i18n/errors.ts`. `fetch` network-layer failures are wrapped as "network connection failed", and non-401 failures **never** clear the login state (only 401 clears the token and redirects to login, carrying `?redirect=` to return to the original page)
+- **Errors**: the backend returns `{ error, code? }`; `core/network/http.ts` normalizes it into `ApiError`; Chinese errors map to English in `i18n/errors.ts`. `fetch` network-layer failures are wrapped as "network connection failed", and non-401 failures **never** clear the login state (only 401 clears the token and redirects to login, carrying `?redirect=` to return to the original page)
 - **Client identity**: `core/network/http.ts` sends `X-Client-Platform` / `X-Client-Type` / `X-Client-Version` on REST requests and as WS query params (Web is fixed to `web` / `browser` / the package version); the server uses them to distinguish devices in the session list. Desktop / mobile builds just set their own identity — no backend change needed
 - **Sessions**: `authApi.sessions()` / `authApi.revokeSession(id)` map to `GET` / `DELETE /api/me/sessions`; revoking the current device clears the local token and disconnects WS
 - **Network egress**: all business requests go through `core/network/http.ts`; requests that must survive page unload (logout's expired-cookie Set-Cookie) use `keepalivePost()` — Bearer included, no timeout. The plugin SDK proxy (`credentials:'omit'`) and message-image blob downloads are intentional raw `fetch` calls with inline rationale; no other raw `fetch` outside `core` is allowed

@@ -8,7 +8,7 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 
 | 仓库 | GitHub | 形态 | 定位 | 开发默认端口（web / 后端 / DB） | 最新发布 |
 |---|---|---|---|---|---|
-| **Modernchat-new（核心）** | modern-chat-new | Go 1.26 + Vue 3 monorepo | 聊天平台本体：REST / WS / 插件 / 官网 / 站长后台 | 5173、官网 5174 / 8080 / 3306 | 0.13.1 |
+| **Modernchat-new（核心）** | modern-chat-new | Go 1.26 + Vue 3 monorepo | 聊天平台本体：REST / WS / 插件 / E2EE / Agent / 官网 / 站长后台 | 5173、官网 5174 / 8080 / 3306 | 0.14.0 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | 项目组统一管理面板：服务实例注册与探测、更新编排、统一管理后台、**OAuth Provider（统一登录中心）** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | 独立 SSO 身份服务：注册登录 / 邮箱验证码 / 站长账号管理，可脱离 Hub 单独给主仓库做身份源 | 5175 / 8090 / 3307 | 0.1.0 |
 | Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | 桌面客户端（扫码登录 + 最小聊天闭环，token 存系统钥匙串） | 1420 / — / — | 0.1.0 |
@@ -26,7 +26,7 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 | B. Hub 统一登录中心 | Hub users 表 | 主仓库设 `SSO_HUB_URL` 指向 Hub 并填 `SSO_CLIENT_ID / SSO_CLIENT_SECRET`（Hub 管理员经「统一登录中心」注册 OAuth client）；主仓库 SSO 客户端零改动 | 标准部署（全家桶）、多站点统一账号 |
 | C. sso 独立身份服务 | sso users 表 | 与 B 同一套 OAuth / SSO 客户端契约，把 `SSO_HUB_URL` 指向 sso 即可 | 不部署 Hub、但要把登录注册独立出去的站点 |
 
-**⚠️ uid 空间约束（跨仓库身份集成的第一注意事项）**：项目组 JWT 口径统一（HS256、claims 仅 `uid` + `tv`），各服务共享同一 `JWT_SECRET` 即互认——但前提是**两端 uid 指向同一个用户库**。主仓库自带账号（uid 来自主仓库 users 表）与拓扑 B / C（uid 来自 Hub / sso 的 users 表）是**两个不同的 uid 空间**，混用会导致「同一 token 在两个服务里解析成不同用户」的串号。因此：
+**⚠️ uid 空间约束（跨仓库身份集成的第一注意事项）**：项目组 JWT 口径统一（HS256、claims 含 `uid` + `tv` 等；主仓库额外签发架构 `sid` 会话 ID），各服务共享同一 `JWT_SECRET` 即互认——但前提是**两端 uid 指向同一个用户库**。主仓库自带账号（uid 来自主仓库 users 表）与拓扑 B / C（uid 来自 Hub / sso 的 users 表）是**两个不同的 uid 空间**，混用会导致「同一 token 在两个服务里解析成不同用户」的串号。因此：
 
 - 每个主仓库实例只配置一个身份源；`SSO_HUB_URL` 配置后，权限判断一律以该身份源签发的 token 为准，不再混用本地注册用户的 uid 语义；
 - 换身份源是**迁移**：停写旧库 → 迁移用户数据（保持 uid 或做映射表）→ 切换，不做双身份源并存；
@@ -38,7 +38,7 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 
 | 契约 | 真源 | 消费方 |
 |---|---|---|
-| REST 形状 | `docs/backend/后端需求规格.md` §3 ↔ `web/src/api/index.ts` | 全部客户端 |
+| REST 形状 | `docs/backend/后端需求规格.md` §3 ↔ `web/src/core/network/endpoints.ts`（请求封装 `http.ts`） | 全部客户端 |
 | WS 帧 | `web/src/types/proto.ts`（`ClientFrame` / `ServerFrame`） | desktop / mobile / 插件 |
 | 第三方客户端接入 | `docs/ops/客户端接入指南.md` | desktop / mobile / 未来端 |
 | JWT / OAuth | Hub `/oauth/authorize` + `/api/oauth/{token,userinfo}`（与主仓库 SSO 客户端契约对齐） | 主仓库 / sso |

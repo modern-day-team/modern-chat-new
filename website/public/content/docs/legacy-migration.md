@@ -116,7 +116,7 @@ define('MC_POSTPONE_SECONDS', 3600); // 管理员在向导页点「暂不迁移�
 
 ## 7. 新站前端（`/app/`）
 
-1. `web/vite.config.ts` 的 `base: '/app/'`；`api/client.ts` 的 `redirectToLogin()` 等硬编码 `/...` 路径
+1. `web/vite.config.ts` 的 `base: '/app/'`；`core/network/http.ts` 的 `redirectToLogin()` 等硬编码 `/...` 路径
    全部改为 `import.meta.env.BASE_URL` 前缀。
 2. `/app/login?token=..&key=..&migrated=1`：`AuthView.vue` 挂载时若带这组参数，
    调 `POST /api/auth/migrate-login`，成功即 `applyAuth` + `router.replace('/chat')`，

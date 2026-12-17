@@ -392,7 +392,7 @@ base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; worker
    - 并发发好友申请，确认 409 且无重复行；
    - `/api/version` 返回正确版本。
 
-> 不要在生产库上跑 `go test -tags integration ./test/`：集成测试会先 DELETE 全部业务表。
+> 不要在生产库上跑 `go test -tags integration ./tests/integration/`：集成测试会先 DELETE 全部业务表。
 
 ### 6.6 回滚顺序
 

@@ -21,4 +21,4 @@ Plugins can subscribe to `message:new`, `message:recall` and `presence` (user pl
 
 ## Examples
 
-See `plugins/examples/` for user plugins (weather, search-kit, page-kit, ai-chat, power-kit, markdown) and `plugins/server-examples/` for WASM plugins. The website plugin market offers downloadable copies.
+See `plugins/examples/` for user plugins (weather, dice, word-count, conv-stats, search-kit, page-kit, ai-chat, power-kit, markdown) and `plugins/server-examples/` for WASM plugins (host-kit, qr-kit). The website plugin market offers downloadable copies.

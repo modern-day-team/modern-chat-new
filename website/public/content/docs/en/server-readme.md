@@ -38,13 +38,15 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 
 | Key | Notes |
 |---|---|
-| `JWT_SECRET` | ≥32 bytes; release mode refuses to start without it |
-| `FRONTEND_URL` | frontend origins, comma-separated; WS Origin whitelist + recovery links |
-| `MIGRATE` | `true` = versioned SQL from `migrations/` (prod); `false` = AutoMigrate (dev) |
+| `JWT_SECRET` | ≥32 bytes; release mode refuses to start without it; **changing it makes secretbox-encrypted SMTP / SES / Redis / object storage credentials undecryptable** |
+| `FRONTEND_URL` | frontend origins, comma-separated; used for the WS Origin whitelist, CORS and recovery links |
+| `MIN_CLIENT_VERSION` | minimum client version (e.g. `0.2.0`); `GET /api/client/version` uses it to prompt upgrades, empty = no limit |
+| `MIGRATE` | `true` = versioned SQL from `migrations/` (prod, `ExpectedVersion=46`); `false` = AutoMigrate (dev) |
+| `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` / `DB_CONN_MAX_LIFETIME_MINUTES` | DB pool (defaults 200 / 50 / 60min); the sum across instances must stay within MySQL's `max_connections` budget |
 | `PLUGIN_MAX_SIZE` | plugin file cap, default 1MB |
 | `LOG_DIR` | log directory, default `logs` (relative to the working directory); empty = stdout only |
 | `LOG_RETAIN_DAYS` | log retention days, default **15**; expired files auto-deleted |
-| `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | optional. When set, rate limiting uses a Redis shared quota (multi-instance); **on connection failure it falls back to the in-memory limiter with a WARN log**, startup unaffected |
+| `REDIS_ADDR` / `REDIS_PASSWORD` / `REDIS_DB` | optional. When set, rate limiting uses a Redis shared quota (multi-instance) and ban / session revocation / logout-others are broadcast to all instances over Redis Pub/Sub (`mc:ws:kick`); **on connection failure it falls back to the in-memory limiter + single-instance kicks with a WARN log**, startup unaffected. Message outbox fan-out still runs on a single instance (see ADR-0001) |
 | `SMTP_*` / `MAIL_PROVIDER` | three mail transports: `smtp` (default, port `465` implicit TLS / `587` STARTTLS; QQ/163 need an **auth code** and `SMTP_FROM` must equal `SMTP_USER`), `api` (`MAIL_API_URL/MAIL_API_KEY`), `ses` (Tencent Cloud SDK, `MAIL_SES_SECRET_ID/SECRET_KEY/REGION/TEMPLATE_ID/RESET_TEMPLATE_ID`; **Hong Kong servers set `REGION=ap-hongkong`**, with separate verification and reset templates using `code` / `token`). When unset, recovery links print to logs |
 | `LOG_RESET_LINK` | whether the full reset link is written to logs when SMTP is not configured; defaults to `false` in release mode (a usable token in logs is an account-takeover entry point) |
 | `DATA_DIR` | upload directory, default `data`; images / voice / video / group files land in `DATA_DIR/uploads/<year>/<month>/`. With S3-compatible object storage configured in the admin console, new files go to the bucket and this directory only serves legacy URLs |
@@ -55,6 +57,10 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 | `WEB_UPDATE` / `RELEASE_API_URL` / `RELEASE_DL_URL` | site-admin console online-update switch and GitHub Release update source (written by `install.sh`); when both are empty they are derived from `RELEASE_REPO_GITHUB` (or the default official repo), and a `.git` install directory still uses source mode |
 | `RELEASE_REPO_GITHUB` / `GITHUB_TOKEN` | repo hosting the releases (owner/repo) and an optional GitHub API token (raises the 60/hour anonymous API limit); see `server/.env.example` |
 | `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | unified login (aggregated login center); enabled only when all are set, see `api/auth/sso.go` |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE` | OpenAI-compatible AI gateway (enabled only when the first three are set), used by `/api/ai/chat` and the Agent runtime |
+| `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | standalone Agent WASM tool sandbox process (`cmd/agentd`); without it `sandbox_echo` is unavailable, built-in tools still work |
+| `MCP_SERVERS` | MCP external tool source JSON (≤64KB, every server needs `allowedHosts`); tools are discovered at startup, restart required after edits |
+| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | TURN relay for one-to-one WebRTC calls (optional); credentials are only delivered via the authenticated `/api/call/config` |
 
 ## Logs
 
@@ -104,12 +110,12 @@ Day-to-day upgrades need no hand-typing: run `../scripts/update.sh` from the rep
 ## Testing
 
 ```bash
-go test ./...                          # unit tests (manifest/SSRF rules/rate limit/validation/frame utils)
-go test -tags integration ./test/      # integration tests: needs local MySQL (reads DB_DSN, default local 3306)
+go test ./...                          # unit tests (manifest/SSRF/rate limit/validation/frame utils/agent/mcp etc.)
+go test -tags integration ./tests/integration/ -count=1   # integration tests: needs local MySQL (reads DB_DSN, default local 3306)
 go vet ./... && gofmt -l .             # static checks
 ```
 
-Integration coverage: register (first registrant = site admin) → friend apply/accept → direct-chat idempotency → WS send/receive → `clientMsgId` resend idempotency → read receipts → recall → unread → groups/join/members → ban & kick → plugin upload/same-name upgrade/code serving/SSRF refusal/global takedown.
+Integration coverage: register (first registrant = site admin) → friend apply/accept → direct-chat idempotency → WS send/receive → `clientMsgId` resend idempotency → read receipts → recall → unread → groups/join/members → ban & kick → plugin upload/same-name upgrade/code serving/SSRF refusal/global takedown; plus outbox dead-letter/replay, E2EE zero-plaintext assertion, Agent run/approval/audit chain and other recent flows.
 
 > **Pitfall**: when integration tests can't reach MySQL they `t.Skip`, and `go test` still returns `ok` for skips — looks "passed" while nothing ran (coverage near 0). The script below detects and warns.
 
@@ -126,36 +132,45 @@ go tool cover -html=cover.out -o coverage.html
 Key points:
 - Create the integration DB first: `CREATE DATABASE modernchat_test CHARACTER SET utf8mb4;`
 - Coverage must use `-coverpkg=./internal/...` to name measured packages, otherwise `go test ./...` only reports "each package's own unit tests" (store/handler falsely show 0%)
-- Current baseline: **53.8% overall** (config 96%, version 100%, router 97%, service 82%, model 100%, ws 70%, plugin 67%, middleware 67%, store 62%, handler 44%, logx 47%)
+- Take the baseline from the actual `scripts/coverage.sh` output (no hard-coded percentage; integration tests need local MySQL, so missing DB lowers the numbers significantly)
 - Thinnest are `handler` (mostly covered by integration tests) and `logx` (log rotation, filesystem-bound)
 
 ## Structure
 
 ```
 cmd/server/main.go        entry: config → db → hub → router → graceful shutdown
+cmd/agentd/main.go        standalone Agent WASM tool sandbox process (HTTP + AGENTD_TOKEN)
+cmd/wsbench/main.go       10k-connection WS baseline tool
 internal/config           env parsing
 internal/version          build version (ldflags injection)
 internal/model            GORM models + response views (ConversationView / PluginView etc.)
-internal/store            data access (user/friend/conversation/message/moderation/plugin/setting/push…)
+internal/store            data access (user/friend/conversation/message/moderation/plugin/setting/push/e2ee/agent/outbox…)
                           + migrations runner (RunMigrations) + secretbox (AES-GCM) + Redis
-internal/handler          HTTP (auth/user/friend/conversation/moderation/plugin/admin/
-                          admin_settings/upload/file/sticker/push/ops/site/health/version)
-internal/middleware       logger / jwt / ban / admin / limiter / maintenance / guard
-internal/plugin           manifest parsing & validation + esbuild TS transpile + URL fetch (SSRF: per-hop public-IP checks)
-internal/ws               hub(64 shards) / serve(handshake+read-write pumps, 64KB uplink) / dispatch(uplink frames) / presence
+internal/api/<domain>     HTTP transport, split by domain:
+                          auth / admin / chat / plugin / upload / site / user / migrate
+internal/httpx            shared HTTP helpers (fail/bind/parse/validate/notifier)
+internal/middleware       logger / jwt / ban / admin / limiter / maintenance / guard / cors
+internal/ws               hub(64 shards) / serve(handshake+read-write pumps, 64KB uplink) / dispatch / presence / outbox / agent / call
+internal/agentd           client for the standalone sandbox process
+internal/agenttool        Agent tool registry and OpenAI tool_calls parser
+internal/mcp              MCP Streamable HTTP client (tools/list / tools/call)
+internal/cluster          Redis Pub/Sub cross-instance bus (kicks / presence)
+internal/bounded          bounded async queue (server plugin events and jobs)
+internal/plugin           user plugin manifest / esbuild transpile / URL fetch (SSRF: per-hop public-IP checks)
+internal/serverplugin     server plugin runtime (JSON manifest / WASM)
 internal/service          mailer / storage (local + S3) / push / backup / updater
 internal/logx metrics     log rotation / Prometheus metrics
 internal/router           all routes & middleware wiring
-migrations/               versioned SQL (0001_init … 0025_friend_email_unique)
-test/                     integration tests (//go:build integration)
+migrations/               versioned SQL (0001_init … 0046_agent_workflows, ExpectedVersion=46)
+tests/integration/        integration tests (//go:build integration)
 Dockerfile                multi-stage build (incl. migrations)
 ```
 
 ## Contract with the frontend
 
 - JSON fields always camelCase; times ISO8601 UTC
-- REST request/response shapes: `docs/backend/后端需求规格.md` §3.2 (item-by-item aligned with `web/src/api/index.ts`)
-- WS frames: `web/src/types/proto.ts`'s `ClientFrame` / `ServerFrame`
+- REST request/response shapes: `docs/backend/后端需求规格.md` §3.2 (item-by-item aligned with `web/src/core/network/endpoints.ts`)
+- WS frames: `web/src/types/proto.ts`'s `ClientFrame` / `ServerFrame` (kept in sync with the `contracts/ws-frames.json` gold sample)
 - Errors are always `{"error": "<Chinese message>"}`; 401 makes the frontend jump to login
 - Plugin upload / URL install returns `X-Plugin-Updated: true` on a same-name hit (upgrade overwrite)
 - Attachments: login is required for `GET /uploads/**` (`Authorization: Bearer` or the same-origin `mc_auth` cookie); directory listing is 404; `Cache-Control: private, max-age=3600` plus `nosniff`; in S3 mode new files are served by the bucket/CDN, with access control delegated there

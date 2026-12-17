@@ -3,7 +3,7 @@
 > 本文档是 `docs/architecture/设计文档.md` 的实施规格，二者冲突时**以本文档为准**（字段命名已与已实现的前端对齐）。
 >
 > **状态：已实施完成（2026-10-24）**。前后端均按本契约实现，集成测试在真实 MySQL 上跑通全链路（注册→好友→单聊→WS 收发→幂等→已读→撤回→未读→群聊→封禁踢线→插件安装/升级/SSRF/全局下架）。
-> 验证命令：`cd server && go test ./... && go test -tags integration ./test/`；前端 `cd web && npm run type-check && npm run lint && npm run build`。
+> 验证命令：`cd server && go test ./... && go test -tags integration ./tests/integration/ -count=1`；前端 `cd web && npm run type-check && npx oxlint . && npx eslint . && npm test && npm run build`。
 
 ---
 
@@ -13,15 +13,18 @@
 
 | 模块 | 内容 |
 |---|---|
-| 认证 | 注册 / 登录 / 找回密码 / 重置密码；JWT + `token_version` 主动失效；封禁强制下线 |
-| 用户 | 当前用户资料、改昵称 / 邮箱、用户搜索 |
-| 好友 | 搜索申请 / 同意 / 拒绝 / 删除；收到申请列表 |
-| 会话 | 单聊（幂等复用）/ 群聊（建 / 搜 / 加 / 退）、群管理（改群名 / 踢人 / 转让）、会话列表（最后消息 + 未读） |
-| 消息 | 历史游标分页、发送（WS）、撤回（默认 2 分钟，后台可配 0–60）、5 分钟内编辑（仅文本）、已读回执、"正在输入"、在线状态、消息内容搜索（会话内 / 全局） |
-| 实时 | WebSocket 管道（心跳、重连容错、fan-out、presence） |
-| 插件 | 上传 / URL 安装（SSRF 防护）、启停 / 卸载、代码下发、全局下架 |
-| 站长 | 用户分页列表、封禁 / 解封 / 重置密码 |
-| 运维 | 健康检查 `/api/health`、版本 `/api/version`、结构化日志、三档限流、一键升级脚本 |
+| 认证 | 注册 / 登录 / 找回密码 / 重置密码；JWT（含 `sid` 会话 ID）+ `token_version` 主动失效；封禁强制下线；**两步验证 2FA**（TOTP / 邮箱码 / 恢复码，全部登录路径统一校验）；**扫码登录**；**SSO 聚合登录**；**登录会话管理** |
+| 用户 | 当前用户资料、改昵称 / 邮箱、自定义头像、用户搜索 |
+| 好友 | 搜索申请 / 同意 / 拒绝 / 删除；收到申请列表；拉黑与举报 |
+| 会话 | 单聊（幂等复用）/ 群聊（建 / 搜 / 加 / 退）、群管理（改群名 / 管理员 / 禁言 / 转让 / 公告 / 群文件 / 邀请链接）、会话列表（最后消息 + 未读） |
+| 消息 | 历史游标分页、发送（WS）、撤回（默认 2 分钟，后台可配 0–60）、5 分钟内编辑（仅文本）、已读回执、"正在输入"、在线状态、消息内容搜索（FULLTEXT ngram）、合并转发卡片、表情回应 |
+| 可靠分发 | `message_outbox` 同事务写入、`SKIP LOCKED` 后台消费、指数退避、租约 2 分钟、死信列表与重放；单实例拓扑见 ADR-0001 |
+| 实时 | WebSocket 管道（心跳、重连容错、outbox fan-out、presence）、一对一 WebRTC 通话信令中继、Agent 流式帧 |
+| 端到端加密 | 会话级 E2EE（`enc1.` 信封）：身份公钥/加密备份、会话密钥封装、开关（关闭限群主/管理员）与 GC 保护集；服务端只存密文 |
+| Agent / AI | Agent 管理与会话绑定、OpenAI 兼容 SSE 流式运行、审计哈希链与校验、工具注册表与审批、WASM 沙箱 `agentd`、MCP 外部工具源、跨会话定时任务、端侧 Agent（E2EE 会话，浏览器执行） |
+| 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、启停 / 卸载、代码下发、全局下架、SDK v5 宿主 API；服务端插件：JSON manifest / WASM，提供页面 / 动态 API / 事件 / 定时任务与宿主能力 |
+| 站长 | 用户分页列表、封禁 / 解封 / 重置密码 / 角色 / 会话，插件上下架，公告 / 审计 / 邀请码 / 系统设置 / 备份 / 对象存储 / 在线更新 / 死信重放 / 站长转让 |
+| 运维 | 健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`、结构化日志、多级限流（内存或 Redis 共享配额）、跨实例踢线 Pub/Sub、一键升级脚本 |
 
 **接口类型**：REST（JSON，前缀 `/api`）+ WebSocket（`/ws`）。文件存储可选本地磁盘或 S3 兼容对象存储（图片 / 语音 / 视频 / 群文件 / 头像）；头像由前端裁成 256px + 64px 两张 data URL 提交，服务端转存到当前 Storage 并在 DB 只留 URL，未上传时按 id 取色生成。无强制第三方服务依赖（邮件通道 SMTP / API / 腾讯云 SES 三选一，Redis 可选）。
 
@@ -35,7 +38,7 @@
 | ORM | `gorm.io/gorm` v1.25+ + `gorm.io/driver/mysql` v1.5+ |
 | JWT | `github.com/golang-jwt/jwt/v5` v5.2+，HS256 |
 | 密码 | `golang.org/x/crypto/bcrypt`（cost 10） |
-| 限流 | `golang.org/x/time/rate`（内存令牌桶） |
+| 限流 | `golang.org/x/time/rate`（内存令牌桶）；配置 `REDIS_ADDR` 后可选 Redis 共享配额 |
 | 迁移 | 开发 AutoMigrate；生产 `github.com/golang-migrate/migrate/v4` |
 | DB | MySQL 8.0.x，utf8mb4 / InnoDB，时间列 `DATETIME(3)` |
 
@@ -350,7 +353,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 
 ## 4. 数据模型与校验规则
 
-全部表（users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes）结构见设计文档 §5，此处只定校验与关键索引。
+全部表（users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes / user_sessions / ownership_transfers / message_outbox / e2ee_identities / e2ee_conv_keys / e2ee_protected_urls / agents / conversation_agents / agent_runs / agent_run_events / agent_audits / agent_audit_heads / agent_approvals / agent_workflows / 服务端插件相关表）结构见设计文档 §5 与 `server/migrations/`，此处只定校验与关键索引。
 
 | 字段 | 规则 |
 |---|---|
@@ -382,7 +385,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | 群邀请链接 | token = crypto/rand 16 字节 hex（32 位）；有效期 0–30 天（0=永久）；过期 / 撤销即 404 |
 | Web Push | 未配置 VAPID 时 `enabled=false`、所有推送静默跳过；端点 410/404 时删除订阅 |
 | 在线更新 | 仅 `role=admin`；`WEB_UPDATE=false` 整体关闭；命令与 URL 固定，不接受用户输入；每次触发写审计 `web_update` |
-| 自动更新 | `AUTO_UPDATE=true`（默认）+ 发行版 + systemd 才生效；每 `AUTO_UPDATE_INTERVAL` 分钟（默认 30、下限 5）查 Release，发现新 tag 复用 `Updater.Start()`；启动后等一个间隔才首查，`busy` 时跳过本轮；可由站长在后台启停（`POST /api/admin/update/auto/enable` 需校验当前登录密码，`/auto/disable` 无需，降低权限方向不校验）；每次触发写审计 `auto_update`（`admin_id=0`，`ip=system`）。状态随 `update/status.auto` 返回：`{enabled,available,mode?,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
+| 自动更新 | `AUTO_UPDATE=true`（**默认关闭** `false`）+ 发行版 + systemd 才生效；每 `AUTO_UPDATE_INTERVAL` 分钟（默认 30、下限 5）查 Release，发现新 tag 复用 `Updater.Start()`；启动后等一个间隔才首查，`busy` 时跳过本轮；站长可在后台「在线更新」页签凭当前登录密码启停（规范端点 `PUT /api/admin/update/auto` 需校验密码、`DELETE /api/admin/update/auto` 无需；旧 `POST /api/admin/update/auto/enable`、`/auto/disable` 保留兼容），偏好持久化到 `DATA_DIR/logs/update-auto`，重启后仍生效；每次触发写审计 `auto_update`（`admin_id=0`，`ip=system`）。状态随 `update/status.auto` 返回：`{enabled,available,mode?,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
 | client_msg_id | UUID（≤36），索引 `(conversation_id, client_msg_id)` 唯一 |
 | messages 索引 | `conversation_id`（游标分页）、`(conversation_id, client_msg_id)` 唯一、`sender_id`（后台按发送者统计，迁移 `0021`）；`content` 在迁移 `0023` 扩为 `TEXT`，支持后台最高 5000 字符 |
 | Agent name | 1–30 字符，trim 后非空；同一 `owner_id` 下唯一（`uk_agents_owner_name`） |
@@ -510,7 +513,7 @@ BACKUP_INTERVAL_HOURS=0     # 0=关闭定时备份
 BACKUP_RETAIN=7
 MYSQLDUMP_PATH=mysqldump
 WEB_UPDATE=true             # 站长后台在线更新开关
-AUTO_UPDATE=true            # 自动更新开关（默认开；仅发行版+systemd 生效）
+AUTO_UPDATE=false           # 自动更新开关（默认关；仅发行版+systemd 生效，站长可在后台启停）
 AUTO_UPDATE_INTERVAL=30     # 检查间隔分钟（下限 5）
 RELEASE_API_URL=            # 发行版模式：GitHub Release 更新源（install.sh 写入）；
 RELEASE_DL_URL=             # 都为空时按 RELEASE_REPO_GITHUB（或默认官方仓库）派生，
@@ -543,21 +546,25 @@ MAIL_SES_RESET_TEMPLATE_ID=   # 重置密码模板 ID（变量 token/minutes/ema
 ```
 server/
 ├── cmd/server/main.go     # 入口：config → db → hub → router → 优雅停机
+├── cmd/agentd/main.go     # Agent WASM 工具沙箱独立进程（HTTP + AGENTD_TOKEN）
+├── cmd/wsbench/main.go    # 单机万连接 WS 基线工具
 ├── internal/
 │   ├── config/            # env 解析与默认值（含 JWT/前端来源校验）
 │   ├── version/           # 构建版本（ldflags 注入，GET /api/version）
 │   ├── model/             # GORM 模型 + 响应视图
-│   ├── store/             # 数据访问 + RunMigrations（golang-migrate）+ secretbox + Redis
+│   ├── store/             # 数据访问 + RunMigrations（golang-migrate）+ secretbox + Redis + outbox
 │   ├── api/<domain>/      # HTTP 传输层：auth/admin/chat/plugin/upload/site/user/migrate
 │   ├── httpx/             # 共享 HTTP 工具（fail/bind/parse/validate/notifier）
-│   ├── middleware/        # logger / jwt / ban / admin / limiter / maintenance / guard
-│   ├── ws/                # hub(64 分片) / serve(握手+读写 pump) / dispatch / presence
-│   ├── plugin/            # manifest 解析校验 / esbuild TS 转译 / from-url 拉取 + SSRF 防护
-│   ├── service/           # mailer / storage / push / backup / updater
+│   ├── middleware/        # logger / jwt / ban / admin / limiter / maintenance / guard / cors
+│   ├── ws/                # hub(64 分片) / serve(握手+读写 pump) / dispatch / presence / outbox / agent / call
+│   ├── agentd/ agenttool/ # WASM 沙箱客户端 / Agent 工具注册表
+│   ├── mcp/ cluster/      # MCP Streamable HTTP 客户端 / 跨实例事件总线
+│   ├── plugin/ serverplugin/ # 用户插件 manifest/转译/SSRF + 服务端插件运行时
+│   ├── service/ bounded/  # mailer / storage / push / backup / updater / 有界异步队列
 │   ├── logx/ metrics/     # 日志轮转 / Prometheus
 │   └── router/            # 全部路由与中间件装配
-├── migrations/            # 0001_init … 0032_user_avatar_thumb（up/down SQL）
-├── test/                  # 集成测试（//go:build integration）
+├── migrations/            # 0001_init … 0046_agent_workflows（up/down SQL，ExpectedVersion=46）
+├── tests/integration/     # 集成测试（//go:build integration）
 ├── Dockerfile             # 多阶段构建（含 migrations）
 ├── .env.example
 └── README.md              # 运行手册（依赖/配置/迁移/测试/升级）
@@ -584,7 +591,7 @@ server/
 
 ### 10.4 验收标准（Definition of Done）
 
-1. 前端 `web/src/api/index.ts` 中**每一个**调用的端点可用，响应形状与本文档 §3 逐项一致（联调清单逐项勾选）
+1. 前端 `web/src/core/network/endpoints.ts` 中**每一个**调用的端点可用，响应形状与本文档 §3 逐项一致（联调清单逐项勾选）
 2. WS 帧与 `web/src/types/proto.ts` 字段级一致；心跳 / 重连 / kicked 在真实前端上验证
 3. 首个注册用户 role=admin；封禁后该用户 REST 全部 403、WS 收 kicked
 4. `client_msg_id` 重发不产生重复消息；未读数与已读回执在双端表现一致

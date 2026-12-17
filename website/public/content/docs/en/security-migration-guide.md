@@ -391,7 +391,7 @@ Legacy `_t.jpg` files are no longer referenced by any message and `referencedUpl
    - Send friend requests concurrently and confirm 409 with no duplicate rows;
    - `/api/version` returns the correct version.
 
-> Do not run `go test -tags integration ./test/` against a production database: the integration tests first DELETE all business tables.
+> Do not run `go test -tags integration ./tests/integration/` against a production database: the integration tests first DELETE all business tables.
 
 ### 6.6 Rollback order
 

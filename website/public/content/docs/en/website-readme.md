@@ -8,7 +8,7 @@ The `website/` app is the public marketing site, docs reader and plugin market. 
 
 - `/` — landing page
 - `/docs/:file?` — docs reader
-- `/plugins` — plugin market
+- `/plugins` — plugin and Agent market (reads `index.json` and `agents.json`)
 
 ## Commands
 
@@ -21,11 +21,11 @@ npm run lint         # oxlint + eslint, check-only
 
 ## Keeping docs in sync
 
-Chinese docs are copied from the repository root into `public/content/docs/` by `website/scripts/sync-docs.ps1` (Windows) or `sync-docs.sh` (Unix). When you add or rename a doc, update **three** places: the source file under `docs/`, both sync-script maps, and the `DOCS` table in `src/views/DocsView.vue`. English mirrors under `public/content/docs/en/` need manual updates.
+Chinese docs are copied from the repository root into `public/content/docs/` by `website/scripts/sync-docs.ps1` (Windows) or `sync-docs.sh` (Unix). When you add or rename a doc, update **three** places: the source file under `docs/`, both sync-script maps, and the `DOCS` table in `src/views/DocsView.vue`; run `node website/scripts/check-docs-sync.mjs` to verify mappings, Chinese mirrors and dead links. English mirrors under `public/content/docs/en/` need manual updates.
 
-## Keeping the plugin market in sync
+## Keeping the plugin and Agent markets in sync
 
-Register each example plugin in `src/views/PluginsView.vue` **and** copy its file to `public/content/plugins/` so the download link resolves.
+Do not edit generated copies by hand: run `node scripts/sync-plugins.mjs` to generate `public/content/plugins/` copies, `index.json` and `agents.json` from `plugins/examples/` and `plugins/agents.json` (CI runs `--check`). When registering a new sample plugin, add its copy via the script and add its localized copy to the `PLUGINS` table in `src/views/PluginsView.vue`; names, versions and permissions come from the manifest. The Agent section reads `agents.json` and builds `/app/chat?agent-name=&agent-prompt=` deep links.
 
 ## Gotchas
 

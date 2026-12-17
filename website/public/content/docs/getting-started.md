@@ -21,6 +21,10 @@
 | [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
 | [docs/backend/storage-providers.md](docs/backend/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
 | [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
+| [docs/plugins/插件开发.md](docs/plugins/插件开发.md) | 用户插件 SDK v5 与 WASM 服务端插件的 ABI、权限与示例 | 写插件 / 接入插件宿主 |
+| [docs/architecture/adr/0001-部署拓扑与消息投递.md](docs/architecture/adr/0001-部署拓扑与消息投递.md) | 单实例拓扑、outbox 投递语义与重新评估条件 | 评估多实例 / 消息可靠性 |
+| [docs/architecture/项目组架构与集成.md](docs/architecture/项目组架构与集成.md) | 核心仓库与 Hub / SSO / 桌面 / 移动端的边界、登录拓扑与契约金样本 | 跨仓库协作与接入 |
+| [contracts/README.md](contracts/README.md) | 跨端契约金样本（WS 帧 / REST 样本）的维护与同步流程 | 改接口契约 / 客户端兼容 |
 | [server/README.md](server/README.md) | 后端运行手册（配置、迁移、测试、结构） | 部署与运维后端 |
 | [web/README.md](web/README.md) | 前端结构速览与命令 | 改前端 |
 | [website/README.md](website/README.md) | 官网结构、命令、文档同步与插件市场 | 改官网 / 文档站 |
@@ -44,7 +48,7 @@
 
 | 模块 | 能力 |
 |---|---|
-| 账号 | 注册（首注册者=站长）、登录、找回/重置密码（`token_version` 全端失效）、改昵称/邮箱、**自定义头像**（前端裁切压缩至 256px，服务端转存到当前存储——默认本地磁盘、接入对象存储后自动上云，数据库只留 URL；全站显示）、封禁强制下线；**聚合登录（SSO OAuth）**：启用后注册统一走聚合中心，本机注册入口自动隐藏 |
+| 账号 | 注册（首注册者=站长）、登录、找回/重置密码（`token_version` 全端失效）、改昵称/邮箱、**自定义头像**（前端裁切压缩至 256px，服务端转存到当前存储——默认本地磁盘、接入对象存储后自动上云，数据库只留 URL；全站显示）、封禁强制下线；**两步验证 2FA**（TOTP App 或邮箱验证码 + 8 个一次性恢复码，关闭/换绑需再认证）；**登录设备管理**（列出各端会话、单设备退出、退出所有设备）；**扫码登录**（桌面展示二维码、手机端确认）；**聚合登录（SSO OAuth）**：启用后注册统一走聚合中心，本机注册入口自动隐藏 |
 | 好友 | 按用户名/昵称搜索添加、申请/同意/拒绝/删除（拒绝后可重新申请） |
 | 会话 | 单聊幂等复用、群聊（建/搜/加/退，200 人上限）、**初始公共群「公共聊天室」**（首次启动加入全部用户，新注册自动加入，退群后可搜索重新加入）、会话列表（最后消息 + 未读红点 + 分组筛选：全部/未读/单聊/群聊/**归档**）、**归档会话**、**删除会话（仅从自己列表移除）**、**清空聊天记录** |
 | 消息 | 文本 / **图片** / **语音** / **视频** 收发、**引用回复**（点引用块跳回原消息并高亮）、**单条 / 合并转发**（合并转发生成聊天记录卡片，最多 20 条，点开看快照详情；媒体保留站内 URL）、**@提醒**（群内 @ 选人、被 @ 高亮、免打扰下仍提示「有人@我」）、**消息搜索**（会话内 + 全局，FULLTEXT ngram）、**编辑**（5 分钟内可改，标「已编辑」）、**表情回应**（默认开启，👍/❤️/😂/😮/😢/🎉，`FEATURES.reactions` 可关）、单聊发送状态（发送中 / 已发送 / 已送达 / 已读）、游标分页、**离线按已读游标增量补齐**、撤回（时限后台可配，提示显示 3 分钟后自动从聊天记录移除）、"对方正在输入"、已读回执、在线状态、`client_msg_id` 幂等、断线重连自动补齐数据、发送失败标记与重发、**仅自己删除** |
@@ -55,15 +59,18 @@
 | 表情 / 转发 | 个人表情库（上传 ≤2 MB、点一下即发、右键删除）；右键消息转发到任意会话（单条，气泡标注「转发」） |
 | 群协作 | 群公告（群主发布，聊天区顶部折叠条 + 详情面板编辑/撤销）、群文件（≤20 MB，成员可传，上传者或群主可删）、拉好友入群、**群邀请链接**（任意成员可生成，0–30 天有效，落地页免登录可看群信息） |
 | 群管理 | 改群名、**群头像**（群主 / 管理员上传，可恢复默认）、**管理员**（群主可设置 / 取消）、**禁言**（群主与管理员可操作，到期自动解除）、**全员禁言**（群主/管理员仍可发言）、拉好友入群、踢人、转让群主（`owner_id` 与成员角色事务同步；群主须先转让才能退群） |
-| 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、权限确认、启停、卸载、同名升级、自定义消息渲染、完整插件页面、账号级数据、服务端 AI 对话代理、会话/消息/文件操作、站长全局下架；服务端插件：管理员 JSON manifest / WASM 安装，提供全站页面 / API / 事件 / 定时任务，以及 KV / 受控 HTTP / AI / 扫码 / 消息 / 会话 / 用户宿主能力；官网插件市场支持一键装进应用（深链预填，仍需人工确认权限） |
+| 实时通话 | 一对一**语音 / 视频通话**（WebRTC）：服务端只中继 `call.*` 信令与下发 STUN/TURN 配置，媒体端到端 P2P；来电弹窗、多端只接听第一台、60s 未接超时、断线自动结束；站长可一键关闭入口 |
+| 端到端加密 | **E2EE（会话级 opt-in）**：X25519 身份密钥 + 每会话 AES-256-GCM 会话密钥（口令派生备份、IndexedDB 加密存储）；开启后服务端只存 `enc1.` 密文，敏感词/搜索/预览/@提醒/媒体归属对密文降级，会话密钥由成员手工补发；群关闭需群主/管理员 |
+| Agent / AI | **Agent 会话运行时**：创建/绑定 Agent，`@Agent` 触发 OpenAI 兼容 SSE 流式回复（按 `(runId, seq)` 聚合与断线重放）；内置工具 `conv_search`（只读）/ `conv_send`（写，需人类审批），`agentd` 独立进程运行 WASM 沙箱工具；MCP 外部工具源（Streamable HTTP + allowedHosts 白名单+审批）；append-only 哈希链审计与校验接口；Agent 市场深链；跨会话定时任务；E2EE 会话走浏览器端侧 Agent（零明文） |
+| 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、权限确认、启停、卸载、同名升级、自定义消息渲染、完整插件页面、账号级数据、服务端 AI 对话代理、会话/消息/文件操作、站长全局下架；服务端插件：管理员 JSON manifest / WASM 安装，提供全站页面 / API / 事件 / 定时任务，以及 KV / 受控 HTTP / AI / 扫码 / 消息 / 会话 / 用户宿主能力；描述式 UI 白名单 22 个组件（含安全的 `markdown` 富文本）；官网插件市场与 Agent 市场支持一键深链预填（仍需人工确认） |
 | 界面 | 飞书式四栏（图标栏 / 分组栏 / 会话列表 / 聊天区）、统一设置页（外观 / 账号 / 布局 / 插件 / 站长 / 关于）、**全站公告弹窗提醒**（在线即时弹出，离线期间的公告下次进入聊天页补弹，关闭即标记已读；系统通知会话仅作存储，不在会话列表展示）、登录页背景色与特效（光晕/波纹/网格，访客可自选，本地持久化）、全站页面背景（预设色 / 自定义色 / 本地图片 + 网格 / 圆点 / 斜纹；图片自动压缩后存本机，全站生效；**入口只在设置页「外观」**）、连续消息分组、头像/昵称实时同步、中 / 英文切换、亮 / 暗 / 跟随系统主题 |
 | 布局 | 分组栏 / 会话列表 / 详情面板均可**拖拽调宽**、双击分隔条在「常驻 / 抽屉」间切换，宽度与形态跨刷新保持，设置页可一键恢复默认 |
 | 站长后台 | 概览统计、用户管理（搜索 / 筛选 / 封禁 / 强制下线 / 重置密码）、插件上下架、**全站公告**、操作审计、**注册邀请码**（批量生成 / 停用 / 原子核销）、系统设置（SMTP / Redis / 对象存储，密钥加密落库不回显；**站点名 / 注册开关 / 维护模式 / 消息长度 / 撤回时限 / 群上限 / 上传体积 / 登录锁定**即时生效） |
 | 安全与运营 | **维护模式**（非管理员只见维护页，管理员仍可进后台关闭）、**注册邀请码**（后台批量生成 / 停用，原子核销）、**登录失败锁定**（按账号计数 + 临时锁定，与 IP 限流互补） |
 | 邮件 | 验证码 / 找回密码 / 登录通知等邮件；支持 SMTP 与**腾讯云 SES**，模板 ID 后台可编辑并保存后热生效，模板缺失时可从仓库同步本地 HTML；未配置发信时重置链接仅落脱敏日志 |
-| 运维 | 结构化日志（轮转 + 保留天数）、健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`（`METRICS_TOKEN` 可选保护）、三级限流、WS Origin 白名单、数据库备份（后台手动 / 定时）、附件孤儿清理、发行版一键安装与在线更新（**发现新 Release tag 可自动升级**，`AUTO_UPDATE` 控制，仅发行版 + systemd 生效）、覆盖率脚本（单测 + 集成合并统计） |
+| 运维 | 结构化日志（轮转 + 保留天数）、健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`（`METRICS_TOKEN` 可选保护，含 outbox / Agent SLO / 堆内存 / DB 池指标）、三级限流（Redis 共享配额可选）、WS Origin 白名单、**消息可靠分发 outbox**（同事务写入、`SKIP LOCKED` 消费、指数退避、死信列表与重放、租约 2 分钟可重领）、多实例 Redis Pub/Sub 踢线广播（跨实例消息广播仍属二期）、数据库备份（后台手动 / 定时）、附件孤儿清理、发行版一键安装与在线更新（**发现新 Release tag 可自动升级**，`AUTO_UPDATE` 默认关闭，站长可在后台启停，仅发行版 + systemd 生效）、覆盖率脚本（单测 + 集成合并统计） |
 
-**本期不做（二期）**：群管理员禁言之外的进阶权限、水平扩展（Redis 限流与跨实例踢线已支持，但消息广播/outbox 仍在单实例完成，多副本会让其他实例上的用户收不到消息）、图片多选预览发送、语音波形与拖动进度。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
+**本期不做（二期）**：群管理员禁言之外的进阶权限、完整的水平扩展（Redis 限流与跨实例踢线已支持，outbox 与消息广播仍在单实例完成，多副本会让连在其他实例上的用户收不到消息，见 ADR-0001）、图片多选预览发送、语音波形与拖动进度、Agent 月分区审计冷存 / 多租户沙箱隔离。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
 
 ## 技术栈
 
@@ -81,45 +88,57 @@
 
 ```
 modernchat-new/
-├── docs/                       # 设计文档 / 后端规格 / 前端方案 / 运维手册 / UI 方案 / 插件开发 / 协议正文
+├── docs/                       # 架构 / 规格 / 前端 / 运维 / 插件 / 法律 / 协作文档
 ├── deploy/                     # nginx 配置示例（裸机 / compose 两版）
-├── website/                    # 官网（Vue 3 + Vite，无组件库）：落地页 / 文档站 / 插件市场
+├── contracts/                  # 跨端契约金样本（ws-frames.json / rest-samples.json + .sha256）
+├── website/                    # 官网（Vue 3 + Vite，无组件库）：落地页 / 文档站 / 插件与 Agent 市场
 │   ├── public/content/docs/    # 由仓库文档同步生成的文档站内容（website/scripts/sync-docs.*）
-│   └── scripts/sync-docs.*     # 把 README / docs / server / web 文档同步到官网
-├── plugins/examples/           # 示例插件（weather / dice / word-count / conv-stats / search-kit / page-kit / ai-chat / power-kit / server-hello）
-├── scripts/                    # install.sh（发行版一键安装）/ package-release.sh（构建机打包）
-│                               # update.sh（热更新 / 发行版升级）/ update-release.sh / uninstall.sh / coverage.sh
+│   ├── public/content/plugins/ # 由 scripts/sync-plugins.mjs 生成的插件副本 / index.json / agents.json
+│   └── scripts/sync-docs.*     # 把 README / docs / server / web / website 文档同步到官网
+├── plugins/
+│   ├── examples/               # 用户插件示例（weather / dice / word-count / conv-stats / search-kit / page-kit / ai-chat / power-kit / markdown）+ 服务端插件清单
+│   ├── server-examples/        # WASM 服务端插件示例（host-kit / qr-kit）
+│   ├── agents.json             # Agent 市场单一真源（同步为官网 agents.json）
+│   └── modernchat-sdk.d.ts     # 插件 SDK 类型声明
+├── scripts/                    # install.sh / package-release.sh / update.sh / update-release.sh / uninstall.sh /
+│                               # coverage.sh / dev-plugin.mjs / sync-plugins.mjs / check-contracts.mjs /
+│                               # check-version.sh / baseline-ws.k6.js / agent-slo-bench.mjs
 ├── server/                     # Go 后端
 │   ├── cmd/server/main.go      # 入口：config → db → hub → router → 优雅停机
+│   ├── cmd/agentd/             # Agent WASM 工具沙箱独立进程
+│   ├── cmd/wsbench/            # 单机万连接 WS 基线工具
 │   ├── internal/
-│   │   ├── config/             # 环境变量解析与默认值
-│   │   ├── version/            # 构建版本（ldflags 注入）
-│   │   ├── model/              # GORM 模型 + 响应视图
-│   │   ├── store/              # 数据访问 + migrations 执行器 + AES-GCM secretbox + 系统设置
+│   │   ├── config/ version/    # 环境变量解析 / 构建版本（ldflags 注入）
+│   │   ├── model/ store/       # GORM 模型与响应视图 / 数据访问 + 迁移执行器 + secretbox + outbox
 │   │   ├── api/<domain>/       # HTTP 传输层：auth / admin / chat / plugin / upload / site / user / migrate
-│   │   ├── httpx/              # 共享 HTTP 工具（fail / bind / parse / validate / notifier）
-│   │   ├── middleware/         # logger / jwt / ban / admin / limiter / maintenance / guard
-│   │   ├── ws/                 # hub(64 分片) / serve(读写 pump) / dispatch / presence
-│   │   ├── plugin/             # manifest 校验 / esbuild TS 转译 / URL 拉取（SSRF 防护）
-│   │   ├── service/            # mailer / storage(本地+S3) / push / backup / updater
+│   │   ├── httpx/ middleware/  # 共享 HTTP 工具 / 鉴权、限流、维护、Ban、CORS 等中间件
+│   │   ├── ws/                 # hub(64 分片) / serve / dispatch / presence / outbox / agent / call
+│   │   ├── agentd/ agenttool/  # WASM 沙箱客户端 / Agent 工具注册表
+│   │   ├── mcp/ cluster/       # MCP Streamable HTTP 客户端 / Redis 跨实例事件总线
+│   │   ├── plugin/ serverplugin/# 用户插件 manifest/转译/SSRF / 服务端插件运行时
+│   │   ├── service/ bounded/   # mailer / storage(本地+S3) / push / backup / updater / 有界异步队列
 │   │   ├── logx/ metrics/      # 日志轮转 / Prometheus 指标
 │   │   └── router/             # 全部路由与中间件装配
-│   ├── migrations/             # 0001_init … 0039_ownership_transfers（版本化 SQL）
-│   ├── test/                   # 集成测试（-tags integration；需 MySQL，详见 server/README）
+│   ├── migrations/             # 0001_init … 0046_agent_workflows（版本化 SQL，ExpectedVersion=46）
+│   ├── tests/integration/      # 集成测试（-tags integration；需 MySQL，详见 server/README）
 │   └── Dockerfile
 ├── web/                        # Vue 前端
 │   └── src/
-│       ├── api/                # REST 客户端（401 统一处理）
-│       ├── stores/             # auth / ws / conversations / friends / favorites / plugins / prefs / layout / site
-│       ├── composables/        # useWebSocket、usePluginHost、notifications、announcement、localCache、useOverlay
+│       ├── core/network/       # REST/WS 传输层与端点用例清单（http.ts / endpoints.ts / ws.ts）
+│       ├── core/crypto/        # E2EE：X25519 身份密钥、会话密钥包装、消息信封
+│       ├── core/ondevice/      # 端侧 Agent 信封与本地模型适配
+│       ├── stores/             # auth / ws / conversations / friends / favorites / plugins / prefs / layout / site / e2ee / agents / badge
+│       ├── composables/        # useWebSocket、usePluginHost、notifications、announcement、localCache、useOverlay 等
+│       ├── features/           # 业务模块边界（chat / contacts / settings）
 │       ├── components/
-│       │   ├── ui/             # 15 个自研控件（UiButton/UiInput/UiDialog/UiDrawer/…）
+│       │   ├── ui/             # 15 个自研 Ui* 控件（UiButton/UiInput/UiDialog/UiDrawer/…）
 │       │   ├── chat/           # 图标栏 / 分组栏 / 会话列表 / 消息流 / 输入区 / 详情面板 /
-│       │   │                   # 插件抽屉 / 收藏抽屉 / 通知抽屉 / 语音气泡 / 资料卡 / 头像
-│       │   ├── common/         # AuthScene / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu
-│       │   └── declarative/    # 描述式 UI 白名单渲染器（11 组件）+ 插件面板
+│       │   │                   # 插件抽屉 / 收藏抽屉 / 通知抽屉 / E2EE 面板 / Agent 管理 / 审批弹窗等
+│       │   ├── common/         # AuthScene / AvatarBadge / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox
+│       │   ├── call/           # WebRTC 一对一通话浮层
+│       │   └── declarative/    # 描述式 UI 白名单渲染器（22 组件，含 markdown）+ 插件面板
 │       ├── types/proto.ts      # WS 帧与业务契约（前后端共用口径）
-│       └── views/              # 登录注册 / 找回密码 / 设置 / 协议 / 聊天主界面 / 群邀请 / 维护页 / 站长后台
+│       └── views/              # 登录注册 / 找回密码 / 扫码确认 / SSO 回调 / 设置 / 协议 / 聊天主界面 / 群邀请 / 维护页 / 站长后台
 ├── docker-compose.yml          # MySQL + 后端一键环境
 └── bin/ dist-release/          # 本地构建产物 / 发行包输出（gitignore）
 ```
@@ -288,7 +307,7 @@ function __mcActivate(api) {
 
 ### 白名单组件
 
-UI 描述仅接受 8 个组件：`text / image / button / input / card / list / divider / link`。props 只接受原始值；`link`/`image` 仅放行 `http(s)`；白名单外组件、`javascript:` 链接一律拒绝渲染。
+UI 描述仅接受 22 个组件：`text / image / button / input / select / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload / markdown`。props 只接受原始值；`link`/`image` 仅放行 `http(s)`；`markdown` 只接受纯文本原文（≤20000 字符），由宿主侧安全解析器渲染，链接仅 `http(s)`、禁用 `v-html`；白名单外组件、`javascript:` 链接一律拒绝渲染。详见 [插件开发.md](docs/plugins/插件开发.md)。
 
 ### 安装 / 升级
 
@@ -300,16 +319,19 @@ UI 描述仅接受 8 个组件：`text / image / button / input / card / list / 
 
 ### 试一试示例插件
 
-仓库自带九个示例插件/清单（用户插件在官网「插件市场」页可直接下载）：
+仓库自带九个用户插件示例（官网「插件市场」页可直接下载）、一个管理员服务端插件清单与两个 WASM 服务端插件示例：
 
 - [`plugins/examples/weather.plugin.js`](plugins/examples/weather.plugin.js)：侧边栏天气面板 + 自定义 `weather` 消息类型
 - [`plugins/examples/dice.plugin.js`](plugins/examples/dice.plugin.js)：掷骰子面板 + 自定义 `dice` 消息类型
 - [`plugins/examples/word-count.plugin.js`](plugins/examples/word-count.plugin.js)：会话消息统计面板（`message:new` 事件 + storage 持久化）
+- [`plugins/examples/conv-stats.plugin.ts`](plugins/examples/conv-stats.plugin.ts)：TypeScript 会话统计 + 消息右键菜单（`conv:read` / `ui:actions` / 表格 / 进度条 / 徽标）
 - [`plugins/examples/search-kit.plugin.js`](plugins/examples/search-kit.plugin.js)：SDK v2 搜索工具箱（会话/消息搜索、草稿、剪贴板）
 - [`plugins/examples/page-kit.plugin.js`](plugins/examples/page-kit.plugin.js)：SDK v3 完整页面 + 账号级服务端数据
 - [`plugins/examples/ai-chat.plugin.js`](plugins/examples/ai-chat.plugin.js)：SDK v4 AI 对话页面（服务端统一代理）
 - [`plugins/examples/power-kit.plugin.js`](plugins/examples/power-kit.plugin.js)：SDK v5 综合能力示例（会话/消息/文件与 tabs/steps/empty/loading/upload）
+- [`plugins/examples/markdown.plugin.js`](plugins/examples/markdown.plugin.js)：Markdown 消息示例（宿主安全渲染 `markdown` 组件）
 - [`plugins/examples/server-hello.plugin.json`](plugins/examples/server-hello.plugin.json)：管理员服务端插件清单（全站页面 + 静态 API）
+- [`plugins/server-examples/host-kit`](plugins/server-examples/host-kit)：WASM 服务端插件，演示宿主 KV / HTTP / 消息 / 用户等宿主能力
 - [`plugins/server-examples/qr-kit`](plugins/server-examples/qr-kit)：WASM 服务端插件，演示 `auth.qr.*` 扫码能力
 
 1. 登录后点击侧栏「插件」图标 → 上传该文件 → 确认权限清单并启用
@@ -325,7 +347,7 @@ UI 描述仅接受 8 个组件：`text / image / button / input / card / list / 
 
 - **REST**：前缀 `/api`，除注册/登录/登出/找回/重置/健康检查/版本外均需 `Authorization: Bearer <token>`；错误统一 `{ "error": "msg" }`。登录会下发同源 `mc_auth` cookie，仅用于 `/uploads` 子资源与 WS 握手回退，REST 仍只认头。全量接口与字段见 [后端需求规格 §3](docs/backend/后端需求规格.md)。
 - **附件**：`GET /uploads/**` 必须登录（`Authorization` 或 `mc_auth` cookie），禁止目录列举，缓存 `private, max-age=3600`。S3 模式的新文件由桶/CDN 提供，访问控制下沉。
-- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧 `chat / typing / read / delivered / recall / edit / reaction / ping`，下行帧 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/architecture/设计文档.md)。
+- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧包含 `chat / typing / read / delivered / recall / edit / reaction / ping`，以及 `call.*`（WebRTC 信令）、`agent.invoke / agent.cancel / agent.approve`、`ping`；下行帧包含 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`，以及 `e2ee_state`、`call.*`、`agent_start / agent_delta / agent_end / agent_tool_call / agent_approval / agent_error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/architecture/设计文档.md) 与 [后端需求规格 §3.3](docs/backend/后端需求规格.md)。
 - **版本**：`GET /api/version` → `{version, commit, buildTime}`，用于核对升级是否生效。发行包由 `-ldflags` 注入；本地直接构建也可在 `server/.env` 配 `VERSION` / `COMMIT` / `BUILD_TIME` 覆盖默认值。
 
 ## 更新与升级
@@ -348,7 +370,7 @@ Windows 本地开发不走升级脚本：拉取后直接重新构建运行即可
 **核对是否生效**：`curl http://127.0.0.1:8080/api/version`，或看站长后台右上角的构建信息（`版本 · 提交 · 构建时间`）。
 
 > **三种升级方式**：
-> - **自动（需显式开启，仅发行版 + systemd）**：默认关闭；设 `AUTO_UPDATE=true` 后定时查 GitHub Release，发现新 tag 自动升级（与一键更新同一条链路：sha256 校验 + 原子替换 + 优雅重启，写 `auto_update` 审计）。默认关是因为发行包没有签名、sha256 与包同源，托管账号被接管时同源校验挡不住替换。开关只能在服务器 `.env` 改、界面刻意不提供；`AUTO_UPDATE=false` 关闭。源码 / Docker / 裸机不自动更新。详见运维手册 §4.2。
+> - **自动（默认关闭，仅发行版 + systemd）**：设 `AUTO_UPDATE=true` 后定时查 GitHub Release，发现新 tag 自动升级（与一键更新同一条链路：sha256 校验 + 原子替换 + 优雅重启，写 `auto_update` 审计）。默认关是因为发行包没有签名、sha256 与包同源，托管账号被接管时同源校验挡不住替换。站长也可在后台「在线更新」页签凭当前登录密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化到 `DATA_DIR/logs/update-auto`，重启后仍生效）；`WEB_UPDATE=false` 会一并关闭；源码 / Docker / 裸机不自动更新。详见运维手册 §4.2。
 > - **图形化**：站长后台 → 在线更新页签，一键升级 + 自动重启。发行版安装（install.sh）走 Release 下载（sha256 校验，无需本机编译）；源码部署走 git pull + 本地编译。安全边界：仅站长可用、目标版本来自 Release 服务端 / origin/main（不接收用户输入）、操作写审计、仅 install.sh 的 systemd 部署可用、`WEB_UPDATE=false` 可整体关闭。风险与脚本升级本质相同（站长账号可触发代码更新），请保管好管理员账号。
 > - **脚本（推荐生产 / 无人值守）**：安装目录里的 `scripts/update.sh`（发行版模式：下载新 Release 校验替换后重启；源码模式：git pull + 编译），详见运维手册 §4。
 

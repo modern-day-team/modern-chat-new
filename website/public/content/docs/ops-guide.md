@@ -87,7 +87,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `MAIL_SES_RESET_TEMPLATE_ID` | 空 | 否 | **重置密码模板** ID（数字），变量：`token` / `minutes` / `email` / `username` / `year`。站点域名由模板正文写死（腾讯云要求 URL 域名确定）；留空走 Simple 正文。可复制的 HTML 模板见 [邮件模板.md](邮件模板.md) |
 | `LOG_RESET_LINK` | `false` | 否 | 旧配置兼容项：开启时未配置邮件服务也**只记录目标站点**（scheme + host），令牌与完整链接永不写入日志。排查邮件通道请用后台「发送测试邮件」，不要依赖日志取令牌 |
 | `WEB_UPDATE` | `true` | 否 | 站长后台「在线更新」开关。`false` 时 `/api/admin/update/*` 全部不可用，自动更新也一并关闭；Docker / 裸机部署自动不可用（见 §4.2） |
-| `AUTO_UPDATE` | `false` | 否 | 自动更新开关：发行版 + systemd 部署定时查 GitHub Release，发现新 tag 自动升级（与后台一键更新同一条链路）。**默认关闭**——发行包只有同源 `.sha256`、没有签名，托管账号被接管时同源校验挡不住替换，无人值守升级等于把仓库账号变成服务器 RCE。需要时显式设 `true`，并保证 `RELEASE_*` 为 https。仅发行版部署生效，源码 / Docker / 裸机自动跳过；每次触发写 `auto_update` 审计 |
+| `AUTO_UPDATE` | `false` | 否 | 自动更新默认开关：发行版 + systemd 部署定时查 GitHub Release，发现新 tag 自动升级（与后台一键更新同一条链路）。**默认关闭**——发行包只有同源 `.sha256`、没有签名，托管账号被接管时同源校验挡不住替换，无人值守升级等于把仓库账号变成服务器 RCE。需要时设 `true`（作为默认值），并保证 `RELEASE_*` 为 https；站长也可在后台「在线更新」页签凭当前密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化到 `DATA_DIR/logs/update-auto`，重启后仍生效）。仅发行版部署生效，源码 / Docker / 裸机自动跳过；每次触发写 `auto_update` 审计 |
 | `AUTO_UPDATE_INTERVAL` | `30` | 否 | 自动更新检查间隔（分钟），下限 5、上限 1440；低于 5 或非法值回退 30。GitHub 匿名 API 限流 60 次/小时/IP，多实例同 IP 建议配 `GITHUB_TOKEN` 或调大间隔 |
 | `RELEASE_API_URL` / `RELEASE_DL_URL` | 空 | 否 | 发行版模式：GitHub Release 最新版本 API 与下载前缀，由 `install.sh` 写入 `.env`；两值为空时安装目录有 `.git` 走源码模式，否则按 `RELEASE_REPO_GITHUB`（或默认官方仓库）派生 GitHub 地址兜底。**显式地址必须是 https**：非 https 会被拒绝并退回官方派生地址（sha256 清单与包同源，明文通道可同时篡改）；仅回环地址允许 http（本地镜像/测试） |
 | 对象存储服务商 | 后台配置 | 否 | 后台「系统设置 → 对象存储」新建「服务商」下拉（AWS S3 / MinIO / OSS / COS / OBS / BOS / TOS / KS3 / UCloud / 自定义），选中后自动带出端点 / 区域模板并正确设置 path-style / 虚拟主机寻址。改完需重启才切换上传实现，保存后可点「测试连接」只读自检。详见 [对象存储服务商接入手册](storage-providers.md) |
@@ -106,6 +106,9 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `VAPID_SUBJECT` | `mailto:admin@localhost` | 否 | Web Push 联系邮箱（`mailto:` 前缀） |
 | `STUN_SERVER` | `stun:stun.l.google.com:19302` | 否 | 一对一 WebRTC 通话的 STUN 服务器，默认公开 STUN |
 | `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | 空 | 否 | TURN 中继：三项都配才生效（对称 NAT / 严格防火墙下必需）。凭据只经登录后的 `/api/call/config` 下发，**严禁写入公开 `/api/site`**，也不要提交到仓库 |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | 空 / 空 / `gpt-4o-mini` | 否 | OpenAI 兼容的 AI 网关（三项都非空才启用，用于 `/api/ai/chat` 代理与 Agent 运行时，完整 URL 例如 `https://api.openai.com/v1/chat/completions`）；相关 `AI_TIMEOUT_SECONDS=60`、`AI_ALLOW_PRIVATE=false` 见 `.env.example` |
+| `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | 空 / 空 / `15` | 否 | Agent WASM 沙箱独立进程 `agentd` 的地址（如 `127.0.0.1:8091`）、共享 Bearer token 与调用超时；未配置时 `sandbox_echo` 不可用。agentd 自身配置 `AGENTD_WASM_DIR` / `AGENTD_ALLOWED_TOOLS` / `AGENTD_MAX_MEMORY_MB` / `AGENTD_MAX_CONCURRENCY` 见 §10 |
+| `MCP_SERVERS` | 空 | 否 | MCP 外部工具源 JSON（≤64KB）：每项需 `name` / `url` / `allowedHosts`，`risk` 默认 `external` 且一律走审批；首跳与重定向都校验白名单，修改后需重启主服务。格式与示例见 §11 |
 
 > `FRONTEND_URL` 写法注意：逗号分隔、每项**不要带尾随空格**，可以带结尾斜杠（后端会去掉）。
 > 例：`FRONTEND_URL=https://chat.example.com,https://intranet.example.com`
@@ -365,16 +368,16 @@ gzip on;          # 没有预压缩文件时实时压缩兜底
 
 安全边界：仅站长（`middleware.Admin`）可触发；命令与 URL 全部固定——版本号来自 Release 服务端 / `origin/main`，不接收用户输入；每次触发写操作审计（`admin_audits`，action=`web_update`）；`WEB_UPDATE=false` 环境变量可整体关闭接口。接口本质仍是"站长账号可触发代码更新"，账号泄露等同服务器可控——保管好管理员凭据，或在不信任多管理员时用 `WEB_UPDATE=false` 关闭。
 
-**自动更新**：发行版 + systemd 部署下**默认关闭**（`AUTO_UPDATE=false`）。需要时显式设 `AUTO_UPDATE=true`，服务启动后每隔 `AUTO_UPDATE_INTERVAL`（默认 30 分钟，下限 5）查一次 GitHub Release，发现新 tag 自动走与后台一键更新**同一条**链路（下载 → sha256 校验 → 解压路径校验 → 原子替换 → 优雅重启），每次自动触发写一条 `auto_update` 审计（`admin_id=0`，`ip=system`）。默认关的原因：发行包只有同源 `.sha256`、没有签名，托管账号被接管或 `RELEASE_*` 被指向明文镜像时，同源校验挡不住替换；自动升级会把这种风险放大成无人值守的服务器 RCE。后台「在线更新」页签可查看开启状态、上次/下次检查时间与最近结果，但不能在界面上开关——需改 `server/.env` 后重启：
+**自动更新**：发行版 + systemd 部署下**默认关闭**（`AUTO_UPDATE=false`）。需要时设 `AUTO_UPDATE=true`（默认值）或在后台「在线更新」页签凭当前登录密码开启；服务启动后每隔 `AUTO_UPDATE_INTERVAL`（默认 30 分钟，下限 5）查一次 GitHub Release，发现新 tag 自动走与后台一键更新**同一条**链路（下载 → sha256 校验 → 解压路径校验 → 原子替换 → 优雅重启），每次自动触发写一条 `auto_update` 审计（`admin_id=0`，`ip=system`）。默认关的原因：发行包只有同源 `.sha256`、没有签名，托管账号被接管或 `RELEASE_*` 被指向明文镜像时，同源校验挡不住替换；自动升级会把这种风险放大成无人值守的服务器 RCE。后台「在线更新」页签可查看开启状态、上次/下次检查时间与最近结果，并可凭当前登录密码启停（`PUT /api/admin/update/auto` / `DELETE /api/admin/update/auto`，偏好写入 `DATA_DIR/logs/update-auto`，重启后仍生效）：
 
 | 场景 | 行为 |
 |---|---|
-| 发行版 + systemd | 设 `AUTO_UPDATE=true` 后生效；默认关闭 |
+| 发行版 + systemd | 默认关闭；`AUTO_UPDATE=true` 或后台开启后生效 |
 | 源码部署（有 `.git`） | 不自动更新（tag 在源码模式无语义，自动 `git pull` + 本地编译风险更高）；维护者自行跑 `scripts/update.sh` |
 | Docker / 裸机 | 自动更新不可用（依赖 systemd 重启），后台显示 skipReason |
 | `WEB_UPDATE=false` | 图形化与自动更新一起关闭（`updater` 不装配），即使 `AUTO_UPDATE=true` 也不生效 |
 
-自动更新不可在界面开关是刻意取舍：它是"外部代码自动进生产"的能力，必须经由服务器侧配置变更（`.env`）才能启用/关闭，避免站长账号泄露后连开关一起被改。启动后先等一个完整间隔才首次检查，给健康检查留启动时间；检查失败不阻塞下一轮，手动更新进行中（`busy`）则跳过本轮不排队。GitHub 匿名 API 限额 60 次/小时/IP，多实例同 IP 部署建议配 `GITHUB_TOKEN` 或把间隔调到 ≥30 分钟。
+自动更新的默认值由 `AUTO_UPDATE` 控制，站长可在后台凭当前登录密码启停（关闭无需密码），偏好持久化覆盖环境变量默认值；这样即使账号泄露，开启外部代码自动进生产仍需重新输入当前登录密码。启动后先等一个完整间隔才首次检查，给健康检查留启动时间；检查失败不阻塞下一轮，手动更新进行中（`busy`）则跳过本轮不排队。GitHub 匿名 API 限额 60 次/小时/IP，多实例同 IP 部署建议配 `GITHUB_TOKEN` 或把间隔调到 ≥30 分钟。
 
 - **旧式单端口部署自动迁移**：检测到旧的 `modernchat.service`（install.sh v1）会自动改写为模板单元并写入 `.hotupdate`，本次升级即走热更新。
 - `--cold` 强制走旧式 `systemctl restart`（有数秒中断，WS 全部重连）。
@@ -435,15 +438,30 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | `friends (friend_id, status)` 复合索引 | 只建索引，无数据变更；低峰执行即可（MySQL 8 Online DDL 不锁表） | 删索引即可，好友反查退回全表扫描（性能退化，无数据风险） |
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
-> 编号说明：仓库现存迁移为 0026 `legacy_migration`、0027 `twofa`，之后直接到 0031；**0028–0030 无迁移文件**。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
+> 编号说明：仓库现存迁移从 0001 到 0046（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
 >
-> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 39）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
+> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=46`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。
 完整动机与验证项见 [安全与迁移指南.md](安全与迁移指南.md) §6。
 
-> 禁止在生产库执行 `go test -tags integration ./test/`：集成测试会先 DELETE 全部业务表。
+### 5.2 0033–0046 增量迁移概览
+
+| 迁移 | 内容 | 运行影响 |
+|---|---|---|
+| `0033_user_sessions` | 登录会话表（JWT `sid`） | 新表，低峰无锁风险；未配置会话校验前的老 token 仍可走兼容分支 |
+| `0034_password_reset_token_hash` | 密码重置令牌改存哈希 | 存量明文令牌失效（用户重新找回即可） |
+| `0035_plugin_extensions` / `0036_server_plugin_wasm` / `0037_plugin_distribution` | 插件扩展列、服务端插件表、分发依赖/引擎字段 | 新列/新表，均向后兼容；0026–0030 缺口仍按上文说明处理 |
+| `0038_user_last_login` / `0039_ownership_transfers` / `0040_user_sso_sub` | 最近登录时间 / 站长转让 / SSO `sub` 绑定 | 只加列与新表，无破坏性变更 |
+| `0041_message_outbox` | 消息可靠分发队列 | 新表；启动后 worker 自动消费，无需手工补数据 |
+| `0042_e2ee` | E2EE 身份 / 会话密钥 / 保护 URL 三表 + `conversations.e2ee_enabled` | 只加新表与新列，默认关闭；**必须按迁移建库以匹配模型显式表名/列名** |
+| `0043_agent_runtime` – `0045_agent_approvals` | Agent 身份、绑定、运行事件、审计（含哈希链与链头）、审批，以及 `messages.sender_kind/sender_agent_*` | 新表与可空新列，历史消息默认 `sender_kind='user'` |
+| `0046_agent_workflows` | Agent 跨会话定时任务 | 新表；调度器每 30s 领取到期任务 |
+
+> 0033–0046 均已在发布版本 0.14.0 中随 `MIGRATE=true` 自动执行；生产升级前请备份，若版本落后于 `ExpectedVersion=46` 或 dirty 会拒绝启动。
+
+> 禁止在生产库执行 `go test -tags integration ./tests/integration/`：集成测试会先 DELETE 全部业务表。
 
 ---
 

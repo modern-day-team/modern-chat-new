@@ -13,6 +13,7 @@ npm install        # install dependencies
 npm run dev        # dev server :5173 (/api and /ws proxied to :8080)
 npm run build      # type-check + production build (dist/) + .gz/.br
 npm run type-check # vue-tsc only
+npm test           # Vitest unit tests (vitest run --pool=forks; forks is required under Node 26)
 npm run lint       # oxlint + eslint
 npm run format     # prettier for src/
 ```
@@ -24,65 +25,74 @@ npm run format     # prettier for src/
 
 ```text
 src/
-├── api/
-│   ├── client.ts            # fetch wrapper: /api prefix, Bearer, timeout, 401 clears token and redirects to login
-│   └── index.ts             # domain APIs (auth/user/friend/conv/sticker/media/favorite/search/
-│                            #   moderation/push/invite/plugin/admin/system)
-├── i18n/                    # index.ts / zh-CN.ts / en-US.ts / errors.ts (Chinese errors → English)
+├── main.ts                 # app assembly: pinia / i18n / router
+├── App.vue                 # root: RouterView + global styles + unread badge
+├── core/
+│   ├── network/            # network layer (single outbound; business only goes through it)
+│   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token/session
+│   │   ├── endpoints.ts    # domain API registry: auth/user/friend/conv/sticker/media/favorite/search/
+│   │   │                   #   moderation/push/invite/plugin/admin/system/e2ee/agent…
+│   │   ├── ws.ts           # WS transport kernel (connect/heartbeat/full-jitter reconnect/graceful 1001)
+│   │   └── safeRedirect.ts # in-site redirect whitelist
+│   ├── crypto/             # E2EE: X25519 identity, conversation key wrapping, AES-GCM envelope, passphrase backup
+│   ├── ondevice/           # on-device Agent: encrypted envelope & built-in browser model adapter
+│   └── agentPreset.ts      # Agent market deep-link parsing
+├── api/uploadWithProgress.ts # XHR helper with upload progress
+├── i18n/                   # index.ts / zh-CN.ts / en-US.ts / errors.ts (Chinese errors → English)
+├── features/               # module boundaries (chat / contacts / settings, each has README)
 ├── stores/
-│   ├── auth.ts              # token, current user, isAdmin
-│   ├── ws.ts                # WS connection, heartbeat/reconnect, online set, frame dispatch (incl. user_change)
-│   ├── conversations.ts     # conversation list, message cache, unread, optimistic messages, reply/edit/reaction
-│   ├── friends.ts           # friends & requests
-│   ├── favorites.ts         # favorite id set + drawer
-│   ├── plugins.ts           # plugin list
-│   ├── prefs.ts             # language / theme / auth-scene background / app-wide page background
-│   ├── layout.ts            # widths of the three panes / docked / drawer
-│   └── site.ts              # GET /api/site public config (30s poll)
+│   ├── auth.ts             # token, current user, isAdmin
+│   ├── ws.ts               # WS connection, heartbeat/reconnect, online set, frame dispatch (user_change/e2ee_state/agent)
+│   ├── conversations.ts    # conversation list, message cache, unread, optimistic messages, reply/edit/reaction, Agent bubbles
+│   ├── friends.ts          # friends & requests
+│   ├── favorites.ts        # favorite id set + drawer
+│   ├── e2ee.ts             # identity key, conversation keyring, encrypt/decrypt, E2EE toggle
+│   ├── agents.ts           # Agent management / binding / audit REST and AgentBrief cache
+│   ├── badge.ts            # tab unread badge
+│   ├── plugins.ts          # plugin list
+│   ├── prefs.ts            # language / theme / auth-scene background / app-wide page background
+│   ├── layout.ts           # widths of the three panes / docked / drawer
+│   └── site.ts             # GET /api/site public config (30s poll + ETag)
 ├── composables/
-│   ├── useWebSocket.ts      # connect on mount, disconnect on unmount, bind uplink
-│   ├── usePluginHost.ts     # plugin sandbox host: iframe + postMessage bridge + permission whitelist + UI description validation
-│   ├── notifications.ts     # desktop notifications / Web Push
-│   ├── announcement.ts      # local read position for site-wide announcements
-│   ├── localCache.ts        # Cache Storage stats & clearing
-│   ├── useOverlay.ts        # overlay focus trap / body scroll lock
-│   └── useAppI18n.ts        # t (copy) + te (error translation)
+│   ├── useWebSocket.ts     # connect on mount, disconnect on unmount, bind uplink
+│   ├── usePluginHost.ts    # plugin sandbox host: iframe + postMessage bridge + permission whitelist + UI description validation
+│   ├── plugin/             # uiDesc / permissions / sandbox submodules
+│   ├── pluginHostLazy.ts   # skip downloading the host chunk when no plugin is enabled
+│   ├── notifications.ts    # desktop notifications / Web Push
+│   ├── announcement.ts     # local read position for site-wide announcements
+│   ├── localCache.ts       # Cache Storage stats & clearing
+│   ├── format.ts / clipboard.ts / download.ts
+│   ├── useOverlay.ts       # overlay focus trap / body scroll lock
+│   └── useAppI18n.ts       # t (copy) + te (error translation)
 ├── components/
-│   ├── ui/                  # 13 in-house controls: UiButton/UiInput/UiTag/UiBadge/UiSelect/UiSlider/
-│   │                        #   UiSwitch/UiCheckbox/UiInputNumber/UiTooltip/UiPopup/UiDialog/UiDrawer
-│   ├── chat/
-│   │   ├── AppRail.vue            # leftmost icon rail: avatar / chat / contacts / settings
-│   │   ├── GroupPane.vue          # group filter: all / unread / direct / group / archived
-│   │   ├── ConvSidebar.vue        # conversation & contact list, search, context menu (pin/mute/archive/clear/remove)
-│   │   ├── MessagePane.vue        # virtualized message stream, reply/forward/@/edit/recall/reactions/report/lightbox/back-to-bottom
-│   │   ├── MessageComposer.vue    # auto-grow, Enter to send, IME guard, typing, @ picker, image/voice/video/sticker
-│   │   ├── DetailPanel.vue        # group management / group files / group announcement / in-conversation search / plugin side panel
-│   │   ├── PluginDrawer.vue       # upload/URL install, permission confirmation, enable/disable, uninstall, upgrade reload
-│   │   ├── FavoriteDrawer.vue     # favorites
-│   │   ├── NotificationDrawer.vue # notifications (friend requests / announcements)
-│   │   ├── AnnouncementDialog.vue # site-wide announcement dialog
-│   │   ├── VoiceMessage.vue       # voice bubble (width by duration, progress bar, only one plays at a time)
-│   │   ├── ProfileCard.vue        # profile card: avatar upload, settings, sign out
-│   │   ├── AddFriendDialog.vue    # add friend (username/nickname search, accept in place)
-│   │   └── AvatarBadge.vue        # avatar (custom image / default image / initial fallback) + online dot
-│   └── common/                    # AuthScene / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu
-│   └── declarative/               # declarative UI whitelist renderer (11 components) + plugin panel
-├── types/proto.ts           # WS frames / business entities / UI description contracts (shared shape with the backend)
-├── views/                   # AuthView/ForgotView/SettingsView/LegalView/JoinView/MaintenanceView/
-│                            #   ChatLayout/admin/AdminView
-├── router/index.ts          # routes + login / site-admin guards
-└── assets/main.css          # helper tokens --mc-* + utilities + motion keyframes
+│   ├── ui/                 # 15 Ui* controls + 2 settings helpers
+│   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane / MessageRow /
+│   │                       # MessageComposer / DetailPanel / PluginDrawer / FavoriteDrawer / NotificationDrawer /
+│   │                       # AnnouncementDialog / VoiceMessage / VideoPlayer / MergeForwardCard / ProfileCard /
+│   │                       # AddFriendDialog / UploadProgressStack / E2EEPanel / AgentManagerDialog / AgentApprovalDialog
+│   ├── common/             # AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer /
+│   │                       # ContextMenu / ImageLightbox / TdConfig
+│   ├── call/               # CallOverlay + logic.ts (WebRTC one-to-one calls)
+│   ├── admin/              # OwnerTransferPanel
+│   └── declarative/        # declarative UI whitelist renderer (22 components incl. markdown parser) + plugin panel
+├── types/proto.ts          # WS frames / business entities / UI description contracts
+├── views/                  # auth / settings / chat / legal / admin
+├── router/index.ts         # routes + login / site-admin guards
+└── assets/main.css         # helper tokens --mc-* + utilities + motion keyframes
 ```
 
 ## Implemented (frontend)
 
 - **Four-column layout**: icon rail → filter pane → conversation/contact list → chat + detail panel; the three panes are resizable, double-click a divider to toggle docked / drawer.
-- **Messages**: text / image / audio / video / sticker; reply, @mention, forward, merged forward (≤20 messages as one text), edit (5 min), recall (limit configured server-side), emoji reactions (off by default), favorites, delete-for-me, report.
-- **Conversations**: pin / mute / archive / remove / clear; drafts; `lastMessageType` drives placeholder previews.
+- **Messages**: text / image / audio / video / sticker; reply, @mention, single forward, merged forward (`chatcard` snapshot bubble, ≤20 messages), edit (5 min), recall (limit configured server-side), emoji reactions (**on by default**), favorites, delete-for-me, report, search.
+- **Conversations**: pin / mute / archive / remove / clear; drafts; `lastMessageType` drives placeholder previews; offline catch-up merges pages once using the server cursor.
 - **Groups**: announcement, files, avatar, admins, per-member mute, mute-all, invite links, invite friends, kick, transfer ownership.
-- **Realtime**: heartbeat + exponential-backoff reconnect; `resync()` after reconnect; direct-chat delivered/read; multi-device read sync; `user_change` live nickname/avatar sync.
-- **Experience**: desktop notifications, PWA, site-wide announcement dialog, unread tab title, pre-upload image compression, 16:9 inline video, login-page effects, app-wide page background, zh/en, light/dark themes.
-- **Plugins**: sandbox iframe + declarative UI + permission list + TypeScript (server-side transpile) + custom message renderers / side panels / context-menu actions. The SDK object injected by the host is named `api`, so plugin code calls `api.request(url, opts)` (typed as `McApi`); `mc.request` refers to this same method.
+- **Realtime**: heartbeat + full-jitter exponential-backoff reconnect; `resync()` after reconnect; direct-chat delivered/read; multi-device read sync; `user_change` live nickname/avatar sync; `e2ee_state` syncs E2EE toggle; **one-to-one voice/video calls** (WebRTC `CallOverlay` + server signaling).
+- **E2EE**: set passphrase, cross-device restore, toggle and redistribute keys to new members; on-device Agent envelope; ciphertext shows placeholders in bubbles/previews/favorites.
+- **Agent**: selector, streaming bubble (deduplicated/replayed by `(runId, seq)`), stop button, tool approval card, Agent manager/binding dialog, market deep-link prefill, on-device Agent (experimental).
+- **Account security**: 2FA (TOTP / email / recovery codes), login device list & per-device sign-out, QR login confirmation, SSO callback, maintenance page, site-wide announcement dialog, desktop notifications, PWA, zh/en, light/dark themes.
+- **Experience**: unread tab title, pre-upload image compression, 16:9 inline video, login-page effects, app-wide page background, resizable layout.
+- **Plugins**: sandbox iframe + declarative UI (22 components) + permission list + TypeScript (server-side transpile) + custom message renderers / side panels / full pages / context-menu actions / file upload.
 
 ## i18n & theme
 
@@ -99,7 +109,7 @@ Custom colors always go through tokens: `--td-*` or the `--mc-*` tokens in `asse
 `/settings` allows only appearance changes when signed out; account and other sections require login.
 
 - **Appearance**: language, theme, app-wide page background (preset / custom color / local image + grid / dots / stripes)
-- **Account**: nickname, email (changing it requires a verification code), sign out / sign out all devices
+- **Account → Profile / Sessions / 2FA**: nickname, email (changing it requires a verification code), per-device login sessions and revocation, TOTP/email 2FA and recovery codes, sign out / sign out all devices
 - **Layout**: widths of the three panes, docked / drawer, reset to defaults
 - **Plugins**: upload / URL install / enable / disable / uninstall (returns to the chat page with `?panel=plugins` to open the panel)
 - **Notifications**: desktop notifications, Web Push (requires VAPID on the server)
@@ -132,9 +142,6 @@ Login / forgot-password share `components/common/AuthScene.vue` (mounted by `Aut
 
 ## Testing status
 
-No frontend automated tests yet; the quality gate is `vue-tsc` + `oxlint` + `eslint` + build. Suggested first tests:
+The frontend uses **Vitest** (`npm test` → `vitest run --pool=forks`; forks is required under Node 26). There are 26 spec files covering E2EE crypto & on-device Agent envelopes, conversation ordering/backfill, message rules/virtual-list item reuse/merge-forward/plugin market, plugin sandbox/permissions/UI description validation, network layer/reconnect/safe redirect, formatting/download/local cache/overlay controls/call logic/deep-link parsing.
 
-1. `stores/conversations.ts` (optimistic messages / `clientMsgId` idempotency / frame dedupe / markRead)
-2. `stores/ws.ts` (reconnect + `resync` trigger conditions / `user_change` dispatch)
-3. `AvatarBadge` / `ProfileCard` (avatar fallback and upload branches)
-4. i18n key parity between zh/en (can be compared with a script)
+Quality gates: `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + `npm run build`. Add a spec when fixing a bug or adding a feature, and keep `zh-CN.ts` / `en-US.ts` keys in sync.

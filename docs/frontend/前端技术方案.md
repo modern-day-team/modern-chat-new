@@ -23,7 +23,7 @@
 | 大列表 | vue-virtual-scroller | ^3.0.5 |
 
 
-设计原则：**内核尽量薄**。账号 / 好友 / 会话 / 文本 + 图片 + 语音 + 视频消息 / 插件运行时属于内核；表情回复、Markdown、主题皮肤、机器人等增强由插件提供，前端只提供 11 个白名单声明式组件给插件渲染（`text / image / button / input / card / list / divider / link / table / progress / badge`）。
+设计原则：**内核尽量薄**。账号 / 好友 / 会话 / 文本 + 图片 + 语音 + 视频消息 / 插件运行时属于内核；表情回复、Markdown、主题皮肤、机器人等增强由插件提供，前端提供 **22 个**白名单声明式组件给插件渲染（`text / image / button / input / select / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload / markdown`，清单与 `web/src/composables/plugin/uiDesc.ts` 的 `ALLOWED_COMPONENTS` 保持一致）。
 
 ---
 
@@ -34,10 +34,15 @@ web/src/
 ├── main.ts                 # 应用装配：pinia / i18n / router；不全局注册 TDesign（见 §7）
 ├── App.vue                 # 根组件：RouterView + 全局样式
 ├── core/
-│   └── network/            # 网络层（统一出口，业务只经此对接后端）
-│       ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token
-│       ├── endpoints.ts    # REST 用例清单：auth/user/conv/friend/plugin/admin
-│       └── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连/握手统计
+│   ├── network/            # 网络层（统一出口，业务只经此对接后端）
+│   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token
+│   │   ├── endpoints.ts    # REST 用例清单：auth/user/conv/friend/plugin/admin/agent/e2ee…
+│   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连/握手统计
+│   │   └── safeRedirect.ts # 站内跳转白名单
+│   ├── crypto/             # E2EE：X25519 身份、会话密钥包装、消息信封、PBKDF2 备份
+│   ├── ondevice/           # 端侧 Agent：加密信封与浏览器内置模型适配
+│   └── agentPreset.ts      # Agent 市场深链解析
+├── api/uploadWithProgress.ts # 带上传进度的 XHR 封装
 ├── features/               # 业务模块（独立开发、互不侵入，各含 README 边界规则）
 │   ├── chat/               # 聊天（现有 components/chat 逐步迁入）
 │   ├── contacts/           # 联系人（好友关系；现嵌在聊天侧栏呈现）
@@ -48,6 +53,9 @@ web/src/
 │   ├── conversations.ts    # 会话列表、消息缓存、未读、筛选、发送与乐观消息
 │   ├── friends.ts          # 好友与申请
 │   ├── favorites.ts        # 收藏 id 集合与抽屉数据
+│   ├── e2ee.ts             # E2EE 身份私钥、会话密钥环、加解密与开关
+│   ├── agents.ts           # Agent 管理 / 绑定 / 审计 REST 与 AgentBrief 缓存
+│   ├── badge.ts            # 标签页未读角标（轻量，不进 conversations chunk）
 │   ├── plugins.ts          # 插件清单
 │   ├── layout.ts           # 三块区域的宽度 / 常驻 / 抽屉形态（localStorage）
 │   ├── site.ts             # 站点公开配置（30s 轮询、可见性暂停）
@@ -56,27 +64,34 @@ web/src/
 │   ├── useWebSocket.ts     # 连接生命周期：挂载连接、卸载断开、绑定上行出口
 │   ├── plugin/             # 插件宿主子模块：uiDesc（描述校验）/ permissions（权限表）
 │   │                       # / sandbox（CSP 与引导 HTML）；usePluginHost.ts 为编排器
+│   ├── pluginHostLazy.ts   # 没有启用插件时不下载宿主 chunk
 │   ├── usePluginHost.ts    # 插件宿主编排：iframe 沙箱生命周期、postMessage 协议、事件总线
 │   ├── notifications.ts    # 桌面通知 / Web Push 开关与发送
 │   ├── announcement.ts     # 全站公告本地已读位置
 │   ├── localCache.ts       # 本地缓存统计与清理（Cache Storage，不碰偏好）
 │   ├── format.ts           # 时间/时长格式化唯一出口（formatHm / formatDateLabel / formatDuration…）
 │   ├── clipboard.ts        # 剪贴板写入 + execCommand 回退（http 内网可用）
+│   ├── download.ts         # 附件/图片下载辅助
 │   ├── useOverlay.ts       # 浮层焦点圈定 / body 滚动锁
 │   └── useAppI18n.ts       # t / te（错误消息映射）
 ├── components/
-│   ├── chat/               # AppRail / GroupPane / ConvSidebar / MessagePane /
-│   │                       # MessageComposer / DetailPanel / PluginDrawer / FavoriteDrawer /
-│   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage /
-│   │                       # ProfileCard / AddFriendDialog / AvatarBadge
-│   ├── common/             # AuthScene（认证页背景场景）/ QuickPrefs（语言·明暗·背景）
-│   │                       # AppBackgroundPicker（全站页面背景：颜色 + 纹理）
-│   │                       # PaneResizer（区域拖拽调宽）/ ContextMenu（右键菜单）
-│   ├── ui/                 # 自研控件层（见 §8.1）：UiButton / UiInput / UiTag / UiBadge
-│   │                       # UiSelect / UiSlider / UiSwitch / UiCheckbox / UiInputNumber
-│   │                       # UiTooltip / UiPopup / UiDialog / UiDrawer
-│   └── declarative/        # 插件声明式 UI 渲染器（11 个白名单组件）
-├── views/                  # Auth / Forgot / Settings / Legal / ChatLayout / admin
+│   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane /
+│   │                       # MessageComposer / MessageRow / DetailPanel / PluginDrawer / FavoriteDrawer /
+│   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage / VideoPlayer /
+│   │                       # MergeForwardCard / ProfileCard / AddFriendDialog / E2EEPanel /
+│   │                       # AgentManagerDialog / AgentApprovalDialog / UploadProgressStack
+│   ├── common/             # AuthScene（认证页背景场景）/ AvatarBadge（头像统一入口）/ QuickPrefs /
+│   │                       # AppBackgroundPicker（全站页面背景）/ PaneResizer / ContextMenu /
+│   │                       # ImageLightbox / TdConfig（认证与后台 TDesign 配置）
+│   ├── call/               # CallOverlay（WebRTC 通话浮层）+ logic.ts
+│   ├── admin/              # OwnerTransferPanel
+│   ├── ui/                 # 自研控件层（见 §8.1）：UiButton / UiInput / UiTag / UiBadge /
+│   │                       # UiSelect / UiSlider / UiSwitch / UiCheckbox / UiInputNumber /
+│   │                       # UiTooltip / UiPopup / UiDialog / UiDialogHost / UiDrawer / UiMessageHost
+│   │                       # + SettingsRow / SettingsSegmented 辅助组件
+│   └── declarative/        # 插件声明式 UI 渲染器（22 个白名单组件，含 markdown 解析器）
+├── views/                  # auth（Auth/Forgot/QrConfirm/SsoCallback/Maintenance）/ chat（ChatLayout/Join/
+│                           # PluginPage/ServerPluginPage）/ settings / legal / admin
 ├── router/index.ts         # 路由 + 登录态与站长守卫
 ├── i18n/                   # zh-CN.ts / en-US.ts / errors.ts（服务端中文错误 → 英文）
 ├── content/legal.ts        # 用户协议 / 隐私协议正文
@@ -116,12 +131,14 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 | store | 职责 | 关键点 |
 |---|---|---|
-| `auth` | token、当前用户、是否站长 | token 存 `localStorage.mc_token`，由 `api/client.ts` 统一读写；登出时同时调用 `POST /api/auth/logout` 清除同源 `mc_auth` cookie（只清 localStorage 的话，退出后 7 天内 `/uploads` 仍可被同浏览器直接打开） |
+| `auth` | token、当前用户、是否站长 | token 存 `localStorage.mc_token`，由 `core/network/http.ts` 统一读写；登出时同时调用 `POST /api/auth/logout` 清除同源 `mc_auth` cookie（只清 localStorage 的话，退出后 7 天内 `/uploads` 仍可被同浏览器直接打开） |
 | `ws` | 连接状态、在线用户集合、收发帧 | `send()` 返回 **boolean**：连接不可用时调用方必须把消息标记为失败，而不是静默丢弃 |
 | `conversations` | 会话列表、按会话的消息缓存、未读数、发送队列 | 乐观消息 + `clientMsgId` 幂等；`resync()` 用于断线重连后补数据 |
 | `friends` | 好友列表、收到的申请、申请计数 | 与 `conversations` 解耦，好友变更单独推送 |
 | `favorites` | 收藏 id 集合（右键菜单判断「收藏 / 取消收藏」） | 一次拉取 200 条 id，本地判断 |
 | `e2ee` | 身份私钥、会话密钥环、加解密与 E2EE 开关 | 身份私钥只在解锁后驻留内存；持久副本是口令加密 blob，存 `indexedDB: modernchat-e2ee/identity`，刷新后需重新解锁；旧 `localStorage.mc_e2ee_ik` 在解锁流程中迁移并清除。会话 CK 仍存本地缓存；`e2ee_state` 帧就地同步开关 |
+| `agents` | Agent REST、会话绑定与审计缓存 | 与 `conversations` 解耦：AgentBrief 缓存与管理者弹窗状态在此，流式 run 与消息仍在 `conversations` |
+| `badge` | 标签页未读角标计数 | 轻量 store；`App.vue` 不静态引入 `conversations`，由 `badge` 承接未读总数 |
 | `plugins` | 插件清单（启用 / 停用 / 全局下架） | 与插件宿主 `usePluginHost` 配合 |
 | `layout` | 分组栏 / 会话列表 / 详情面板的宽度、常驻 / 抽屉、展开态 | `localStorage.mc_layout`，跨刷新保持 |
 | `site` | `GET /api/site` 公开配置 | 30s 轮询、页面不可见时暂停、浅比较避免整屏重渲 |
@@ -136,7 +153,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 ```
 
 - 只读数据走 REST，写入走 store 动作；视图不直接 `fetch`
-- WS 下行帧统一在 `ws.ts` 分发：`message` / `message_update` / `recall` / `reaction` / `message_delivered` / `message_admin_deleted` / `read` / `typing` / `presence` / `user_change` / `conv_change` / `kicked` / `error`
+- WS 下行帧统一在 `ws.ts` 分发：`message` / `message_update` / `recall` / `reaction` / `message_delivered` / `message_admin_deleted` / `read` / `typing` / `presence` / `user_change` / `conv_change` / `e2ee_state` / `agent_start` / `agent_delta` / `agent_end` / `agent_tool_call` / `agent_approval` / `agent_error` / `kicked` / `error`；`call.*` 通话信令在 `onFrame()` 旁路分发
 - **`user_change` 由 `ws.ts` 直接消费**：同时更新 `conversations`（单聊 peer + 群成员缓存）与 `friends`（好友 / 申请），本人多端也会更新 `auth.user`；否则昵称/头像要刷新页面才同步（该帧一直由服务端广播）
 - **`conv_change` 只做增量**：普通帧（只是来了新消息）不再重拉 `/api/conversations`——`message` 帧已经把最后一条/未读更新到本地；只有 `meta` 帧（成员/群名/公告变化）或**本地还没有该会话**时才 refetch。旧行为是每条别人的消息触发一次全量列表请求 + 整份数组换引用（列表、分组栏、聊天页全部重渲）
 
@@ -154,7 +171,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - **服务端全帧复核**：封禁 / `token_version` 失效会让任意上行帧（连 `ping` 也算）返回 `error` 并断开；客户端必须把 `kicked` 帧与“鉴权类断开”当作**需要重新登录**，不能只按普通断线指数退避重连，否则会陷入“重连成功→立刻被踢”的循环
 - **握手 token**：前端仍使用 `?token=`；服务端已支持缺失时回退同源 `mc_auth` cookie。迁移到 cookie 握手可避免 token 进入访问日志，但要求前端与 API 同域部署
 
-上行帧：`chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing`（详见后端规格 §3.3）。
+上行帧：`chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing` / `ping`，以及 `call.*`（通话信令）、`agent.invoke` / `agent.cancel` / `agent.approve`（详见后端规格 §3.3）。
 - **单聊送达**：收到单聊消息后自动上行 `delivered`，发送方据此展示「已送达」
 - **表情回应**：`toggleReaction()` 上行 `reaction`，本地按广播增量维护 `{emoji,count,mine}`
 - 上行单帧上限 64 KB（服务端 `maxMsgSize`），前端不需要额外截断，但输入区仍按 `site.maxMessageLength` 提前拦
@@ -253,11 +270,12 @@ components/declarative    插件声明式 UI 渲染器（内核）
 |---|---|---|
 | 设计令牌 | `assets/main.css` | 字号 7 档 / 圆角 4 档 / 时长 3 档 / 缓动 3 条（含 spring）/ 阴影 3 档 / 浮层材质 |
 | 原子类 | `uno.config.ts` | 颜色**全部映射到 `--td-*` / `--mc-*`**，亮暗自动跟随；圆角映射 `--mc-radius-*`（避免与 uno 内置 8px 打架） |
-| 控件 | `components/ui/` | 13 个自研组件，见下表 |
+| 控件 | `components/ui/` | 15 个自研 `Ui*` 组件 + 2 个设置辅助组件，见下表 |
 
 ```
 UiButton  UiInput  UiTag  UiBadge  UiSelect  UiSlider  UiSwitch
-UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
+UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDialogHost
+UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 ```
 
 **写 UnoCSS 时的两条硬性约束**（都踩过坑）：
@@ -353,7 +371,7 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 - **裸 `fetch` 已失效**：插件必须改用 `mc.request`（仓库 SDK 对象名 `api.request`），由宿主页面代发并受 `allowedHosts` + 目标站点 CORS 双重约束；宿主侧 `request` 只接受 http(s)，`hostAllowed` 精确匹配或 `*.` 后缀匹配
 - **启动并发**：所有启用插件的代码**并发**拉取（`Promise.all`）后再按顺序挂载——串行 `await` 会让第 N 个插件等前面全部返回（5 个插件 × 200ms ≈ 1 秒）；单个插件失败只记日志并提示，不阻塞其余插件
 - 通信走 `postMessage`，主页面校验来源与消息结构后才处理
-- 插件 UI 用**声明式描述**（`components/declarative/index.ts`）：插件只描述"这里放一个按钮 / 一段文字 / 一张图"，由主页面用白名单组件渲染，插件拿不到任意 HTML；白名单 11 个（含 `table` / `progress` / `badge` 三个数据展示组件）
+- 插件 UI 用**声明式描述**（`components/declarative/index.ts`）：插件只描述"这里放一个按钮 / 一段文字 / 一张图"，由主页面用白名单组件渲染，插件拿不到任意 HTML；白名单共 22 个，以 `composables/plugin/uiDesc.ts` 的 `ALLOWED_COMPONENTS` 为准（含 `markdown` 富文本组件，由宿主侧安全解析器渲染，禁用 `v-html`、链接仅 `http(s)`）
 - **扩展点**：`registerMessageAction` 注册的菜单项会追加到消息右键菜单（键前缀 `plug:<pluginId>:<actionId>`，`MessagePane` 只把事件投递给注册者）；`conv:read` 提供只读上下文（`me/conv/messages.recent`），`ui:host` 提供 `nav.*` 与 `toast`。**`messages.recent` 只下发已落库的可见消息**（过滤乐观/失败消息，撤回消息的 `content` 置空），插件拿不到撤回原文
 - **语言**：插件可用 TypeScript 编写，服务端转译后仍是纯 JS，沙箱侧无需编译；类型声明在 `plugins/modernchat-sdk.d.ts`
 - 卸载插件时同步卸载 iframe、移除事件监听、清理状态（面板与菜单动作一并清除），回到纯文本内核
@@ -362,14 +380,16 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 
 ## 10. 测试现状与建议
 
-**现状**：前端**暂无自动化测试**（0 个 spec 文件），质量门禁依赖 `vue-tsc` + `oxlint` + `eslint` + 构建。类型检查能挡住大部分静态错误，但挡不住"绑定方向错""状态不同步"这类运行时问题（历史上 `PluginDrawer` 的 `v-model` 绑定问题就是类型检查放行、真机点击才发现的）。
+**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 26 个 spec 文件，覆盖：
 
-**建议补充的优先级**：
+- E2EE 密码学与端侧 Agent 信封（`core/crypto/crypto.test.ts`、`core/ondevice/envelope.test.ts`）
+- 会话排序 / 断线补拉 / 站点配置浅比较（`stores/*.test.ts`）
+- 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
+- 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
+- 网络层与重连退避 / 安全跳转（`core/network/*.test.ts`）
+- 格式化 / 下载 / 本地缓存 / 浮层与反馈控件 / 通话逻辑 / 深链解析
 
-1. `stores/conversations.ts` —— 乐观消息、`clientMsgId` 幂等、帧去重、`markRead` 上报
-2. `stores/ws.ts` —— 断线重连与 `resync` 触发条件
-3. `components/chat/AvatarBadge.vue` / `ProfileCard.vue` —— 头像兜底与上传分支
-4. `i18n` —— 中英键集合一致性（可用脚本比对两个文件的键）
+质量门禁为 `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + 构建。新增功能或修复缺陷时应补对应 spec，不再只依赖类型检查（历史上 `PluginDrawer` 的 `v-model` 绑定问题就是类型检查放行、真机点击才发现的）。
 
 ---
 
@@ -377,7 +397,7 @@ UiCheckbox  UiInputNumber  UiTooltip  UiPopup  UiDialog  UiDrawer
 
 - **类型**：`web/src/types/proto.ts` 与 `server/internal/model/view.go` 一一对应（字段名、类型、枚举值），改一侧必须改另一侧
 - **WS 帧**：`proto.ts` 的 `ClientFrame` / `ServerFrame` 对应后端 `ws/dispatch.go` 的上下行处理
-- **错误**：后端返回 `{ error, code? }`，前端 `api/client.ts` 归一化成 `ApiError`；中文错误在 `i18n/errors.ts` 中映射为英文。`fetch` 的网络层异常统一包装成「网络连接失败」，非 401 的失败**不会**清登录态（只有 401 才清 token 并跳登录，且带 `?redirect=` 回到原页面）
+- **错误**：后端返回 `{ error, code? }`，前端 `core/network/http.ts` 归一化成 `ApiError`；中文错误在 `i18n/errors.ts` 中映射为英文。`fetch` 的网络层异常统一包装成「网络连接失败」，非 401 的失败**不会**清登录态（只有 401 才清 token 并跳登录，且带 `?redirect=` 回到原页面）
 - **客户端标识**：`core/network/http.ts` 统一在 REST 请求头与 WS 握手 query 里带 `X-Client-Platform` / `X-Client-Type` / `X-Client-Version`（Web 固定 `web` / `browser` / 包版本）；服务端据此在会话列表里区分设备。桌面 / 移动构建改为自己的标识即可，无需改后端
 - **会话管理**：`authApi.sessions()` / `authApi.revokeSession(id)` 对应 `GET` / `DELETE /api/me/sessions`；撤销当前设备时前端自行清 token 并断 WS
 - **网络出口**：所有业务请求走 `core/network/http.ts`；页面卸载时仍需发出的请求（退出登录下发过期 cookie）用 `keepalivePost()`，带 Bearer 但不设超时。插件 SDK 代理请求（`credentials:'omit'`）与消息图片 blob 下载是有意保留的裸 fetch，各自已有注释；除此之外禁止 core 外直接 `fetch`

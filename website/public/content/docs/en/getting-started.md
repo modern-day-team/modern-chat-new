@@ -17,6 +17,10 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | [docs/ops/运维手册.md](docs/ops/运维手册.md) | Full env-var table, admin-console configurable items, object storage, deployment, backup & upgrade, logs, troubleshooting FAQ | Deployment & operations |
 | [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | Attachment authorization, logout & token_version, WS re-validation, plugin sandbox, upload pipeline, migrations 0023–0025, Docker parameters | Taking over the project / debugging security & data consistency |
 | [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | Design tokens, motion conventions, component feel, acceptance criteria & implementation log | Changing styles / adding motion / adding controls |
+| [docs/plugins/插件开发.md](docs/plugins/插件开发.md) | User plugin SDK v5 and WASM server plugin ABI, permissions and examples | Writing plugins / integrating the plugin host |
+| [docs/architecture/adr/0001-部署拓扑与消息投递.md](docs/architecture/adr/0001-部署拓扑与消息投递.md) | Single-instance topology, outbox delivery semantics and re-evaluation triggers | Evaluating multi-instance / message reliability |
+| [docs/architecture/项目组架构与集成.md](docs/architecture/项目组架构与集成.md) | Core repo boundaries with Hub / SSO / desktop / mobile, login topology and contract gold samples | Cross-repo collaboration and integration |
+| [contracts/README.md](contracts/README.md) | Maintenance and sync flow for cross-client contract gold samples (WS frames / REST samples) | Changing API contracts / client compatibility |
 | [server/README.md](server/README.md) | Backend runbook (config, migrations, tests, structure) | Backend deployment & operations |
 | [web/README.md](web/README.md) | Frontend structure overview & commands | Changing the frontend |
 | [website/README.md](website/README.md) | Website structure, commands, doc syncing & plugin marketplace | Changing the website / docs site |
@@ -40,10 +44,10 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 
 | Module | Capabilities |
 |---|---|
-| Accounts | Registration (first registrant = site admin), login, password recovery/reset (`token_version` invalidates all sessions), nickname/email change, **custom avatars** (frontend crops to 256px, server stores via current Storage — local disk by default, object storage when configured — with only a URL in the DB; shown site-wide), ban & forced logout |
+| Accounts | Registration (first registrant = site admin), login, password recovery/reset (`token_version` invalidates all sessions), nickname/email change, **custom avatars** (frontend crops to 256px, server stores via current Storage — local disk by default, object storage when configured — with only a URL in the DB; shown site-wide), ban & forced logout; **2FA** (TOTP app or email code + 8 one-time recovery codes, re-auth required to change/disable), **login session management** (list devices, revoke one, log out all), **QR login** (desktop displays a QR, mobile confirms), **SSO OAuth** (registration goes through the hub when enabled and local registration is hidden) |
 | Friends | Search by username/nickname, apply / accept / reject / delete (can re-apply after rejection) |
 | Conversations | Idempotent direct chats, group chats (create/search/join/leave, 200-member cap), **initial public group "Public Chat Room"** (all users joined on first start, new registrants added automatically, can search and rejoin after leaving), conversation list (last message + unread badge + filter groups: all/unread/direct/group/**archive**), **archived conversations**, **delete conversation (removes it from your own list only)**, **clear chat history** |
-| Messages | Text / **image** / **voice** / **video** send & receive, **quoted replies** (clicking the quote jumps back to the original message and highlights it), **single / merged forwarding** (merged forwarding produces a chat-record card with up to 20 messages; open it to see the snapshot, with media keeping its on-site URL), **@mentions** (pick members in a group, mention highlighted, "someone @mentioned you" still shown while muted), **message search** (per-conversation + global, FULLTEXT ngram), **edit** (within 5 minutes, marked "edited"), **emoji reactions** (disabled by default, enabled via `FEATURES.reactions`), direct-chat send status (sending / sent / delivered / read), cursor pagination, **incremental offline catch-up by read cursor**, recall (time limit configurable in the admin console; the notice is removed from chat history automatically after 3 minutes), "peer typing", read receipts, online presence, `client_msg_id` idempotency, automatic resync after reconnect, failed-send flag & resend, **delete for yourself only** |
+| Messages | Text / **image** / **voice** / **video** send & receive, **quoted replies** (clicking the quote jumps back to the original message and highlights it), **single / merged forwarding** (merged forwarding produces a chat-record card with up to 20 messages; open it to see the snapshot, with media keeping its on-site URL), **@mentions** (pick members in a group, mention highlighted, "someone @mentioned you" still shown while muted), **message search** (per-conversation + global, FULLTEXT ngram), **edit** (within 5 minutes, marked "edited"), **emoji reactions** (enabled by default, can be hidden via `FEATURES.reactions`), direct-chat send status (sending / sent / delivered / read), cursor pagination, **incremental offline catch-up by read cursor**, recall (time limit configurable in the admin console; the notice is removed from chat history automatically after 3 minutes), "peer typing", read receipts, online presence, `client_msg_id` idempotency, automatic resync after reconnect, failed-send flag & resend, **delete for yourself only** |
 | Content moderation | Block a user (blocks messages and friend requests in both directions), message report (once per user per message), admin / group owner deletion of offending messages (removed on all clients), backend sensitive words filtering |
 | Conversation experience | Pin (synced across devices), mute (unread badge becomes a small dot), **multi-device read sync** (reading on any device of the same account clears unread on the others), unsent drafts preserved and marked `[Draft]` in the list; image right-click to view full size / save / favorite; **desktop notifications** (when the page is in the background, muted conversations excluded), **PWA** (installable to desktop, offline caching of static assets) |
 | Media | Canvas compression before image upload (max edge 1600 / webp, one file per image), click-to-zoom lightbox; voice recording (click to start/stop, 60s cap) with a custom bubble (width follows duration, progress bar, only one plays at a time); video sent by picking a local file (mp4/webm/mov/m4v, native player, 16:9 inline playback); file type detected by **file header**, defaults: image ≤8 MB, voice ≤5 MB, video ≤30 MB, group files ≤20 MB (adjustable in the admin console) |
@@ -51,15 +55,18 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | Emoji / forwarding | Personal sticker library (upload ≤2 MB, one tap to send, right-click to delete); right-click forwarding of a message to any conversation (single message, bubble marked "Forwarded") |
 | Group collaboration | Group announcement (published by the owner, collapsible bar at the top of the chat area + edited/revoked in the detail panel), group files (≤20 MB, members can upload, uploader or owner can delete), invite friends into a group, **group invite link** (any member can generate, valid for 0–30 days, landing page shows group info without login) |
 | Group management | Rename group, **group avatar** (uploaded by owner / admin, can be reset to default), **admins** (set / removed by the owner), **mute a member** (owner and admins, lifted automatically when it expires), **mute all** (owner/admins can still speak), invite friends into the group, kick members, transfer ownership (`owner_id` and member roles synced in one transaction; owners must transfer before leaving) |
-| Plugins | Upload / URL install (SSRF protection), permission-list confirmation, enable/disable, uninstall, same-name upload = upgrade, custom message-type rendering, admin global takedown |
+| Real-time calls | One-to-one **voice / video calls** (WebRTC): the server only relays `call.*` signaling and issues STUN/TURN config, media is P2P; incoming call popup, only the first device answers, 60s no-answer timeout, automatic hang-up on disconnect; the site admin can disable the entry |
+| End-to-end encryption | **E2EE (per-conversation opt-in)**: X25519 identity keys + AES-256-GCM conversation keys (passphrase-derived backup stored encrypted in IndexedDB); the server stores only `enc1.` ciphertext and degrades moderation/search/preview/@mentions/media ownership; members manually distribute keys; disabling in a group requires owner/admin |
+| Agent / AI | **Agent runtime**: create/bind Agents, `@Agent` triggers OpenAI-compatible SSE streaming replies (aggregated and replayed by `(runId, seq)`); built-in `conv_search` (read) / `conv_send` (write, needs approval), `agentd` separate process for WASM sandbox tools; MCP external tool sources (Streamable HTTP + allowedHosts + approval); append-only hash-chain audit and verify endpoint; Agent market deep links; cross-conversation scheduled workflows; browser-side Agent in E2EE conversations (zero plaintext) |
+| Plugins | Upload / URL install (SSRF protection), permission-list confirmation, enable/disable, uninstall, same-name upload = upgrade, custom message-type rendering, full plugin pages, account-level data, server-side AI proxy, conversation/message/file APIs, admin global takedown; server plugins install JSON manifests / WASM with site-wide pages, APIs, events and jobs plus KV / controlled HTTP / AI / QR / message / conversation / user host capabilities; 22 declarative UI components (including safe `markdown` rich text); the website plugin and Agent markets support deep-link prefill (manual confirmation still required) |
 | UI | Feishu-style four columns (icon rail / group pane / conversation list / chat area), unified settings page (appearance / account / layout / plugins / site admin / about), **site-wide announcement popup** (shown immediately while online, re-shown on the next visit to the chat page if it arrived while offline, dismiss marks it read; the system notification conversation is storage only and is not shown in the conversation list), login-page background color & effects (aurora/waves/grid, visitor-selectable, persisted locally), site-wide page background (preset colors / custom color / local image + grid / dots / diagonal stripes; images are compressed and stored locally, applied site-wide; **the entry point exists only in Settings → Appearance**), grouped consecutive messages, live avatar/nickname sync, Chinese/English switch, light/dark/system themes |
 | Layout | Group pane / conversation list / detail panel can all be **drag-resized**, double-click a divider to toggle between "docked / drawer", width and mode persist across reloads, one-click restore defaults in Settings |
 | Admin console | Overview stats, user management (search / filter / ban / force logout / reset password), plugin listing & takedown, **site-wide announcements**, audit, **invite codes** (bulk generation / disable / atomic redemption), system settings (SMTP / Redis / object storage, secrets encrypted at rest and never echoed back; **site name / registration toggle / maintenance mode / message length / recall time limit / group cap / upload size / login lockout** take effect immediately) |
 | Security & operations | **Maintenance mode** (non-admins only see the maintenance page; admins can still enter the console and turn it off), **invite codes** (bulk generation / disable in the console, atomic redemption), **login lockout** (per-account counter + temporary lock, complementing IP rate limiting) |
 | Mail | Password recovery email (SMTP, 465 implicit TLS / 587 STARTTLS, QQ / 163 auth codes); link printed to server log when SMTP is not configured |
-| Ops | Structured logs (rotation + retention days), health check `/api/health`, version `/api/version`, Prometheus `/api/metrics` (`METRICS_TOKEN` optional protection), three-tier rate limiting, WS Origin whitelist, database backup (manual in the console / scheduled), orphan attachment cleanup, one-command install & online update for release builds (**auto-upgrade on new Release tags**, `AUTO_UPDATE`-gated, release + systemd only), coverage script (unit + integration merged) |
+| Ops | Structured logs (rotation + retention days), health check `/api/health`, version `/api/version`, Prometheus `/api/metrics` (`METRICS_TOKEN` optional protection, including outbox / Agent SLO / heap / DB pool metrics), three-tier rate limiting (optional Redis shared quota), WS Origin whitelist, **reliable message outbox** (same-transaction write, `SKIP LOCKED` worker, exponential backoff, dead-letter list & replay, 2-minute lease reclaim), multi-instance Redis Pub/Sub kick broadcast (cross-instance message fan-out remains phase 2), database backup (manual in the console / scheduled), orphan attachment cleanup, one-command install & online update for release builds (**auto-upgrade on new Release tags**, `AUTO_UPDATE` off by default, admin-toggleable in the console, release + systemd only), coverage script (unit + integration merged) |
 
-**Not in this phase (v2)**: advanced permissions beyond group-admin muting, plugin marketplace (manual install only in this phase), horizontal scaling (Redis shared rate limiting and cross-instance kicks are supported, but message fan-out/outbox still runs in a single instance — extra replicas drop messages for users connected elsewhere), multi-select image preview & send, voice waveform and seek, the default entry for emoji reactions (implemented in code, disabled by default). One-to-one WebRTC voice and video calls are implemented (signaling relayed by the server; call state in-process).
+**Not in this phase (v2)**: advanced permissions beyond group-admin muting, full horizontal scaling (Redis shared rate limiting and cross-instance kicks are supported, but outbox and message fan-out still run on a single instance, so extra replicas drop messages for users connected elsewhere — see ADR-0001), multi-select image preview & send, voice waveform and seek, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented (signaling relayed by the server; call state in-process).
 
 ## Tech Stack
 
@@ -77,45 +84,57 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 
 ```
 modernchat-new/
-├── docs/                       # Client integration guide / design doc / backend spec / frontend guide / ops manual / UI guide / plugin development / legal texts
+├── docs/                       # Architecture / specs / frontend / ops / plugins / legal / collaboration docs
 ├── deploy/                     # nginx config examples (bare-metal / compose)
-├── website/                    # Website (Vue 3 + Vite + TDesign): landing page / docs site / plugin marketplace
-│   ├── public/docs/            # Docs-site content generated by syncing repo docs (website/scripts/sync-docs.*)
-│   └── scripts/sync-docs.*     # Syncs README / docs / server / web docs to the website
-├── plugins/examples/           # Example plugins (weather / dice / word-count / conv-stats)
-├── scripts/                    # install.sh (one-command release install) / package-release.sh (build-machine packaging)
-│                               # update.sh (hot update / release upgrade) / update-release.sh / uninstall.sh / coverage.sh
+├── contracts/                  # Cross-client contract gold samples (ws-frames.json / rest-samples.json + .sha256)
+├── website/                    # Website (Vue 3 + Vite, no UI library): landing / docs / plugin & Agent market
+│   ├── public/content/docs/    # Docs-site content generated by syncing repo docs (website/scripts/sync-docs.*)
+│   ├── public/content/plugins/ # Generated plugin copies / index.json / agents.json (scripts/sync-plugins.mjs)
+│   └── scripts/sync-docs.*     # Syncs README / docs / server / web / website docs to the website
+├── plugins/
+│   ├── examples/               # User plugin examples (weather / dice / word-count / conv-stats / search-kit / page-kit / ai-chat / power-kit / markdown) + server-plugin manifest
+│   ├── server-examples/        # WASM server plugin examples (host-kit / qr-kit)
+│   ├── agents.json             # Single source for the Agent market (synced to website agents.json)
+│   └── modernchat-sdk.d.ts     # Plugin SDK typings
+├── scripts/                    # install.sh / package-release.sh / update.sh / update-release.sh / uninstall.sh /
+│                               # coverage.sh / dev-plugin.mjs / sync-plugins.mjs / check-contracts.mjs /
+│                               # check-version.sh / baseline-ws.k6.js / agent-slo-bench.mjs
 ├── server/                     # Go backend
 │   ├── cmd/server/main.go      # Entry: config → db → hub → router → graceful shutdown
+│   ├── cmd/agentd/             # Standalone Agent WASM tool sandbox process
+│   ├── cmd/wsbench/            # 10k-connection WS baseline tool
 │   ├── internal/
-│   │   ├── config/             # Env-var parsing & defaults
-│   │   ├── version/            # Build version (ldflags injection)
-│   │   ├── model/              # GORM models + response views
-│   │   ├── store/              # Data access + migrations runner + AES-GCM secretbox + system settings
-│   │   ├── handler/            # auth / user / friend / conversation / moderation / plugin /
-│   │   │                       # admin / admin_settings / upload / file / sticker / push / ops / site
-│   │   ├── middleware/         # logger / jwt / ban / admin / limiter / maintenance / guard
-│   │   ├── ws/                 # hub(64 shards) / serve(read-write pumps) / dispatch / presence
-│   │   ├── plugin/             # manifest validation / esbuild TS transpile / URL fetch (SSRF protection)
-│   │   ├── service/            # mailer / storage(local+S3) / push / backup / updater
+│   │   ├── config/ version/    # Env parsing / build version (ldflags)
+│   │   ├── model/ store/       # GORM models & views / data access + migration runner + secretbox + outbox
+│   │   ├── api/<domain>/       # HTTP transport: auth / admin / chat / plugin / upload / site / user / migrate
+│   │   ├── httpx/ middleware/  # Shared HTTP helpers / auth, rate-limit, maintenance, ban, CORS middleware
+│   │   ├── ws/                 # hub(64 shards) / serve / dispatch / presence / outbox / agent / call
+│   │   ├── agentd/ agenttool/  # WASM sandbox client / Agent tool registry
+│   │   ├── mcp/ cluster/       # MCP Streamable HTTP client / Redis cross-instance event bus
+│   │   ├── plugin/ serverplugin/# User plugin manifest/transpile/SSRF / server plugin runtime
+│   │   ├── service/ bounded/   # mailer / storage(local+S3) / push / backup / updater / bounded async queue
 │   │   ├── logx/ metrics/      # Log rotation / Prometheus metrics
 │   │   └── router/             # All routes & middleware wiring
-│   ├── migrations/             # 0001_init … 0034_password_reset_token_hash (versioned SQL)
-│   ├── test/                   # Integration tests (-tags integration; needs MySQL, see server/README)
+│   ├── migrations/             # 0001_init … 0046_agent_workflows (versioned SQL, ExpectedVersion=46)
+│   ├── tests/integration/      # Integration tests (-tags integration; needs MySQL, see server/README)
 │   └── Dockerfile
 ├── web/                        # Vue frontend
 │   └── src/
-│       ├── api/                # REST client (unified 401 handling)
-│       ├── stores/             # auth / ws / conversations / friends / favorites / plugins / prefs / layout / site
-│       ├── composables/        # useWebSocket, usePluginHost, notifications, announcement, localCache, useOverlay
+│       ├── core/network/       # REST/WS transport & endpoint registry (http.ts / endpoints.ts / ws.ts)
+│       ├── core/crypto/        # E2EE: X25519 identity, conversation key wrapping, message envelope
+│       ├── core/ondevice/      # On-device Agent envelope & local model adapter
+│       ├── stores/             # auth / ws / conversations / friends / favorites / plugins / prefs / layout / site / e2ee / agents / badge
+│       ├── composables/        # useWebSocket, usePluginHost, notifications, announcement, localCache, useOverlay…
+│       ├── features/           # Business module boundaries (chat / contacts / settings)
 │       ├── components/
-│       │   ├── ui/             # 15 in-house controls (UiButton/UiInput/UiDialog/UiDrawer/…)
+│       │   ├── ui/             # 15 in-house Ui* controls (UiButton/UiInput/UiDialog/UiDrawer/…)
 │       │   ├── chat/           # icon rail / group pane / conversation list / message stream / composer / detail panel /
-│       │   │                   # plugin drawer / favorites drawer / notification drawer / voice bubble / profile card / avatar
-│       │   ├── common/         # AuthScene / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu
-│       │   └── declarative/    # Declarative-UI whitelist renderer (11 components) + plugin panels
+│       │   │                   # plugin drawer / favorites drawer / notification drawer / E2EE panel / Agent manager & approval…
+│       │   ├── common/         # AuthScene / AvatarBadge / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox
+│       │   ├── call/           # WebRTC one-to-one call overlay
+│       │   └── declarative/    # Declarative-UI whitelist renderer (22 components incl. markdown) + plugin panels
 │       ├── types/proto.ts      # WS frames & business contracts (shared with backend)
-│       └── views/              # login/register / password recovery / settings / legal / chat main / group invite / maintenance page / admin console
+│       └── views/              # login/register / recovery / QR confirm / SSO callback / settings / legal / chat / invite / maintenance / admin
 ├── docker-compose.yml          # MySQL + backend one-command environment
 └── bin/ dist-release/          # Local build artifacts / release package output (gitignored)
 ```
@@ -195,11 +214,11 @@ The first registered user automatically becomes the site admin (can access `/adm
 
 ```bash
 # Frontend
-cd web && npm run type-check && npm run lint && npm run build
+cd web && npm run type-check && npx oxlint . && npx eslint . && npm test && npm run build
 
 # Backend
 cd server && go build ./... && go vet ./... && go test ./...
-cd server && go test -tags integration ./test/   # needs a local MySQL
+cd server && go test -tags integration ./tests/integration/ -count=1   # needs a local MySQL
 ```
 
 ---
@@ -296,7 +315,7 @@ Written in the **first block comment** of the code; the server parses and valida
 
 ### Whitelist components
 
-UI descriptions only accept 8 components: `text / image / button / input / card / list / divider / link`. Props accept primitive values only; `link`/`image` only allow `http(s)`; components outside the whitelist and `javascript:` links are always rejected.
+UI descriptions accept 22 components: `text / image / button / input / select / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload / markdown`. Props accept primitive values only; `link`/`image` only allow `http(s)`; `markdown` accepts plain text only (≤20000 chars) and is rendered by the host-side safe parser (links only `http(s)`, `v-html` forbidden); components outside the whitelist and `javascript:` links are always rejected. See [插件开发.md](docs/plugins/插件开发.md).
 
 ### Install / upgrade
 
@@ -308,16 +327,19 @@ UI descriptions only accept 8 components: `text / image / button / input / card 
 
 ### Try the example plugin
 
-The repo ships with nine plugin examples / manifests, including a WASM server plugin (user plugins are also downloadable from the "Marketplace" page on the website):
+The repo ships with nine user plugin examples (downloadable from the website "Plugin Marketplace"), one admin server-plugin manifest and two WASM server-plugin examples:
 
 - [`plugins/examples/weather.plugin.js`](plugins/examples/weather.plugin.js): sidebar weather panel + custom `weather` message type
 - [`plugins/examples/dice.plugin.js`](plugins/examples/dice.plugin.js): dice roller panel + custom `dice` message type
 - [`plugins/examples/word-count.plugin.js`](plugins/examples/word-count.plugin.js): conversation stats panel (`message:new` event + storage persistence)
+- [`plugins/examples/conv-stats.plugin.ts`](plugins/examples/conv-stats.plugin.ts): TypeScript conversation stats + right-click action (`conv:read` / `ui:actions` / table / progress / badge)
 - [`plugins/examples/search-kit.plugin.js`](plugins/examples/search-kit.plugin.js): SDK v2 demo with message search, drafts, clipboard, storage management and new declarative controls
 - [`plugins/examples/page-kit.plugin.js`](plugins/examples/page-kit.plugin.js): SDK v3 demo with a full plugin page and account-level server data
 - [`plugins/examples/ai-chat.plugin.js`](plugins/examples/ai-chat.plugin.js): SDK v4 AI chat page using the server-side proxy
 - [`plugins/examples/power-kit.plugin.js`](plugins/examples/power-kit.plugin.js): SDK v5 demo with conversation/message/file APIs and the new declarative controls
+- [`plugins/examples/markdown.plugin.js`](plugins/examples/markdown.plugin.js): Markdown message demo rendered safely by the host `markdown` component
 - [`plugins/examples/server-hello.plugin.json`](plugins/examples/server-hello.plugin.json): admin server-plugin manifest with a site-wide page and a static API
+- [`plugins/server-examples/host-kit`](plugins/server-examples/host-kit): WASM server plugin demonstrating host KV / HTTP / message / user capabilities
 - [`plugins/server-examples/qr-kit`](plugins/server-examples/qr-kit): WASM server plugin using the host QR-login capability
 
 1. After login, click the "Plugins" icon in the sidebar → upload the file → confirm the permission list and enable it
@@ -333,7 +355,7 @@ The example deliberately makes no network requests; for wiring a real API (`net`
 
 - **REST**: prefix `/api`; everything except register/login/logout/forgot/reset/health/version requires `Authorization: Bearer <token>`; errors are always `{ "error": "msg" }`. Login also sets a same-origin `mc_auth` cookie, used only for `/uploads` subresources and the WS handshake fallback; REST still only accepts the header. Full endpoints & fields: [Backend Spec §3](docs/backend/后端需求规格.md).
 - **Attachments**: `GET /uploads/**` requires login (`Authorization` or the `mc_auth` cookie), directory listing is forbidden, and caching is `private, max-age=3600`. In S3 mode new files are served by the bucket/CDN and access control is delegated there.
-- **WebSocket**: `GET /ws?token=<JWT>` (compatible with older clients; falls back to the `mc_auth` cookie when the token is missing), Origin whitelist check; **every frame** re-validates the ban and `token_version`, replying with an `error` frame and disconnecting on failure. Uplink frames `chat / typing / read / delivered / recall / edit / reaction / ping`; downlink frames `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`. Messages are deduplicated by `clientMsgId`, and a single uplink frame is capped at 64 KB. See [Design Doc §7](docs/architecture/设计文档.md).
+- **WebSocket**: `GET /ws?token=<JWT>` (compatible with older clients; falls back to the `mc_auth` cookie when the token is missing), Origin whitelist check; **every frame** re-validates the ban and `token_version`, replying with an `error` frame and disconnecting on failure. Uplink frames include `chat / typing / read / delivered / recall / edit / reaction / ping`, plus `call.*` (WebRTC signaling) and `agent.invoke / agent.cancel / agent.approve`; downlink frames include `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`, plus `e2ee_state`, `call.*` and `agent_start / agent_delta / agent_end / agent_tool_call / agent_approval / agent_error`. Messages are deduplicated by `clientMsgId`, and a single uplink frame is capped at 64 KB. See [Design Doc §7](docs/architecture/设计文档.md) and [Backend Spec §3.3](docs/backend/后端需求规格.md).
 - **Version**: `GET /api/version` → `{version, commit, buildTime}`, used to verify an upgrade took effect. Release packages inject values via `-ldflags`; local builds can override the defaults with `VERSION` / `COMMIT` / `BUILD_TIME` in `server/.env`.
 
 ## Update & Upgrade
@@ -356,7 +378,7 @@ Windows local development does not use the upgrade script: pull and rebuild manu
 **Verify it took effect**: `curl http://127.0.0.1:8080/api/version`, or check the build info in the top-right of the admin console (`version · commit · build time`).
 
 > **Three upgrade paths**:
-> - **Automatic (opt-in, release + systemd only)**: off by default; with `AUTO_UPDATE=true` the server polls GitHub Release and upgrades automatically when a new tag appears (same path as the one-click update: sha256 verification + atomic swap + graceful restart, with an `auto_update` audit entry). It is off because packages carry no signature and the `.sha256` shares the download channel, so a hijacked hosting account defeats the check. The switch is configurable only in the server's `.env` — deliberately not exposed in the UI. Source / Docker / bare-metal deployments never auto-update. See Ops Manual §4.2.
+> - **Automatic (off by default, release + systemd only)**: with `AUTO_UPDATE=true` the server polls GitHub Release and upgrades automatically when a new tag appears (same path as the one-click update: sha256 verification + atomic swap + graceful restart, with an `auto_update` audit entry). It is off because packages carry no signature and the `.sha256` shares the download channel, so a hijacked hosting account defeats the check. The site owner can also enable/disable it in the admin console's Online Update tab after re-entering their current password (`PUT/DELETE /api/admin/update/auto`; the preference is persisted in `DATA_DIR/logs/update-auto` and survives restarts); `WEB_UPDATE=false` disables it as well; source / Docker / bare-metal deployments never auto-update. See Ops Manual §4.2.
 > - **Graphical**: admin console → Online update tab, one-click upgrade + automatic restart. Release installs (install.sh) download the Release (sha256 verified, no local build needed); source deployments do git pull + local build. Safety boundary: site admin only, target version comes from the Release server / origin/main (never user input), operation written to audit, only available for install.sh systemd deployments, and `WEB_UPDATE=false` turns it off entirely. The risk is essentially the same as script upgrades (the site admin account can trigger code updates), so keep the administrator account safe.
 > - **Script (recommended for production / unattended)**: `scripts/update.sh` in the install directory (release mode: download, verify and replace a new Release then restart; source mode: git pull + build). See Ops Manual §4.
 
