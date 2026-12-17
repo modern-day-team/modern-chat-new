@@ -27,6 +27,7 @@ import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
 import { canRecallMessage } from './messageRules'
 import { messageRowKey } from './messageRowContext'
+import { useUploadCacheUrl } from '@/composables/useUploadCacheUrl'
 
 const props = defineProps<{
   msg: Message
@@ -45,6 +46,12 @@ const props = defineProps<{
 
 const ctx = inject(messageRowKey)
 if (!ctx) throw new Error('MessageRow 必须在 MessagePane 内使用（缺 messageRowCtx）')
+
+/**
+ * 媒体渲染地址：本客户端刚上传过的文件命中本地缓存时返回 blob: 地址，
+ * 直接读本地 Blob，不再回源下载；未命中或任何异常都原样使用远端 URL。
+ */
+const mediaSrc = useUploadCacheUrl(() => props.msg.content)
 
 /**
  * 视频播放器按需加载：视频消息占比低、组件含自定义进度条/音量/全屏逻辑，
@@ -399,7 +406,7 @@ onBeforeUnmount(clearPressTimer)
              虚拟滚动本身已经保证只渲染视口附近的消息，无需再 lazy。 -->
         <img
           ref="imageEl"
-          :src="msg.content"
+          :src="mediaSrc"
           :alt="t('message.openImage')"
           decoding="async"
           :class="{ 'is-loaded': loadedImages.has(imageKey), 'is-failed': failedImages.has(imageKey) }"
@@ -416,20 +423,20 @@ onBeforeUnmount(clearPressTimer)
       <!-- 语音：自定义气泡（宽度随时长、进度条、同时只播一条） -->
       <VoiceMessage
         v-else-if="msg.msgType === 'audio'"
-        :src="msg.content"
+        :src="mediaSrc"
         :mine="mine"
       />
 
       <!-- 视频：自绘现代播放器（按需加载，固定 16:9 占位避免列表跳动） -->
       <div v-else-if="msg.msgType === 'video'" class="mc-msg__video" @contextmenu.prevent.stop="ctx!.openMenu($event, msg)">
-        <VideoPlayer :src="msg.content" />
+        <VideoPlayer :src="mediaSrc" />
       </div>
 
       <!-- 表情：透明底、无气泡（和图片区分：表情是"贴"在对话里的） -->
       <div v-else-if="msg.msgType === 'sticker'" class="mc-msg__sticker">
         <img
           ref="imageEl"
-          :src="msg.content"
+          :src="mediaSrc"
           :alt="t('message.quoteSticker')"
           decoding="async"
           :class="{ 'is-loaded': loadedImages.has(imageKey), 'is-failed': failedImages.has(imageKey) }"
@@ -448,7 +455,7 @@ onBeforeUnmount(clearPressTimer)
       <div v-else-if="msg.msgType === 'file'" class="mc-msg__file">
         <!-- 图片：PNG/JPG/WEBP/GIF 等常见格式在网页内直接预览 -->
         <div v-if="filePreviewKind === 'image' && !filePreviewFailed" class="mc-msg__media mc-msg__preview-media">
-          <img :src="msg.content" :alt="fileName(msg.content)" @error="failFilePreview(false)" />
+          <img :src="mediaSrc" :alt="fileName(msg.content)" @error="failFilePreview(false)" />
         </div>
 
         <!-- .webm：既可能是音频也可能是视频，先探测轨道再决定用哪种播放器 -->
@@ -457,20 +464,20 @@ onBeforeUnmount(clearPressTimer)
             v-if="webmKind === 'unknown'"
             ref="webmProbeEl"
             class="mc-msg__probe"
-            :src="msg.content"
+            :src="mediaSrc"
             preload="metadata"
             @loadedmetadata="onWebmMeta"
             @error="onWebmProbeError"
           />
           <VideoPlayer
             v-else-if="webmKind === 'video'"
-            :src="msg.content"
+            :src="mediaSrc"
             @unsupported="onFileVideoUnsupported"
           />
           <audio
             v-else
             class="mc-msg__audio"
-            :src="msg.content"
+            :src="mediaSrc"
             controls
             preload="metadata"
             @error="failFilePreview(false)"
@@ -480,7 +487,7 @@ onBeforeUnmount(clearPressTimer)
         <!-- 视频：HEVC 等编码在浏览器里解不开时，由 VideoPlayer 上报后降级为文件卡片 -->
         <VideoPlayer
           v-else-if="filePreviewKind === 'video' && !filePreviewFailed"
-          :src="msg.content"
+          :src="mediaSrc"
           @unsupported="onFileVideoUnsupported"
         />
 
@@ -488,7 +495,7 @@ onBeforeUnmount(clearPressTimer)
         <audio
           v-else-if="filePreviewKind === 'audio' && !filePreviewFailed"
           class="mc-msg__audio"
-          :src="msg.content"
+          :src="mediaSrc"
           controls
           preload="metadata"
           @error="failFilePreview(false)"
