@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -24,10 +25,11 @@ type AdminUpdateHandler struct {
 	auto    *service.AutoScheduler
 	watch   *service.SourceWatcher
 	users   *store.UserStore
+	cfg     config.Config
 }
 
-func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher, users *store.UserStore) *AdminUpdateHandler {
-	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch, users: users}
+func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher, users *store.UserStore, cfg config.Config) *AdminUpdateHandler {
+	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch, users: users, cfg: cfg}
 }
 
 // audit 记录更新操作（写失败不影响主流程）。
@@ -51,7 +53,7 @@ func (h *AdminUpdateHandler) audit(c *gin.Context, action, detail string) {
 // ensureAvailable 部署方式不支持时统一 400。
 func (h *AdminUpdateHandler) ensureAvailable(c *gin.Context) bool {
 	if h.updater == nil || !h.updater.Available() {
-		httpx.Fail(c, http.StatusBadRequest, "当前部署方式不支持在线更新（需要 scripts/install.sh 的 systemd 部署；Docker / 裸机请用 scripts/update.sh）")
+		httpx.Fail(c, http.StatusBadRequest, "当前部署方式不支持在线更新（Docker 部署请用镜像内脚本更新；其余部署请先在设置中完成一键部署）")
 		return false
 	}
 	return true
@@ -77,18 +79,25 @@ func (h *AdminUpdateHandler) ensureNotWatchBlocked(c *gin.Context) bool {
 // updateStatusView 更新状态 + 自动更新运行态（合并成单个响应，前端一次拿到）。
 type updateStatusView struct {
 	service.StatusView
-	Auto  service.AutoUpdateState  `json:"auto"`
-	Watch service.SourceWatchState `json:"watch"`
+	Auto     service.AutoUpdateState    `json:"auto"`
+	Watch    service.SourceWatchState   `json:"watch"`
+	Deploy   string                     `json:"deploy"`
+	Settings service.UpdateSettingsView `json:"settings"`
+	GitHub   service.GitHubState        `json:"github"`
 }
 
-// Status 更新状态与最近日志（前端 2s 轮询）。
+// Status 更新状态与最近日志（前端每 5s 轮询）。
 func (h *AdminUpdateHandler) Status(c *gin.Context) {
 	view := updateStatusView{
-		Auto:  service.AutoUpdateState{Result: "idle"},
-		Watch: service.SourceWatchState{Result: "idle", SkipReason: "实时源码更新未装配"},
+		Auto:   service.AutoUpdateState{Result: "idle"},
+		Watch:  service.SourceWatchState{Result: "idle", SkipReason: "实时源码更新未装配"},
+		Deploy: service.DeployNone,
 	}
 	if h.updater != nil {
 		view.StatusView = h.updater.Status()
+		view.Deploy = h.updater.DeployKind()
+		view.Settings = h.updater.Settings()
+		view.GitHub = h.updater.GitHubState()
 	}
 	if h.auto != nil {
 		view.Auto = h.auto.State()

@@ -269,9 +269,9 @@ const watchVisible = ref(false)
 const watchPassword = ref('')
 const watchSubmitting = ref(false)
 
-// 启用实时源码更新的双重确认：风险提示（60 秒冷静倒计时）→ 密码确认（10 秒冷静倒计时）
+// 启用实时源码更新的多重确认：部署方式校验 → 风险提示（60 秒冷静倒计时）→ 密码确认（30 秒冷静倒计时）→ 目录设置 + 一键部署
 const WATCH_WARN_COOLDOWN_SECONDS = 60
-const WATCH_PASSWORD_COOLDOWN_SECONDS = 10
+const WATCH_PASSWORD_COOLDOWN_SECONDS = 30
 const watchWarnVisible = ref(false)
 const watchWarnSeconds = ref(0)
 const watchConfirmSeconds = ref(0)
@@ -324,18 +324,23 @@ function closeWatchWarn() {
   stopWatchWarnTimer()
 }
 
-/** 风险提示通过后，才进入密码确认，并从 10 秒冷静倒计时开始 */
+/** 风险提示通过后，才进入密码确认，并从 30 秒冷静倒计时开始（Docker / 二进制部署先做额外拦截） */
 function confirmWatchWarn() {
   if (watchWarnSeconds.value > 0) return
   closeWatchWarn()
-  watchVisible.value = true
-  startWatchConfirmCountdown()
+  onWatchWarnPassed()
+}
+
+/** 只关闭密码弹框并停掉倒计时：密码保留在 watchPassword 里，后续
+ * 一键部署（Bootstrap）与启用实时源码更新都还要用它向后端二次校验。 */
+function dismissWatchPassword() {
+  watchConfirmSeconds.value = 0
+  stopWatchConfirmTimer()
 }
 
 function closeWatchPassword() {
   watchPassword.value = ''
-  watchConfirmSeconds.value = 0
-  stopWatchConfirmTimer()
+  dismissWatchPassword()
 }
 
 const watchWarnConfirmLabel = computed(() =>
@@ -355,11 +360,295 @@ const watchPasswordConfirmLabel = computed(() => {
 onBeforeUnmount(() => {
   stopWatchWarnTimer()
   stopWatchConfirmTimer()
+  stopBootstrapWatch()
 })
 
 const watchState = computed(() => updateStatus.value?.watch ?? null)
 /** 实时源码更新已开启：原更新逻辑（更新方式/检查/开始更新）与自动更新一律不可用 */
 const watchActive = computed(() => watchState.value?.enabled === true)
+
+// ---- 部署方式 / 目录设置 / 一键部署 / GitHub 登录 ----
+/** 部署方式：source=源码 binary=二进制 docker=Docker none=未知（后端未返回时按未知处理） */
+const updateDeploy = computed(() => updateStatus.value?.deploy ?? 'none')
+/** Docker 部署：在线更新与实时源码更新都不支持，只展示不可用提示 */
+const isDockerDeploy = computed(() => updateDeploy.value === 'docker')
+const deployLabel = computed(() => {
+  switch (updateDeploy.value) {
+    case 'source':
+      return t('admin.updateDeploySource')
+    case 'binary':
+      return t('admin.updateDeployBinary')
+    case 'docker':
+      return t('admin.updateDeployDocker')
+    default:
+      return t('admin.updateDeployNone')
+  }
+})
+/** 二进制部署开启实时源码更新前需要额外确认（要拉全量源码） */
+const watchDeployConfirmVisible = ref(false)
+/** 目录设置弹框：提交时先保存目录，再触发一键部署 */
+const watchDirsVisible = ref(false)
+const watchDirsSubmitting = ref(false)
+const dirSourceInput = ref('')
+const dirBinaryInput = ref('')
+const dirFrontendInput = ref('')
+/** 一键部署轮询：手写循环（不走 tab 轮询），直到完成/失败/页签切走 */
+const bootstrapWatch = ref(false)
+let bootstrapTimer: ReturnType<typeof setTimeout> | null = null
+let bootstrapSeenLines = 0
+
+const updateGithub = computed(() => updateStatus.value?.github ?? null)
+
+function stopBootstrapWatch() {
+  if (bootstrapTimer) {
+    clearTimeout(bootstrapTimer)
+    bootstrapTimer = null
+  }
+  bootstrapWatch.value = false
+}
+
+/** 一键部署进行中：每 5 秒拉一次状态，日志窗口变化时把新行追加到现有日志区 */
+function scheduleBootstrapPolling() {
+  if (bootstrapTimer) clearTimeout(bootstrapTimer)
+  if (!bootstrapWatch.value) return
+  if (tab.value !== 'updates') {
+    stopBootstrapWatch()
+    return
+  }
+  bootstrapTimer = setTimeout(() => {
+    void pollBootstrap()
+  }, 5000)
+}
+
+/**
+ * 一键部署进度：
+ * - 日志出现「安装完成！」或 phase 从 restarting 回落到 idle/done → 视为完成
+ * - phase 为 failed → 视为失败
+ * 完成/失败后停止轮询，并（成功时）再启用实时源码更新。
+ */
+async function pollBootstrap() {
+  if (!bootstrapWatch.value) return
+  const prevPhase = updateStatus.value?.phase ?? 'idle'
+  let failed = false
+  let finished = false
+  let skipped = false
+  try {
+    // fetchUpdateStatus 内部会续排页签级 5 秒轮询，并（在跟随最新时）刷新日志窗口为新行
+    await fetchUpdateStatus()
+    const win = updateLog.value
+    if (win) {
+      bootstrapSeenLines = win.end ?? bootstrapSeenLines
+    }
+    // 「安装完成！」只代表产物已装好，必须等 phase 落定（done=已重启、restart_skipped=
+    // 需手动重启）才能收尾，否则会把「新版本尚未生效」误报成安装完成。
+    const phase = updateStatus.value?.phase ?? 'idle'
+    if (phase === 'failed') failed = true
+    else if (phase === 'restart_skipped') skipped = true
+    else if (phase === 'done' || phase === 'success' || (phase === 'idle' && prevPhase === 'restarting')) {
+      finished = true
+    }
+  } catch {
+    // 重启窗口内后端短暂不可达：继续轮询，不当作失败
+  }
+  if (!bootstrapWatch.value) return
+  if (failed) {
+    stopBootstrapWatch()
+    void MessagePlugin.error(t('admin.updateBootstrapFailed'))
+    return
+  }
+  if (finished) {
+    stopBootstrapWatch()
+    void MessagePlugin.success(t('admin.updateBootstrapDone'))
+    await finishWatchBootstrap()
+    return
+  }
+  if (skipped) {
+    // 产物已装好但当前部署无法自动重启：收尾并明确提示需要手动重启，
+    // 不能报「安装完成」让用户以为新版本已经生效。
+    stopBootstrapWatch()
+    void MessagePlugin.warning(t('admin.updateRestartSkipped'))
+    await finishWatchBootstrap()
+    return
+  }
+  scheduleBootstrapPolling()
+}
+
+/** 一键部署完成后：用第一步验证过的密码启用实时源码更新（后端每 120 秒轮询 GitHub） */
+async function finishWatchBootstrap() {
+  const pwd = watchPassword.value
+  if (!pwd) {
+    // 密码在进入下一步前被清空（例如刷新页面）时，不能让实时更新「看起来开了其实没开」
+    void MessagePlugin.error(t('admin.updateWatchPasswordRequired'))
+    await fetchUpdateStatus()
+    return
+  }
+  try {
+    await adminApi.updateWatchEnable(pwd)
+    watchPassword.value = ''
+    void MessagePlugin.success(t('admin.updateWatchEnabled'))
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
+  await fetchUpdateStatus()
+}
+
+/** 风险提示通过后（密码确认之前）：二进制部署额外拦截一次，避免它悄悄拉全量源码 */
+function onWatchWarnPassed() {
+  if (isDockerDeploy.value) {
+    void DialogPlugin.alert({
+      header: t('admin.updateDockerUnsupportedTitle'),
+      body: t('admin.updateDockerUnsupported'),
+      confirmBtn: { content: t('common.confirm'), theme: 'default' },
+    })
+    return
+  }
+  if (updateDeploy.value === 'binary') {
+    watchDeployConfirmVisible.value = true
+    return
+  }
+  watchVisible.value = true
+  startWatchConfirmCountdown()
+}
+
+function closeWatchDeployConfirm() {
+  watchDeployConfirmVisible.value = false
+}
+
+function confirmWatchDeployConfirm() {
+  watchDeployConfirmVisible.value = false
+  watchVisible.value = true
+  startWatchConfirmCountdown()
+}
+
+/** 打开目录设置：默认值取服务端已保存的目录配置 */
+function openWatchDirs() {
+  const s = updateStatus.value?.settings
+  dirSourceInput.value = s?.sourceDir ?? ''
+  dirBinaryInput.value = s?.binaryDir ?? ''
+  dirFrontendInput.value = s?.frontendDir ?? ''
+  watchDirsVisible.value = true
+}
+
+function closeWatchDirs() {
+  watchDirsVisible.value = false
+  watchDirsSubmitting.value = false
+}
+
+/** 目录设置提交：先保存目录 → 再启动一键部署 → 关弹框并进入 5 秒进度回显 */
+async function submitWatchDirs() {
+  if (watchDirsSubmitting.value) return
+  const sourceDir = dirSourceInput.value.trim()
+  const binaryDir = dirBinaryInput.value.trim()
+  const frontendDir = dirFrontendInput.value.trim()
+  if (!sourceDir || !binaryDir || !frontendDir) {
+    void MessagePlugin.warning(t('admin.updateDirsRequired'))
+    return
+  }
+  watchDirsSubmitting.value = true
+  try {
+    await adminApi.updateSetDirs({ sourceDir, binaryDir, frontendDir })
+    // 一键部署在后端会用站长当前密码二次确认（与启用实时源码更新一致）
+    await adminApi.updateBootstrap(watchPassword.value)
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+    watchDirsSubmitting.value = false
+    return
+  }
+  closeWatchDirs()
+  bootstrapSeenLines = updateLog.value?.end ?? 0
+  bootstrapWatch.value = true
+  logPinned.value = true
+  void MessagePlugin.success(t('admin.updateBootstrapStarted'))
+  await fetchUpdateStatus()
+  scheduleBootstrapPolling()
+}
+
+async function githubLogin() {
+  try {
+    const res = await adminApi.updateGithubLogin()
+    if (res?.url) window.open(res.url, '_blank')
+    // 授权在另一个标签页完成：回到本页后由页签级 5 秒轮询自动刷新登录态
+    await MessagePlugin.info(t('admin.updateGithubLoginPending'))
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
+}
+
+async function githubLogout() {
+  try {
+    await adminApi.updateGithubLogout()
+    void MessagePlugin.success(t('admin.updateGithubLogoutDone'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
+}
+
+/** GitHub 账号直连配置：OAuth App 凭据 + 个人访问令牌（PAT），管理员可在后台自行配置 */
+const githubConfigVisible = ref(false)
+const githubClientIdInput = ref('')
+const githubClientSecretInput = ref('')
+const githubTokenInput = ref('')
+const githubAppSubmitting = ref(false)
+const githubTokenSubmitting = ref(false)
+
+function openGithubConfig() {
+  githubClientIdInput.value = updateGithub.value?.clientId ?? ''
+  githubClientSecretInput.value = ''
+  githubTokenInput.value = ''
+  githubConfigVisible.value = true
+}
+
+function closeGithubConfig() {
+  githubConfigVisible.value = false
+  githubAppSubmitting.value = false
+  githubTokenSubmitting.value = false
+  githubClientSecretInput.value = ''
+  githubTokenInput.value = ''
+}
+
+/** 保存 OAuth App（Client ID + Client Secret）：只写到服务端 0600 会话文件，不回显 Secret */
+async function saveGithubApp() {
+  if (githubAppSubmitting.value) return
+  const clientId = githubClientIdInput.value.trim()
+  const clientSecret = githubClientSecretInput.value.trim()
+  if (!clientId || !clientSecret) {
+    void MessagePlugin.warning(t('admin.updateGithubAppRequired'))
+    return
+  }
+  githubAppSubmitting.value = true
+  try {
+    await adminApi.updateGithubSetApp({ clientId, clientSecret })
+    githubClientSecretInput.value = ''
+    void MessagePlugin.success(t('admin.updateGithubAppSaved'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    githubAppSubmitting.value = false
+  }
+}
+
+/** 用个人访问令牌（PAT）直连：服务端先校验令牌，通过后才落库并显示 GitHub 用户名 */
+async function connectGithubToken() {
+  if (githubTokenSubmitting.value) return
+  const token = githubTokenInput.value.trim()
+  if (!token) {
+    void MessagePlugin.warning(t('admin.updateGithubTokenRequired'))
+    return
+  }
+  githubTokenSubmitting.value = true
+  try {
+    await adminApi.updateGithubConnectToken({ token })
+    githubTokenInput.value = ''
+    void MessagePlugin.success(t('admin.updateGithubTokenConnected'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    githubTokenSubmitting.value = false
+  }
+}
 
 /** 窗口规范化：只保留最后 30 行；分页游标仍以服务端窗口为准 */
 function useLogWindow(win: AdminUpdateLogWindow): AdminUpdateLogWindow {
@@ -481,11 +770,20 @@ function closeJobLog() {
 const watchPurpose = ref<'watch' | 'auto'>('watch')
 
 function openWatchDialog() {
+  // Docker 部署不支持实时源码更新：直接给单按钮提示，不做任何后续动作
+  if (isDockerDeploy.value) {
+    void DialogPlugin.alert({
+      header: t('admin.updateDockerUnsupportedTitle'),
+      body: t('admin.updateDockerUnsupported'),
+      confirmBtn: { content: t('common.confirm'), theme: 'default' },
+    })
+    return
+  }
   watchPurpose.value = 'watch'
   watchPassword.value = ''
   watchConfirmSeconds.value = 0
   stopWatchConfirmTimer()
-  // 先弹风险提示，必须等 60 秒冷静倒计时结束才能继续
+  // 任何非 Docker 部署都先弹 60 秒风险提示；二进制部署的「拉全量源码」额外确认放在风险提示通过后
   watchWarnVisible.value = true
   startWatchWarnCountdown()
 }
@@ -508,7 +806,7 @@ async function disableAutoUpdate() {
   }
 }
 
-/** 启用实时源码更新：后端要求站长 + 当前登录密码，这里只负责提交与错误展示 */
+/** 启用：自动更新直接提交；实时源码更新密码通过后先走「目录设置 → 一键部署」，部署完成后再启用 */
 async function submitWatchEnable() {
   if (watchSubmitting.value) return
   if (watchPurpose.value === 'watch' && watchConfirmSeconds.value > 0) return
@@ -516,18 +814,19 @@ async function submitWatchEnable() {
     void MessagePlugin.warning(t('admin.updateWatchPasswordRequired'))
     return
   }
+  if (watchPurpose.value === 'watch') {
+    // 密码只在前端暂存（submitWatchDirs 提交一键部署、finishWatchBootstrap 启用时
+    // 由后端分别校验）。这里只关弹框停倒计时，绝不能清空密码。
+    dismissWatchPassword()
+    openWatchDirs()
+    return
+  }
   watchSubmitting.value = true
   try {
-    if (watchPurpose.value === 'auto') {
-      await adminApi.updateAutoEnable(watchPassword.value)
-    } else {
-      await adminApi.updateWatchEnable(watchPassword.value)
-    }
+    await adminApi.updateAutoEnable(watchPassword.value)
     closeWatchPassword()
     watchVisible.value = false
-    void MessagePlugin.success(
-      t(watchPurpose.value === 'auto' ? 'admin.autoUpdateEnabled' : 'admin.updateWatchEnabled'),
-    )
+    void MessagePlugin.success(t('admin.autoUpdateEnabled'))
     await fetchUpdateStatus()
   } catch (e) {
     void MessagePlugin.error(te(e))
@@ -553,13 +852,13 @@ function stopUpdatePolling() {
   }
 }
 
-/** 只要停留在更新/系统设置页签就每 2 秒轮询（watcher 状态实时刷新）；离开页签立即停 */
+/** 只要停留在更新/系统设置页签就每 5 秒轮询（watcher 状态实时刷新）；离开页签立即停 */
 function scheduleUpdatePolling() {
   stopUpdatePolling()
   if (tab.value !== 'updates' && tab.value !== 'settings') return
   updateTimer = setTimeout(() => {
     void fetchUpdateStatus()
-  }, 2000)
+  }, 5000)
 }
 
 async function fetchUpdateStatus() {
@@ -1760,7 +2059,8 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           :watch-result="watchState?.result ?? ''"
           :watch-last-error="watchState?.lastError ?? ''"
           :watch-skip-reason="watchState?.skipReason ?? ''"
-        />
+        >
+          <template #before-save>
         <!-- 实时源码更新 watch 区块（依赖 updateStatus，留在父组件） -->
         <section v-if="updateStatus && watchState?.hostScoped" class="mc-settings">
           <div class="mc-settings__head">
@@ -1824,14 +2124,78 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </p>
           <p v-if="updateLoadFailed" class="mc-settings__warn">{{ updateLoadError }}</p>
         </section>
+          </template>
+        </AdminSettingsPanel>
       </div>
 
       <!-- 在线更新（图形化） -->
       <div v-if="tab === 'updates'" class="mc-admin__panel" role="tabpanel">
         <p class="mc-admin__hint text-placeholder">{{ t('admin.updateHint') }}</p>
 
-        <!-- 部署方式不支持 -->
-        <div v-if="updateStatus && !updateAvailable" class="mc-admin__update-block">
+        <!-- 当前部署方式 -->
+        <div v-if="updateStatus" class="mc-admin__update-block">
+          <div class="mc-admin__update-row">
+            <span>{{ t('admin.updateDeployLabel') }}</span>
+            <span class="num">{{ deployLabel }}</span>
+          </div>
+        </div>
+
+        <!-- GitHub 账号（OAuth 登录后显示用户名） -->
+        <div v-if="updateStatus && updateGithub" class="mc-admin__update-block">
+          <div class="mc-admin__update-row">
+            <span>{{ t('admin.updateGithubTitle') }}</span>
+            <span class="num">
+              <template v-if="updateGithub.loggedIn">
+                <img
+                  v-if="updateGithub.avatarUrl"
+                  :src="updateGithub.avatarUrl"
+                  alt="GitHub"
+                  style="width: 18px; height: 18px; border-radius: 50%; vertical-align: middle; margin-right: 6px"
+                />
+                <span>{{ updateGithub.login || '-' }}</span>
+              </template>
+              <template v-else-if="updateGithub.configured">
+                {{ t('admin.updateGithubNotLoggedIn') }}
+              </template>
+              <template v-else>
+                {{ t('admin.updateGithubNotConfigured') }}
+              </template>
+            </span>
+          </div>
+          <div class="mc-admin__ops">
+            <UiButton
+              v-if="updateGithub.configured && !updateGithub.loggedIn"
+              size="small"
+              theme="primary"
+              @click="githubLogin"
+            >
+              {{ t('admin.updateGithubLogin') }}
+            </UiButton>
+            <UiButton
+              v-else-if="updateGithub.loggedIn"
+              size="small"
+              variant="outline"
+              theme="danger"
+              @click="githubLogout"
+            >
+              {{ t('admin.updateGithubLogout') }}
+            </UiButton>
+            <UiButton size="small" variant="outline" @click="openGithubConfig">
+              {{ t('admin.updateGithubConfigure') }}
+            </UiButton>
+          </div>
+        </div>
+
+        <!-- Docker 部署：在线更新不可用 -->
+        <div v-if="updateStatus && isDockerDeploy" class="mc-admin__update-block">
+          <p class="text-placeholder">{{ t('admin.updateUnavailable') }}</p>
+        </div>
+
+        <!-- 其他部署方式但服务端判定不可在线更新（如未配置更新源） -->
+        <div
+          v-else-if="updateStatus && !updateAvailable"
+          class="mc-admin__update-block"
+        >
           <p class="text-placeholder">{{ t('admin.updateUnavailable') }}</p>
         </div>
 
@@ -1845,7 +2209,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               <span>{{ t('admin.updatePhase') }}</span>
               <span class="num">
                 <UiTag
-                  :theme="updateStatus.phase === 'failed' ? 'danger' : updateBusy ? 'warning' : 'success'"
+                  :theme="updateStatus.phase === 'failed' ? 'danger' : updateBusy || updateStatus.phase === 'restart_skipped' ? 'warning' : 'success'"
                   variant="light"
                   size="small"
                 >
@@ -1883,6 +2247,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           <!-- 编译完成→替换→重启：明确告知短暂断连，页面会自动重连 -->
           <div v-if="updateStatus.phase === 'restarting'" class="mc-admin__update-restarting">
             {{ t('admin.updateRestarting') }}
+          </div>
+          <!-- 产物已安装但无法自动重启（裸机部署）：必须提示手动重启，不能显示「更新完成」 -->
+          <div v-else-if="updateStatus.phase === 'restart_skipped'" class="mc-admin__update-restarting">
+            {{ t('admin.updateRestartSkipped') }}
           </div>
           <!-- 源码模式编译中：产物全部生成后才原子替换并重启，此时页面仍然可用 -->
           <div v-else-if="updateStatus.phase === 'building' || updateStatus.phase === 'pulling'" class="mc-admin__hint">
@@ -1958,12 +2326,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </div>
 
           <!-- 实时源码编译更新（调试）：默认关闭，启用需站长密码 -->
-          <div v-if="watchState?.hostScoped" class="mc-admin__update-block">
+          <div v-if="watchState" class="mc-admin__update-block">
             <div class="mc-admin__update-row">
               <span>{{ t('admin.updateWatchTitle') }}</span>
               <span class="num">
                 <UiTag
-                  :theme="watchState?.enabled ? 'success' : watchState?.available ? 'default' : 'danger'"
+                  :theme="watchState?.enabled ? 'success' : watchState?.available ? 'default' : 'warning'"
                   variant="light"
                   size="small"
                 >
@@ -1998,30 +2366,32 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
                 <span>{{ t('admin.updateWatchError') }}</span>
                 <span class="mc-admin__audit-detail">{{ watchState?.lastError }}</span>
               </div>
-              <div class="mc-admin__ops">
-                <UiButton
-                  v-if="!watchState?.enabled"
-                  size="small"
-                  theme="primary"
-                  @click="openWatchDialog"
-                >
-                  {{ t('admin.updateWatchEnable') }}
-                </UiButton>
-                <UiButton
-                  v-else
-                  size="small"
-                  variant="outline"
-                  theme="danger"
-                  :disabled="updateBusy"
-                  @click="disableWatch"
-                >
-                  {{ t('admin.updateWatchDisable') }}
-                </UiButton>
-              </div>
             </template>
             <p v-else class="mc-admin__hint text-placeholder">
               {{ watchState?.skipReason || t('admin.updateWatchUnavailable') }}
             </p>
+            <!-- 启用/停用：Docker 之外都展示启用入口；未就绪时由 openWatchDialog 引导一键部署 -->
+            <div class="mc-admin__ops">
+              <UiButton
+                v-if="!watchState?.enabled"
+                size="small"
+                theme="primary"
+                :disabled="updateBusy || isDockerDeploy"
+                @click="openWatchDialog"
+              >
+                {{ t('admin.updateWatchEnable') }}
+              </UiButton>
+              <UiButton
+                v-else
+                size="small"
+                variant="outline"
+                theme="danger"
+                :disabled="updateBusy"
+                @click="disableWatch"
+              >
+                {{ t('admin.updateWatchDisable') }}
+              </UiButton>
+            </div>
           </div>
 
           <!-- 检查结果 -->
@@ -2213,6 +2583,106 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
       />
     </UiDialog>
 
+    <!-- 二进制部署：开启实时源码更新前的额外确认（会拉取全量源码） -->
+    <UiDialog
+      v-model:visible="watchDeployConfirmVisible"
+      :header="t('admin.updateWatchDeployConfirmTitle')"
+      :confirm-btn="{ content: t('common.confirm'), theme: 'primary' }"
+      @confirm="confirmWatchDeployConfirm"
+      @close="closeWatchDeployConfirm"
+    >
+      <p>{{ t('admin.updateWatchDeployConfirmBody') }}</p>
+    </UiDialog>
+
+    <!-- 实时源码更新：源码 / 编译物 / 前端页面存储目录设置，确认后触发一键部署 -->
+    <UiDialog
+      v-model:visible="watchDirsVisible"
+      :header="t('admin.updateDirsTitle')"
+      width="560px"
+      :confirm-disabled="watchDirsSubmitting"
+      :confirm-btn="{ content: t('admin.updateDirsSubmit'), theme: 'primary' }"
+      @confirm="submitWatchDirs"
+      @close="closeWatchDirs"
+    >
+      <div class="mc-admin__watch-dirs">
+        <p class="mc-admin__hint">{{ t('admin.updateDirsHint') }}</p>
+        <label class="mc-admin__watch-dirs-row">
+          <span>{{ t('admin.updateDirsSource') }}</span>
+          <UiInput v-model="dirSourceInput" :placeholder="t('admin.updateDirsSourcePlaceholder')" />
+        </label>
+        <label class="mc-admin__watch-dirs-row">
+          <span>{{ t('admin.updateDirsBinary') }}</span>
+          <UiInput v-model="dirBinaryInput" :placeholder="t('admin.updateDirsBinaryPlaceholder')" />
+        </label>
+        <label class="mc-admin__watch-dirs-row">
+          <span>{{ t('admin.updateDirsFrontend') }}</span>
+          <UiInput v-model="dirFrontendInput" :placeholder="t('admin.updateDirsFrontendPlaceholder')" />
+        </label>
+      </div>
+    </UiDialog>
+
+    <!-- GitHub 账号配置：OAuth App 凭据 + 个人访问令牌（PAT）直连 -->
+    <UiDialog
+      v-model:visible="githubConfigVisible"
+      :header="t('admin.updateGithubConfigTitle')"
+      width="560px"
+      :footer="false"
+      @close="closeGithubConfig"
+    >
+      <div class="mc-admin__watch-dirs">
+        <p class="mc-admin__hint">{{ t('admin.updateGithubConfigHint') }}</p>
+        <label class="mc-admin__watch-dirs-row">
+          <span>{{ t('admin.updateGithubClientId') }}</span>
+          <UiInput
+            v-model="githubClientIdInput"
+            :placeholder="t('admin.updateGithubClientIdPlaceholder')"
+          />
+        </label>
+        <label class="mc-admin__watch-dirs-row">
+          <span>{{ t('admin.updateGithubClientSecret') }}</span>
+          <UiInput
+            v-model="githubClientSecretInput"
+            type="password"
+            :placeholder="t('admin.updateGithubClientSecretPlaceholder')"
+          />
+        </label>
+        <div class="mc-admin__ops">
+          <UiButton
+            size="small"
+            theme="primary"
+            :loading="githubAppSubmitting"
+            @click="saveGithubApp"
+          >
+            {{ t('admin.updateGithubAppSave') }}
+          </UiButton>
+        </div>
+        <label class="mc-admin__watch-dirs-row">
+          <span>{{ t('admin.updateGithubToken') }}</span>
+          <UiInput
+            v-model="githubTokenInput"
+            type="password"
+            :placeholder="t('admin.updateGithubTokenPlaceholder')"
+          />
+        </label>
+        <div class="mc-admin__ops">
+          <UiButton
+            size="small"
+            variant="outline"
+            :loading="githubTokenSubmitting"
+            @click="connectGithubToken"
+          >
+            {{ t('admin.updateGithubTokenConnect') }}
+          </UiButton>
+        </div>
+        <p class="mc-admin__hint">
+          <template v-if="updateGithub?.loggedIn">
+            GitHub：{{ updateGithub.login || '-' }}
+          </template>
+          <template v-else>{{ t('admin.updateGithubNotLoggedIn') }}</template>
+        </p>
+      </div>
+    </UiDialog>
+
     <!-- 封禁弹窗 -->
     <UiDialog v-model:visible="banVisible" :header="t('admin.banTitle')" @confirm="doBan">
       <div class="mc-admin__ban">
@@ -2308,20 +2778,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 </template>
 
 <style scoped>
-.mc-settings__grid--policy {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-@media (max-width: 720px) {
-  .mc-settings__grid--policy {
-    grid-template-columns: 1fr;
-  }
-}
+
 .mc-admin {
   /* 后台是数据密集页：栅格 wide 档（1440）留出统计卡与表格的呼吸空间 */
   max-width: var(--mc-container-wide);
   margin: 0 auto;
   padding: var(--mc-sp-8) var(--mc-gutter) var(--mc-sp-12);
 }
+
 
 .mc-admin__header {
   display: flex;
@@ -2331,12 +2795,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin-bottom: 20px;
 }
 
+
 .mc-admin__brand {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
 }
+
 
 .mc-admin__brand-icon {
   width: 40px;
@@ -2350,10 +2816,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-brand-color);
 }
 
+
 .mc-admin__brand-icon > svg {
   width: 20px;
   height: 20px;
 }
+
 
 .mc-admin__header h2 {
   margin: 0;
@@ -2362,17 +2830,20 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   letter-spacing: -0.01em;
 }
 
+
 .mc-admin__brand p {
   margin: 2px 0 0;
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
 
+
 .mc-admin__header-right {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
 
 .mc-admin__build {
   display: inline-flex;
@@ -2386,11 +2857,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
 }
 
+
 .mc-admin__user {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
 
 .mc-admin__ops {
   display: flex;
@@ -2399,13 +2872,16 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 2px 4px;
 }
 
+
 .mc-admin__ops > * {
   flex-shrink: 0;
 }
 
+
 .mc-admin__tabs {
   margin-top: 4px;
 }
+
 
 /* 分段页签：选中态是唯一品牌重心，未选中降为次级文字 */
 .mc-admin__tabbar {
@@ -2418,6 +2894,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-radius: var(--mc-radius-md);
   background: var(--td-bg-color-secondarycontainer);
 }
+
 
 .mc-admin__tab {
   display: inline-flex;
@@ -2438,16 +2915,19 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     opacity var(--mc-dur-instant) var(--mc-ease-out);
 }
 
+
 .mc-admin__tab > svg {
   width: 15px;
   height: 15px;
 }
+
 
 .mc-admin__tab:hover {
   color: var(--td-text-color-primary);
   background: var(--td-bg-color-container-hover);
   opacity: 1;
 }
+
 
 .mc-admin__tab.is-active {
   color: var(--td-text-color-anti);
@@ -2457,10 +2937,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   box-shadow: var(--mc-shadow-1);
 }
 
+
 .mc-admin__tab:focus-visible {
   outline: 2px solid var(--td-brand-color);
   outline-offset: 2px;
 }
+
 
 .mc-admin__panel-head {
   display: flex;
@@ -2472,12 +2954,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
+
 .mc-admin__panel-heading {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
+
 
 .mc-admin__panel-icon {
   width: 18px;
@@ -2486,11 +2970,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-brand-color);
 }
 
+
 .mc-admin__panel-head h3 {
   margin: 0;
   font-size: var(--mc-fs-title);
   font-weight: 600;
 }
+
 
 .mc-admin__panel-head p {
   margin: 2px 0 0;
@@ -2498,12 +2984,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-secondary);
 }
 
+
 .mc-admin__panel-meta {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
 }
+
 
 .mc-admin__role-pill {
   display: inline-flex;
@@ -2517,16 +3005,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
 }
 
+
 .mc-admin__role-pill > svg {
   width: 13px;
   height: 13px;
 }
 
-.mc-admin__hint {
-  margin: 0 0 12px;
-  font-size: 12px;
-  line-height: 1.5;
-}
 
 /* 每个页签的内容收进一块卡片，页面背景变化时仍有稳定的阅读面 */
 .mc-admin__panel {
@@ -2537,6 +3021,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   box-shadow: var(--mc-shadow-1);
 }
 
+
 .mc-admin__empty {
   display: flex;
   flex-direction: column;
@@ -2546,6 +3031,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-placeholder);
 }
 
+
 /* 服务端插件 manifest 安装区 */
 .mc-serverplugins__install {
   display: flex;
@@ -2553,6 +3039,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 12px;
   margin: 4px 0 16px;
 }
+
 
 .mc-serverplugins__field {
   flex: 1;
@@ -2563,6 +3050,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
+
 
 .mc-serverplugins__textarea {
   width: 100%;
@@ -2578,6 +3066,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--td-bg-color-page);
   color: var(--td-text-color-primary);
 }
+
 
 /* 自绘文件选择框：外框与 textarea 同风格，原生 input 整层透明覆盖，点击即选文件 */
 .mc-serverplugins__file {
@@ -2597,11 +3086,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     box-shadow 0.2s;
 }
 
+
 .mc-serverplugins__file:hover,
 .mc-serverplugins__file:focus-within {
   border-color: var(--td-brand-color);
   box-shadow: 0 0 0 2px var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
 }
+
 
 .mc-serverplugins__filename {
   flex: 1;
@@ -2612,9 +3103,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-primary);
 }
 
+
 .mc-serverplugins__file.is-empty .mc-serverplugins__filename {
   color: var(--td-text-color-placeholder);
 }
+
 
 .mc-serverplugins__filebtn {
   flex: none;
@@ -2630,6 +3123,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
 }
 
+
 .mc-serverplugins__fileinput {
   position: absolute;
   inset: 0;
@@ -2639,19 +3133,23 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   cursor: pointer;
 }
 
+
 .mc-admin__empty > svg {
   width: 24px;
   height: 24px;
 }
+
 
 .mc-admin__empty p {
   margin: 0;
   font-size: var(--mc-fs-sm);
 }
 
+
 .mc-admin__plugin-name {
   font-weight: 500;
 }
+
 
 /* 数字列右对齐 + 等宽 */
 .mc-admin__num {
@@ -2660,11 +3158,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-variant-numeric: tabular-nums;
 }
 
+
 .mc-admin__ban {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
+
 
 /* 表头回归数据本身：无色带、12px 常规灰字 */
 .mc-admin :deep(.t-table__header th) {
@@ -2676,26 +3176,32 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
+
 .mc-admin :deep(.t-table__header th:first-child) {
   border-top-left-radius: var(--mc-radius-sm);
 }
 
+
 .mc-admin :deep(.t-table__header th:last-child) {
   border-top-right-radius: var(--mc-radius-sm);
 }
+
 
 .mc-admin :deep(.t-table td) {
   font-variant-numeric: tabular-nums;
   border-bottom-color: var(--mc-hairline);
 }
 
+
 .mc-admin :deep(.t-table__row--hover:hover > td) {
   background: var(--td-bg-color-container-hover);
 }
 
+
 .mc-admin :deep(.t-pagination) {
   margin-top: 12px;
 }
+
 
 /* ===== 概览统计 ===== */
 .mc-admin__stats {
@@ -2706,9 +3212,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   transition: opacity var(--mc-dur-fast) var(--mc-ease-out);
 }
 
+
 .mc-admin__stats.is-loading {
   opacity: 0.55;
 }
+
 
 .mc-admin__stat {
   --stat-accent: var(--td-brand-color);
@@ -2727,22 +3235,27 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     box-shadow var(--mc-dur-fast) var(--mc-ease-out);
 }
 
+
 .mc-admin__stat--success {
   --stat-accent: var(--td-success-color);
 }
+
 
 .mc-admin__stat--warning {
   --stat-accent: var(--td-warning-color);
 }
 
+
 .mc-admin__stat--danger {
   --stat-accent: var(--td-error-color);
 }
+
 
 .mc-admin__stat:hover {
   border-color: var(--stat-accent);
   box-shadow: var(--mc-shadow-1);
 }
+
 
 .mc-admin__stat-head {
   display: flex;
@@ -2751,6 +3264,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 8px;
 }
 
+
 .mc-admin__stat-icon {
   width: 16px;
   height: 16px;
@@ -2758,10 +3272,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--stat-accent);
 }
 
+
 .mc-admin__stat-label {
   font-size: 12px;
   color: var(--td-text-color-secondary);
 }
+
 
 .mc-admin__stat-value {
   font-size: var(--mc-fs-display);
@@ -2770,10 +3286,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-variant-numeric: tabular-nums;
 }
 
+
 .mc-admin__stat-sub {
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
+
 
 .mc-admin__stat-accent {
   position: absolute;
@@ -2785,6 +3303,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--stat-accent);
   opacity: 0.55;
 }
+
 
 /* ===== 筛选栏 ===== */
 .mc-admin__filters {
@@ -2799,192 +3318,25 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--td-bg-color-page);
 }
 
+
 .mc-admin__search {
   flex: 1;
   min-width: 200px;
   max-width: 360px;
 }
 
+
 .mc-admin__filter-select {
   width: 132px;
   flex-shrink: 0;
 }
 
+
 @media (max-width: 479px) {
   .mc-admin__filter-select {
     width: 100%;
-  }
-}
+  }}
 
-/* ===== 系统设置 ===== */
-.mc-settings {
-  padding: 16px 18px;
-  margin-bottom: 14px;
-  border: 1px solid var(--mc-hairline);
-  border-radius: var(--mc-radius-lg);
-  background: var(--td-bg-color-page);
-}
-
-.mc-settings:last-of-type {
-  margin-bottom: 0;
-}
-
-.mc-settings__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.mc-settings__title {
-  margin: 0;
-  font-size: var(--mc-fs-emphasis);
-  font-weight: 600;
-}
-
-.mc-settings__desc {
-  margin: 0 0 12px;
-  font-size: var(--mc-fs-sm);
-  line-height: 1.5;
-}
-
-.mc-settings__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px 16px;
-}
-
-.mc-settings__field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: var(--mc-fs-sm);
-  color: var(--td-text-color-secondary);
-}
-
-/* UiInput 根元素会带上本组件的 scope id，可直接命中。
-   设置页的输入框密排在卡片上，bg-surface 与卡片同色、8% 白的边框几乎看不见，
-   改成"凹下"的底色 + 更明显的描边，边界才清楚。 */
-.mc-settings__field > div {
-  background: var(--td-bg-color-page);
-  border-color: var(--td-component-border);
-}
-
-.mc-settings__textarea {
-  width: 100%;
-  min-height: 100px;
-  resize: vertical;
-  padding: 8px 10px;
-  border: 1px solid var(--td-component-border);
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-bg-color-container);
-  color: var(--td-text-color-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  outline: none;
-}
-
-.mc-settings__textarea:focus {
-  /* 聚焦态由边框色承担（输入类控件的等价 ring），故上面去默认轮廓 */
-  border-color: var(--td-brand-color);
-}
-
-.mc-settings__field--wide {
-  grid-column: 1 / -1;
-}
-
-/* 运维：附件统计与备份列表 */
-.mc-ops__stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.mc-ops__stat {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--td-component-border);
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-bg-color-container);
-}
-
-.mc-ops__stat span {
-  font-size: 12px;
-  color: var(--td-text-color-secondary);
-}
-
-.mc-ops__stat b {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--td-text-color-primary);
-}
-
-.mc-ops__dir {
-  margin: 10px 0 0;
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.mc-ops__backups {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
-}
-
-.mc-ops__backup {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 10px;
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-bg-color-container);
-  font-size: 13px;
-}
-
-.mc-ops__backup-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mc-settings__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.mc-settings__test-to {
-  width: 260px;
-}
-
-.mc-settings__warn {
-  margin: 10px 0 0;
-  font-size: var(--mc-fs-sm);
-  color: var(--td-warning-color);
-}
-
-/* 密钥已设置：浅色小字，避免与「必填」类提示混淆 */
-.mc-settings__hint {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--td-success-color);
-}
-
-/* 说明性小字：中性色，与上面「密钥已设置」的绿色成功态区分 */
-.mc-settings__note {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--td-text-color-placeholder);
-}
 
 /* 邀请码管理 */
 .mc-invites__create {
@@ -2995,12 +3347,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin-bottom: 12px;
 }
 
+
 .mc-invites__list {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-top: 16px;
 }
+
 
 .mc-invites__row {
   display: flex;
@@ -3010,6 +3364,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
   font-size: var(--mc-fs-sm);
 }
+
 
 .mc-invites__code {
   flex: 1;
@@ -3027,9 +3382,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
 }
 
+
 .mc-invites__code:hover {
   text-decoration: underline;
 }
+
 
 .mc-invites__uses,
 .mc-invites__date,
@@ -3038,23 +3395,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-size: var(--mc-fs-caption);
 }
 
+
 .mc-invites__empty {
   margin: 40px 0;
   text-align: center;
 }
 
-/* 开关 + 说明文字同行 */
-.mc-settings__switch-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  font-size: var(--mc-fs-sm);
-}
-
-.mc-settings__save {
-  padding-top: 16px;
-}
 
 /* ===== 全站公告 ===== */
 .mc-admin__announce {
@@ -3070,6 +3416,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     var(--td-bg-color-container);
 }
 
+
 .mc-admin__announce-icon {
   width: 32px;
   height: 32px;
@@ -3082,10 +3429,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-brand-color);
 }
 
+
 .mc-admin__announce-body {
   flex: 1;
   min-width: 0;
 }
+
 
 .mc-admin__announce-head h3 {
   margin: 0;
@@ -3093,11 +3442,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-weight: 600;
 }
 
+
 .mc-admin__announce-head p {
   margin: 2px 0 10px;
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
+
 
 .mc-admin__announce-form {
   display: flex;
@@ -3105,10 +3456,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 10px;
 }
 
+
 .mc-admin__announce-form > :first-child {
   flex: 1;
   min-width: 0;
 }
+
 
 /* ===== 审计详情列（超长省略） ===== */
 .mc-admin__audit-detail {
@@ -3120,6 +3473,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   vertical-align: bottom;
 }
 
+
 /* ===== 在线更新 ===== */
 .mc-admin__update-block {
   display: flex;
@@ -3130,30 +3484,36 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border: 1px solid var(--mc-hairline);
   border-radius: var(--mc-radius-md);
 }
+
 .mc-admin__watch-warn {
   display: flex;
   flex-direction: column;
   gap: 10px;
   line-height: 1.7;
 }
+
 .mc-admin__watch-warn-ask {
   font-weight: 600;
   color: var(--td-text-color-primary);
 }
+
 .mc-admin__watch-warn-count {
   color: var(--td-error-color, #d54941);
   font-variant-numeric: tabular-nums;
 }
+
 .mc-admin__update-row {
   display: flex;
   gap: 12px;
   align-items: baseline;
 }
+
 .mc-admin__update-row > span:first-child {
   color: var(--td-text-color-placeholder);
   flex-shrink: 0;
   min-width: 90px;
 }
+
 .mc-admin__update-progress {
   position: relative;
   height: 22px;
@@ -3161,12 +3521,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-radius: 999px;
   background: var(--td-bg-color-component);
 }
+
 .mc-admin__update-progress-bar {
   height: 100%;
   border-radius: inherit;
   background: var(--td-brand-color);
   transition: width 0.2s ease;
 }
+
 .mc-admin__update-progress > span {
   position: absolute;
   inset: 0;
@@ -3175,6 +3537,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   justify-content: center;
   font-size: 12px;
 }
+
 .mc-admin__update-assets {
   display: flex;
   flex-direction: column;
@@ -3182,6 +3545,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   max-height: 160px;
   overflow: auto;
 }
+
 .mc-admin__update-log {
   margin: 0;
   padding: 12px 14px;
@@ -3195,6 +3559,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--td-bg-color-secondarycontainer);
   border-radius: var(--mc-radius-md);
 }
+
 .mc-admin__update-restarting {
   padding: 10px 14px;
   border-radius: var(--mc-radius-md);
@@ -3203,10 +3568,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-size: 13px;
   line-height: 1.6;
 }
+
 .mc-admin__update-log-notice {
   color: var(--td-text-color-placeholder);
   font-size: 12px;
 }
+
 .mc-admin__update-jobs {
   display: flex;
   flex-direction: column;
@@ -3214,6 +3581,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   max-height: 220px;
   overflow: auto;
 }
+
 .mc-admin__update-job {
   display: flex;
   align-items: center;
@@ -3227,18 +3595,22 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   text-align: left;
   cursor: pointer;
 }
+
 .mc-admin__update-job:hover,
 .mc-admin__update-job.is-active {
   background: var(--td-bg-color-component);
 }
+
 .mc-admin__update-notes {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+
 .mc-admin__update-notes > .mc-admin__update-row > span:first-child {
   color: var(--td-text-color-placeholder);
 }
+
 .mc-admin__update-notes-body {
   margin: 0;
   padding: 10px 12px;
@@ -3253,6 +3625,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-radius: var(--mc-radius-md);
 }
 
+
 /* ===== 用户详情 ===== */
 .mc-admin__detail-head {
   display: flex;
@@ -3262,12 +3635,14 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
+
 .mc-admin__detail-edit {
   display: grid;
   gap: 10px;
   padding: 14px 0;
   border-bottom: 1px solid var(--mc-hairline);
 }
+
 
 .mc-admin__detail-field {
   display: grid;
@@ -3276,11 +3651,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-size: 12px;
 }
 
+
 .mc-admin__detail-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
+
 
 .mc-admin__detail-id {
   display: flex;
@@ -3290,9 +3667,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   min-width: 0;
 }
 
+
 .mc-admin__detail-id strong {
   font-size: 16px;
 }
+
 
 .mc-admin__detail-grid {
   display: grid;
@@ -3301,17 +3680,20 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin: 16px 0 0;
 }
 
+
 .mc-admin__detail-grid dt {
   font-size: 12px;
   color: var(--mc-text-faint);
   margin-bottom: 2px;
 }
 
+
 .mc-admin__detail-grid dd {
   margin: 0;
   font-size: 16px;
   font-weight: 500;
 }
+
 
 .mc-admin__detail-ban {
   margin: 16px 0 0;
@@ -3323,11 +3705,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   line-height: 1.6;
 }
 
+
 @media (max-width: 1023px) {
   .mc-admin__stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
+  }}
+
 
 @media (max-width: 479px) {
   .mc-admin {
@@ -3370,13 +3753,242 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
   .mc-admin__detail-grid {
     grid-template-columns: 1fr;
-  }
+  }}
+</style>
+/* ===== 系统设置（AdminSettingsPanel 子组件共用，故不使用 scoped） ===== */
+<style>
+
+.mc-settings__grid--policy {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+
+@media (max-width: 720px) {
+  .mc-settings__grid--policy {
+    grid-template-columns: 1fr;
+  }}
+
+
+.mc-admin__hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+
+/* ===== 系统设置 ===== */
+.mc-settings {
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border: 1px solid var(--mc-hairline);
+  border-radius: var(--mc-radius-lg);
+  background: var(--td-bg-color-page);
+}
+
+
+.mc-settings:last-of-type {
+  margin-bottom: 0;
+}
+
+
+.mc-settings__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+
+.mc-settings__title {
+  margin: 0;
+  font-size: var(--mc-fs-emphasis);
+  font-weight: 600;
+}
+
+
+.mc-settings__desc {
+  margin: 0 0 12px;
+  font-size: var(--mc-fs-sm);
+  line-height: 1.5;
+}
+
+
+.mc-settings__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 16px;
+}
+
+
+.mc-settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--mc-fs-sm);
+  color: var(--td-text-color-secondary);
+}
+
+
+/* UiInput 根元素会带上本组件的 scope id，可直接命中。
+   设置页的输入框密排在卡片上，bg-surface 与卡片同色、8% 白的边框几乎看不见，
+   改成"凹下"的底色 + 更明显的描边，边界才清楚。 */
+.mc-settings__field > div {
+  background: var(--td-bg-color-page);
+  border-color: var(--td-component-border);
+}
+
+
+.mc-settings__textarea {
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+
+
+.mc-settings__textarea:focus {
+  /* 聚焦态由边框色承担（输入类控件的等价 ring），故上面去默认轮廓 */
+  border-color: var(--td-brand-color);
+}
+
+
+.mc-settings__field--wide {
+  grid-column: 1 / -1;
+}
+
+
+/* 运维：附件统计与备份列表 */
+.mc-ops__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+
+.mc-ops__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+}
+
+
+.mc-ops__stat span {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+
+.mc-ops__stat b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+
+.mc-ops__dir {
+  margin: 10px 0 0;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+
+.mc-ops__backups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+
+.mc-ops__backup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  font-size: 13px;
+}
+
+
+.mc-ops__backup-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+.mc-settings__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+
+.mc-settings__test-to {
+  width: 260px;
+}
+
+
+.mc-settings__warn {
+  margin: 10px 0 0;
+  font-size: var(--mc-fs-sm);
+  color: var(--td-warning-color);
+}
+
+
+/* 密钥已设置：浅色小字，避免与「必填」类提示混淆 */
+.mc-settings__hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--td-success-color);
+}
+
+
+/* 说明性小字：中性色，与上面「密钥已设置」的绿色成功态区分 */
+.mc-settings__note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--td-text-color-placeholder);
+}
+
+
+/* 开关 + 说明文字同行 */
+.mc-settings__switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: var(--mc-fs-sm);
+}
+
+
+.mc-settings__save {
+  padding-top: 16px;
+}
+
 
 /* 邮件模板列表（SMTP 本地 HTML） */
 .mc-settings__loading {
   padding: var(--mc-sp-3) 0;
 }
+
 
 .mail-template-list {
   display: grid;
@@ -3385,6 +3997,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   padding: 0;
   list-style: none;
 }
+
 
 .mail-template-row {
   display: flex;
@@ -3395,10 +4008,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
+
 .mail-template-row:last-child {
   padding-bottom: 0;
   border-bottom: none;
 }
+
 
 .mail-template-row__info {
   display: flex;
@@ -3408,10 +4023,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   min-width: 0;
 }
 
+
 .mail-template-row__title {
   font-size: var(--mc-fs-body);
   color: var(--td-text-color-primary);
 }
+
 
 .mail-template-row__file {
   font-family: var(--mc-font-mono);
@@ -3419,19 +4036,23 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--mc-text-faint);
 }
 
+
 .mail-template-row__state {
   font-size: var(--mc-fs-caption);
   color: var(--mc-text-faint);
 }
 
+
 .mail-template-row__state.is-ok {
   color: var(--td-success-color);
 }
+
 
 .mail-template-status {
   font-size: var(--mc-fs-caption);
   color: var(--td-text-color-secondary);
 }
+
 
 .settings-skeleton {
   height: 88px;
@@ -3440,15 +4061,18 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   animation: mail-template-pulse 1.6s var(--mc-ease-out) infinite;
 }
 
+
 @keyframes mail-template-pulse {
   50% {
     opacity: 0.55;
   }
 }
 
+
 @media (prefers-reduced-motion: reduce) {
   .settings-skeleton {
     animation: none;
-  }
-}
+  }}
+
 </style>
+

@@ -8,8 +8,16 @@
 
 ## [未发布]
 
+### 新增
+
+- **版本更新页：部署方式识别、一键部署与实时源码更新（默认关闭）**：新增 `UPDATE_SOURCE_DIR` / `UPDATE_BINARY_DIR` / `UPDATE_FRONTEND_DIR` / `UPDATE_GIT_URL` / `UPDATE_UNIT` 配置与 systemd 单元自动探测，版本更新页展示部署方式（源码 / 二进制 / Docker）与目录设置；支持一键部署（确认弹窗倒计时 → 站长密码校验 → 实时进度）；「实时源码更新」区块位于「保存设置」按钮上方，开启前有风险提示与密码校验，开启后每 120 秒检查 GitHub 并自动更新。
+- **GitHub 账号绑定**：版本更新页可配置 GitHub OAuth App 的 Client ID / Client Secret，或直接填写个人访问令牌（PAT）连接；连接后显示 GitHub 用户名与头像，凭据仅存本机会话文件（0600）。
+
 ### 修复
 
+- **系统设置页样式丢失**：`AdminSettingsPanel` 拆为子组件后，`.mc-settings*` 等规则仍在父组件 `scoped` 样式块内，子组件内部元素匹配不到，设置页各分区版式崩坏；现将相关规则移入非 scoped 的 `<style>` 块。
+- **登录设备 IP 显示为 `127.0.0.1:端口`**：WS 握手时把 `r.RemoteAddr`（回环地址 + 临时端口）写回 `user_sessions.ip`，现改用 `ClientIP()`；前端同时剥离端口，回环地址仍显示「本机」。
+- **后台保存 SMTP 设置会清掉腾讯云 SES 的 region / 发件人**：`reloadSMTP` 不再用数据库空值覆盖 `TENCENT_SES_*` 环境变量。
 - **WS 连接复核 panic 不再永久阻塞等待者**：`connStateFlights.Do` 的 leader 执行复核时若发生 panic（或 `runtime.Goexit`），此前不会清理 in-flight 项也不会关闭 `done`，同会话其它连接会永久阻塞在 `<-c.done`。现在 defer 统一回收并唤醒等待者，把异常转换为控制面错误，leader 与等待者拿到同一份失败结果，按「查询失败不缓存」在下一帧重试。新增 race 回归测试覆盖 16 个并发等待者、leader 错误返回与同键重新发起；无需数据库迁移。
 
 ### 性能

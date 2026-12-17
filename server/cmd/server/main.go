@@ -191,6 +191,16 @@ func main() {
 		// 日志目录必须先于模式日志设置：更新方式偏好持久化在 DATA_DIR/logs/update-mode，
 		// 否则启动日志里的 mode 与随后几个小时的后台展示会不一致。
 		updater.SetLogDir(logDir)
+		// 目录布局与 systemd 单元探测必须先于 LoadModePref：默认更新方式取决于
+		// 「是否由 systemd 托管」，而单元名不再硬编码 modernchat@.service。
+		updater.InitDirs(service.DirOptions{
+			SourceDir:   cfg.UpdateSourceDir,
+			BinaryDir:   cfg.UpdateBinaryDir,
+			FrontendDir: cfg.UpdateFrontendDir,
+			GitURL:      cfg.UpdateGitURL,
+			Unit:        cfg.UpdateUnit,
+		})
+		updater.SetGitHubApp(cfg.GitHubClientID, cfg.GitHubClientSecret)
 		updater.LoadModePref()
 		if updater.Available() {
 			slog.Info("web update enabled", "mode", updater.Mode(), "repo", updater.Repo(), "root", updater.RootDir(), "port", updater.Port())
