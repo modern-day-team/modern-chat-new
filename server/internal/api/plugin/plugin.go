@@ -86,7 +86,11 @@ func (h *PluginHandler) Code(c *gin.Context) {
 		httpx.Fail(c, http.StatusForbidden, "插件已被站长下架")
 		return
 	}
-	c.Data(http.StatusOK, "text/javascript; charset=utf-8", []byte(p.CodeText))
+	// 同 site.go：不用 c.Data，避免 render.Data 预置 Content-Length 后 gzip 中间件
+	// 留下 Content-Encoding: gzip 却写出未压缩的小体积脚本。
+	c.Header("Content-Type", "text/javascript; charset=utf-8")
+	c.Status(http.StatusOK)
+	_, _ = c.Writer.Write([]byte(p.CodeText))
 }
 
 // Upload 上传插件文件安装（application/octet-stream，≤PLUGIN_MAX_SIZE）。

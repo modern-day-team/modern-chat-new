@@ -1698,6 +1698,28 @@ func TestGzipCompression(t *testing.T) {
 	if got := small.Header.Get("Content-Encoding"); got != "" {
 		t.Fatalf("小响应不应压缩（MinLength=1024），got %q", got)
 	}
+
+	// 4) c.Data 路径（render.Data 会预置 Content-Length）：声明 gzip 时命中
+	// gin-contrib/gzip 的 Content-Length 快路径，旧行为会留下假的 Content-Encoding: gzip
+	// 却写明文 → 浏览器 ERR_CONTENT_DECODING_FAILED。/api/site 是这条路径。
+	siteResp := fetch("/api/site", "gzip")
+	defer func() { _ = siteResp.Body.Close() }()
+	siteBody, err := io.ReadAll(siteResp.Body)
+	if err != nil {
+		t.Fatalf("read site: %v", err)
+	}
+	if got := siteResp.Header.Get("Content-Encoding"); got == "gzip" {
+		zr, err := gzip.NewReader(strings.NewReader(string(siteBody)))
+		if err != nil {
+			t.Fatalf("Content-Encoding: gzip 但响应体不是 gzip：%v", err)
+		}
+		_ = zr.Close()
+	} else if got != "" {
+		t.Fatalf("site Content-Encoding = %q", got)
+	}
+	if len(siteBody) == 0 || siteBody[0] != '{' {
+		t.Fatalf("site 响应体应为可读 JSON，got %q", siteBody)
+	}
 }
 
 // TestAdminOverview 后台概览 / 用户筛选 / 用户详情 / 强制下线。

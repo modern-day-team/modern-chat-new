@@ -68,7 +68,13 @@ func (h *SiteHandler) Get(c *gin.Context) {
 	if etag != "" {
 		c.Header("ETag", etag)
 	}
-	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+	// 不要用 c.Data：render.Data 会先设置 Content-Length，gin-contrib/gzip 的
+	// Write 见到 Content-Length 后走快路径直接写底层 ResponseWriter 而不清理已加的
+	// Content-Encoding: gzip，导致 350 字节的明文响应被标成 gzip（浏览器 ERR_CONTENT_DECODING_FAILED）。
+	// 这里不预置 Content-Length，让 gzip 中间件走缓冲分支，压缩或不压缩都能正确收尾。
+	c.Header("Content-Type", "application/json; charset=utf-8")
+	c.Status(http.StatusOK)
+	_, _ = c.Writer.Write(body)
 }
 
 // payload 返回 /api/site 的 JSON 与强 ETag。缓存命中要求
