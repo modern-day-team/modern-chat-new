@@ -21,6 +21,7 @@
 - **后台对象存储 AccessKey 显示成掩码，保存后真实 key 丢失**：设置接口此前回显 `****末4位`，前端把掩码当值回填，用户一改就变成 `****abcd新KEY`，后端又静默丢掉带 `****` 前缀的提交，库里的 AccessKey 始终为空。现在 AccessKey 完整回显（它只是身份标识，真正能签名的是 SecretKey），留空表示不修改；SecretKey 仍只写不读，用「已保存」标记。
 - **对象存储配置不完整时设置页误报「已生效」**：生效判断原先只看 endpoint + bucket，缺 AccessKey / SecretKey 时 `NewStorage` 会回退本地磁盘，页面却显示云存储已生效。现改为四项齐全才算生效。
 - **登录页缺少「注册账号」入口**：注册入口的渲染条件依赖 `site.loaded`，站点配置加载慢或加载失败时按钮始终不出现；现在不再等待站点配置加载完成（后端 `allowRegister` 仍会二次校验），入口文案由「立即注册」改为「注册账号」。
+- **站点配置接口带无效的 gzip 响应头，导致站点配置加载失败、「注册账号」入口消失**：`GET /api/site` 用 `c.Data` 写 JSON 时会预先设置 `Content-Length`，命中 gin-contrib/gzip 的 Content-Length 快速路径——`Content-Encoding: gzip` 头已经写出，响应体却是未压缩的明文，浏览器报 `ERR_CONTENT_DECODING_FAILED`，站点配置永远加载不了。现改为显式设置 `Content-Type` 后直接写响应体（不再预置 `Content-Length`），同类的插件代码接口一并修复。
 
 - **后台「发送测试邮件」在腾讯云 SES 通道下必定失败**：`Mailer.SendTest` 只要配置走 SES 就直接返回「后台不提供测试发送」，且 handler 把真实原因吞成固定的「发送失败，请检查邮件服务器配置」。现在 SES 借「通知」模板（`TENCENT_SES_TEMPLATE_NOTICE`）真实投递一封测试信，未配通知模板时才回退 SMTP / API；失败时返回通道原始错误（不回显凭证），配置错了能直接看出来。
 - **系统设置页样式丢失**：`AdminSettingsPanel` 拆为子组件后，`.mc-settings*` 等规则仍在父组件 `scoped` 样式块内，子组件内部元素匹配不到，设置页各分区版式崩坏；现将相关规则移入非 scoped 的 `<style>` 块。
