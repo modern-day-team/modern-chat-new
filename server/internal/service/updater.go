@@ -853,7 +853,9 @@ func (u *Updater) runReleaseUpdate() {
 	u.log("%s", "==> 更新完成，新版本："+tag)
 	go func() {
 		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		u.restartInstance()
+		if !u.restartInstance() {
+			u.markRestartSkipped()
+		}
 	}()
 }
 
@@ -1141,6 +1143,13 @@ func swapDir(dir string) error {
 		}
 	}
 	if err := os.Rename(dirNew, dir); err != nil {
+		// 新目录没能就位：先把旧目录原样换回来，否则线上前端页面直接丢失。
+		if _, statErr := os.Stat(dir); statErr != nil {
+			if backErr := os.Rename(dirOld, dir); backErr != nil {
+				return fmt.Errorf("切换前端目录失败（%v），且回滚旧目录失败（%v）；旧页面保留在 %s，请手动改回 %s", err, backErr, dirOld, dir)
+			}
+			return fmt.Errorf("切换前端目录失败：%v；已回滚到旧页面", err)
+		}
 		return err
 	}
 	return os.RemoveAll(dirOld)
@@ -1186,18 +1195,33 @@ func installSourceArtifactsSelective(root, webDir string, backend, frontend bool
 			hadCur = true
 		}
 		if err := os.Rename(binNew, binCur); err != nil {
+			msg := fmt.Sprintf("后端二进制替换失败：%v", err)
 			if hadCur {
-				_ = os.Rename(binBak, binCur)
+				if backErr := os.Rename(binBak, binCur); backErr != nil {
+					msg += fmt.Sprintf("；且回滚旧二进制失败（%v），旧二进制保留在 %s，请手动改回 %s", backErr, binBak, binCur)
+				}
 			}
-			return fmt.Errorf("后端二进制替换失败：%v", err)
+			return fmt.Errorf("%s", msg)
 		}
 	}
 	if frontend {
 		if err := swapDist(webDir); err != nil {
 			if backend {
-				_ = os.Rename(binCur, binNew)
+				// 前端切换失败：把刚换上的新二进制退回 .new，再把旧二进制还原；
+				// 回滚失败必须显式暴露，不能静默留下一半新一半旧的状态。
+				rollbackErrs := make([]string, 0, 2)
+				if backErr := os.Rename(binCur, binNew); backErr != nil {
+					slog.Warn("回滚新二进制失败", "err", backErr, "from", binCur, "to", binNew)
+					rollbackErrs = append(rollbackErrs, fmt.Sprintf("新二进制回滚失败（%v），保留在 %s，请手动改回 %s", backErr, binCur, binNew))
+				}
 				if hadCur {
-					_ = os.Rename(binBak, binCur)
+					if backErr := os.Rename(binBak, binCur); backErr != nil {
+						slog.Warn("回滚旧二进制失败", "err", backErr, "from", binBak, "to", binCur)
+						rollbackErrs = append(rollbackErrs, fmt.Sprintf("旧二进制回滚失败（%v），保留在 %s，请手动改回 %s", backErr, binBak, binCur))
+					}
+				}
+				if len(rollbackErrs) > 0 {
+					return fmt.Errorf("%v；二进制回滚不完整：%s", err, strings.Join(rollbackErrs, "；"))
 				}
 			}
 			return err
@@ -1215,31 +1239,52 @@ func installSourceArtifactsSelective(root, webDir string, backend, frontend bool
 // 而 polkit 0.105 的 localauthority 不加载 rules.d 下的 JS 规则、无法按 unit
 // 收窄放行，这一步通常失败；退化方案是向自身发送 SIGTERM 触发优雅停机，由
 // unit 的 Restart=always 拉起新二进制（不需要任何特权）。
-func (u *Updater) restartInstance() {
+//
+// 返回 false 表示「无法自动重启」：调用方必须据此把状态收尾为「需手动重启」，
+// 不能把任务标成更新完成（否则前端会误报新版本已生效）。
+// 返回 true 表示已重启（systemctl 成功，或已发出 SIGTERM 并等待进程退出）。
+func (u *Updater) restartInstance() bool {
 	unit := u.unitName()
 	if unit != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		out, err := u.run(ctx, u.rootDir, "systemctl", "restart", unit)
 		cancel()
 		if err == nil {
-			return
+			return true
 		}
 		u.log("!! systemctl restart %s 不可用：%s", unit, tail(out, err))
 	} else {
 		// 裸机 / nohup 部署没有 systemd 单元：SIGTERM 之后无人拉起进程，
 		// 服务会永久下线。这里只提示，绝不向自身发信号。
 		u.log("%s", "!! 未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
-		return
+		return false
 	}
 	u.log("%s", "==> 改为进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
 	if p, perr := os.FindProcess(os.Getpid()); perr == nil {
 		if serr := p.Signal(syscall.SIGTERM); serr != nil {
 			u.log("!! 发送 SIGTERM 失败：%v", serr)
+			return false
 		}
+	} else {
+		u.log("!! 获取自身进程句柄失败：%v", perr)
+		return false
 	}
 	// 优雅停机通常 1–2 秒完成；保留兜底强退，避免信号被忽略时新版本永不上线。
 	time.Sleep(20 * time.Second)
 	os.Exit(0)
+	// 不可达：os.Exit 不会返回。保留 return 只为满足签名，重启成功后进程已经退出。
+	return true
+}
+
+// markRestartSkipped 把任务收尾为「产物已安装、需手动重启」：phase 落到
+// "restart_skipped"（编译与安装确实成功，但新版本尚未生效），并清空 busy，
+// 让前端停止等待自动重连、直接展示手动重启提示。
+func (u *Updater) markRestartSkipped() {
+	u.mu.Lock()
+	u.phase = "restart_skipped"
+	u.busy = false
+	u.mu.Unlock()
+	u.log("%s", "!! 新版本已安装，但需要手动重启服务后才会生效（当前未识别到可自动重启的方式）")
 }
 
 // ==================== 源码模式 ====================
@@ -1385,9 +1430,14 @@ func (u *Updater) prepareSourceRepo() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	repoURL, err := u.sourceRepoURL()
+	if err != nil {
+		_ = os.RemoveAll(work)
+		return "", err
+	}
 	u.log("==> 克隆源码仓库到 %s", srcDir)
 	cloneInto := filepath.Join(work, "repo")
-	out, err := u.run(ctx, work, "env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--branch", "main", "--depth", "1", u.sourceRepoURL(), cloneInto)
+	out, err := u.run(ctx, work, "env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--branch", "main", "--depth", "1", repoURL, cloneInto)
 	if err != nil {
 		_ = os.RemoveAll(work)
 		return "", fmt.Errorf("git clone 失败：%s", tail(out, err))
@@ -1427,7 +1477,11 @@ func (u *Updater) gitInitInto(srcDir string) error {
 	if out, err := u.run(ctx, srcDir, "git", "init", "-b", "main"); err != nil {
 		return fmt.Errorf("git init 失败：%s", tail(out, err))
 	}
-	if out, err := u.run(ctx, srcDir, "git", "remote", "add", "origin", u.sourceRepoURL()); err != nil {
+	repoURL, err := u.sourceRepoURL()
+	if err != nil {
+		return err
+	}
+	if out, err := u.run(ctx, srcDir, "git", "remote", "add", "origin", repoURL); err != nil {
 		return fmt.Errorf("git remote 失败：%s", tail(out, err))
 	}
 	if out, err := u.run(ctx, srcDir, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
@@ -1639,10 +1693,13 @@ func (u *Updater) buildSource(srcRoot string, force bool) (installedBackend bool
 			hadCur = true
 		}
 		if err := os.Rename(binNew, binCur); err != nil {
+			msg := fmt.Sprintf("后端二进制替换失败：%v", err)
 			if hadCur {
-				_ = os.Rename(binBak, binCur)
+				if backErr := os.Rename(binBak, binCur); backErr != nil {
+					msg += fmt.Sprintf("；且回滚旧二进制失败（%v），旧二进制保留在 %s，请手动改回 %s", backErr, binBak, binCur)
+				}
 			}
-			return false, fmt.Errorf("后端二进制替换失败：%v", err)
+			return false, fmt.Errorf("%s", msg)
 		}
 		_ = os.Remove(binBak)
 		u.log("==> 服务端二进制已安装到 %s", binCur)
@@ -1704,7 +1761,9 @@ func (u *Updater) runSourceUpdate() {
 	u.log("%s", "==> 重启实例（优雅停机，客户端自动重连）")
 	go func() {
 		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		u.restartInstance()
+		if !u.restartInstance() {
+			u.markRestartSkipped()
+		}
 	}()
 }
 

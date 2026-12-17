@@ -431,17 +431,20 @@ async function pollBootstrap() {
   const prevPhase = updateStatus.value?.phase ?? 'idle'
   let failed = false
   let finished = false
+  let skipped = false
   try {
     // fetchUpdateStatus 内部会续排页签级 5 秒轮询，并（在跟随最新时）刷新日志窗口为新行
     await fetchUpdateStatus()
     const win = updateLog.value
     if (win) {
       bootstrapSeenLines = win.end ?? bootstrapSeenLines
-      if (win.lines.some((line) => line.includes('安装完成！'))) finished = true
     }
+    // 「安装完成！」只代表产物已装好，必须等 phase 落定（done=已重启、restart_skipped=
+    // 需手动重启）才能收尾，否则会把「新版本尚未生效」误报成安装完成。
     const phase = updateStatus.value?.phase ?? 'idle'
     if (phase === 'failed') failed = true
-    else if (prevPhase === 'restarting' && (phase === 'idle' || phase === 'done' || phase === 'success')) {
+    else if (phase === 'restart_skipped') skipped = true
+    else if (phase === 'done' || phase === 'success' || (phase === 'idle' && prevPhase === 'restarting')) {
       finished = true
     }
   } catch {
@@ -456,6 +459,14 @@ async function pollBootstrap() {
   if (finished) {
     stopBootstrapWatch()
     void MessagePlugin.success(t('admin.updateBootstrapDone'))
+    await finishWatchBootstrap()
+    return
+  }
+  if (skipped) {
+    // 产物已装好但当前部署无法自动重启：收尾并明确提示需要手动重启，
+    // 不能报「安装完成」让用户以为新版本已经生效。
+    stopBootstrapWatch()
+    void MessagePlugin.warning(t('admin.updateRestartSkipped'))
     await finishWatchBootstrap()
     return
   }
@@ -2198,7 +2209,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               <span>{{ t('admin.updatePhase') }}</span>
               <span class="num">
                 <UiTag
-                  :theme="updateStatus.phase === 'failed' ? 'danger' : updateBusy ? 'warning' : 'success'"
+                  :theme="updateStatus.phase === 'failed' ? 'danger' : updateBusy || updateStatus.phase === 'restart_skipped' ? 'warning' : 'success'"
                   variant="light"
                   size="small"
                 >
@@ -2236,6 +2247,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           <!-- 编译完成→替换→重启：明确告知短暂断连，页面会自动重连 -->
           <div v-if="updateStatus.phase === 'restarting'" class="mc-admin__update-restarting">
             {{ t('admin.updateRestarting') }}
+          </div>
+          <!-- 产物已安装但无法自动重启（裸机部署）：必须提示手动重启，不能显示「更新完成」 -->
+          <div v-else-if="updateStatus.phase === 'restart_skipped'" class="mc-admin__update-restarting">
+            {{ t('admin.updateRestartSkipped') }}
           </div>
           <!-- 源码模式编译中：产物全部生成后才原子替换并重启，此时页面仍然可用 -->
           <div v-else-if="updateStatus.phase === 'building' || updateStatus.phase === 'pulling'" class="mc-admin__hint">

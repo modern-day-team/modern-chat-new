@@ -713,7 +713,7 @@ export interface AdminAutoUpdateState {
 export interface AdminUpdateStatus {
   available: boolean
   busy: boolean
-  phase: string // idle / pulling / building / swapping / restarting / done / failed
+  phase: string // idle / pulling / building / swapping / restarting / restart_skipped / done / failed
   log: AdminUpdateLogWindow
   error?: string
   version: string

@@ -89,7 +89,9 @@ func (u *Updater) runBootstrap() {
 	u.log("%s", "==> 安装完成！重启服务以应用新版本")
 	go func() {
 		time.Sleep(1500 * time.Millisecond)
-		u.restartInstance()
+		if !u.restartInstance() {
+			u.markRestartSkipped()
+		}
 	}()
 }
 

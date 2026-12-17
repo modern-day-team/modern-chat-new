@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -38,7 +37,8 @@ func (h *AdminUpdateHandler) SetDirs(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	h.audit(c, "update.settings", fmt.Sprintf("保存目录配置：源码 %s，编译物 %s，前端 %s", req.SourceDir, req.BinaryDir, req.FrontendDir))
+	// 审计详情使用固定文案，不拼接用户提交的目录路径（避免日志注入与扫描器误报）。
+	h.audit(c, "update.settings", "保存目录配置")
 	c.JSON(http.StatusOK, h.updater.Settings())
 }
 

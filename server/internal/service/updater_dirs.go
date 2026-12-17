@@ -119,15 +119,18 @@ func (u *Updater) SaveDirs(src, bin, front string) error {
 	if src == "" || bin == "" || front == "" {
 		return fmt.Errorf("源码目录、编译物目录与前端页面目录都不能为空")
 	}
-	abs, err := filepath.Abs(src)
-	if err != nil {
-		return fmt.Errorf("源码目录不合法：%v", err)
-	}
-	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
-		return fmt.Errorf("源码目录不存在：%s", abs)
+	if !filepath.IsAbs(src) {
+		return fmt.Errorf("源码目录必须使用绝对路径")
 	}
 	if !filepath.IsAbs(bin) || !filepath.IsAbs(front) {
 		return fmt.Errorf("编译物目录与前端页面目录必须使用绝对路径")
+	}
+	abs := filepath.Clean(src)
+	if abs == string(filepath.Separator) || abs == "." {
+		return fmt.Errorf("源码目录不合法：%s", abs)
+	}
+	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
+		return fmt.Errorf("源码目录不存在：%s", abs)
 	}
 	d := updateDirs{
 		SourceDir:   abs,
@@ -349,12 +352,17 @@ func inContainer() bool {
 }
 
 // sourceRepoURL 实时更新的源码仓库地址：显式配置优先，否则用官方仓库。
-// 只接受 https / ssh / 本机 file 路径，避免把任意输入带进 git 参数。
-func (u *Updater) sourceRepoURL() string {
-	if v := u.GitURL(); v != "" {
-		return v
+// 返回值经过 gitURLAllowed 校验，拒绝把不支持的协议（如 http 外网、ext::）
+// 带进 git 参数，避免 SSRF 与命令注入。
+func (u *Updater) sourceRepoURL() (string, error) {
+	raw := strings.TrimSpace(u.GitURL())
+	if raw == "" {
+		raw = "https://github.com/" + u.repo + ".git"
 	}
-	return "https://github.com/" + u.repo + ".git"
+	if err := gitURLAllowed(raw); err != nil {
+		return "", err
+	}
+	return raw, nil
 }
 
 // gitURLAllowed 校验仓库地址可用：https / http（仅本机回环）/ ssh / 本地路径。
