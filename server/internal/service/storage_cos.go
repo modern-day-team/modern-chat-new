@@ -30,6 +30,9 @@ type COSStorage struct {
 	region     string
 	publicBase string
 	host       string // 桶域名（虚拟主机风格 host），用于历史直连地址改写
+	secretID   string // 仅用于签发浏览器直传凭据（POST policy / 预签名 URL）
+	secretKey  string
+	now        func() time.Time // 可注入时钟，单测断言固定时间下的签名
 }
 
 func newCOSStorage(cfg StorageConfig) (*COSStorage, error) {
@@ -74,7 +77,11 @@ func newCOSStorage(cfg StorageConfig) (*COSStorage, error) {
 		base = "https://" + base
 	}
 
-	return &COSStorage{client: client, bucket: bucket, region: region, publicBase: base, host: host}, nil
+	return &COSStorage{
+		client: client, bucket: bucket, region: region, publicBase: base, host: host,
+		// 凭据只用于签发浏览器直传凭据；日常读写仍由 AuthorizationTransport 现签。
+		secretID: cfg.AccessKey, secretKey: cfg.SecretKey, now: time.Now,
+	}, nil
 }
 
 func (s *COSStorage) Kind() string { return ProviderTencentCOS }

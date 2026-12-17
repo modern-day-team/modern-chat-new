@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { cacheUploadedBlob } from '@/composables/uploadCache'
 
 /**
  * 带真实进度的上传底座。
@@ -154,13 +155,21 @@ export function uploadWithProgress(
     }
 
     xhr.onload = () => {
-      resolve(
-        new Response(xhr.responseText, {
-          status: xhr.status,
-          statusText: xhr.statusText,
-          headers: parseResponseHeaders(xhr.getAllResponseHeaders()),
-        }),
-      )
+      // 204/205/304 这类「无正文」状态不能带 body 构造 Response，
+      // 否则 new Response('', { status: 204 }) 会抛 TypeError，Promise 永远不 resolve
+      // （对象存储 POST 直传成功默认就是 204，上传卡片会卡在 100% 且缓存写不进去）。
+      const noBody = xhr.status === 204 || xhr.status === 205 || xhr.status === 304
+      try {
+        resolve(
+          new Response(noBody ? null : xhr.responseText, {
+            status: xhr.status,
+            statusText: xhr.statusText,
+            headers: parseResponseHeaders(xhr.getAllResponseHeaders()),
+          }),
+        )
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error('上传响应解析失败'))
+      }
     }
     xhr.onerror = () => reject(new Error('网络错误，上传失败'))
     xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'))
@@ -328,6 +337,8 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
           })
           if (ok) {
             applyProgress(input.blob.size, input.blob.size)
+            // 发送端本地缓存：记住"这份 Blob 对应这个 URL"，之后再渲染就不用回源。
+            void cacheUploadedBlob(presign.publicUrl, input.blob)
             return { url: presign.publicUrl, size: input.blob.size, kind: input.kind } as unknown as T
           }
         } catch (error) {
@@ -354,7 +365,11 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
     })
     const text = await response.text()
     if (!response.ok) throw new Error(errorMessageOf(text, response.status))
-    return unwrapEnvelope<T>(text)
+    const body = unwrapEnvelope<T>(text)
+    // 中转路径同样记录本地缓存：服务端已把文件落库/落桶，URL 与 Blob 一一对应。
+    const uploadedUrl = (body as unknown as { url?: unknown })?.url
+    if (typeof uploadedUrl === 'string' && uploadedUrl) void cacheUploadedBlob(uploadedUrl, input.blob)
+    return body
   }
 
   return new Promise<T>((resolve, reject) => {

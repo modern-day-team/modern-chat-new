@@ -10,6 +10,8 @@
 
 ### 新增
 
+- **腾讯云 COS 浏览器直传**：`COSStorage` 补齐 `Presigner`（手工实现 COS 表单 POST policy 签名，含 `content-length-range`、`key`、`Content-Type`）与 `PublicURL`，`POST /api/upload/presign` 对 COS 返回 `supported: true`，浏览器直接上传到对象存储，不再经业务服务器中转。签名按 COS 实际校验方式实现：`StringToSign` 是 `sha1(policy 原文 JSON)`（不带 `sha1;KeyTime;` 前缀），策略条件里写 `{"q-sign-time": KeyTime}`、表单字段写 `q-key-time`。注意直传路径不经过服务端 `convertToWebP` 图片转码，图片按原始格式上传。
+- **发送端本地文件缓存**：本客户端上传成功的文件 Blob 存入 IndexedDB（512 MB 上限、LRU 淘汰），之后在同一浏览器渲染该 URL 时直接使用本地 Blob，不再回源下载；设置页「本地缓存」新增占用统计与清空入口，清理时不影响聊天记录与登录状态。
 - **版本更新页：部署方式识别、一键部署与实时源码更新（默认关闭）**：新增 `UPDATE_SOURCE_DIR` / `UPDATE_BINARY_DIR` / `UPDATE_FRONTEND_DIR` / `UPDATE_GIT_URL` / `UPDATE_UNIT` 配置与 systemd 单元自动探测，版本更新页展示部署方式（源码 / 二进制 / Docker）与目录设置；支持一键部署（确认弹窗倒计时 → 站长密码校验 → 实时进度）；「实时源码更新」区块位于「保存设置」按钮上方，开启前有风险提示与密码校验，开启后每 120 秒检查 GitHub 并自动更新。
 - **GitHub 账号绑定**：版本更新页可配置 GitHub OAuth App 的 Client ID / Client Secret，或直接填写个人访问令牌（PAT）连接；连接后显示 GitHub 用户名与头像，凭据仅存本机会话文件（0600）。
 - **开机自启开关**：版本更新页新增「开机自启」开关，同时展示识别到的 systemd 单元与当前 `is-enabled` 状态；开启 / 关闭都需站长密码二次校验，并写入审计日志（`web_update_boot`）。Docker 部署或未识别到 systemd 单元时开关禁用并说明原因。开关直接操作 `systemctl enable` / `disable`，不写偏好文件，源码更新后的 `git reset --hard` 不会重置该状态。
@@ -18,6 +20,7 @@
 
 ### 修复
 
+- **上传卡片卡在 100%「上传中」，文件发不出去**：对象存储直传成功返回 `204 No Content`，而上传封装用 `new Response(xhr.responseText, { status: 204 })` 构造响应会抛 `TypeError`，且异常发生在事件回调里不会 reject，Promise 永远不结束——进度条停在 100%、消息发不出去、发送端本地缓存也写不进去。现对 204 / 205 / 304 这类无正文响应改用 `null` 构造响应，并把构造失败显式 reject。
 - **后台对象存储 AccessKey 显示成掩码，保存后真实 key 丢失**：设置接口此前回显 `****末4位`，前端把掩码当值回填，用户一改就变成 `****abcd新KEY`，后端又静默丢掉带 `****` 前缀的提交，库里的 AccessKey 始终为空。现在 AccessKey 完整回显（它只是身份标识，真正能签名的是 SecretKey），留空表示不修改；SecretKey 仍只写不读，用「已保存」标记。
 - **对象存储配置不完整时设置页误报「已生效」**：生效判断原先只看 endpoint + bucket，缺 AccessKey / SecretKey 时 `NewStorage` 会回退本地磁盘，页面却显示云存储已生效。现改为四项齐全才算生效。
 - **登录页缺少「注册账号」入口**：注册入口的渲染条件依赖 `site.loaded`，站点配置加载慢或加载失败时按钮始终不出现；现在不再等待站点配置加载完成（后端 `allowRegister` 仍会二次校验），入口文案由「立即注册」改为「注册账号」。

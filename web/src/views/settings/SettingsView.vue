@@ -46,6 +46,11 @@ import {
   measureLocalCache,
   type LocalCacheUsage,
 } from '@/composables/localCache'
+import {
+  clearUploadCache,
+  measureUploadCache,
+  type UploadCacheStats,
+} from '@/composables/uploadCache'
 import QRCode from 'qrcode'
 
 import { authApi, systemApi, type TwofaStatus, type VersionInfo } from '@/core/network/endpoints'
@@ -156,6 +161,7 @@ const notifySupported = notificationsSupported()
 // ===== 本地缓存 =====
 const cacheUsage = ref<LocalCacheUsage | null>(null)
 const cacheBusy = ref(false)
+const uploadCacheUsage = ref<UploadCacheStats | null>(null)
 
 async function refreshCacheUsage() {
   try {
@@ -163,6 +169,33 @@ async function refreshCacheUsage() {
   } catch {
     cacheUsage.value = null
   }
+  try {
+    uploadCacheUsage.value = await measureUploadCache()
+  } catch {
+    uploadCacheUsage.value = null
+  }
+}
+
+/** 清空发送端本地上传缓存（只删刚上传文件的 Blob 副本，不动登录态/偏好）。 */
+function confirmClearUploadCache() {
+  const dialog = DialogPlugin.confirm({
+    header: t('settings.uploadCacheClearConfirmTitle'),
+    body: t('settings.uploadCacheClearConfirmBody'),
+    theme: 'warning',
+    onConfirm: async () => {
+      dialog.destroy()
+      cacheBusy.value = true
+      try {
+        await clearUploadCache()
+        await refreshCacheUsage()
+        void MessagePlugin.success(t('settings.uploadCacheCleared'))
+      } catch {
+        void MessagePlugin.error(t('settings.cacheClearFailed'))
+      } finally {
+        cacheBusy.value = false
+      }
+    },
+  })
 }
 
 function confirmClearCache() {
@@ -1181,6 +1214,22 @@ function goBack() {
           <span class="settings-row__value num">
             {{ cacheUsage ? formatBytes(cacheUsage.cacheBytes) : '—' }}
           </span>
+        </SettingsRow>
+        <SettingsRow
+          :title="t('settings.uploadCacheUsage')"
+          :description="t('settings.uploadCacheUsageHint')"
+        >
+          <span class="settings-row__value num">
+            {{ uploadCacheUsage ? formatBytes(uploadCacheUsage.bytes) : '—' }}
+          </span>
+        </SettingsRow>
+        <SettingsRow
+          :title="t('settings.uploadCacheClear')"
+          :description="t('settings.uploadCacheClearHint')"
+        >
+          <UiButton variant="outline" size="small" :loading="cacheBusy" @click="confirmClearUploadCache">
+            {{ t('settings.cacheClear') }}
+          </UiButton>
         </SettingsRow>
         <SettingsRow
           :title="t('settings.cachePrefs')"
