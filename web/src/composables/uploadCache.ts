@@ -94,13 +94,18 @@ async function enforceLimit(db: IDBDatabase, keep?: string): Promise<void> {
   const victims = records
     .filter((r) => r.url !== keep)
     .sort((a, b) => a.at - b.at)
+  // 先算出需要淘汰的集合，再合并到一个事务里删除：逐个开事务会串行等待磁盘提交，
+  // 淘汰量大时明显变慢。
+  const evicted: CacheRecord[] = []
   for (const victim of victims) {
     if (total <= UPLOAD_CACHE_MAX_BYTES) break
-    const tx = db.transaction(STORE, 'readwrite')
-    tx.objectStore(STORE).delete(victim.url)
-    await txDone(tx).catch(() => undefined)
+    evicted.push(victim)
     total -= victim.size || 0
   }
+  if (evicted.length === 0) return
+  const tx = db.transaction(STORE, 'readwrite')
+  for (const victim of evicted) tx.objectStore(STORE).delete(victim.url)
+  await txDone(tx).catch(() => undefined)
 }
 
 /**
