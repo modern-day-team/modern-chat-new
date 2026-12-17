@@ -3,7 +3,7 @@
 > 面向对接者的接口手册：REST + WebSocket 全量端点、参数、响应与错误。
 > 本文是 `docs/backend/后端需求规格.md` §3 契约的对接视图——语义与校验规则的完整口径以需求规格为准；
 > 字段类型与 `web/src/types/proto.ts` 完全一致（前后端共用口径）。
-> 最后更新：2026-11-21
+> 最后更新：2026-12-17（新增 E2EE、Agent 运行时与定时任务、outbox 死信重放、最新 WS 帧）
 
 ---
 
@@ -21,17 +21,21 @@
 | 空集合 | 列表为空时返回 `[]`，**不返回 `null`** |
 | 分页 | 消息分页走 `(conversation_id, id)` 游标（`beforeId`/`afterId`），禁止 OFFSET；管理列表用 `page`/`pageSize` |
 
-**免鉴权端点**：`auth/register`、`auth/login`、`auth/forgot`、`auth/reset`、`auth/logout`、`auth/migrate-login`、`auth/sso/*`、`site`、`invite/:token`（GET）、`health`、`version`；`metrics` 配置了 `METRICS_TOKEN` 时需 Bearer。
+**免鉴权端点**：`auth/register`、`auth/login`、`auth/forgot`、`auth/reset`、`auth/logout`、`auth/migrate-login`、`auth/sso/*`、`auth/qr/start`、`auth/qr/status`、`auth/2fa/verify`、`auth/2fa/email-code`、`site`、`client/version`、`invite/:token`（GET）、`health`、`version`；`metrics` 配置了 `METRICS_TOKEN` 时需 Bearer。
 
 **限流**（内存令牌桶或 Redis，按 key 分桶，命中返回 429）：
 
 | 维度 | 限额 |
 |---|---|
-| 登录 / 注册 / 找回 / SSO | 每 IP 10 次/分 |
+| 登录 / 注册 / 找回 / SSO / 2FA verify | 每 IP 10 次/分 |
+| 扫码轮询 `auth/qr/status` | 每 IP 60 次/分 |
 | 发消息（WS chat 帧） | 每用户 20 条/分 |
-| 媒体上传 | 每用户 10 次/分 |
-| 插件安装 | 每用户 5 次/分 |
-| 换绑邮箱验证码 | 每用户 5 次/分 |
+| 媒体上传 / 表情 | 每用户 10 次/分 |
+| 插件安装 / URL 安装 / validate | 每用户 5 次/分 |
+| 换绑邮箱验证码 / 2FA 设置 | 每用户 5–10 次/分 |
+| E2EE 接口 | 每用户 30 次/分 |
+| Agent 管理与定时任务 | 每用户 30 次/分；每次 `agent.invoke` 另受 Agent `ratePerMin` / `dailyLimit` 约束 |
+| AI 代理 | 每用户 20 次/分 |
 | 旧站迁移接口 | 每 IP 120 次/分 |
 
 ---
@@ -88,7 +92,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | DELETE `/api/me/sessions/:id` | 路径参数=会话 ID | `{ok:true}`；撤销指定会话并踢该设备 WS（含 `kicked` 帧） |
 | GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}]}`；WebRTC ICE 配置，含可选 TURN（凭据只经此接口下发，不写日志、不放公开接口） |
 | GET `/api/version` | — | `{version, commit, buildTime}`；**免鉴权** |
-| GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{latestVersion, upgradeRequired, message?}`；**免鉴权**。非 Web 端（桌面 / 移动）启动时探测，配合 `MIN_CLIENT_VERSION` 只提示不阻断 |
+| GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{version, minVersion, upgradeRequired, message?}`；**免鉴权**。非 Web 端（桌面 / 移动）启动时探测，配合 `MIN_CLIENT_VERSION` 只提示不阻断；分页比较按点分数字逐段进行 |
 
 ---
 
@@ -226,6 +230,46 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/ai/status` | — | `{enabled, model?}`；是否配置 AI 代理 |
 | POST `/api/ai/chat` | `{messages:[{role,content}], temperature?}` | `{content}`；密钥只在服务端，按用户限流 20/min；未启用→422 |
 
+### 8.2 端到端加密（E2EE）
+
+消息密文以 `content` 前缀 `enc1.` 自描述，**消息字段名零变更**；服务端只搬运公钥、加密备份与会话密钥封装，不接触私钥明文与消息正文。开关变化广播下行帧 `e2ee_state`。详细威胁模型与降级矩阵见设计文档 §13.28–§13.30。
+
+| 方法 路径 | 权限 | 请求 / 响应 |
+|---|---|---|
+| PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：`publicKey` 为 base64url X25519（恰 32 字节），`backup` 为口令加密私钥 blob（≤8KB） |
+| GET `/api/e2ee/identity` | 登录 | `{backup, publicKey, registered}`：取自己的备份与已注册公钥 |
+| GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`；批量取公钥（≤500） |
+| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, found, fromPublicKey?, wrappedKey?}` |
+| PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`；`fromPublicKey` 须等于调用者已注册公钥，目标须为本会话成员 |
+| PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥；写 `admin_audits` 并广播 `e2ee_state` |
+| PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：加密会话引用的 `/uploads/` 地址加入孤儿 GC 保护集（≤100） |
+
+降级口径：密文消息跳过敏感词 / chatcard 深校验 / 媒体归属；`@` 提及强制清空；会话预览固定 `[加密消息]`；消息搜索排除 `enc1.%`。以上接口共用按 UID 的 `e2ee` 限流（30 次/分）。
+
+### 8.3 Agent 运行时与定时任务
+
+| 方法 路径 | 权限 | 说明 |
+|---|---|---|
+| GET `/api/agents` | 登录 | `Agent[]`：我创建的 Agent（含提示词与配额） |
+| POST `/api/agents` | 登录 | `{name, model?, systemPrompt?, avatarColor?, ratePerMin?, dailyLimit?, maxTokens?}` → `Agent`；name 1–30 且同 owner 唯一 |
+| GET `/api/agents/:id` | owner | `Agent`；非 owner 404 |
+| PATCH `/api/agents/:id` | owner | 可选字段 + `enabled?` → `Agent` |
+| DELETE `/api/agents/:id` | owner | `{ok:true}`；软删除（停用并从所有会话解绑），历史消息保留发送者快照 |
+| GET `/api/conversations/:id/agents` | 会话成员 | `AgentBrief[]`：已绑定且启用的 Agent |
+| POST `/api/conversations/:id/agents` | 会话成员 | `{agentId}` → `{ok:true}`；只能绑定自己创建的 Agent，成功后广播 `conv_change{meta:true}` |
+| DELETE `/api/conversations/:id/agents/:agentId` | Agent owner / 群主或管理员 | `{ok:true}`；解绑不删历史消息 |
+| GET `/api/conversations/:id/agent-runs?limit=20` | 会话成员 | 最近 Agent 运行记录（含 `status=running` 的续读入口） |
+| GET `/api/conversations/:id/agent-runs/:runId?afterSeq=` | 会话成员 | `{run, events}`：按 `(runId, seq)` 重放流式事件 |
+| GET `/api/agents/:id/audits?limit=` | owner | `{audits: AgentAudit[]}`；只返回哈希不返回正文 |
+| GET `/api/agents/:id/audits/verify` | owner | 校验 append-only 哈希链 → `{ok, count, brokenAt?}` |
+| GET `/api/agent-workflows?convId=` | 登录 | `AgentWorkflow[]`（当前用户创建） |
+| POST `/api/agent-workflows` | 登录 | `{name,agentId,convId,prompt,intervalMinutes,enabled?}` → `AgentWorkflow`；interval 5–10080 分钟，须为会话成员且 Agent owner 并已绑定 |
+| PATCH `/api/agent-workflows/:id` | owner | `{name?,prompt?,intervalMinutes?,enabled?}` → `AgentWorkflow` |
+| DELETE `/api/agent-workflows/:id` | owner | `{ok:true}` |
+
+- Agent 调用只走 WS `agent.invoke` / `agent.cancel` / `agent.approve`，不提供 REST 发消息接口；E2EE 会话拒绝服务端 Agent（前端走浏览器端侧 Agent）。
+- 工具：`conv_search`（只读自动执行）、`conv_send`（写，需审批）、`sandbox_echo`（经审批由独立 `agentd` 进程执行）、MCP 工具 `mcp_<server>_<tool>`（一律 external/write 需审批）。
+
 ---
 
 ## 9. 管理后台（`role=admin`，403 拦截）
@@ -255,6 +299,8 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | **POST** `/api/admin/announcements` | `{content}`（1-1000 字） | `{ok:true, convId, messageId, recipients}`；写系统会话并 WS 全员推送（规范端点） |
 | POST `/api/admin/announce` | 同上 | 旧动作端点（deprecated） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits, total, page, pageSize}`；操作审计倒序 |
+| GET `/api/admin/outbox/failed` | `?limit=20`（上限 200） | `MessageOutbox[]`（脱敏：`{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`，不含成员快照与插件数据） |
+| **POST** `/api/admin/outbox/:id/replay` | — | `{ok:true, replayed:true}`；仅 `failed` 行可重放，清零 attempts 重新入队，写审计 `outbox_replay`；非 failed 返回 `{ok:false,replayed:false}` |
 | GET `/api/admin/settings` | — | 分域生效值；**密钥只给 hasXxx，永不回显** |
 | PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥留空=不改；SMTP 热生效，Redis 需重启；数值越界 400；写审计 |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；失败 400 含原始错误；写审计 |
@@ -355,7 +401,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 - **每一帧**路由前统一复核封禁与 tv（不通过回 `error` 帧并断开）
 - 上行帧字节上限 64 KB；tv 变化 / 封禁 / 站长重置密码 → 推 `kicked` 后关闭
 
-### 11.2 上行帧（客户端 → 服务端，15 种；含 7 类通话信令）
+### 11.2 上行帧（客户端 → 服务端，18 种；含 7 类通话信令与 3 类 Agent 帧）
 
 | type | 载荷 | 说明 |
 |---|---|---|
@@ -371,9 +417,12 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | `call.offer` / `call.answer` | `{callId, sdp}` | SDP 交换；**不带 toSid**，服务端按 callId 推导目标设备 |
 | `call.ice` | `{callId, candidate}` | trickle ICE（单 candidate 一帧） |
 | `call.hangup` | `{callId}` | 挂断；双方收 `call.ended` |
+| `agent.invoke` | `{convId, agentId, clientMsgId, content}` | 触发 Agent：content 先按普通 `chat` 规则落库广播，再启动流式 run；同一 `clientMsgId` 幂等回放 |
+| `agent.cancel` | `{convId, runId}` | 取消运行中的 Agent（触发者本人或群主/管理员）；未落库的部分回复丢弃 |
+| `agent.approve` | `{convId, approvalId, decision:"approve"\|"reject"}` | 审批写/外部工具（触发者本人或群主/管理员）；重复点击幂等；2 分钟超时后不执行 |
 | `ping` | — | 心跳 |
 
-### 11.3 下行帧（服务端 → 客户端，21 种；含 8 类通话信令）
+### 11.3 下行帧（服务端 → 客户端，29 种；含通话信令与 Agent 帧）
 
 | type | 载荷 | 时机 |
 |---|---|---|
@@ -386,6 +435,13 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | `reaction` | `{messageId, convId, emoji, userId, action}` | 表情增量 |
 | `message_delivered` | `{messageId, convId, userId}` | 单聊送达 |
 | `message_admin_deleted` | `{messageId, convId}` | 管理删除 |
+| `e2ee_state` | `{convId, enabled, byUserId}` | 会话 E2EE 开关变化；其他端同步开关并清理本地会话密钥缓存 |
+| `agent_start` | `{convId, runId, agentId, clientMsgId, seq:0, startedAt}` | Agent 流式开始 |
+| `agent_delta` | `{convId, runId, seq, text}` | 增量片段（服务端 250ms/512B 聚合）；按 `(runId, seq)` 去重拼接 |
+| `agent_end` | `{convId, runId, messageId, seq, endedAt}` | 成功结束；最终回复同时以普通 `message` 帧广播 |
+| `agent_tool_call` | `{convId, runId, approvalId?, tool, risk, argsSummary, seq}` | 工具调用；只读工具无 `approvalId`，写/外部工具带审批 id |
+| `agent_approval` | `{convId, runId, approvalId, status, expiresAt?, seq}` | 审批状态：`pending` 需人类决策，`approved/rejected/timeout/canceled` 为终态 |
+| `agent_error` | `{convId, runId?, agentId?, clientMsgId?, seq?, messageId?, reason}` | invoke 级失败（无 runId）或 run 级失败/取消/超时 |
 | `presence` | `{userId, online}` | 好友上下线 |
 | `user_change` | `{userId, nickname, avatar, avatarColor}` | 资料变更（就地更新，无需刷新） |
 | `kicked` | `{reason}` | 强制下线（封禁/重置密码/登出其他设备） |
@@ -429,10 +485,20 @@ Conversation        { id, type:1|2|3, name, avatar?, peer?, ownerId, memberCount
                       lastMessagePreview, lastMessageType, lastReadMessageId, unreadCount, pinned, muted,
                       archived?, muteAll?, mentionUnread, announcement, announcementAt, announcementBy }
 ConversationMember  { userId, role:"owner"|"admin"|"member", mutedUntil?, joinedAt, user:User摘要 }
-Message             { id, conversationId, senderId, clientMsgId, msgType, content, isRecalled, recalledAt,
-                      editedAt, replyToId?, replyTo?, mentions?, forwarded?, reactions?, adminDeletedAt?, createdAt }
+Message             { id, conversationId, senderId, senderKind?:"user"|"agent", senderAgentId?,
+                      senderAgentName?, senderAgentAvatarColor?, clientMsgId, msgType, content, isRecalled,
+                      recalledAt, editedAt, replyToId?, replyTo?, mentions?, forwarded?, reactions?,
+                      adminDeletedAt?, createdAt }
 FriendItem          { id, friend:User摘要, status:0|1|2, createdAt }
 Plugin              { id, name, version, description, permissions[], allowedHosts[], enabled, globalDisabled, installedBy, createdAt }
+Agent               { id, ownerId, name, avatarColor, model, systemPrompt?, enabled, ratePerMin, dailyLimit, maxTokens, createdAt }
+AgentBrief          { id, ownerId, name, avatarColor, enabled }
+AgentRun            { id, convId, agentId, userId, triggerMessageId, status:"running"|"done"|"failed"|"canceled"|"timeout",
+                      lastSeq, error?, messageId?, startedAt, endedAt? }
+AgentRunEvent       { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
+AgentAudit          { id, runId, agentId, conversationId, actorId, action, risk, status, prevHash, hash, inputHash, outputHash, detail, createdAt }
+AgentApproval       { id, runId, agentId, conversationId, requesterId, tool, risk, status:"pending"|"approved"|"rejected"|"timeout"|"canceled", decidedBy?, createdAt, decidedAt?, expiresAt? }
+AgentWorkflow       { id, ownerId, agentId, convId, name, prompt, intervalMinutes, enabled, nextRunAt, lastRunAt?, lastError?, createdAt }
 SearchHit           { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 ```
 

@@ -3,7 +3,7 @@
 > The integrator's manual: every REST + WebSocket endpoint, parameters, responses and errors.
 > This is the integration view of the contract in `docs/backend/后端需求规格.md` §3 — semantics and validation rules defer to the requirements spec;
 > field types match `web/src/types/proto.ts` exactly (shared front/back contract).
-> Last updated: 2026-11-21
+> Last updated: 2026-12-17 (added E2EE, Agent runtime & workflows, outbox dead-letter replay, latest WS frames)
 
 ---
 
@@ -87,7 +87,7 @@ curl https://site/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/me/sessions` | — | `{sessions: SessionView[]}`; list the account's active devices (platform, client type, version, IP, current-device flag) |
 | DELETE `/api/me/sessions/:id` | session ID in path | `{ok:true}`; revoke the session and kick that device's WS (with a `kicked` frame) |
 | GET `/api/version` | — | `{version, commit, buildTime}`; **no auth** |
-| GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{latestVersion, upgradeRequired, message?}`; **no auth**. Desktop / mobile clients probe on startup; `MIN_CLIENT_VERSION` only warns, never blocks |
+| GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{version, minVersion, upgradeRequired, message?}`; **no auth**. Desktop / mobile clients probe on startup; `MIN_CLIENT_VERSION` only warns, never blocks |
 
 ---
 
@@ -220,6 +220,46 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 | GET `/api/ai/status` | — | `{enabled, model?}`; whether the AI proxy is configured |
 | POST `/api/ai/chat` | `{messages:[{role,content}], temperature?}` | `{content}`; API key stays server-side, 20/min per user; disabled→422 |
 
+### 8.2 End-to-end encryption (E2EE)
+
+Ciphertext is self-described by the `content` prefix `enc1.` — **message field names are unchanged**. The server only relays public keys, encrypted backups and wrapped conversation keys; it never sees private keys or plaintext. Toggle changes broadcast the `e2ee_state` downlink frame. Threat model and degradation matrix: design doc §13.28–§13.30.
+
+| Method & path | Access | Request / response |
+|---|---|---|
+| PUT `/api/e2ee/identity` | signed in | `{publicKey, backup}`: base64url X25519 key (exactly 32 bytes), passphrase-encrypted private-key blob (≤8KB) |
+| GET `/api/e2ee/identity` | signed in | `{backup, publicKey, registered}` |
+| GET `/api/e2ee/identities?userIds=1,2` | signed in | `{identities:{userId:publicKey}}` (≤500 ids) |
+| GET `/api/e2ee/conversations/:id/key` | member | `{enabled, found, fromPublicKey?, wrappedKey?}` |
+| PUT `/api/e2ee/conversations/:id/keys` | member | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`; `fromPublicKey` must match the caller's registered key, targets must be conversation members |
+| PUT `/api/e2ee/conversations/:id` | enable=member; disable=owner/admin | `{enabled}`; disabling keeps keys; writes `admin_audits` and broadcasts `e2ee_state` |
+| PUT `/api/e2ee/conversations/:id/protected-urls` | member | `{urls:[]}`: `/uploads/` URLs referenced by E2EE conversations join the orphan-GC protected set (≤100) |
+
+Degradation: moderation / chatcard deep validation / media ownership checks are skipped for ciphertext; mentions cleared; conversation preview fixed to an encrypted placeholder; message search excludes `enc1.%`. All endpoints share the per-UID `e2ee` rate limit (30/min).
+
+### 8.3 Agent runtime & scheduled workflows
+
+| Method & path | Access | Notes |
+|---|---|---|
+| GET `/api/agents` | signed in | `Agent[]` created by me (with prompt and quota) |
+| POST `/api/agents` | signed in | `{name, model?, systemPrompt?, avatarColor?, ratePerMin?, dailyLimit?, maxTokens?}` → `Agent`; name 1–30, unique per owner |
+| GET `/api/agents/:id` | owner | `Agent`; non-owner 404 |
+| PATCH `/api/agents/:id` | owner | optional fields + `enabled?` → `Agent` |
+| DELETE `/api/agents/:id` | owner | `{ok:true}`; soft delete (disabled & unbound from all conversations), history keeps sender snapshots |
+| GET `/api/conversations/:id/agents` | conversation member | `AgentBrief[]` (bound and enabled) |
+| POST `/api/conversations/:id/agents` | conversation member | `{agentId}` → `{ok:true}`; only your own Agent, broadcasts `conv_change{meta:true}` |
+| DELETE `/api/conversations/:id/agents/:agentId` | Agent owner / group owner or admin | `{ok:true}`; unbinding keeps history |
+| GET `/api/conversations/:id/agent-runs?limit=20` | conversation member | recent Agent runs (including `status=running` replay entry) |
+| GET `/api/conversations/:id/agent-runs/:runId?afterSeq=` | conversation member | `{run, events}`: replay streaming events by `(runId, seq)` |
+| GET `/api/agents/:id/audits?limit=` | owner | `{audits: AgentAudit[]}`; hashes only, no prompt/reply text |
+| GET `/api/agents/:id/audits/verify` | owner | verify the append-only hash chain → `{ok, count, brokenAt?}` |
+| GET `/api/agent-workflows?convId=` | signed in | `AgentWorkflow[]` created by the current user |
+| POST `/api/agent-workflows` | signed in | `{name,agentId,convId,prompt,intervalMinutes,enabled?}` → `AgentWorkflow`; interval 5–10080 minutes; must be a conversation member and the Agent owner with a bound Agent |
+| PATCH `/api/agent-workflows/:id` | owner | `{name?,prompt?,intervalMinutes?,enabled?}` → `AgentWorkflow` |
+| DELETE `/api/agent-workflows/:id` | owner | `{ok:true}` |
+
+- Agent invocation goes only through WS `agent.invoke` / `agent.cancel` / `agent.approve`; there is no REST send endpoint. E2EE conversations reject server-side Agents (the frontend runs the on-device Agent in the browser).
+- Tools: `conv_search` (read-only, auto), `conv_send` (write, needs approval), `sandbox_echo` (approved, executed by the standalone `agentd` process), MCP tools `mcp_<server>_<tool>` (always external/write, approval required).
+
 ---
 
 ## 9. Admin console (`role=admin`, otherwise 403)
@@ -244,6 +284,8 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 |---|---|---|
 | POST `/api/admin/announce` | `{content}` (1-1000 chars) | `{ok:true, convId, messageId, recipients}`; writes the system conversation and pushes over WS to everyone |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits, total, page, pageSize}`; operation audit, newest first |
+| GET `/api/admin/outbox/failed` | `?limit=20` (max 200) | `MessageOutbox[]` (redacted: `{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`, no member snapshots or plugin data) |
+| **POST** `/api/admin/outbox/:id/replay` | — | `{ok:true, replayed:true}`; only `failed` rows can be replayed (attempts reset and requeued, audit `outbox_replay`); non-failed returns `{ok:false,replayed:false}` |
 | GET `/api/admin/settings` | — | per-domain effective values; **secrets appear only as hasXxx, never echoed** |
 | PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`; empty secrets = unchanged; SMTP hot-applies, Redis needs a restart; out-of-range values→400; writes an audit |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`; failure→400 with the mail server's original error; writes an audit |
@@ -304,7 +346,7 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 | GET `/api/site` | public site config: `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`; `call.enabled` only drives UI entry visibility, **no TURN credentials**; still available in maintenance mode |
 | GET `/api/metrics` | Prometheus text format; requires a Bearer token when `METRICS_TOKEN` is set |
 
-**One-to-one calls** (signaling over WS, media P2P): `GET /api/call/config` (auth required, listed under §3) → `{enabled, iceServers:[{urls,username?,credential?}]}`. Uplink frames `call.invite / accept / reject / offer / answer / ice / hangup` (15 total including the 8 message frames), downlink `call.incoming / accepted / rejected / busy / offer / answer / ice / ended` (21 total). Offer/answer/ICE carry **no `toSid`** — the server derives the target from `callId` + sender identity. See backend spec §3.3.1. The server never handles media or stores calls.
+**One-to-one calls** (signaling over WS, media P2P): `GET /api/call/config` (auth required, listed under §3) → `{enabled, iceServers:[{urls,username?,credential?}]}`. Uplink frames `call.invite / accept / reject / offer / answer / ice / hangup` (18 total including the 8 message frames and 3 Agent frames), downlink `call.incoming / accepted / rejected / busy / offer / answer / ice / ended` (29 total). Offer/answer/ICE carry **no `toSid`** — the server derives the target from `callId` + sender identity. See backend spec §3.3.1. The server never handles media or stores calls.
 
 ### 10.1 Legacy-site migration (no auth, one-time tickets)
 
@@ -330,7 +372,7 @@ These endpoints have their own rate limit (120/min). See `旧站迁移方案.md`
 - **Every frame** is re-checked for ban & tv before routing (failures get an `error` frame and disconnect)
 - Uplink frame byte cap 64 KB; tv changes / bans / owner password resets push `kicked` then close
 
-### 11.2 Uplink frames (client → server, 8 kinds)
+### 11.2 Uplink frames (client → server, 18 kinds; incl. 7 call signaling and 3 Agent frames)
 
 | type | payload | notes |
 |---|---|---|
@@ -341,9 +383,17 @@ These endpoints have their own rate limit (120/min). See `旧站迁移方案.md`
 | `edit` | `{messageId, content}` | edit; sender only, within 5 minutes of creation, un-recalled `text`; length & blocked-word checks like sending |
 | `reaction` | `{messageId, emoji, action:"set"\|"remove"}` | one reaction per user per message; broadcasts the delta |
 | `delivered` | `{messageId}` | single-chat delivery receipt (forwarded only to the sender) |
+| `call.invite` | `{callId, toUserId, mediaType, convId?}` | start a call (online + friend/member check; busy replies `call.busy`) |
+| `call.accept` / `call.reject` | `{callId}` | callee answer (idempotent) / reject |
+| `call.offer` / `call.answer` | `{callId, sdp}` | SDP exchange; **no toSid**, the server derives the target device from callId |
+| `call.ice` | `{callId, candidate}` | trickle ICE (one candidate per frame) |
+| `call.hangup` | `{callId}` | hang up; both sides get `call.ended` |
+| `agent.invoke` | `{convId, agentId, clientMsgId, content}` | trigger an Agent: content is persisted & broadcast as a normal chat first, then a streaming run starts; same `clientMsgId` replays idempotently |
+| `agent.cancel` | `{convId, runId}` | cancel a running Agent (caller or group owner/admin); unsaved partial reply is discarded |
+| `agent.approve` | `{convId, approvalId, decision:"approve"\|"reject"}` | approve write/external tools (caller or group owner/admin); idempotent; 2-minute timeout means not executed |
 | `ping` | — | heartbeat |
 
-### 11.3 Downlink frames (server → client, 13 kinds)
+### 11.3 Downlink frames (server → client, 29 kinds; incl. call signaling and Agent frames)
 
 | type | payload | when |
 |---|---|---|
@@ -356,9 +406,23 @@ These endpoints have their own rate limit (120/min). See `旧站迁移方案.md`
 | `reaction` | `{messageId, convId, emoji, userId, action}` | reaction delta |
 | `message_delivered` | `{messageId, convId, userId}` | single-chat delivery |
 | `message_admin_deleted` | `{messageId, convId}` | admin deletion |
+| `e2ee_state` | `{convId, enabled, byUserId}` | conversation E2EE toggle changed; other clients sync the toggle and clear cached conversation keys |
+| `agent_start` | `{convId, runId, agentId, clientMsgId, seq:0, startedAt}` | Agent stream starts |
+| `agent_delta` | `{convId, runId, seq, text}` | incremental text (aggregated every 250ms/512B server-side); deduplicate & append by `(runId, seq)` |
+| `agent_end` | `{convId, runId, messageId, seq, endedAt}` | success; final reply is also broadcast as a normal `message` frame |
+| `agent_tool_call` | `{convId, runId, approvalId?, tool, risk, argsSummary, seq}` | tool call; read-only tools have no `approvalId`, write/external tools carry an approval id |
+| `agent_approval` | `{convId, runId, approvalId, status, expiresAt?, seq}` | approval status: `pending` needs human decision, `approved/rejected/timeout/canceled` are terminal |
+| `agent_error` | `{convId, runId?, agentId?, clientMsgId?, seq?, messageId?, reason}` | invoke-level failure (no runId) or run-level failure/cancel/timeout |
 | `presence` | `{userId, online}` | friend online/offline |
 | `user_change` | `{userId, nickname, avatar, avatarColor}` | profile change (update in place, no refresh) |
 | `kicked` | `{reason}` | forced sign-out (ban / password reset / logout-others) |
+| `call.incoming` | `{callId, fromUserId, fromSid, nickname?, avatar?, mediaType}` | incoming call (60s ring); `fromSid` is display-only |
+| `call.accepted` | `{callId, fromSid}` | callee answered (caller sends offer) |
+| `call.rejected` / `call.busy` | `{callId}` | rejected / peer busy |
+| `call.offer` / `call.answer` | `{callId, sdp}` | peer SDP |
+| `call.ice` | `{callId, candidate}` | peer ICE candidate |
+| `call.ended` | `{callId, reason?}` | call ended (`hangup` / `timeout` / `disconnect` / `error`) |
+| `pong` | — | heartbeat reply |
 | `error` | `{reason, clientMsgId?}` | business rejection (validation failures etc.; with clientMsgId the client marks the optimistic message failed) |
 
 ---
@@ -393,10 +457,19 @@ Conversation        { id, type:1|2|3, name, avatar?, peer?, ownerId, memberCount
                       lastMessagePreview, lastMessageType, lastReadMessageId, unreadCount, pinned, muted,
                       archived?, muteAll?, mentionUnread, announcement, announcementAt, announcementBy }
 ConversationMember  { userId, role:"owner"|"admin"|"member", mutedUntil?, joinedAt, user:User brief }
-Message             { id, conversationId, senderId, clientMsgId, msgType, content, isRecalled, recalledAt,
-                      editedAt, replyToId?, replyTo?, mentions?, forwarded?, reactions?, adminDeletedAt?, createdAt }
+Message             { id, conversationId, senderId, senderKind?:"user"|"agent", senderAgentId?,
+                      senderAgentName?, senderAgentAvatarColor?, clientMsgId, msgType, content, isRecalled,
+                      recalledAt, editedAt, replyToId?, replyTo?, mentions?, forwarded?, reactions?,
+                      adminDeletedAt?, createdAt }
 FriendItem          { id, friend:User brief, status:0|1|2, createdAt }
 Plugin              { id, name, version, description, permissions[], allowedHosts[], enabled, globalDisabled, installedBy, createdAt }
+Agent               { id, ownerId, name, avatarColor, model, systemPrompt?, enabled, ratePerMin, dailyLimit, maxTokens, createdAt }
+AgentBrief          { id, ownerId, name, avatarColor, enabled }
+AgentRun            { id, convId, agentId, userId, triggerMessageId, status:"running"|"done"|"failed"|"canceled"|"timeout", lastSeq, error?, messageId?, startedAt, endedAt? }
+AgentRunEvent       { seq, kind:"delta"|"tool_call"|"approval"|"error", text?, payload?, createdAt }
+AgentAudit          { id, runId, agentId, conversationId, actorId, action, risk, status, prevHash, hash, inputHash, outputHash, detail, createdAt }
+AgentApproval       { id, runId, agentId, conversationId, requesterId, tool, risk, status:"pending"|"approved"|"rejected"|"timeout"|"canceled", decidedBy?, createdAt, decidedAt?, expiresAt? }
+AgentWorkflow       { id, ownerId, agentId, convId, name, prompt, intervalMinutes, enabled, nextRunAt, lastRunAt?, lastError?, createdAt }
 SearchHit           { messageId, conversationId, convType, convName, senderId, senderNickname, msgType, content, createdAt }
 ```
 

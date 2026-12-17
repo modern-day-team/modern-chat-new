@@ -13,6 +13,7 @@ npm install        # 安装依赖
 npm run dev        # 开发服务器 :5173（/api 与 /ws 代理到 :8080）
 npm run build      # 类型检查 + 生产构建（dist/），并生成 .gz / .br
 npm run type-check # 仅 vue-tsc 类型检查
+npm test           # Vitest 单测（vitest run --pool=forks；Node 26 下必须用 forks 池）
 npm run lint       # oxlint + eslint
 npm run format     # prettier 格式化 src/
 ```
@@ -24,65 +25,79 @@ npm run format     # prettier 格式化 src/
 
 ```text
 src/
-├── api/
-│   ├── client.ts            # fetch 封装：/api 前缀、Bearer、超时、401 清 token 跳登录
-│   └── index.ts             # 分域接口（auth/user/friend/conv/sticker/media/favorite/search/
-│                            #   moderation/push/invite/plugin/admin/system）
-├── i18n/                    # index.ts / zh-CN.ts / en-US.ts / errors.ts（中文错误 → 英文）
+├── main.ts                 # 应用装配：pinia / i18n / router
+├── App.vue                 # 根组件：RouterView + 全局样式 + 未读角标
+├── core/
+│   ├── network/            # 网络层（统一出口，业务只经此对接后端）
+│   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token、会话失效
+│   │   ├── endpoints.ts    # 分域接口用例：auth/user/friend/conv/sticker/media/favorite/search/
+│   │   │                   #   moderation/push/invite/plugin/admin/system/e2ee/agent…
+│   │   ├── ws.ts           # WS 传输内核（连接/心跳/full jitter 重连/优雅停机 1001）
+│   │   └── safeRedirect.ts # 站内跳转白名单
+│   ├── crypto/             # E2EE：X25519 身份、会话密钥包装、AES-GCM 信封、口令派生备份
+│   ├── ondevice/           # 端侧 Agent：加密信封与浏览器内置模型适配
+│   └── agentPreset.ts      # Agent 市场深链解析
+├── api/uploadWithProgress.ts # 带上传进度的 XHR 封装
+├── i18n/                   # index.ts / zh-CN.ts / en-US.ts / errors.ts（中文错误 → 英文）
+├── features/               # 业务模块边界（chat / contacts / settings，各含 README）
 ├── stores/
-│   ├── auth.ts              # token、当前用户、isAdmin
-│   ├── ws.ts                # WS 连接、心跳/重连、在线集合、帧分发（含 user_change）
-│   ├── conversations.ts     # 会话列表、消息缓存、未读、乐观消息、reply/edit/reaction
-│   ├── friends.ts           # 好友与申请
-│   ├── favorites.ts         # 收藏 id 集合与抽屉
-│   ├── plugins.ts           # 插件清单
-│   ├── prefs.ts             # 语言 / 主题 / 认证页背景 / 全站页面背景
-│   ├── layout.ts            # 三块区域宽度 / 常驻 / 抽屉形态
-│   └── site.ts              # GET /api/site 公开配置（30s 轮询）
+│   ├── auth.ts             # token、当前用户、isAdmin
+│   ├── ws.ts               # WS 连接、心跳/重连、在线集合、帧分发（含 user_change/e2ee_state/agent）
+│   ├── conversations.ts    # 会话列表、消息缓存、未读、乐观消息、reply/edit/reaction、Agent 流式气泡
+│   ├── friends.ts          # 好友与申请
+│   ├── favorites.ts        # 收藏 id 集合与抽屉
+│   ├── e2ee.ts             # 身份私钥、会话密钥环、加解密与 E2EE 开关
+│   ├── agents.ts           # Agent 管理 / 绑定 / 审计 REST 与 AgentBrief 缓存
+│   ├── badge.ts            # 标签页未读角标
+│   ├── plugins.ts          # 插件清单
+│   ├── prefs.ts            # 语言 / 主题 / 认证页背景 / 全站页面背景
+│   ├── layout.ts           # 三块区域宽度 / 常驻 / 抽屉形态
+│   └── site.ts             # GET /api/site 公开配置（30s 轮询 + ETag）
 ├── composables/
-│   ├── useWebSocket.ts      # 挂载连接、卸载断开、绑定上行出口
-│   ├── usePluginHost.ts     # 插件沙箱宿主：iframe + postMessage 桥 + 权限白名单 + UI 描述校验
-│   ├── notifications.ts      # 桌面通知 / Web Push
-│   ├── announcement.ts      # 全站公告本地已读位置
-│   ├── localCache.ts        # Cache Storage 统计与清理
-│   ├── useOverlay.ts        # 浮层焦点圈定 / body 滚动锁
-│   └── useAppI18n.ts        # t（文案）+ te（错误翻译）
+│   ├── useWebSocket.ts     # 挂载连接、卸载断开、绑定上行出口
+│   ├── usePluginHost.ts    # 插件沙箱宿主：iframe + postMessage 桥 + 权限白名单 + UI 描述校验
+│   ├── plugin/             # uiDesc（白名单校验）/ permissions / sandbox
+│   ├── pluginHostLazy.ts   # 无启用插件时不下载宿主 chunk
+│   ├── notifications.ts    # 桌面通知 / Web Push
+│   ├── announcement.ts     # 全站公告本地已读位置
+│   ├── localCache.ts       # Cache Storage 统计与清理
+│   ├── format.ts / clipboard.ts / download.ts
+│   ├── useOverlay.ts       # 浮层焦点圈定 / body 滚动锁
+│   └── useAppI18n.ts       # t + te（错误翻译）
 ├── components/
-│   ├── ui/                  # 13 个自研控件：UiButton/UiInput/UiTag/UiBadge/UiSelect/UiSlider/
-│   │                        #   UiSwitch/UiCheckbox/UiInputNumber/UiTooltip/UiPopup/UiDialog/UiDrawer
+│   ├── ui/                 # 15 个 Ui* 控件 + 2 个设置辅助组件
 │   ├── chat/
-│   │   ├── AppRail.vue            # 最左图标栏：头像 / 聊天 / 联系人 / 设置
-│   │   ├── GroupPane.vue          # 分组筛选：全部 / 未读 / 单聊 / 群聊 / 归档
-│   │   ├── ConvSidebar.vue        # 会话与联系人列表、搜索、右键菜单（置顶/免打扰/归档/清空/删除）
-│   │   ├── MessagePane.vue        # 虚拟滚动消息流、引用/转发/@/编辑/撤回/表情/举报/灯箱/回到底部
-│   │   ├── MessageComposer.vue    # 自动增高、Enter 发送、输入法保护、typing、@ 选人、图片/语音/视频/表情
-│   │   ├── DetailPanel.vue        # 群管理 / 群文件 / 群公告 / 会话内搜索 / 插件侧栏
-│   │   ├── PluginDrawer.vue       # 上传/URL 安装、权限确认、启停、卸载、升级重载
-│   │   ├── FavoriteDrawer.vue     # 收藏夹
-│   │   ├── NotificationDrawer.vue # 通知（好友申请 / 公告）
-│   │   ├── AnnouncementDialog.vue # 全站公告弹窗
-│   │   ├── VoiceMessage.vue       # 语音气泡（宽度随时长、进度条、同时只播一条）
-│   │   ├── ProfileCard.vue        # 个人资料卡：头像上传、设置、退出
-│   │   ├── AddFriendDialog.vue    # 添加好友（用户名/昵称搜索、就地同意）
-│   │   └── AvatarBadge.vue        # 头像（自定义图 / 默认图 / 首字母兜底）+ 在线小圆点
-│   └── common/                    # AuthScene / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu
-│   └── declarative/               # 描述式 UI 白名单渲染（11 组件）+ 插件面板
-├── types/proto.ts           # WS 帧 / 业务实体 / UI 描述契约（与后端共用口径）
-├── views/                   # AuthView/ForgotView/SettingsView/LegalView/JoinView/MaintenanceView/
-│                            #   ChatLayout/admin/AdminView
-├── router/index.ts          # 路由 + 登录态/站长守卫
-└── assets/main.css          # 辅助令牌 --mc-* + 工具类 + 动效关键帧
+│   │   ├── AppRail.vue / GroupPane.vue / ConvSidebar.vue / ConversationRow.vue
+│   │   ├── MessagePane.vue / MessageRow.vue / MessageComposer.vue / DetailPanel.vue
+│   │   ├── PluginDrawer.vue / FavoriteDrawer.vue / NotificationDrawer.vue
+│   │   ├── AnnouncementDialog.vue / VoiceMessage.vue / VideoPlayer.vue / MergeForwardCard.vue
+│   │   ├── ProfileCard.vue / AddFriendDialog.vue / UploadProgressStack.vue
+│   │   ├── E2EEPanel.vue / AgentManagerDialog.vue / AgentApprovalDialog.vue
+│   │   └── displayItems.ts / messageRules.ts / mergeCard.ts / pluginMarket.ts / pluginDeps.ts / pluginRenders.ts
+│   ├── common/             # AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker /
+│   │                       # PaneResizer / ContextMenu / ImageLightbox / TdConfig
+│   ├── call/               # CallOverlay.vue + logic.ts（WebRTC 一对一通话）
+│   ├── admin/              # OwnerTransferPanel.vue
+│   └── declarative/        # 描述式 UI 白名单渲染（22 组件，含 markdown 解析器）+ 插件面板
+├── types/proto.ts          # WS 帧 / 业务实体 / UI 描述契约（与后端共用口径）
+├── views/                  # auth（登录/找回/扫码确认/SSO 回调/维护页）/ settings /
+│                           # chat（ChatLayout/Join/PluginPage/ServerPluginPage）/ legal / admin
+├── router/index.ts         # 路由 + 登录态/站长守卫
+└── assets/main.css         # 辅助令牌 --mc-* + 工具类 + 动效关键帧
 ```
 
 ## 已实现能力（前端侧）
 
 - **四栏布局**：图标栏 → 分组栏 → 会话/联系人列表 → 聊天区 + 详情面板；三块区域可拖拽调宽、双击分隔条切换常驻 / 抽屉。
-- **消息**：文本 / 图片 / 语音 / 视频 / 表情；引用回复、@ 提醒、转发、合并转发（多条拼成一条文本，≤20 条）、消息编辑（5 分钟内）、撤回（时限由后台配置）、表情回应（默认关闭）、收藏、仅自己删除、举报。
-- **会话**：置顶 / 免打扰 / 归档 / 删除 / 清空；草稿保留；`lastMessageType` 驱动列表占位文案。
+- **消息**：文本 / 图片 / 语音 / 视频 / 表情；引用回复、@ 提醒、单条转发、合并转发（`chatcard` 快照卡片，≤20 条）、消息编辑（5 分钟内）、撤回（时限由后台配置）、表情回应（**默认开启**）、收藏、仅自己删除、举报、搜索。
+- **会话**：置顶 / 免打扰 / 归档 / 删除 / 清空；草稿保留；`lastMessageType` 驱动列表占位文案；离线补齐按服务端游标单次合并。
 - **群**：群公告、群文件、群头像、管理员、单人禁言、全员禁言、群邀请链接、拉好友入群、踢人、转让。
-- **实时**：心跳 + 指数退避重连；断线恢复 `resync()`；单聊送达 / 已读；多端已读同步；`user_change` 实时同步昵称/头像。
-- **体验**：桌面通知、PWA、全站公告弹窗、标签页未读标题、图片发送前压缩、视频 16:9 内联播放、登录页背景特效、全站页面背景、中英双语、明暗主题。
-- **插件**：沙箱 iframe + 描述式 UI + 权限清单 + TypeScript（服务端转译）+ 自定义消息类型 / 右侧面板 / 右键动作。
+- **实时**：心跳 + full jitter 指数退避重连；断线恢复 `resync()`；单聊送达 / 已读；多端已读同步；`user_change` 实时同步昵称/头像；`e2ee_state` 同步 E2EE 开关；**一对一语音/视频通话**（WebRTC `CallOverlay` + 服务端信令）。
+- **端到端加密**：会话设置口令、跨设备恢复、开关与向新成员补发密钥；浏览器端侧 Agent 信封；密文在气泡/预览/收藏显示占位。
+- **Agent**：选择器、流式气泡（按 `(runId, seq)` 去重与断线续读）、停止按钮、工具审批卡片、Agent 管理/绑定弹窗、市场深链预填、端侧 Agent（实验）。
+- **账号安全**：两步验证（TOTP / 邮箱 / 恢复码）、登录设备列表与单设备退出、扫码登录确认、SSO 回调、维护页、全站公告弹窗、桌面通知、PWA、中英双语、明暗主题。
+- **体验**：标签页未读标题、图片发送前压缩、视频 16:9 内联播放、登录页背景特效、全站页面背景、布局拖拽调宽。
+- **插件**：沙箱 iframe + 描述式 UI（22 组件）+ 权限清单 + TypeScript（服务端转译）+ 自定义消息类型 / 右侧面板 / 完整页面 / 右键动作 / 文件上传。
 
 ## 国际化与主题
 
@@ -99,7 +114,7 @@ src/
 `/settings` 未登录时仅可改外观；账号与其它分区需登录。
 
 - **外观**：语言、主题、全站页面背景（预设色 / 自定义色 / 本地图片 + 网格 / 圆点 / 斜纹）
-- **账号**：昵称、邮箱（换绑需验证码）、退出登录 / 退出所有设备
+- **账号 → 资料 / 登录设备 / 两步验证**：昵称、邮箱（换绑需验证码）、各端登录会话与单独退出、TOTP / 邮箱 2FA 与恢复码、退出登录 / 退出所有设备
 - **布局**：三块区域宽度、常驻 / 抽屉、恢复默认
 - **插件**：上传 / URL 安装 / 启停 / 卸载（回到聊天页 `?panel=plugins` 打开面板）
 - **通知**：桌面通知、Web Push（需后端配置 VAPID）
@@ -132,9 +147,6 @@ src/
 
 ## 测试现状
 
-前端暂无自动化测试，质量门禁依赖 `vue-tsc` + `oxlint` + `eslint` + 构建。建议优先补：
+前端已接入 **Vitest**（`npm test` → `vitest run --pool=forks`；本机 Node 26 下必须用 forks 池）。当前 26 个 spec 文件覆盖：E2EE 密码学与端侧 Agent 信封、会话排序与断线补拉、消息规则 / 虚拟列表 item 复用 / 合并转发 / 插件市场、插件沙箱 / 权限 / UI 描述校验、网络层 / 重连 / 安全跳转、格式化 / 下载 / 本地缓存 / 浮层控件 / 通话逻辑 / 深链解析。
 
-1. `stores/conversations.ts`（乐观消息 / `clientMsgId` 幂等 / 帧去重 / markRead）
-2. `stores/ws.ts`（重连与 `resync` 触发条件 / `user_change` 分发）
-3. `AvatarBadge` / `ProfileCard`（头像兜底与上传分支）
-4. i18n 中英键集合一致性（可用脚本比对）
+质量门禁：`npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + `npm run build`。新增功能或修 bug 时补对应 spec；并同步检查 `zh-CN.ts` / `en-US.ts` 键一致（`node website/scripts/check-i18n.mjs` 思路同样适用于主站文案）。

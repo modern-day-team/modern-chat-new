@@ -3,7 +3,7 @@
 > This document is the implementation spec of `docs/architecture/设计文档.md`; on conflict **this document wins** (field names are aligned with the implemented frontend).
 >
 > **Status: fully implemented (2026-10-24)**. Both ends implement this contract; integration tests run the full chain on real MySQL (register→friends→direct→WS send/receive→idempotency→read→recall→unread→groups→ban kick→plugin install/upgrade/SSRF/global takedown).
-> Verify with: `cd server && go test ./... && go test -tags integration ./test/`; frontend `cd web && npm run type-check && npm run lint && npm run build`.
+> Verify with: `cd server && go test ./... && go test -tags integration ./tests/integration/ -count=1`; frontend `cd web && npm run type-check && npx oxlint . && npx eslint . && npm test && npm run build`.
 
 ---
 
@@ -330,7 +330,7 @@ The server only relays public keys, passphrase-encrypted private-key backups and
 
 ## 4. Data Model & Validation
 
-All tables (users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes) — structures in design doc §5; here only validations and key indexes.
+All tables (users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes / user_sessions / ownership_transfers / message_outbox / e2ee_identities / e2ee_conv_keys / e2ee_protected_urls / agents / conversation_agents / agent_runs / agent_run_events / agent_audits / agent_audit_heads / agent_approvals / agent_workflows / server-plugin tables) — structures in design doc §5 and `server/migrations/`; here only validations and key indexes.
 
 | Field | Rule |
 |---|---|
@@ -362,7 +362,7 @@ All tables (users / conversations / conversation_members / messages / user_conve
 | group invite link | token = crypto/rand 16-byte hex (32 chars); validity 0–30 days (0=permanent); expired / revoked means 404 |
 | Web Push | when VAPID is unconfigured `enabled=false` and all pushes are silently skipped; endpoints returning 410/404 have their subscription deleted |
 | online update | `role=admin` only; `WEB_UPDATE=false` disables it entirely; the commands and URLs are fixed, no user input accepted; every trigger writes the audit `web_update` |
-| automatic update | active only when `AUTO_UPDATE=true` (default) + release mode + systemd; checks Release every `AUTO_UPDATE_INTERVAL` minutes (default 30, minimum 5) and reuses `Updater.Start()`; first check waits one full interval after startup, `busy` skips the round; switch is `.env`-only (no UI toggle); every trigger writes the `auto_update` audit (`admin_id=0`, `ip=system`). State is returned in `update/status.auto`: `{enabled,available,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
+| automatic update | active only when `AUTO_UPDATE=true` (**default off** `false`) + release mode + systemd; checks Release every `AUTO_UPDATE_INTERVAL` minutes (default 30, minimum 5) and reuses `Updater.Start()`; first check waits one full interval after startup, `busy` skips the round; the site owner can toggle it in the admin console with their current password (`PUT /api/admin/update/auto` requires the password, `DELETE /api/admin/update/auto` does not; legacy `POST /api/admin/update/auto/enable` / `auto/disable` kept for compatibility); the preference persists to `DATA_DIR/logs/update-auto` and survives restarts; every trigger writes the `auto_update` audit (`admin_id=0`, `ip=system`). State is returned in `update/status.auto`: `{enabled,available,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
 | client_msg_id | UUID (≤36), unique index `(conversation_id, client_msg_id)` |
 | messages indexes | `conversation_id` (cursor pagination), `(conversation_id, client_msg_id)` unique, `sender_id` (admin stats by sender, migration `0021`); `content` is widened to `TEXT` in migration `0023`, supporting up to 5000 chars in the admin console |
 | Agent name | 1–30 chars, non-empty after trim; unique per `owner_id` (`uk_agents_owner_name`) |
@@ -491,7 +491,7 @@ BACKUP_INTERVAL_HOURS=0     # 0 = scheduled backups off
 BACKUP_RETAIN=7
 MYSQLDUMP_PATH=mysqldump
 WEB_UPDATE=true             # site-admin online update switch
-AUTO_UPDATE=true            # automatic update switch (default on; release + systemd only)
+AUTO_UPDATE=false           # automatic update switch (default off; release + systemd only, admin-toggleable)
 AUTO_UPDATE_INTERVAL=30     # check interval in minutes (minimum 5)
 RELEASE_API_URL=            # release mode: GitHub Release update source (written by install.sh);
 RELEASE_DL_URL=             # when both are empty, derived from RELEASE_REPO_GITHUB (or the
@@ -524,21 +524,25 @@ MAIL_SES_RESET_TEMPLATE_ID=   # password reset template ID (vars: token/minutes/
 ```
 server/
 ├── cmd/server/main.go     # entry: config → db → hub → router → graceful shutdown
+├── cmd/agentd/main.go     # standalone Agent WASM tool sandbox process (HTTP + AGENTD_TOKEN)
+├── cmd/wsbench/main.go    # 10k-connection WS baseline tool
 ├── internal/
 │   ├── config/            # env parsing & defaults (incl. JWT/frontend-origin validation)
 │   ├── version/           # build version (ldflags, GET /api/version)
 │   ├── model/             # GORM models + response views
-│   ├── store/             # data access + RunMigrations (golang-migrate) + secretbox + Redis
-│   ├── handler/           # HTTP (auth/user/friend/conversation/moderation/plugin/admin/
-│   │                      #       admin_settings/upload/file/sticker/push/ops/site/health/version)
-│   ├── middleware/        # logger / jwt / ban / admin / limiter / maintenance / guard
-│   ├── ws/                # hub(64 shards) / serve(handshake+pumps) / dispatch / presence
-│   ├── plugin/            # manifest parsing & validation / esbuild TS transpile / from-url fetch + SSRF protection
-│   ├── service/           # mailer / storage / push / backup / updater
+│   ├── store/             # data access + RunMigrations (golang-migrate) + secretbox + Redis + outbox
+│   ├── api/<domain>/      # HTTP transport: auth/admin/chat/plugin/upload/site/user/migrate
+│   ├── httpx/             # shared HTTP helpers (fail/bind/parse/validate/notifier)
+│   ├── middleware/        # logger / jwt / ban / admin / limiter / maintenance / guard / cors
+│   ├── ws/                # hub(64 shards) / serve / dispatch / presence / outbox / agent / call
+│   ├── agentd/ agenttool/ # WASM sandbox client / Agent tool registry
+│   ├── mcp/ cluster/      # MCP Streamable HTTP client / cross-instance event bus
+│   ├── plugin/ serverplugin/ # user plugin manifest/transpile/SSRF + server plugin runtime
+│   ├── service/ bounded/  # mailer / storage / push / backup / updater / bounded async queue
 │   ├── logx/ metrics/     # log rotation / Prometheus
 │   └── router/            # all routes and middleware wiring
-├── migrations/            # 0001_init … 0032_user_avatar_thumb (up/down SQL)
-├── test/                  # integration tests (//go:build integration)
+├── migrations/            # 0001_init … 0046_agent_workflows (up/down SQL, ExpectedVersion=46)
+├── tests/integration/     # integration tests (//go:build integration)
 ├── Dockerfile             # multi-stage build (incl. migrations)
 ├── .env.example
 └── README.md              # runbook (deps/config/migrations/tests/upgrades)
@@ -565,7 +569,7 @@ Tests share directories with the code under test as `*_test.go`; cross-process i
 
 ### 10.4 Acceptance criteria (Definition of Done)
 
-1. Every endpoint called in `web/src/api/index.ts` works and its response shape matches §3 of this document item by item (integration checklist checked off)
+1. Every endpoint called in `web/src/core/network/endpoints.ts` works and its response shape matches §3 of this document item by item (integration checklist checked off)
 2. WS frames match `web/src/types/proto.ts` field for field; heartbeat / reconnect / kicked verified on the real frontend
 3. First registered user role=admin; after a ban their REST is all 403 and WS receives kicked
 4. `client_msg_id` resends create no duplicates; unread & read receipts behave consistently on both ends

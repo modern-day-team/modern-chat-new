@@ -64,7 +64,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `MAIL_SES_RESET_TEMPLATE_ID` | empty | no | **password reset template** ID (numeric), variables: `token` / `minutes` / `email` / `username` / `year`. The site domain is hard-coded in the template body (Tencent Cloud requires deterministic URL domains); when empty, sends plain text via `Simple`. Ready-to-copy HTML: [email-templates.md](email-templates.md) |
 | `LOG_RESET_LINK` | `false` | no | legacy config compatibility: when enabled with no mail transport, logs only the **target site** (scheme + host). Tokens and full links are never written to logs. To diagnose mail delivery use the admin console's "Send test email" instead of retrieving a token from logs |
 | `WEB_UPDATE` | `true` | no | site admin console "online update" switch. When `false`, all `/api/admin/update/*` endpoints are unavailable and automatic updates are disabled too; Docker / bare metal deployments are unavailable automatically (see §4.2) |
-| `AUTO_UPDATE` | `false` | no | automatic update switch: on release + systemd deployments, periodically check GitHub Releases and upgrade automatically on a new tag (same path as the admin console update). **Off by default** — release packages only carry a same-origin `.sha256` with no signature, so a hijacked hosting account defeats the check and unattended upgrades turn that into server RCE. Enable with `true` and keep `RELEASE_*` on https. Only active for release deployments; source / Docker / bare metal skip it. Every trigger writes an `auto_update` audit |
+| `AUTO_UPDATE` | `false` | no | default automatic update switch: on release + systemd deployments, periodically check GitHub Releases and upgrade automatically on a new tag (same path as the admin console update). **Off by default** — release packages only carry a same-origin `.sha256` with no signature, so a hijacked hosting account defeats the check and unattended upgrades turn that into server RCE. Enable with `true` (as the default) and keep `RELEASE_*` on https; the site owner can also toggle it in the admin console's Online Update tab with their current password (`PUT/DELETE /api/admin/update/auto`; the preference is persisted in `DATA_DIR/logs/update-auto` and survives restarts). Only active for release deployments; source / Docker / bare metal skip it. Every trigger writes an `auto_update` audit |
 | `AUTO_UPDATE_INTERVAL` | `30` | no | automatic-update check interval in minutes (min 5, max 1440; values below 5 or invalid fall back to 30). GitHub's anonymous API limit is 60/hour/IP — for multiple instances behind one IP configure `GITHUB_TOKEN` or increase the interval |
 | `RELEASE_API_URL` / `RELEASE_DL_URL` | empty | no | release mode: GitHub latest-release API and download prefix, written into `.env` by `install.sh`; when both are empty, a `.git` install directory uses source mode, otherwise the addresses are derived from `RELEASE_REPO_GITHUB` (or the default official repo) as a fallback. **Explicit addresses must be https**: non-https values are rejected and replaced by the official derived URLs (the `.sha256` and the package share one channel, so plaintext can tamper with both); loopback http is allowed for local mirrors/tests |
 | `RELEASE_REPO_GITHUB` | `modern-day-team/modern-chat-new` | no | repo hosting the releases (`owner/repo`): derives the update source when the explicit URLs are unset; point it at a fork / mirror repo if needed |
@@ -82,6 +82,9 @@ The backend reads all config from environment variables (`server/internal/config
 | `VAPID_SUBJECT` | `mailto:admin@localhost` | no | Web Push contact email (`mailto:` prefix) |
 | `STUN_SERVER` | `stun:stun.l.google.com:19302` | no | STUN server for one-to-one WebRTC calls; public STUN by default |
 | `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | empty | no | TURN relay: active only when all three are set (needed for symmetric NAT / strict firewalls). Credentials are served only by authenticated `/api/call/config`, **never** on the public `/api/site`; do not commit them |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | empty / empty / `gpt-4o-mini` | no | OpenAI-compatible AI gateway (enabled only when all three are set; used by `/api/ai/chat` and the Agent runtime; full URL e.g. `https://api.openai.com/v1/chat/completions`). Related `AI_TIMEOUT_SECONDS=60`, `AI_ALLOW_PRIVATE=false` in `.env.example` |
+| `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | empty / empty / `15` | no | Agent WASM sandbox process `agentd` address (e.g. `127.0.0.1:8091`), shared Bearer token and call timeout; without `AGENTD_ADDR` `sandbox_echo` is unavailable. agentd-side `AGENTD_WASM_DIR` / `AGENTD_ALLOWED_TOOLS` / `AGENTD_MAX_MEMORY_MB` / `AGENTD_MAX_CONCURRENCY` are described in §10 |
+| `MCP_SERVERS` | empty | no | MCP external tool source JSON (≤64KB): each entry needs `name` / `url` / `allowedHosts`; `risk` defaults to `external` and always goes through approval; first hop and redirects are re-checked against the whitelist; restart required after edits. Format and examples in §11 |
 
 > `FRONTEND_URL` notes: comma-separated, each item **without trailing spaces**; a trailing slash is fine (the backend strips it).
 > Example: `FRONTEND_URL=https://chat.example.com,https://intranet.example.com`
@@ -343,16 +346,16 @@ Equivalent to `scripts/update.sh` (release mode shares the same path as the grap
 
 Security boundaries: only the site admin (`middleware.Admin`) can trigger it; commands and URLs are all fixed — the version comes from the Release server / `origin/main` and never accepts user input; every trigger is written to the operation audit (`admin_audits`, action=`web_update`); the `WEB_UPDATE=false` environment variable disables the endpoints entirely. The endpoints are still essentially "the site admin account can trigger code updates" — a leaked account equals a controllable server: protect admin credentials, or set `WEB_UPDATE=false` when you do not trust multiple admins.
 
-**Automatic updates**: **off by default** on release + systemd deployments (`AUTO_UPDATE=false`). Enable with `AUTO_UPDATE=true`; after startup the server then checks GitHub Releases every `AUTO_UPDATE_INTERVAL` minutes (default 30, minimum 5), and on a new tag runs the same path as the admin console update (download → sha256 verification → extraction path checks → atomic swap → graceful restart). Each automatic trigger writes an `auto_update` audit (`admin_id=0`, `ip=system`). Off by default because packages only carry a same-origin `.sha256` with no signature: a hijacked hosting account or plaintext `RELEASE_*` mirror defeats the check, and unattended upgrades amplify that into server RCE. The admin console's Online Update tab shows the enabled state, last / next check times and most recent result; there is deliberately no UI toggle — the switch lives in `server/.env` and needs a restart:
+**Automatic updates**: **off by default** on release + systemd deployments (`AUTO_UPDATE=false`). Enable with `AUTO_UPDATE=true` (default) or from the admin console's Online Update tab after re-entering the current login password; after startup the server checks GitHub Releases every `AUTO_UPDATE_INTERVAL` minutes (default 30, minimum 5), and on a new tag runs the same path as the admin console update (download → sha256 verification → extraction path checks → atomic swap → graceful restart). Each automatic trigger writes an `auto_update` audit (`admin_id=0`, `ip=system`). Off by default because packages only carry a same-origin `.sha256` with no signature: a hijacked hosting account or plaintext `RELEASE_*` mirror defeats the check, and unattended upgrades amplify that into server RCE. The admin console's Online Update tab shows the enabled state, last / next check times and most recent result, and allows toggling (`PUT/DELETE /api/admin/update/auto`; enabling requires the current password, disabling does not; the preference is persisted in `DATA_DIR/logs/update-auto` and survives restarts):
 
 | Scenario | Behavior |
 |---|---|
-| Release + systemd | automatic updates active once `AUTO_UPDATE=true` (off by default) |
+| Release + systemd | off by default; active after `AUTO_UPDATE=true` or enabling it in the console |
 | Source deploy (has `.git`) | no automatic updates (tags carry no meaning in source mode; auto git pull + local build is riskier); run `scripts/update.sh` manually |
 | Docker / bare metal | unavailable (restart depends on systemd); the console shows skipReason |
 | `WEB_UPDATE=false` | both graphical and automatic updates off (updater is not initialized), even if `AUTO_UPDATE=true` |
 
-Keeping the switch out of the UI is deliberate: automatic updates mean external code reaches production on its own, so enabling/disabling must go through a server-side config change (`.env`) rather than an admin account that could be compromised. The first check waits a full interval after startup so health checks can settle; a failed check does not block the next round, and a manual update in progress (`busy`) is skipped without queueing. GitHub's anonymous API limit is 60/hour/IP — for multiple instances behind one IP configure `GITHUB_TOKEN` or set the interval to ≥30 minutes.
+The default comes from `AUTO_UPDATE`; a persisted console choice overrides it, and enabling still requires re-entering the current password. The first check waits a full interval after startup so health checks can settle; a failed check does not block the next round, and a manual update in progress (`busy`) is skipped without queueing. GitHub's anonymous API limit is 60/hour/IP — for multiple instances behind one IP configure `GITHUB_TOKEN` or set the interval to ≥30 minutes.
 
 - **Legacy single-port deployments migrate automatically**: when an old `modernchat.service` (install.sh v1) is detected it is rewritten to the template unit and `.hotupdate` is written, so this upgrade goes through hot update.
 - `--cold` forces the legacy `systemctl restart` (a few seconds of downtime; all WS connections reconnect).
@@ -413,15 +416,30 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | composite index `friends (friend_id, status)` | index only, no data changes; safe off-peak (Online DDL in MySQL 8 does not lock the table) | drop the index; friend reverse lookups fall back to a full scan (performance regression only, no data risk) |
 | `0032_user_avatar_thumb` | nullable `users.avatar_thumb` TEXT column | adds a column only, no data changes; legacy users have an empty thumb and the frontend falls back to the full image | drop the column; thumbs are not restored, regenerated on the user's next avatar change |
 
-> Numbering note: the repo contains 0026 `legacy_migration` and 0027 `twofa`, then jumps to 0031; **there are no 0028–0030 files**. The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/` in the order listed below.
+> Numbering note: the repo contains migrations 0001–0046 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
 >
-> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently 39) instead of appearing to succeed on an old schema.
+> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=46`) instead of appearing to succeed on an old schema.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).
 Full rationale and verification items: [Security & Migration Guide.md](安全与迁移指南.md) §6.
 
-> Never run `go test -tags integration ./test/` against a production database: the integration tests DELETE all business tables first.
+### 5.2 Migrations 0033–0046 Overview
+
+| Migration | Content | Impact |
+|---|---|---|
+| `0033_user_sessions` | login session table (JWT `sid`) | new table, low-risk off-peak |
+| `0034_password_reset_token_hash` | password-reset tokens stored hashed | legacy plaintext tokens expire; users re-request reset |
+| `0035_plugin_extensions` / `0036_server_plugin_wasm` / `0037_plugin_distribution` | plugin extension columns, server plugin table, distribution deps/engines | additive and backward-compatible |
+| `0038_user_last_login` / `0039_ownership_transfers` / `0040_user_sso_sub` | last login time / ownership transfers / SSO `sub` binding | additive columns and new tables |
+| `0041_message_outbox` | reliable message delivery queue | new table; the worker consumes automatically on startup |
+| `0042_e2ee` | `e2ee_*` tables + `conversations.e2ee_enabled` | additive, opt-in; **must use the migrations to match explicit model table/column names** |
+| `0043_agent_runtime`–`0045_agent_approvals` | agents, bindings, run events, audit chain, approvals and `messages.sender_kind/sender_agent_*` | new tables and nullable columns; existing messages default to `sender_kind='user'` |
+| `0046_agent_workflows` | cross-conversation scheduled Agent workflows | new table; scheduler claims due rows every 30s |
+
+> All of 0033–0046 ship in 0.14.0 and run automatically with `MIGRATE=true`; back up before upgrading. A schema behind `ExpectedVersion=46` or dirty refuses to start.
+
+> Never run `go test -tags integration ./tests/integration/` against a production database: the integration tests DELETE all business tables first.
 
 ---
 

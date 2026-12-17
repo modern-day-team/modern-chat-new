@@ -13,6 +13,7 @@ npm run dev        # http://localhost:5174
 npm run build      # 产物在 website/dist
 npm run preview    # 预览构建产物
 npm run type-check # vue-tsc 类型检查
+npm run lint       # oxlint + eslint 只检查
 ```
 
 ## 页面
@@ -21,7 +22,7 @@ npm run type-check # vue-tsc 类型检查
 |---|---|
 | `/` | 落地页：Hero（一句话定位 + 一键安装命令 + 产品界面复刻）、核心能力（三组、按内核/治理/运维分层）、插件系统（沙箱模型 + 6 项权限表 + 代码示例）、部署（安装脚本 / Docker / 手动三 Tab + 运维清单）、生态（文档 / 插件市场 / 更新日志 / 源码）、收尾 CTA |
 | `/docs/:file?` | 文档站：分组侧栏 + Markdown 渲染 + 上下篇；英文模式读 `public/content/docs/en/`，缺失时回退中文并提示 |
-| `/plugins` | 插件市场：搜索 + 分类 + 卡片（权限标签、下载 JS、源码链接）+ 三步安装指引 + 提交入口 |
+| `/plugins` | 插件与 Agent 市场：插件搜索 + 分类 + 卡片（权限标签、下载 JS、源码链接）+ 一键深链装进应用 + Agent 区（读 `agents.json`，生成 `/app/chat?agent-name=&agent-prompt=` 深链） |
 
 首页的产品界面是**用 HTML/CSS 复刻的真实四栏界面**（`components/ProductPreview.vue`），不是截图：切会话、开合详情面板、切暗色都能点，字体与间距按 `web/` 的真实取值。
 
@@ -89,18 +90,35 @@ bash website/scripts/sync-docs.sh                # Linux / macOS / Git Bash
 | `CHANGELOG.md` | `content/docs/changelog.md` |
 | `docs/architecture/设计文档.md` | `content/docs/design.md` |
 | `docs/backend/后端需求规格.md` | `content/docs/api-spec.md` |
+| `docs/backend/API文档.md` | `content/docs/api-reference.md` |
+| `docs/backend/RESTful规范.md` | `content/docs/restful.md` |
 | `docs/frontend/前端技术方案.md` | `content/docs/frontend-guide.md` |
+| `docs/frontend/UI设计方案.md` | `content/docs/ui-design.md` |
 | `docs/ops/运维手册.md` | `content/docs/ops-guide.md` |
+| `docs/ops/客户端接入指南.md` | `content/docs/client-guide.md` |
+| `docs/architecture/项目组架构与集成.md` | `content/docs/ecosystem.md` |
+| `docs/architecture/旧站迁移方案.md` | `content/docs/legacy-migration.md` |
+| `docs/architecture/adr/0001-部署拓扑与消息投递.md` | `content/docs/adr-0001-deployment.md` |
 | `docs/backend/安全与迁移指南.md` | `content/docs/security-migration-guide.md` |
+| `docs/backend/storage-providers.md` | `content/docs/storage-providers.md` |
+| `docs/backend/邮件模板.md` | `content/docs/email-templates.md` |
+| `docs/backend/email-templates/README.md` | `content/docs/email-templates-readme.md` |
+| `docs/plugins/插件开发.md` | `content/docs/plugin-guide.md` |
+| `docs/legal/README.md` | `content/docs/legal-readme.md` |
+| `docs/collaboration/Git开发与提交规范.md` | `content/docs/git-workflow.md` |
+| `docs/collaboration/代码审查技能.md` | `content/docs/code-review-skills.md` |
 | `server/README.md` | `content/docs/server-readme.md` |
 | `web/README.md` | `content/docs/web-readme.md` |
+| `website/README.md` | `content/docs/website-readme.md` |
 
-脚本会把中文源覆盖到 `public/content/docs/`，并检查 `content/docs/en/` 的英文译本是否落后于中文源（落后只提示，不覆盖——英文需人工修订）。新增文档时三处一起改：`docs/` 源文件、两个 sync 脚本的映射表、`DocsView.vue` 的 `DOCS` 表。
+脚本会把中文源覆盖到 `public/content/docs/`，并检查 `content/docs/en/` 的英文译本是否落后于中文源（落后只提示，不覆盖——英文需人工修订）。新增文档时三处一起改：`docs/` 源文件、两个 sync 脚本的映射表、`DocsView.vue` 的 `DOCS` 表；改完运行 `node website/scripts/check-docs-sync.mjs` 校验映射、镜像与死链（CI 门禁）。
 
-## 插件市场
+## 插件与 Agent 市场
 
-- 可下载文件在 `public/content/plugins/`，对应源码在仓库 `plugins/examples/`（`weather` / `dice` / `word-count` / `search-kit` / `page-kit` / `ai-chat` / `power-kit`）。
-- 新增示例插件时三处一起改：`plugins/examples/` 源码、`public/content/plugins/` 可下载副本、`src/views/PluginsView.vue` 的列表。
+- 单一真源在仓库 `plugins/examples/` 与 `plugins/agents.json`；由 `node scripts/sync-plugins.mjs` 生成 `public/content/plugins/` 的副本、`index.json` 与 `agents.json`。**不要手改生成物**，CI 用 `node scripts/sync-plugins.mjs --check` 校验漂移。
+- 当前可下载插件（9 个）：`weather` / `dice` / `word-count` / `conv-stats` / `search-kit` / `page-kit` / `ai-chat` / `power-kit` / `markdown-demo`；`server-hello.plugin.json` 是管理员服务端插件清单，不进市场。
+- 新增示例插件：源码写进 `plugins/examples/` → 跑 `node scripts/sync-plugins.mjs` → 在 `src/views/PluginsView.vue` 的 `PLUGINS` 表补中英文案（名称 / 版本 / 权限自动取自 manifest）。
+- Agent 区读取 `agents.json`，生成 `/app/chat?agent-name=&agent-prompt=` 深链；深链只预填管理弹窗元数据，不自动创建或安装代码。
 
 ## 版本号
 

@@ -127,7 +127,7 @@ refactor(server): 好友域业务规则归位 service 内核
 gofmt -l .
 go vet ./...
 go test ./...
-# 有本机 MySQL 时再跑：go test -tags integration ./test/
+# 有本机 MySQL 时再跑：go test -tags integration ./tests/integration/ -count=1
 ```
 
 前端（`web/`）：
@@ -154,7 +154,9 @@ npm run build
 ```
 sh scripts/check-version.sh
 node scripts/sync-plugins.mjs --check
+node scripts/check-contracts.mjs --check
 powershell -File website/scripts/sync-docs.ps1   # 中文文档改过时
+node website/scripts/check-docs-sync.mjs        # 校验文档映射/镜像/死链
 ```
 
 改过 `web/src/types/proto.ts` 或 `contracts/` 金样本时，还要同步各组件仓库副本与 `.sha256` 指纹（见 `contracts/README.md`）。

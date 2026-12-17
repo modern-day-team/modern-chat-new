@@ -42,6 +42,9 @@
 - 界面：中 / 英文切换、亮 / 暗 / 跟随系统主题、区域可拖拽调宽与抽屉形态、PWA、桌面通知 / Web Push
 - 运维：维护模式、登录失败锁定、注册邀请码、敏感词、Prometheus 指标、数据库备份、孤儿文件清理
 - **端到端加密（E2EE，会话级可选）**：X25519 身份密钥 + 每会话 AES-256-GCM 对称密钥，服务端只存密文；设计与降级矩阵见 §13.28
+- **登录增强**：两步验证 2FA（TOTP / 邮箱码 / 恢复码，全部登录路径统一接入）、扫码登录、登录会话管理、SSO 聚合登录与站长转让
+- **Agent 运行时**：流式会话 Agent、审计哈希链、内置工具与人类审批、WASM 沙箱 `agentd`、MCP 外部工具源、端侧 Agent（E2EE 会话）、Agent 市场深链与跨会话定时任务（§13.31–§13.40）
+- **消息可靠分发**：`message_outbox` 同事务写入 + 后台 worker 至少一次投递、死信查询与重放、有界异步队列；单实例拓扑决策见 ADR-0001
 
 **本期不做（二期）**
 - 图片多选发送、语音波形与拖动进度（一对一语音/视频通话已实现 WebRTC，见 §7）
@@ -58,7 +61,7 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 前端 | Vue 3 + Vite + TS + Pinia + Vue Router | 前后端完全分离 |
-| UI | **UnoCSS + 自研 `components/ui/Ui*`** | 13 个自研控件为主力；`tdesign-vue-next` 仅剩后台表格/页签与认证页表单（见 §2.1） |
+| UI | **UnoCSS + 自研 `components/ui/Ui*`** | 15 个自研 `Ui*` 控件为主力（另有 2 个设置类辅助组件）；`tdesign-vue-next` 仅剩后台表格/页签与认证页表单（见 §2.1） |
 | 图标 | `tdesign-icons-vue-next` | 与 TDesign 同源，与自研控件混用无冲突 |
 | 大列表 | `vue-virtual-scroller` | 消息流虚拟滚动 |
 | 实时 | 原生 WebSocket 封装 | 心跳 + 重连 |
@@ -139,18 +142,25 @@
 modernchat-new/
 ├── docs/                   设计文档 / 后端需求规格 / 前端技术方案 / 运维手册 / UI 设计方案 / 插件开发 / 协议正文
 ├── deploy/                 nginx.conf.example（裸机） nginx.compose.conf（容器）
-├── website/                官网（落地页 / 文档站 / 插件市场，Vue 3 + Vite，无组件库）
-│   ├── public/content/     静态内容：docs（文档副本）/ plugins（示例插件下载）
-│   └── scripts/            sync-docs.sh / sync-docs.ps1
-├── plugins/examples/       weather / dice / word-count / conv-stats 示例插件
-├── scripts/                install.sh / package-release.sh / update.sh / update-release.sh / uninstall.sh / coverage.sh
+├── contracts/              跨端契约金样本（ws-frames.json / rest-samples.json + .sha256）
+├── website/                官网（落地页 / 文档站 / 插件与 Agent 市场，Vue 3 + Vite，无组件库）
+│   ├── public/content/     静态内容：docs（文档副本）/ plugins（插件副本、index.json、agents.json）
+│   └── scripts/            sync-docs.sh / sync-docs.ps1 / check-docs-sync.mjs
+├── plugins/
+│   ├── examples/           用户插件示例（weather / dice / word-count / conv-stats / search-kit / page-kit / ai-chat / power-kit / markdown）+ 服务端插件清单
+│   ├── server-examples/    WASM 服务端插件示例（host-kit / qr-kit）
+│   └── agents.json         Agent 市场单一真源
+├── scripts/                install.sh / package-release.sh / update.sh / update-release.sh / uninstall.sh / coverage.sh /
+│                           dev-plugin.mjs / sync-plugins.mjs / check-contracts.mjs / check-version.sh / baseline-ws.k6.js / agent-slo-bench.mjs
 ├── docker-compose.yml      MySQL + 后端一键环境
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 版本化 SQL（0001…0032，生产用）
-│   ├── test/                       集成测试（//go:build integration）
+│   ├── migrations/                 版本化 SQL（0001…0046，生产用，ExpectedVersion=46）
+│   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
-│   ├── cmd/server/main.go
+│   ├── cmd/server/main.go          入口
+│   ├── cmd/agentd/                 Agent WASM 工具沙箱独立进程
+│   ├── cmd/wsbench/                单机万连接 WS 基线工具
 │   └── internal/
 │       ├── config/                 环境变量解析
 │       ├── version/                构建版本（ldflags 注入）
@@ -158,10 +168,14 @@ modernchat-new/
 │       ├── store/                  数据访问 + migrations 执行器 + secretbox（AES-GCM）+ Redis
 │       ├── api/<domain>/           HTTP 传输层：auth/admin/chat/plugin/upload/site/user/migrate
 │       ├── httpx/                  共享 HTTP 工具（fail/bind/parse/validate/notifier）
-│       ├── middleware/             logger/jwt/ban/admin/limiter/maintenance/guard/bodylimit/securityheaders
+│       ├── middleware/             logger/jwt/ban/admin/limiter/maintenance/guard/bodylimit/cors
 │       ├── service/                mailer（热更新）/ storage（本地 + S3）/ push / backup / updater
-│       ├── ws/                     hub(64 分片)/serve(读写 pump)/dispatch/presence
-│       ├── plugin/                 manifest 校验 / esbuild TS 转译 / URL 拉取（SSRF 防护）
+│       ├── bounded/                有界异步队列（服务端插件事件与定时任务出站）
+│       ├── cluster/                Redis Pub/Sub 跨实例事件总线（踢线 / presence 预留）
+│       ├── ws/                     hub(64 分片)/serve(读写 pump)/dispatch/presence/outbox/agent/call
+│       ├── agentd/ agenttool/      WASM 沙箱客户端 / Agent 工具注册表
+│       ├── mcp/                    MCP Streamable HTTP 外部工具源客户端
+│       ├── plugin/ serverplugin/   用户插件（manifest/esbuild/SSRF）/ 服务端插件运行时
 │       ├── logx/ metrics/          日志轮转 / Prometheus 指标
 │       └── router/                 全部路由与中间件装配
 └── web/
@@ -169,18 +183,22 @@ modernchat-new/
     ├── uno.config.ts               # 原子类配置：颜色/圆角映射到 CSS 变量
     ├── scripts/precompress.mjs     # 构建后生成 .gz / .br
     └── src/
-        ├── api/ stores/ router/    # stores：auth/ws/conversations/friends/favorites/plugins/prefs/layout/site
-        ├── composables/            useWebSocket.ts usePluginHost.ts notifications.ts announcement.ts localCache.ts useOverlay.ts
+        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints.ts / ws.ts）
+        ├── core/crypto/            # E2EE 身份密钥 / 会话密钥包装 / 消息信封
+        ├── core/ondevice/          # 端侧 Agent 信封与本地模型适配
+        ├── core/agentPreset.ts     # Agent 市场深链解析
+        ├── features/               # 业务模块边界（chat / contacts / settings）
+        ├── stores/                 # auth/ws/conversations/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge
+        ├── composables/            # useWebSocket / usePluginHost / plugin / notifications / announcement / localCache / useOverlay / format / clipboard
         ├── components/
-        │   ├── ui/                 # 自研控件层（13 个）：UiButton/UiInput/UiTag/UiBadge/
-        │   │                       #   UiSelect/UiSlider/UiSwitch/UiCheckbox/UiInputNumber/
-        │   │                       #   UiTooltip/UiPopup/UiDialog/UiDrawer
+        │   ├── ui/                 # 15 个 Ui* 控件 + SettingsRow / SettingsSegmented
         │   ├── chat/               图标栏/分组栏/会话列表/消息流/输入区/详情面板/插件抽屉/
-        │   │                       收藏抽屉/通知抽屉/公告弹窗/语音气泡/好友搜索弹窗/资料弹窗
-        │   ├── common/             AuthScene / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu
-        │   └── declarative/        白名单渲染器（11 组件）+ 插件面板
+        │   │                       收藏抽屉/通知抽屉/公告弹窗/语音气泡/好友搜索弹窗/资料弹窗/E2EE 面板/Agent 管理/审批弹窗
+        │   ├── common/             AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox / TdConfig
+        │   ├── call/               WebRTC 一对一通话浮层
+        │   └── declarative/        白名单渲染器（22 组件，含 markdown）+ 插件面板
         ├── types/proto.ts
-        └── views/                  AuthView/ForgotView/SettingsView/LegalView/JoinView/MaintenanceView/ChatLayout/admin
+        └── views/                  auth（登录/找回/扫码确认/SSO 回调/维护页）/ settings / chat（含群邀请与插件页面）/ legal / admin
 ```
 
 ---
@@ -358,6 +376,24 @@ modernchat-new/
 > 密钥由 `JWT_SECRET` 派生（`store/secretbox.go`）——**更换 `JWT_SECRET` 会导致这些值无法解密**。
 > 对外接口永不回显密钥明文，只返回 `hasPass` / `hasSecretKey`；提交时空值表示不修改。
 
+### 0033–0046 新增表与字段（按迁移号索引）
+
+| 迁移 | 表 / 字段 | 用途 |
+|---|---|---|
+| 0033 | `user_sessions` | 登录会话（JWT `sid`、平台/客户端/版本、IP、最近活跃、撤销） |
+| 0035–0037 | `plugins` 扩展列 / 服务端插件表 | 服务端插件（JSON manifest / WASM）、插件分发依赖/引擎字段 |
+| 0038 | `users.last_login_at` | 最近登录时间 |
+| 0039 | `ownership_transfers` | 站长转让申请与审批 |
+| 0040 | `users.sso_sub` | 聚合登录 `sub` 绑定 |
+| 0041 | `message_outbox` | 消息可靠分发事件队列（同事务写入、`SKIP LOCKED` 领取、租约、死信 `failed`） |
+| 0042 | `e2ee_identities` / `e2ee_conv_keys` / `e2ee_protected_urls` + `conversations.e2ee_enabled` | E2EE 身份公钥与加密备份、会话密钥封装、GC 保护集 |
+| 0043 | `agents` / `conversation_agents` / `agent_runs` / `agent_run_events` / `agent_audits` + `messages.sender_kind/sender_agent_*` | Agent 运行时、绑定、流式事件与发送者快照 |
+| 0044 | `agent_audits.prev_hash/hash` + `agent_audit_heads` | Agent 审计哈希链 |
+| 0045 | `agent_approvals` | Agent 工具写/外部操作审批 |
+| 0046 | `agent_workflows` | Agent 跨会话定时任务 |
+
+其余新增结构：`messages` 增 `audit_status`/`audit_*`（内容审核异步回调）、`plugin_data`（用户插件账号级 KV）、`templates`/邮件模板等，完整定义以 `server/migrations/` 与 `server/internal/model/` 为准。
+
 ---
 
 ## 6. REST 接口（前缀 `/api`）
@@ -459,6 +495,8 @@ modernchat-new/
 `PATCH /api/me` 换绑邮箱必须核销新邮箱验证码，成功后才落库并置 `email_verified=true`；解绑（空串）不需要验证。
 插件上传 / URL 安装命中"同一用户 + 同名插件"时执行**升级覆盖**（复用记录、保留启停、响应头 `X-Plugin-Updated: true`）；升级后权限 / `allowedHosts` 集合变化时另带 `X-Plugin-Perms-Changed: true`（前端强制重新确认，拒绝即停用），安装与升级均写入审计表（`plugin_install` / `plugin_update`）。
 
+> **新增端点以 [后端需求规格 §3.2](后端需求规格.md) 与 `server/internal/router/router.go` 为准**：上表为早期核心视图，后续已补充 2FA / SSO / 扫码登录 / 登录会话（`/api/auth/*`、`/api/me/2fa/*`、`/api/me/sessions`）、`GET /api/client/version`、`/api/call/config`、E2EE（`/api/e2ee/*` 七个接口）、Agent 管理与会话绑定/运行重放（`/api/agents/*`、`/api/conversations/:id/agents`、`/agent-runs`）、Agent 定时任务（`/api/agent-workflows*`）、站长死信 outbox（`GET /api/admin/outbox/failed`、`POST /api/admin/outbox/:id/replay`）等；RESTful 资源化端点与 deprecated 兼容端点见 [RESTful规范.md](../backend/RESTful规范.md)。
+
 ---
 
 ## 7. WebSocket 协议
@@ -542,7 +580,7 @@ type ServerFrame =
 }
 ```
 
-**白名单组件**：`text / image / button / input / card / list / divider / link / table / progress / badge`（后三个用于统计与状态展示）。
+**白名单组件（共 22 个）**：`text / image / button / input / select / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload / markdown`（`select` / 表单控件 / `tabs` / `steps` / `empty` / `loading` / `upload` 为 SDK v5 增补；`markdown` 由宿主侧安全解析器渲染）。
 - 出现白名单外的组件、`javascript:` 链接、内联脚本等一律拒绝渲染。
 - 自定义消息类型同理：`api.registerMessageRenderer("weather", payload => UI 描述)`，主站在消息气泡内渲染。
 
@@ -572,7 +610,7 @@ type ServerFrame =
 
 **两套插件事件总线（勿混用）**：用户插件（浏览器沙箱）经 `usePluginHost` 派发 `message:new` / `message:recall` / `presence` / `ui:action` / `message:action` / `conv:open`，payload 是浏览器侧 WS 帧（`from` 为 `{id, nickname}` 对象）；服务端插件（WASM / webhook）只有 `message:new`，由 `ws/dispatch.go` 发出，`from` 是数字 uid（`msg.SenderID`），且 manifest 订阅类型被硬限制为 `message:new`。同名不同形状，跨端复用的插件不得假设同一 payload 结构。`presence` 只在用户插件侧存在；`conv_change` 是客户端 WS 帧，不是插件事件。
 
-**描述式 UI 白名单**（SDK v5 增补）：`text / image / button / input / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload`。
+**描述式 UI 白名单**（SDK v5 增补，与上表同一集合共 22 个）：`text / image / button / input / select / textarea / checkbox / switch / segmented / card / list / divider / link / table / progress / badge / tabs / steps / empty / loading / upload / markdown`。`markdown` 只接受纯文本原文（≤20000 字符），由宿主用安全子集解析器渲染（禁 `v-html`、链接仅 http(s)）。
 
 ### 8.4 安全
 - 沙箱 `iframe.srcdoc` 注入引导脚本；CSP 为 `default-src 'none'`，仅 `script-src/style-src 'unsafe-inline'`、`img-src data:`，`connect-src` 收敛到 manifest 的 `allowedHosts`（未声明即 `'none'`），并禁用 `base-uri/form-action/frame-src/object-src/worker-src`。`</script` 与 `<script` 在注入前转义，防止提前闭合引导脚本。
@@ -686,7 +724,7 @@ type ServerFrame =
 - 生产必须设置 `JWT_SECRET`（release 模式缺省拒绝启动）与 `FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）。
 - **安装（发行版模式，推荐）**：`scripts/package-release.sh` 在构建机打 tag 后产出预编译包（ldflags 注入版本号，含后端二进制 + 前端 dist + 迁移 SQL），上传为 GitHub Release 附件；服务器上 `scripts/install.sh` 一键下载部署（架构/发行版自动识别，sha256 校验），**无需 Go / Node / git，服务器不编译任何东西**（细节见运维手册 §3.1）。
 - **升级**：三种等价途径——① `scripts/update.sh`（源码部署，蓝绿双实例热更新）；② 发行包内 `scripts/update.sh`（发行版部署，下载新 Release 替换后优雅重启）；③ 站长后台「在线更新」页签（`server/internal/service/updater.go`：发行版模式查 Release 最新 tag 与 `/api/version` 比对 → 下载校验 → 原子替换 → systemd 重启；源码模式 git pull 后本地编译）。安全边界：仅站长可触发（Admin 中间件 + 审计）、URL 与命令全部固定（版本号来自 Release 服务端 / `origin/main`，不接收用户输入）、`WEB_UPDATE=false` 可整体关闭。此接口本质是"管理员账号可触发代码更新"，账号泄露等同服务器可控——早期设计为避免此风险不提供应用内升级，后按用户要求提供，风险面以上述边界收敛。
-- **自动更新**（`server/internal/service/autoupdate.go`）：发行版 + systemd 部署默认开启（`AUTO_UPDATE=true`），每 `AUTO_UPDATE_INTERVAL`（默认 30 分钟）查一次 GitHub Release，发现新 tag 复用 `Updater.Start()` 的同一条链路（下载 → 校验 → 替换 → 重启），每次触发写 `auto_update` 审计。源码 / Docker / 裸机不自动更新（tag 在源码模式无语义、自动编译风险高、无 systemd 无法自重启）；`WEB_UPDATE=false` 一并关闭。只能在服务器 `.env` 配置、不能在界面开关——避免管理员账号泄露后连自动更新开关一起被改。状态随 `/api/admin/update/status` 的 `auto` 字段返回。
+- **自动更新**（`server/internal/service/autoupdate.go`）：发行版 + systemd 部署下由 `AUTO_UPDATE` 控制（**默认关闭** `false`），每 `AUTO_UPDATE_INTERVAL`（默认 30 分钟）查一次 GitHub Release，发现新 tag 复用 `Updater.Start()` 的同一条链路（下载 → 校验 → 替换 → 重启），每次触发写 `auto_update` 审计。站长也可在后台「在线更新」页签凭当前登录密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化在 `DATA_DIR/logs/update-auto`，重启后仍生效）；源码 / Docker / 裸机不自动更新（tag 在源码模式无语义、自动编译风险高、无 systemd 无法自重启）；`WEB_UPDATE=false` 一并关闭。状态随 `/api/admin/update/status` 的 `auto` 字段返回。
 - 配置（DB DSN、JWT_SECRET、SMTP）走环境变量，不进仓库。
 
 ## 11. 本地运行
@@ -785,7 +823,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **剩余直连 store 的大户**：`conversation.go` 其余部分、`auth.go`、`admin.go` 仍待后续分项收敛，按 §9.5 二期边界推进。
 
 ### 13.10 后端稳定性与边界加固（2026-12-05）
-- **迁移源内嵌与 fail-fast**：`server/migrations/embed.go` 用 `go:embed` 把 SQL 编入二进制，`store.RunMigrations` 改用 `iofs` source，不再依赖进程工作目录；“找不到迁移文件”不再当成功，启动还会比对 `schema_migrations` 与 `ExpectedVersion`（当前 39），dirty 或落后直接拒绝启动。新增 `embed_test.go` 校验 up/down 成对且最大版本与常量一致。
+- **迁移源内嵌与 fail-fast**：`server/migrations/embed.go` 用 `go:embed` 把 SQL 编入二进制，`store.RunMigrations` 改用 `iofs` source，不再依赖进程工作目录；“找不到迁移文件”不再当成功，启动还会比对 `schema_migrations` 与 `ExpectedVersion`（当时 39，现为 46），dirty 或落后直接拒绝启动。新增 `embed_test.go` 校验 up/down 成对且最大版本与常量一致。
 - **建表双轨对齐**：`store.AutoMigrate` 补齐 `OwnershipTransfer`，消除 `MIGRATE=false` 环境站长转让缺表。
 - **消息链路一致性**：撤回标记与未读回退合并进同一事务，失败不再广播；并发重发命中唯一键时回查原消息并回放，不再误报发送失败。
 - **角色与后台更新**：`SetRole` 真实加入 `FOR UPDATE` 行锁；封禁/解封/重置密码改为字段级 `Updates` + `token_version` 表达式自增，不再整行 `Save` 覆盖并发修改。
@@ -967,7 +1005,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 **对原提案的修订（以代码现状为准）**
 - 不存在 `participants` 表，`conversation_members` 只有 `(conversation_id, user_id, role)`，全链路按 `user_id` 校验；因此 P0 **不引入影子用户、不改成员表**，而是新建 `agents` 与 `conversation_agents`，成员校验对 Agent 走独立分支。
-- 描述式 UI 当前是 **21 个组件**（`web/src/types/proto.ts`），`text` 只渲染纯文本，`web` 端没有 Markdown 渲染器；Agent 输出按纯文本处理，不新增 `approval_card`（P1）也不引入 Markdown。
+- 描述式 UI 当时是 **21 个组件**（`web/src/types/proto.ts`；后增 `markdown` 共 22 个），`text` 只渲染纯文本；Agent 输出按纯文本处理，不新增 `approval_card`（P1）也不引入 Markdown。
 - 现有 `/api/ai/chat` 是**非流式**代理；P0 新增 OpenAI 兼容 SSE 客户端，复用 `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE`。
 - WS 帧没有 `seq`，断线恢复靠 REST `afterId` 游标；P0 为 Agent 流单独建 `agent_runs` + `agent_run_events`，以 `(runId, seq)` 重放，最终回复仍落普通消息表。
 - Outbox 是单 worker、2s 兜底轮询、batch 20，不存在「8 worker / 256 队列」；P0 的并发控制是进程内信号量（默认 16 并发、每 Agent 4），P2 再拆 `agentd`。
@@ -1077,3 +1115,18 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **执行**：任务以 owner 身份走普通 `chat` 链路落 prompt 消息（收件箱/outbox 全复用），再创建 `agent_runs` 并调用 `runAgent`；Agent 回复仍走流式、审批、审计链。会话成员失效、Agent 停用/解绑、E2EE、每日配额、并发满都会写 `last_error` 并跳过本轮，不影响其他任务。
 - **交互**：REST 管理 + Agent 管理弹窗的「当前会话定时任务」列表/创建/启停/删除；写工具无人审批会在 2 分钟后超时，任务继续但工具不执行。
 - **边界**：单实例进程内调度（与 ADR-0001 一致）；没有跨实例分布式锁；不保证精确到秒（30s 轮询 + 领取时推进）；任务触发与 owner 在线状态无关（消息会落库/推送）。
+
+### 13.41 消息可靠分发 Outbox、死信重放与有界队列（2026-12-16）
+
+- **可靠分发**：`messages`、收件箱与 `message_outbox` 事件在同一事务提交；后台 worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取，失败按指数退避重试，租约 2 分钟可重新领取；投递语义为至少一次，前端按 message id / clientMsgId 去重。无 outbox 的环境（集成测试/降级）走 `DispatchNow` 同步分发。
+- **死信与重放**：超过 10 次重试的死信行停在 `failed`；新增 `GET /api/admin/outbox/failed`（脱敏列表，不含成员快照与插件数据）与 `POST /api/admin/outbox/:id/replay`（仅 failed 行可重放，清零计数重新入队，写审计）。
+- **有界异步队列**：服务端插件事件广播与定时任务出站从裸 goroutine 改为固定 8 worker + 256 队列的有界池（`internal/bounded`），满载明确丢弃并告警，停机排空在途任务。
+- **决策记录**：单实例拓扑与投递语义见 [ADR-0001](adr/0001-部署拓扑与消息投递.md)，不再引入 Redis Streams / 状态外置。
+
+### 13.42 聊天热路径性能优化与稳定性修复（2026-12-16）
+
+- **连接复核与幂等**：WS 连接复核按 `uid + sid + token_version` 共享 5s 缓存 + singleflight，1 万连接模型下复核查询约 2000 QPS → 250 QPS；新消息不再先查 `client_msg_id` 幂等 SELECT，改由唯一索引兜底，仅冲突时回查；单聊拉黑复用本帧成员列表，发送一条单聊消息少 2 次查库。复核 leader panic/Goexit 时 defer 回收并唤醒等待者，不再永久阻塞。
+- **前端热路径**：`DisplayItemBuilder` 按稳定 key 复用 item，`ConversationRow` 隔离行更新并把排序移入 store 写入点，侧栏单消息更新成本降幅超过 80%；断线补拉先收集再单次合并；`E2EEPanel` / `AgentManagerDialog` / `AgentApprovalDialog` / `AddFriendDialog` 按需拆包（聊天路由 JS gzip 33.14 → 29.25 KB）；E2EE 密码学模块动态加载；WS 重连加 full jitter；优雅停机前发送 1001 going-away 帧。
+- **E2EE 与迁移表名对齐**：`E2EEIdentity` / `E2EEConvKey` / `E2EEProtectedURL` 显式 `TableName()`，`Conversation.E2EEEnabled` 显式列名 `e2ee_enabled`，修正生产按迁移建库后的表名/列名不一致。
+- **基线工具与指标**：新增 `server/cmd/wsbench` 万连接基线、`scripts/baseline-ws.k6.js`、`scripts/agent-slo-bench.mjs`；`/api/metrics` 增 outbox、Agent SLO、堆内存与 DB 池指标；实测口径见运维手册 §6.1。
+- **全量记录**：见 `CHANGELOG.md` 0.14.0 与 `[未发布]`。

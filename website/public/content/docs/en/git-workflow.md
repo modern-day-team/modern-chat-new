@@ -125,7 +125,7 @@ Backend (`server/`):
 gofmt -l .
 go vet ./...
 go test ./...
-# with local MySQL: go test -tags integration ./test/
+# with local MySQL: go test -tags integration ./tests/integration/ -count=1
 ```
 
 Web (`web/`):
@@ -152,6 +152,9 @@ Version & consistency:
 ```
 sh scripts/check-version.sh
 node scripts/sync-plugins.mjs --check
+node scripts/check-contracts.mjs --check
+powershell -File website/scripts/sync-docs.ps1   # after Chinese docs change
+node website/scripts/check-docs-sync.mjs        # verify mappings / mirrors / dead links
 powershell -File website/scripts/sync-docs.ps1   # when Chinese docs changed
 ```
 

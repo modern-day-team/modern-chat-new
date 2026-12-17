@@ -8,7 +8,7 @@ Modernchat-new is the project group's core (web chat platform); the other four r
 
 | Repo | GitHub | Stack | Positioning | Dev default ports (web / backend / DB) | Latest release |
 |---|---|---|---|---|---|
-| **Modernchat-new (core)** | modern-chat-new | Go 1.26 + Vue 3 monorepo | The chat platform itself: REST / WS / plugins / website / admin console | 5173, website 5174 / 8080 / 3306 | 0.13.1 |
+| **Modernchat-new (core)** | modern-chat-new | Go 1.26 + Vue 3 monorepo | The chat platform itself: REST / WS / plugins / E2EE / Agent / website / admin console | 5173, website 5174 / 8080 / 3306 | 0.14.0 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | Unified management panel: service registry & probing, update orchestration, unified admin backend, **OAuth Provider (unified login center)** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | Standalone SSO identity service: register/login, email codes, admin user management; can serve as the main repo's identity source without Hub | 5175 / 8090 / 3307 | 0.1.0 |
 | Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | Desktop client (QR login + minimal chat loop, tokens in OS keychain) | 1420 / — / — | 0.1.0 |
@@ -26,7 +26,7 @@ The main repo supports three identity sources. **One main-repo instance should u
 | B. Hub as unified login center | Hub users table | Set `SSO_HUB_URL` to the Hub plus `SSO_CLIENT_ID / SSO_CLIENT_SECRET` (register an OAuth client in the Hub admin); the main repo's SSO client needs zero code changes | Standard (full) deployment, multi-site unified accounts |
 | C. sso as standalone identity service | sso users table | Same OAuth / SSO client contract as B — point `SSO_HUB_URL` at sso | Sites that skip Hub but still want auth separated |
 
-**⚠️ uid-space constraint (first thing to check in cross-repo identity work)**: the group's JWT profile is uniform (HS256, claims only `uid` + `tv`); sharing the same `JWT_SECRET` makes tokens mutually trusted — **but only when both sides' uids point to the same user database**. Built-in accounts (uid from the main repo's users table) and topologies B / C (uid from Hub / sso user tables) are **different uid spaces**; mixing them makes one token resolve to different users in different services. Therefore:
+**⚠️ uid-space constraint (first thing to check in cross-repo identity work)**: the group's JWT profile is uniform (HS256, claims include `uid` + `tv`; the main repo additionally issues `sid` as a session ID); sharing the same `JWT_SECRET` makes tokens mutually trusted — **but only when both sides' uids point to the same user database**. Built-in accounts (uid from the main repo's users table) and topologies B / C (uid from Hub / sso user tables) are **different uid spaces**; mixing them makes one token resolve to different users in different services. Therefore:
 
 - Configure exactly one identity source per main-repo instance; once `SSO_HUB_URL` is set, all authorization decisions follow tokens issued by that source — never mix uid semantics of locally registered users;
 - Switching identity sources is a **migration**: stop writes on the old store → migrate users (preserve uids or build a mapping table) → switch over; never run two identity sources in parallel;
@@ -38,7 +38,7 @@ The main repo supports three identity sources. **One main-repo instance should u
 
 | Contract | Source of truth | Consumers |
 |---|---|---|
-| REST shape | `docs/backend/后端需求规格.md` §3 ↔ `web/src/api/index.ts` | All clients |
+| REST shape | `docs/backend/后端需求规格.md` §3 ↔ `web/src/core/network/endpoints.ts` (request wrapper in `http.ts`) | All clients |
 | WS frames | `web/src/types/proto.ts` (`ClientFrame` / `ServerFrame`) | desktop / mobile / plugins |
 | Third-party client onboarding | `docs/ops/客户端接入指南.md` | desktop / mobile / future clients |
 | JWT / OAuth | Hub `/oauth/authorize` + `/api/oauth/{token,userinfo}` (contract-aligned with the main repo's SSO client) | main repo / sso |
