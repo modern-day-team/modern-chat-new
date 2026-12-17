@@ -117,6 +117,67 @@ function fileName(content: string): string {
   return fileNameFromUrl(content, t('message.fileFallbackName'))
 }
 
+/**
+ * 文件消息的内联预览：消息记录不带 MIME（msgType 由上传入口决定，走「文件」入口的图片会存成 file），
+ * 因此按文件名扩展名推断——常见图片直接显示，音频/视频交给对应播放器，其它类型仍走下载卡片。
+ */
+const FILE_PREVIEW_IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'])
+const FILE_PREVIEW_AUDIO_EXT = new Set(['mp3', 'ogg', 'oga', 'm4a', 'wav', 'flac', 'aac'])
+const FILE_PREVIEW_VIDEO_EXT = new Set(['mp4', 'mov', 'm4v'])
+
+const fileExt = computed(() => {
+  const name = fileName(props.msg.content)
+  const i = name.lastIndexOf('.')
+  return i >= 0 ? name.slice(i + 1).toLowerCase() : ''
+})
+
+const filePreviewKind = computed<'image' | 'audio' | 'video' | 'webm' | 'none'>(() => {
+  if (props.msg.msgType !== 'file') return 'none'
+  const ext = fileExt.value
+  if (FILE_PREVIEW_IMAGE_EXT.has(ext)) return 'image'
+  if (ext === 'webm') return 'webm' // 既可能是音频也可能是视频，先读元数据探测
+  if (FILE_PREVIEW_AUDIO_EXT.has(ext)) return 'audio'
+  if (FILE_PREVIEW_VIDEO_EXT.has(ext)) return 'video'
+  return 'none'
+})
+
+/** 内联预览加载失败 → 退回下载卡片；hevc=true 时额外展示编码提示 */
+const filePreviewFailed = ref(false)
+const filePreviewHevc = ref(false)
+
+function failFilePreview(hevc = false) {
+  filePreviewFailed.value = true
+  filePreviewHevc.value = hevc
+}
+
+/** 视频播放器报告解码不支持（code 3/4，如 HEVC）→ 降级为文件卡片 */
+function onFileVideoUnsupported() {
+  failFilePreview(true)
+}
+
+/** .webm 探测：有视频轨（videoWidth > 0）按视频播，否则按音频播 */
+const webmProbeEl = ref<HTMLVideoElement | null>(null)
+const webmKind = ref<'unknown' | 'video' | 'audio'>('unknown')
+
+function onWebmMeta() {
+  const el = webmProbeEl.value
+  webmKind.value = el && el.videoWidth > 0 ? 'video' : 'audio'
+}
+
+function onWebmProbeError() {
+  failFilePreview(false)
+}
+
+// 列表会复用行组件：切换消息时重置预览状态，避免上一条的失败/探测结果影响下一条
+watch(
+  () => props.msg.content,
+  () => {
+    filePreviewFailed.value = false
+    filePreviewHevc.value = false
+    webmKind.value = 'unknown'
+  },
+)
+
 /** 下载中：按钮转「下载中…」，同时挡住重复点击（工具层也有一道按 URL 的去重） */
 const downloading = ref(false)
 
@@ -382,10 +443,60 @@ onBeforeUnmount(clearPressTimer)
         </span>
       </div>
 
-      <!-- 文件：统一下载入口（fetch→blob→a[download]），不用 <a href download>：
-           跨域直链上 download 属性无效，txt 会被当网页打开 -->
+      <!-- 文件：常见图片/音视频直接内联预览，其它类型统一下载入口（fetch→blob→a[download]），
+           不用 <a href download>：跨域直链上 download 属性无效，txt 会被当网页打开 -->
       <div v-else-if="msg.msgType === 'file'" class="mc-msg__file">
+        <!-- 图片：PNG/JPG/WEBP/GIF 等常见格式在网页内直接预览 -->
+        <div v-if="filePreviewKind === 'image' && !filePreviewFailed" class="mc-msg__media mc-msg__preview-media">
+          <img :src="msg.content" :alt="fileName(msg.content)" @error="failFilePreview(false)" />
+        </div>
+
+        <!-- .webm：既可能是音频也可能是视频，先探测轨道再决定用哪种播放器 -->
+        <template v-else-if="filePreviewKind === 'webm' && !filePreviewFailed">
+          <video
+            v-if="webmKind === 'unknown'"
+            ref="webmProbeEl"
+            class="mc-msg__probe"
+            :src="msg.content"
+            preload="metadata"
+            @loadedmetadata="onWebmMeta"
+            @error="onWebmProbeError"
+          />
+          <VideoPlayer
+            v-else-if="webmKind === 'video'"
+            :src="msg.content"
+            @unsupported="onFileVideoUnsupported"
+          />
+          <audio
+            v-else
+            class="mc-msg__audio"
+            :src="msg.content"
+            controls
+            preload="metadata"
+            @error="failFilePreview(false)"
+          />
+        </template>
+
+        <!-- 视频：HEVC 等编码在浏览器里解不开时，由 VideoPlayer 上报后降级为文件卡片 -->
+        <VideoPlayer
+          v-else-if="filePreviewKind === 'video' && !filePreviewFailed"
+          :src="msg.content"
+          @unsupported="onFileVideoUnsupported"
+        />
+
+        <!-- 音频 -->
+        <audio
+          v-else-if="filePreviewKind === 'audio' && !filePreviewFailed"
+          class="mc-msg__audio"
+          :src="msg.content"
+          controls
+          preload="metadata"
+          @error="failFilePreview(false)"
+        />
+
+        <!-- 预览失败或不支持预览的类型：退回下载卡片 -->
         <button
+          v-if="filePreviewKind === 'none' || filePreviewFailed"
           type="button"
           class="mc-msg__file-link"
           :class="{ 'is-busy': downloading }"
@@ -411,6 +522,11 @@ onBeforeUnmount(clearPressTimer)
             </span>
           </span>
         </button>
+
+        <!-- 解码器缺失提示（黄色） -->
+        <p v-if="filePreviewFailed && filePreviewHevc" class="mc-msg__file-note">
+          {{ t('message.hevcUnsupported') }}
+        </p>
       </div>
       <!-- 合并转发卡片：固定高度摘要，详情走抽屉 -->
       <MergeForwardCard v-else-if="msg.msgType === 'chatcard'" :msg="msg" />
@@ -1023,6 +1139,36 @@ onBeforeUnmount(clearPressTimer)
 
 .mc-msg__file {
   max-width: 320px;
+}
+
+/* 文件消息内联预览：图片直接显示在气泡里 */
+.mc-msg__preview-media {
+  width: min(280px, 70vw);
+}
+
+/* 预览图片不需要淡入遮罩（没有 is-loaded 状态），否则永远是透明 */
+.mc-msg__preview-media img {
+  opacity: 1;
+}
+
+/* .webm 探测用的隐藏视频元素：只读元数据判断音视频轨 */
+.mc-msg__probe {
+  display: none;
+}
+
+/* 文件消息里的音频播放器 */
+.mc-msg__audio {
+  display: block;
+  width: min(280px, 70vw);
+  margin-top: 4px;
+}
+
+/* 解码器缺失提示（黄色） */
+.mc-msg__file-note {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--td-warning-color, #e37318);
 }
 
 .mc-msg__file-link {

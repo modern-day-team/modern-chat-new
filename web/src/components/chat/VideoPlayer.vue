@@ -16,6 +16,18 @@ import { useAppI18n } from '@/composables/useAppI18n'
  */
 const props = defineProps<{ src: string }>()
 const { t } = useAppI18n()
+const emit = defineEmits<{ (e: 'unsupported'): void }>()
+
+/**
+ * 解码失败（code 3）或容器/编码不被支持（code 4）时通知上层：
+ * 例如设备/浏览器没有 HEVC 解码能力，上层据此降级为文件展示。
+ * code 1/2 是中止或网络错误，保留原有的重试界面，不误报为编码不支持。
+ */
+function onVideoError() {
+  failed.value = true
+  const code = videoEl.value?.error?.code
+  if (code === 3 || code === 4) emit('unsupported')
+}
 
 const wrapEl = ref<HTMLElement | null>(null)
 const videoEl = ref<HTMLVideoElement | null>(null)
@@ -313,7 +325,7 @@ onBeforeUnmount(() => {
       @waiting="waiting = true"
       @playing="waiting = false"
       @canplay="waiting = false"
-      @error="failed = true"
+      @error="onVideoError"
     />
 
     <!-- 未激活：封面 + 播放按钮（点击后才发请求） -->
