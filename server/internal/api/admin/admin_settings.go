@@ -627,7 +627,8 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 	}
 	s, err := service.NewStorage(cfg)
 	if err != nil {
-		httpx.Fail(c, http.StatusBadRequest, fmt.Sprintf("对象存储配置无效：%s", err.Error()))
+		slog.Warn("storage test init failed", "provider", ss.Provider, "err", err.Error())
+		httpx.Fail(c, http.StatusBadRequest, "对象存储配置无效，请检查端点、Bucket 与密钥后重试")
 		return
 	}
 	probe, ok := s.(interface{ Probe() error })
@@ -636,7 +637,8 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 		return
 	}
 	if err := probe.Probe(); err != nil {
-		httpx.Fail(c, http.StatusBadRequest, err.Error())
+		slog.Warn("storage test probe failed", "provider", ss.Provider, "err", err.Error())
+		httpx.Fail(c, http.StatusBadRequest, "存储连通性测试失败，请检查配置或服务端日志")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "provider": ss.Provider, "endpoint": service.ResolveEndpoint(ss.Provider, ss.Endpoint, service.ResolveRegion(ss.Provider, ss.Region))})

@@ -963,7 +963,7 @@ export default {
     storageEndpoint: 'Endpoint',
     storageRegion: 'Region',
     storageBucket: 'Bucket',
-    storageAK: 'AccessKey',
+    storageAK: 'AccessKeyId',
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN 加速域名（推荐）',
     storagePublicBaseHint: '如 https://cdn.example.com；消息中的文件地址走该域名，留空才回退 Endpoint/Bucket',

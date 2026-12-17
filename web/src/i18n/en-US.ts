@@ -963,7 +963,7 @@ export default {
     storageEndpoint: 'Endpoint',
     storageRegion: 'Region',
     storageBucket: 'Bucket',
-    storageAK: 'AccessKey',
+    storageAK: 'AccessKeyId',
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN domain (recommended)',
     storagePublicBaseHint: 'e.g. https://cdn.example.com; file URLs use this domain, falling back to Endpoint/Bucket only when blank',
