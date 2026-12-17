@@ -121,6 +121,15 @@ export const useWsStore = defineStore('ws', () => {
         // 服务端返回的业务错误（撤回/编辑/表情校验失败等）：直接提示用户
         if (frame.reason) void MessagePlugin.error(frame.reason)
         break
+      case 'server_restart': {
+        // 服务更新重启前的系统通知：连接随后会断开并自动重连。
+        // toast 是本地 UI 状态，不受 WebSocket 断开影响。
+        void MessagePlugin.info({
+          content: frame.message || '服务器即将重启更新，您的连接会暂时断开。',
+          duration: 8000,
+        })
+        break
+      }
       default:
         conversations.handleServerFrame(frame)
     }

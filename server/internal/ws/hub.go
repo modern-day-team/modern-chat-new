@@ -700,6 +700,46 @@ func (h *Hub) ToUsers(userIDs []uint, frame any) {
 	}
 }
 
+// BroadcastAll 向当前所有在线连接推送同一帧（只序列化一次）。
+//
+// 用于系统级通知（例如更新重启前的断开提示）：不看用户、不看订阅，
+// 所有已连接的客户端都要收到。投递语义与 ToUsers 一致——通道满即标记
+// 慢消费者，锁外统一关闭，避免在分片锁内做网络操作。
+func (h *Hub) BroadcastAll(frame any) {
+	data, err := json.Marshal(frame)
+	if err != nil {
+		slog.Error("ws marshal frame", "err", err.Error())
+		return
+	}
+	// slow 收集所有分片里的慢消费者：锁外关闭，避免在 RLock 内 close。
+	var slow []*Client
+	for i := range h.shards {
+		s := h.shards[i]
+		if s == nil {
+			continue
+		}
+		s.mu.RLock()
+		for _, set := range s.conns {
+			for c := range set {
+				select {
+				case c.send <- data:
+				default:
+					// 慢消费者：标记待关闭（CAS 保证只收集一次），锁内不做阻塞操作
+					if c.pendingClose.CompareAndSwap(false, true) {
+						slow = append(slow, c)
+						slog.Warn("ws slow consumer, closing conn", "uid", c.UserID)
+					}
+				}
+			}
+		}
+		s.mu.RUnlock()
+	}
+	// 锁外关闭：RLock 已释放，requestKick 只 close 信号 channel + 设兜底定时器。
+	for _, c := range slow {
+		c.requestKick(false)
+	}
+}
+
 // Close 关闭全部连接并退出 Run。
 func (h *Hub) Close() {
 	h.mu.Lock()
