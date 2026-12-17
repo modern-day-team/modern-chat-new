@@ -429,6 +429,9 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	slog.Warn("system settings saved", "by", middleware.UserFrom(c).ID, "sections", len(updates))
 
 	redisNeedsRestart := req.Redis != nil && strings.TrimSpace(req.Redis.Addr) != ""
+	// 对象存储实例在进程启动时构造，保存新配置后必须重启服务才生效。
+	// 不提示的话，站长会看到「已生效」却仍在上传本地磁盘，误以为配置没保存。
+	storageNeedsRestart := req.Storage != nil
 	// 「已生效」必须四项齐全（endpoint/bucket/AK/SK）：缺任一凭证时
 	// service.NewStorage 会回退本地磁盘，页面却显示云存储已生效，会误导排查。
 	storageApplied := h.settings.Get(store.KeyStorageEndpoint) != "" &&
@@ -436,9 +439,10 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 		h.settings.Get(store.KeyStorageAccessKey) != "" &&
 		h.settings.Get(store.KeyStorageSecretKey) != ""
 	c.JSON(http.StatusOK, gin.H{
-		"ok":                true,
-		"redisNeedsRestart": redisNeedsRestart,
-		"storageApplied":    storageApplied,
+		"ok":                  true,
+		"redisNeedsRestart":   redisNeedsRestart,
+		"storageNeedsRestart": storageNeedsRestart,
+		"storageApplied":      storageApplied,
 	})
 }
 
@@ -623,7 +627,7 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 	}
 	s, err := service.NewStorage(cfg)
 	if err != nil {
-		httpx.Internal(c, err)
+		httpx.Fail(c, http.StatusBadRequest, fmt.Sprintf("对象存储配置无效：%s", err.Error()))
 		return
 	}
 	probe, ok := s.(interface{ Probe() error })
@@ -632,7 +636,7 @@ func (h *AdminHandler) TestStorage(c *gin.Context) {
 		return
 	}
 	if err := probe.Probe(); err != nil {
-		httpx.Internal(c, err)
+		httpx.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true, "provider": ss.Provider, "endpoint": service.ResolveEndpoint(ss.Provider, ss.Endpoint, service.ResolveRegion(ss.Provider, ss.Region))})

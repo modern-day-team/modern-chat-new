@@ -589,7 +589,12 @@ export const adminApi = {
   /** 系统设置：SMTP / Redis / 对象存储（敏感项只回 hasXxx） */
   settings: () => http.get<AdminSettings>('/admin/settings'),
   saveSettings: (payload: AdminSettingsPayload) =>
-    http.put<{ ok: true; redisNeedsRestart: boolean; storageApplied: boolean }>(
+    http.put<{
+      ok: true
+      redisNeedsRestart: boolean
+      storageNeedsRestart: boolean
+      storageApplied: boolean
+    }>(
       '/admin/settings',
       payload,
     ),
