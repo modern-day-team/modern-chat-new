@@ -648,6 +648,9 @@ export const adminApi = {
   updateWatchEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
   updateWatchDisable: () => http.post<{ enabled: boolean }>('/admin/update/watch/disable', {}),
+  /** 开机自启（源码 / 二进制部署可开关；启用 / 关闭需当前登录密码） */
+  updateBootSet: (enabled: boolean, password: string) =>
+    http.put<{ ok: boolean; boot: AdminBootState }>('/admin/update/boot', { enabled, password }),
   /** 目录配置：源码目录 / 编译物目录 / 前端页面目录（仅站长） */
   updateSetDirs: (body: { sourceDir: string; binaryDir: string; frontendDir: string }) =>
     http.put<AdminUpdateSettings>('/admin/update/dirs', body),
@@ -729,6 +732,16 @@ export interface AdminUpdateStatus {
   settings?: AdminUpdateSettings
   /** GitHub 登录态 */
   github?: AdminGitHubState
+  /** 开机自启（源码 / 二进制部署可开关） */
+  boot?: AdminBootState
+}
+
+/** 在线更新：开机自启状态 */
+export interface AdminBootState {
+  available: boolean
+  enabled: boolean
+  unit: string
+  reason?: string
 }
 
 /** 在线更新：目录配置与工具链状态 */

@@ -788,6 +788,69 @@ function openWatchDialog() {
   startWatchWarnCountdown()
 }
 
+// ---- 开机自启（开机自启开关；状态直接读 systemd 的 is-enabled） ----
+const bootVisible = ref(false)
+const bootPassword = ref('')
+const bootSubmitting = ref(false)
+const bootPending = ref(false)
+
+/** 切换前先确认：这是影响下次开机的系统级设置 */
+function requestBootToggle(next: boolean) {
+  const boot = updateStatus.value?.boot
+  if (!boot?.available || bootPending.value || bootSubmitting.value) return
+  bootPending.value = next
+  const dlg = DialogPlugin.confirm({
+    header: t('admin.updateBootConfirmTitle'),
+    body: next ? t('admin.updateBootConfirm') : t('admin.updateBootDisableConfirm'),
+    confirmBtn: { content: t('common.confirm'), theme: next ? 'primary' : 'danger' },
+    cancelBtn: t('common.cancel'),
+    onConfirm: () => {
+      dlg.destroy()
+      // 首次切换停留在「确认 → 密码 → 提交」，中途关闭不丢上下文
+      openBootDialog()
+    },
+    onClose: () => dlg.destroy(),
+  })
+}
+
+function openBootDialog() {
+  bootPassword.value = ''
+  bootVisible.value = true
+}
+
+function closeBootPassword() {
+  bootPassword.value = ''
+  bootPending.value = false
+}
+
+async function submitBootSet() {
+  if (bootSubmitting.value) return
+  const next = bootPending.value
+  if (!bootPassword.value) {
+    void MessagePlugin.warning(t('admin.updateBootPasswordRequired'))
+    return
+  }
+  bootSubmitting.value = true
+  try {
+    const res = await adminApi.updateBootSet(next, bootPassword.value)
+    bootPassword.value = ''
+    bootVisible.value = false
+    if (res.boot?.enabled === next) {
+      void MessagePlugin.success(
+        next ? t('admin.updateBootEnabledHint') : t('admin.updateBootDisabledHint'),
+      )
+    } else {
+      // 命令返回成功但复核状态不符：不做乐观展示，交给下面的状态刷新
+      void MessagePlugin.error(t('admin.updateBootEnableFailed'))
+    }
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    bootSubmitting.value = false
+    await fetchUpdateStatus()
+  }
+}
+
 function openAutoDialog() {
   watchPurpose.value = 'auto'
   watchPassword.value = ''
@@ -2140,6 +2203,23 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </div>
         </div>
 
+        <!-- 开机自启（systemd enable；仅源码 / 二进制部署可用） -->
+        <div v-if="updateStatus?.boot" class="mc-admin__update-block">
+          <div class="mc-admin__update-row">
+            <span>{{ t('admin.updateBootTitle') }}</span>
+            <div class="mc-settings__switch-row">
+              <UiSwitch
+                :value="updateStatus.boot.enabled === true"
+                :disabled="!updateStatus.boot.available || bootSubmitting || bootPending"
+                @change="requestBootToggle"
+              />
+              <span class="text-placeholder">
+                {{ updateStatus.boot.available ? t('admin.updateBootDesc') : updateStatus.boot.reason || '' }}
+              </span>
+            </div>
+          </div>
+        </div>
+
         <!-- GitHub 账号（OAuth 登录后显示用户名） -->
         <div v-if="updateStatus && updateGithub" class="mc-admin__update-block">
           <div class="mc-admin__update-row">
@@ -2583,6 +2663,24 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
       />
     </UiDialog>
 
+    <!-- 开机自启密码确认（站长 + 当前登录密码） -->
+    <UiDialog
+      v-model:visible="bootVisible"
+      :header="t('admin.updateBootConfirmTitle')"
+      :confirm-btn="{ content: t('common.confirm'), theme: 'primary' }"
+      :confirm-disabled="bootSubmitting"
+      @confirm="submitBootSet"
+      @close="closeBootPassword"
+    >
+      <p class="mc-admin__hint">{{ t('admin.updateBootPasswordPrompt') }}</p>
+      <UiInput
+        v-model="bootPassword"
+        type="password"
+        :placeholder="t('admin.updateBootPasswordPlaceholder')"
+        @keyup.enter="submitBootSet"
+      />
+    </UiDialog>
+
     <!-- 二进制部署：开启实时源码更新前的额外确认（会拉取全量源码） -->
     <UiDialog
       v-model:visible="watchDeployConfirmVisible"
@@ -2772,6 +2870,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           {{ t('admin.detailBanned', { reason: detail.user.banReason || '—' }) }}
         </p>
       </div>
+      <p v-else class="text-placeholder">{{ t('admin.detailEmpty') }}</p>
     </UiDialog>
   </TdConfig>
   </div>
@@ -3693,7 +3792,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-size: 16px;
   font-weight: 500;
 }
-
 
 .mc-admin__detail-ban {
   margin: 16px 0 0;

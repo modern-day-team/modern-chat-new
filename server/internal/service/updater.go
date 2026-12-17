@@ -1235,31 +1235,64 @@ func installSourceArtifactsSelective(root, webDir string, backend, frontend bool
 
 // restartInstance 触发当前实例重启。
 //
-// 首选 systemctl restart（有 polkit 授权时最干净）。生产部署以 www 身份运行，
-// 而 polkit 0.105 的 localauthority 不加载 rules.d 下的 JS 规则、无法按 unit
-// 收窄放行，这一步通常失败；退化方案是向自身发送 SIGTERM 触发优雅停机，由
-// unit 的 Restart=always 拉起新二进制（不需要任何特权）。
+// 依次尝试 systemctl restart → sudo -n systemctl restart →
+// sudo -n systemctl --no-block restart 三条路径；全部失败时退化为向自身发送
+// SIGTERM 触发优雅停机，由 unit 的 Restart=always 拉起新二进制（不需要任何特权）。
+//
+// 生产部署以 www 身份运行，直接 systemctl 会被 systemd 拒绝（Access denied），
+// 故 sudo 两条是主机侧 sudoers 白名单放行后的主路径；--no-block 版本可让调用方
+// 在单元被停掉之前先拿到成功。
 //
 // 返回 false 表示「无法自动重启」：调用方必须据此把状态收尾为「需手动重启」，
 // 不能把任务标成更新完成（否则前端会误报新版本已生效）。
-// 返回 true 表示已重启（systemctl 成功，或已发出 SIGTERM 并等待进程退出）。
+// 返回 true 表示已重启（systemctl/sudo systemctl 成功，或已发出 SIGTERM）。
 func (u *Updater) restartInstance() bool {
 	unit := u.unitName()
-	if unit != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		out, err := u.run(ctx, u.rootDir, "systemctl", "restart", unit)
-		cancel()
-		if err == nil {
-			return true
-		}
-		u.log("!! systemctl restart %s 不可用：%s", unit, tail(out, err))
-	} else {
+	if unit == "" {
 		// 裸机 / nohup 部署没有 systemd 单元：SIGTERM 之后无人拉起进程，
 		// 服务会永久下线。这里只提示，绝不向自身发信号。
 		u.log("%s", "!! 未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
 		return false
 	}
-	u.log("%s", "==> 改为进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
+
+	// 方式 1：直接 systemctl restart（以 root 运行时可用）。
+	reason := ""
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := u.run(ctx, u.rootDir, "systemctl", "restart", unit)
+		cancel()
+		if err == nil {
+			u.log("%s", "==> 已通过 systemctl 重启 systemd 单元："+unit)
+			return true
+		}
+		reason = tail(out, err)
+	}
+
+	// 方式 2/3：服务以非 root 运行时 systemctl 会被 systemd 拒绝（Access denied）。
+	// 主机侧 sudoers 白名单放行本 unit 的 restart 后，可用 sudo -n 重试。
+	// --no-block 版本让 systemctl 客户端在单元被停掉之前先返回成功，
+	// 避免客户端随单元一起被杀、拿不到退出码而误判为失败。
+	if sudo := u.which("sudo"); sudo != "" {
+		for _, args := range [][]string{
+			{"-n", "systemctl", "restart", unit},
+			{"-n", "systemctl", "--no-block", "restart", unit},
+		} {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			out, err := u.run(ctx, u.rootDir, sudo, args...)
+			cancel()
+			if err == nil {
+				u.log("%s", "==> 已通过 sudo systemctl 重启 systemd 单元："+unit)
+				return true
+			}
+			reason = tail(out, err)
+		}
+	} else {
+		reason = "未找到 sudo 可执行文件"
+	}
+
+	// 所有 systemctl 路径都不可用时退化为进程自重启：这是正常降级，
+	// 用普通信息级别记录（非 root 下的 Access denied 不再打 !! 误报）。
+	u.log("%s", "==> systemctl 重启不可用（"+reason+"），改用进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
 	if p, perr := os.FindProcess(os.Getpid()); perr == nil {
 		if serr := p.Signal(syscall.SIGTERM); serr != nil {
 			u.log("!! 发送 SIGTERM 失败：%v", serr)
