@@ -131,6 +131,16 @@ Newly uploaded files return an absolute URL of `publicBase + key` and **do not g
 - Unverified emails must be bound explicitly after the user signs in locally; the callback no longer auto-claims an account by email.
 - SSO cannot create new local accounts in maintenance mode; existing accounts may still sign in.
 
+### 2.2.3 Password storage (since 2026-12-18)
+
+- **Algorithm**: new passwords are written as Argon2id PHC strings (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`, 19 MiB / 2 rounds / 1 thread). The single entry point is `server/internal/passhash`; new code must **not** call `bcrypt` directly.
+- **Why bcrypt is still accepted**: bcrypt has no memory hardness and silently truncates past 72 bytes, but it is the format of every account created before 0.14 and of every legacy-imported account. Accepting only Argon2id would lock those accounts out permanently.
+- **Upgrade on login**: when a login succeeds and `passhash.NeedsRehash` is true, the password is re-hashed and written back. This path only touches `password_hash` and **does not bump `token_version`** (`UserStore.UpdatePasswordHash`) — otherwise one routine upgrade would sign every device out. Changing a password still goes through `SetPasswordAndBumpTV`.
+- **Column width**: `users.password_hash` is `VARCHAR(255)` (migration `0048`). Keeping 60 makes Argon2id hashes fail in strict mode or get truncated into values that never verify.
+- **Timing**: for unknown users the code still runs `passhash.Check(passhash.Dummy(), ...)`. `Dummy()` derives its source from a per-process random secret instead of a hard-coded string (a hard-coded value that a user could set as their password would break the "never matches" assumption).
+- **Failure mode**: unrecognized hashes (empty, malformed PHC, incompatible version) are treated as a mismatch — no panic and no fallback to plaintext comparison (`passhash.Verify` returns `ErrInvalidHash`).
+- **Known limits**: no strength/dictionary checks and no breach-corpus lookup; hash parameters are constants rather than configuration (changing them puts every existing Argon2id hash into the "needs upgrade" state, which deserves its own evaluation).
+
 ### 2.3 Invalidation semantics of `token_version`
 
 - On login/registration the user's current `token_version` is written into the JWT as `tv`;

@@ -9,9 +9,11 @@ import (
 
 // User 用户。JSON 输出即对外的 User 实体（camelCase）。
 type User struct {
-	ID           uint   `gorm:"primaryKey" json:"id"`
-	Username     string `gorm:"size:20;uniqueIndex" json:"username"`
-	PasswordHash string `gorm:"size:60" json:"-"`
+	ID       uint   `gorm:"primaryKey" json:"id"`
+	Username string `gorm:"size:20;uniqueIndex" json:"username"`
+	// size:255 与迁移 0048 对齐：bcrypt 固定 60 字符，Argon2id 的 PHC 字符串约 97 字符。
+	// 保持 size:60 会让 AutoMigrate 与生产迁移不一致，严格模式下注册直接报错。
+	PasswordHash string `gorm:"size:255" json:"-"`
 	Nickname     string `gorm:"size:20" json:"nickname"`
 	AvatarColor  string `gorm:"size:16" json:"avatarColor"`
 	// Avatar 自定义头像：前端压缩后的 data URL（≤256KB，256×256 webp），

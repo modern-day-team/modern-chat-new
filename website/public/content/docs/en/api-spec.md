@@ -34,7 +34,7 @@ Single-instance Go service, module list:
 | WS | `github.com/gorilla/websocket` v1.5+ |
 | ORM | `gorm.io/gorm` v1.25+ + `gorm.io/driver/mysql` v1.5+ |
 | JWT | `github.com/golang-jwt/jwt/v5` v5.2+, HS256 |
-| Password | `golang.org/x/crypto/bcrypt` (cost 10) |
+| Password | `internal/passhash`: new passwords use Argon2id (19 MiB / 2 rounds / 1 thread, PHC string in `password_hash VARCHAR(255)`); legacy bcrypt hashes still verify and are upgraded on successful login |
 | Rate limit | `golang.org/x/time/rate` (in-memory token buckets) |
 | Migrations | Dev: AutoMigrate; prod: `github.com/golang-migrate/migrate/v4` |
 | DB | MySQL 8.0.x, utf8mb4 / InnoDB, time columns `DATETIME(3)` |
@@ -337,7 +337,7 @@ All tables (users / conversations / conversation_members / messages / user_conve
 | Field | Rule |
 |---|---|
 | username | 3–20, `^[a-zA-Z0-9_-]+$`, unique, unique index |
-| password | 6–72 chars (bcrypt caps at 72 bytes, over-length → 400) |
+| password | 6–72 chars (the cap comes from bcrypt's 72-byte limit; the algorithm is now Argon2id, but the rule is kept unchanged so existing accounts can still type their current password — over-length still returns 400) |
 | nickname | 1–20, non-empty after trim |
 | email | ≤254, nullable; unique when non-empty |
 | avatar_color | server derives from a 10-color palette by id modulo |

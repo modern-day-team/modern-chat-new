@@ -4,12 +4,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -200,7 +200,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		// （XSS / 恶意扩展 / 共用机器的残留登录），只验新邮箱归属的话，
 		// 拿到会话就能把账号邮箱改成攻击者的地址，再走忘记密码接管账号。
 		if emailChanged {
-			if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+			if req.Password == "" || !passhash.Check(u.PasswordHash, req.Password) {
 				httpx.Fail(c, http.StatusBadRequest, "密码不正确")
 				return
 			}
@@ -318,7 +318,7 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+	if req.Password == "" || !passhash.Check(u.PasswordHash, req.Password) {
 		httpx.Fail(c, http.StatusBadRequest, "密码不正确")
 		return
 	}

@@ -24,7 +24,7 @@
 
 | 协议描述 | 实现位置 |
 |---|---|
-| 密码 bcrypt（cost 10）散列 | `server/internal/httpx/common.go` `hashPassword` |
+| 密码 Argon2id 散列（不可逆，历史 bcrypt 哈希仍在登录时自动升级） | `server/internal/passhash/passhash.go` |
 | JWT 7 天、HS256、`token_version` 失效 | `server/internal/middleware/jwt.go` |
 | 浏览器本地存储 `mc_token` / `mc_lang` / `mc_theme` | `web/src/core/network/http.ts`、`web/src/i18n/index.ts`、`web/src/stores/prefs.ts` |
 | 找回密码令牌 15 分钟、一次性 | `server/internal/api/auth/auth.go` `Forgot` / `Reset` |

@@ -25,9 +25,9 @@ import (
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 	"github.com/modern-day-team/modern-chat-new/server/internal/textutil"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
 
@@ -849,12 +849,12 @@ func legacyPasswordHash(raw *string) string {
 		return s
 	}
 	if s != "" {
-		if h, err := bcrypt.GenerateFromPassword([]byte(s), bcrypt.DefaultCost); err == nil {
-			return string(h)
+		if h, err := passhash.Hash(s); err == nil {
+			return h
 		}
 	}
-	if h, err := bcrypt.GenerateFromPassword(randomBytes(16), bcrypt.DefaultCost); err == nil {
-		return string(h)
+	if h, err := passhash.Hash(string(randomBytes(16))); err == nil {
+		return h
 	}
 	return ""
 }

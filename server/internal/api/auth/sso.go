@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -19,7 +20,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
@@ -515,7 +515,7 @@ func (h *AuthHandler) ssoLinkUser(p *ssoProfile) (*model.User, error) {
 	}
 	// 建号：用户名按本站规则清洗，密码为随机值（用户只在聚合登录中心设密码）。
 	local := ssoSafeUsername(username)
-	hash, err := bcrypt.GenerateFromPassword([]byte(ssoRandomPassword()), bcrypt.DefaultCost)
+	hash, err := passhash.Hash(ssoRandomPassword())
 	if err != nil {
 		return nil, err
 	}

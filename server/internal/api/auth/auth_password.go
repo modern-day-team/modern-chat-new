@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
@@ -35,8 +35,8 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	// 无论邮箱是否存在都执行一次 bcrypt；发信异步，避免响应码与耗时成为枚举判据。
-	_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Email))
+	// 无论邮箱是否存在都执行一次等价哈希；发信异步，避免响应码与耗时成为枚举判据。
+	_ = passhash.Check(passhash.Dummy(), req.Email)
 	key := service.CanonicalEmail(req.Email)
 	ip := c.ClientIP()
 	if u != nil && h.mailerReady() && h.mailGuardByEmail(key, ip, "reset") {
@@ -76,7 +76,7 @@ func (h *AuthHandler) Reset(c *gin.Context) {
 		httpx.Fail(c, http.StatusUnprocessableEntity, "重置令牌无效或已过期")
 		return
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), 10)
+	hash, err := passhash.Hash(req.NewPassword)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -96,7 +96,7 @@ func (h *AuthHandler) Reset(c *gin.Context) {
 		// 与并发封禁、其他改密请求互相覆盖。
 		return tx.Model(&model.User{}).Where("id = ?", pr.UserID).
 			Updates(map[string]any{
-				"password_hash": string(hash),
+				"password_hash": hash,
 				"token_version": gorm.Expr("token_version + 1"),
 			}).Error
 	})

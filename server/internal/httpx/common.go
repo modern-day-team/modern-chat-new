@@ -12,13 +12,13 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 )
 
-// hashPassword bcrypt cost 10。
+// hashPassword 统一口令哈希入口（Argon2id；历史 bcrypt 由 passhash 兼容校验）。
 func hashPassword(s string) (string, error) {
-	b, err := bcrypt.GenerateFromPassword([]byte(s), 10)
-	return string(b), err
+	return passhash.Hash(s)
 }
 
 var (
@@ -79,7 +79,12 @@ func validateUsername(s string) string {
 	return ""
 }
 
-// validatePassword 6-72 字节（bcrypt 上限）。
+// validatePassword 6-72 字节。
+//
+// 72 是 bcrypt 的历史上限（超出部分被静默截断），现有算法已换成 Argon2id、
+// 不再有该限制，但这里**故意保持 72**：放宽下限没有实际收益，却会让
+// 「同一口令在旧 bcrypt 账号上只比较前 72 字节」这类边界继续存在于文档之外。
+// 要放宽时请同时更新后端需求规格与前端输入校验。
 func validatePassword(s string) string {
 	n := len(s)
 	if n < 6 {

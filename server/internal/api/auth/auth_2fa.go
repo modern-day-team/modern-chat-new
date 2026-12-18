@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -165,7 +165,7 @@ func (h *AuthHandler) TwofaTotpEnable(c *gin.Context) {
 		httpx.Internal(c, fErr)
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(full.PasswordHash), []byte(req.Password)) != nil {
+	if req.Password == "" || !passhash.Check(full.PasswordHash, req.Password) {
 		httpx.Fail(c, http.StatusBadRequest, "请输入当前密码")
 		return
 	}
@@ -245,7 +245,7 @@ func (h *AuthHandler) TwofaEmailEnable(c *gin.Context) {
 		httpx.Internal(c, fErr)
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(full.PasswordHash), []byte(req.Password)) != nil {
+	if req.Password == "" || !passhash.Check(full.PasswordHash, req.Password) {
 		httpx.Fail(c, http.StatusBadRequest, "请输入当前密码")
 		return
 	}
@@ -320,7 +320,7 @@ func (h *AuthHandler) TwofaDisable(c *gin.Context) {
 			return
 		}
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+	if req.Password == "" || !passhash.Check(u.PasswordHash, req.Password) {
 		if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
 			_ = h.loginAttempts.Fail(key, ops.LoginMaxAttempts, ops.LoginLockMinutes)
 		}

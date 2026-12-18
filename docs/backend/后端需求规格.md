@@ -37,7 +37,7 @@
 | WS | `github.com/gorilla/websocket` v1.5+ |
 | ORM | `gorm.io/gorm` v1.25+ + `gorm.io/driver/mysql` v1.5+ |
 | JWT | `github.com/golang-jwt/jwt/v5` v5.2+，HS256 |
-| 密码 | `golang.org/x/crypto/bcrypt`（cost 10） |
+| 密码 | `internal/passhash`：新口令 Argon2id（19 MiB / 2 轮 / 1 线程，PHC 字符串存 `password_hash VARCHAR(255)`）；历史 bcrypt 兼容校验，登录成功时在线升级 |
 | 限流 | `golang.org/x/time/rate`（内存令牌桶）；配置 `REDIS_ADDR` 后可选 Redis 共享配额 |
 | 迁移 | 开发 AutoMigrate；生产 `github.com/golang-migrate/migrate/v4` |
 | DB | MySQL 8.0.x，utf8mb4 / InnoDB，时间列 `DATETIME(3)` |
@@ -361,7 +361,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | 字段 | 规则 |
 |---|---|
 | username | 3–20，`^[a-zA-Z0-9_-]+$`，唯一，唯一索引 |
-| password | 6–72 字符（bcrypt 上限 72 字节，超长直接 400） |
+| password | 6–72 字符（历史上受 bcrypt 72 字节上限约束；现算法为 Argon2id，规则保持不变以避免既有账号无法输入原口令，超长仍直接 400） |
 | nickname | 1–20，trim 后非空 |
 | email | ≤254，可空；非空时唯一 |
 | avatar_color | 服务端从 10 色板按 id 取模生成 |
