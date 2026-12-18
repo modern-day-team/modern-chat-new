@@ -88,6 +88,10 @@ type Updater struct {
 	ghState        *githubSession
 	ghClientID     string
 	ghClientSecret string
+
+	// beforeRestart 重启前回调：重启会断开所有在线连接，由 main 注入
+	// 「向所有已连接客户端广播提示」的能力（service 包不能反向导入 ws）。
+	beforeRestart func()
 }
 
 const (
@@ -1233,6 +1237,32 @@ func installSourceArtifactsSelective(root, webDir string, backend, frontend bool
 	return nil
 }
 
+// SetBeforeRestart 注册「重启前回调」。回调由 cmd/server 注入，用于在真正
+// 重启之前向所有在线客户端广播一条提示（重启会断开全部 WebSocket 连接）。
+// service 包不能反向导入 ws，故用回调解耦。
+func (u *Updater) SetBeforeRestart(fn func()) {
+	u.mu.Lock()
+	u.beforeRestart = fn
+	u.mu.Unlock()
+}
+
+// notifyBeforeRestart 触发重启前回调（若有）。回调自身负责给写协程留出
+// 投递时间，失败不得影响重启流程。
+func (u *Updater) notifyBeforeRestart() {
+	u.mu.Lock()
+	fn := u.beforeRestart
+	u.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("before restart hook panicked", "err", fmt.Sprintf("%v", r))
+		}
+	}()
+	fn()
+}
+
 // restartInstance 触发当前实例重启。
 //
 // 依次尝试 systemctl restart → sudo -n systemctl restart →
@@ -1254,6 +1284,10 @@ func (u *Updater) restartInstance() bool {
 		u.log("%s", "!! 未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
 		return false
 	}
+
+	// 确认会真正重启（连接会被断开）后，先广播一条提示再动手。
+	// 放在 unit == "" 早退之后：那条路径不会重启，广播会变成误导。
+	u.notifyBeforeRestart()
 
 	// 方式 1：直接 systemctl restart（以 root 运行时可用）。
 	reason := ""

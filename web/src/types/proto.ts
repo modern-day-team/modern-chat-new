@@ -489,6 +489,8 @@ export type ServerFrame =
   | { type: 'pong' }
   /** 带 clientMsgId 表示某条上行消息被拒（禁言/敏感词/拉黑等），前端据此立即定位失败的乐观消息 */
   | { type: 'error'; reason: string; clientMsgId?: string }
+  /** 服务更新即将重启：所有在线连接会被断开，前端需提示用户 */
+  | { type: 'server_restart'; message: string }
 
 // ===== 描述式 UI（§8.2，白名单组件） =====
 

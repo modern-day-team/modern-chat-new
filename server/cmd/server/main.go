@@ -337,6 +337,19 @@ func main() {
 	hub := ws.NewHub(hubDeps)
 	go hub.Run()
 
+	// 更新重启前先广播提示：重启会断开所有在线连接，让客户端显示"服务器即将重启更新"。
+	// 回调由 main 注入，service 包不反向依赖 ws。
+	if updater != nil {
+		updater.SetBeforeRestart(func() {
+			hub.BroadcastAll(map[string]any{
+				"type":    "server_restart",
+				"message": "服务器即将重启更新，您的连接会暂时断开。",
+			})
+			// 给 WebSocket 写协程留出投递时间，避免帧还没写出去进程就退出。
+			time.Sleep(500 * time.Millisecond)
+		})
+	}
+
 	// 注入宿主业务能力，必须先于 Reload/Start：插件首个 host call 就能用到完整能力。
 	router.WireServerPluginHost(serverPluginRuntime, pluginUsers, pluginConvs, pluginMsgs,
 		hub, settings, uploadStorage, pluginPushSubs, pushService, msgLimiter)
