@@ -118,8 +118,9 @@ func TestUkey(t *testing.T) {
 	if ukey(42) != "u42" {
 		t.Fatalf("ukey(42) = %s", ukey(42))
 	}
-	// 稳定性
-	if ukey(123456789) != ukey(123456789) {
+	// 稳定性（先落到变量：同一表达式两侧直接比较会被 staticcheck 判为恒等）
+	first, second := ukey(123456789), ukey(123456789)
+	if first != second {
 		t.Fatal("ukey should be stable")
 	}
 }

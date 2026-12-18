@@ -1159,19 +1159,12 @@ func swapDir(dir string) error {
 	return os.RemoveAll(dirOld)
 }
 
-// installSourceArtifacts 源码模式产物替换。只安装本次实际构建的侧：
-// backend 为 true 时替换 Go 二进制，frontend 为 true 时切换前端目录。
+// installSourceArtifactsSelective 源码模式产物替换：只安装本次实际构建的侧，
+// 未构建的一侧保持线上原样（仅前端更新时不碰二进制，仅后端更新时不碰前端目录）。
 //
-// 顺序：先备份当前二进制、把 .modernchat-server.new 换成正式名（rename
-// 同分区原子），再 swapDist 切换前端目录；swapDist 失败时回滚二进制，
-// 线上继续用旧版本。两侧都未构建时直接返回，不动任何线上产物。
-func installSourceArtifacts(root, webDir string) error {
-	return installSourceArtifactsSelective(root, webDir, true, true)
-}
-
-// installSourceArtifactsSelective 按实际构建侧选择性安装产物：只有构建过的一侧
-// 会被替换，未构建的一侧保持线上原样（仅前端更新时不碰二进制，仅后端更新时
-// 不碰前端目录）。
+// 顺序：先备份当前二进制、把 .modernchat-server.new 换成正式名（rename 同分区
+// 原子），再 swapDist 切换前端目录；swapDist 失败时回滚二进制，线上继续用旧版本。
+// 两侧都未构建时直接返回，不动任何线上产物。
 func installSourceArtifactsSelective(root, webDir string, backend, frontend bool) error {
 	if !backend && !frontend {
 		return nil
@@ -1263,6 +1256,18 @@ func (u *Updater) notifyBeforeRestart() {
 	fn()
 }
 
+// joinReason 拼接两个失败原因，跳过空串（避免日志里出现「（；xxx）」）。
+func joinReason(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	default:
+		return a + "；" + b
+	}
+}
+
 // restartInstance 触发当前实例重启。
 //
 // 依次尝试 systemctl restart → sudo -n systemctl restart →
@@ -1316,9 +1321,11 @@ func (u *Updater) restartInstance() bool {
 			u.log("%s", "==> 已通过 sudo systemctl 重启 systemd 单元："+unit)
 			return true
 		}
-		reason = tail(out, err)
+		// 两条 systemctl 路径的原因都留着：只看最后一条会把「以为没权限」
+		// 误判成「没装 sudo」，排查时少一条关键线索。
+		reason = joinReason(reason, tail(out, err))
 	} else {
-		reason = "未找到 sudo 可执行文件"
+		reason = joinReason(reason, "未找到 sudo 可执行文件")
 	}
 
 	// 所有 systemctl 路径都不可用时退化为进程自重启：这是正常降级，
@@ -1683,6 +1690,9 @@ func (u *Updater) buildSource(srcRoot string, force bool) (installedBackend bool
 		u.markBuiltSHA(commit)
 		return false, nil
 	}
+	// 把「为什么只编这一侧」写进任务日志：只改文档却重编后端、
+	// 或只改前端却重编后端时，这条记录是唯一的追溯线索。
+	u.logBuildScope(scope)
 
 	commitShort := short(commit)
 	u.mu.Lock()
