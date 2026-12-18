@@ -439,15 +439,15 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | `friends (friend_id, status)` 复合索引 | 只建索引，无数据变更；低峰执行即可（MySQL 8 Online DDL 不锁表） | 删索引即可，好友反查退回全表扫描（性能退化，无数据风险） |
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
-> 编号说明：仓库现存迁移从 0001 到 0046（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
+> 编号说明：仓库现存迁移从 0001 到 0048（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
 >
-> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=46`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
+> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=48`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。
 完整动机与验证项见 [安全与迁移指南.md](安全与迁移指南.md) §6。
 
-### 5.2 0033–0046 增量迁移概览
+### 5.2 0033–0048 增量迁移概览
 
 | 迁移 | 内容 | 运行影响 |
 |---|---|---|
@@ -459,8 +459,10 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0042_e2ee` | E2EE 身份 / 会话密钥 / 保护 URL 三表 + `conversations.e2ee_enabled` | 只加新表与新列，默认关闭；**必须按迁移建库以匹配模型显式表名/列名** |
 | `0043_agent_runtime` – `0045_agent_approvals` | Agent 身份、绑定、运行事件、审计（含哈希链与链头）、审批，以及 `messages.sender_kind/sender_agent_*` | 新表与可空新列，历史消息默认 `sender_kind='user'` |
 | `0046_agent_workflows` | Agent 跨会话定时任务 | 新表；调度器每 30s 领取到期任务 |
+| `0047_e2ee_escrow` | 会话密钥托管表；`conversations.e2ee_enabled` 默认值改为 1 并回填 | 存量会话一并切到 E2EE；托管密钥可让服务端代解，回滚需先确认没有已托管的会话 |
+| `0048_password_hash_length` | `users.password_hash` 放宽为 `VARCHAR(255)` | 只放宽列宽、不改数据；回滚到 `VARCHAR(60)` 会让已升级的哈希在严格模式下写入失败 |
 
-> 0033–0046 均已在发布版本 0.14.0 中随 `MIGRATE=true` 自动执行；生产升级前请备份，若版本落后于 `ExpectedVersion=46` 或 dirty 会拒绝启动。
+> 0033–0048 均随 `MIGRATE=true` 自动执行（0047 / 0048 属于 `[未发布]` 批次，下一次发版后随发行包生效）；生产升级前请备份，若版本落后于 `ExpectedVersion=48` 或 dirty 会拒绝启动。
 
 > 禁止在生产库执行 `go test -tags integration ./tests/integration/`：集成测试会先 DELETE 全部业务表。
 

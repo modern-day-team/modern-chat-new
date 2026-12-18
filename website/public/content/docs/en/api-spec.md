@@ -543,7 +543,7 @@ server/
 │   ├── service/ bounded/  # mailer / storage / push / backup / updater / bounded async queue
 │   ├── logx/ metrics/     # log rotation / Prometheus
 │   └── router/            # all routes and middleware wiring
-├── migrations/            # 0001_init … 0046_agent_workflows (up/down SQL, ExpectedVersion=46)
+├── migrations/            # 0001_init … 0048_password_hash_length (up/down SQL, ExpectedVersion=48)
 ├── tests/integration/     # integration tests (//go:build integration)
 ├── Dockerfile             # multi-stage build (incl. migrations)
 ├── .env.example

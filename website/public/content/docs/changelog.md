@@ -32,6 +32,8 @@
 
 ### 修复
 
+- **文档口径与代码对齐（迁移版本号 / 自动更新默认值）**：README、设计文档、后端需求规格、server/README 与运维手册仍写「0001…0046，ExpectedVersion=46」，而代码实际是 `ExpectedVersion=48`（`0047_e2ee_escrow`、`0048_password_hash_length` 已入库）；同时 `0033–0046` 的迁移概览表漏了这两条，运维按表核对会以为最新只到 0046。现统一为 0048，并补齐 0047 / 0048 的表结构、影响与回滚注意。另修正 `server/.env.example` 把 `AUTO_UPDATE` 写成「默认开」的错误事实——代码是 `getBool("AUTO_UPDATE", false)`、README 与运维手册均为默认关闭，照旧注释配置会与预期相反
+
 - **升级 Go 工具链与 x/net，修复 5 个已知漏洞并接入 govulncheck 门禁**：`govulncheck` 首次扫描发现 5 个标准库漏洞（GO-2026-7037 / 7039 / 7049 / 7051 / 7052，涉及 `net/http`、`mime/multipart` 与 `golang.org/x/net` 的 HTTP/2 实现），上传接口的 `MultipartReader` 与 `FormName` 都在受影响调用路径上。`server/go.mod` 的 `go` 指令升到 `1.26.12`（CI 的 `setup-go` 读 `go-version-file`，自动跟随），`golang.org/x/net` 升到 `v0.64.0`（连带 `x/crypto` / `x/sys` / `x/text`），复扫为 `No vulnerabilities found`。CI 的 `server` job 在 `go vet` 之后新增固定版本 `govulncheck@v1.11.0` 的扫描步骤，用默认 source 模式只拦「代码实际调用到」的漏洞，避免间接依赖的未触达 CVE 把门禁刷成噪音
 - **AI 审查升级到 Gatekeeper 0.9.2 并切换模型到 `sensenova-6.9-flash`**：工作流固定 `gatekeeper==0.9.2`，模型 `GATEKEEPER_LLM_MODEL` 由 `sensenova-6.8-flash-lite` 改为 `sensenova-6.9-flash`，沿用 SenseNova 单模型参数、第二遍专项审查与 critical 三票校验；0.9.2 修复本地无变更时 `--json` / SARIF 输出缺失、锁文件判定过宽（文件名含 `lock` 即跳过，现只跳过 npm/pnpm/yarn/bun 等真实锁文件）、依赖扫描误跳过以 `+++` 开头的行、BEFORE/AFTER 结构化 diff 行号偏移等问题；门禁口径不变（`--ci --fail-closed`）。
 - **对象存储直传经加速域名失败（400 / 403 / `ERR_HTTP2_PROTOCOL_ERROR`）**：此前把 `storage.publicBase`（CDN 加速域名）当作浏览器直传 POST 表单的目标地址，CDN 不接受表单 POST Object，浏览器只看到网络错误并在上传中途反复重试。现直传 POST 与预签名 PUT 一律打对象存储源站域名，加速域名只用于读取地址。

@@ -155,7 +155,7 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + 后端一键环境
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 版本化 SQL（0001…0046，生产用，ExpectedVersion=46）
+│   ├── migrations/                 版本化 SQL（0001…0048，生产用，ExpectedVersion=48）
 │   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
 │   ├── cmd/server/main.go          入口
@@ -376,7 +376,7 @@ modernchat-new/
 > 密钥由 `JWT_SECRET` 派生（`store/secretbox.go`）——**更换 `JWT_SECRET` 会导致这些值无法解密**。
 > 对外接口永不回显密钥明文，只返回 `hasPass` / `hasSecretKey`；提交时空值表示不修改。
 
-### 0033–0046 新增表与字段（按迁移号索引）
+### 0033–0048 新增表与字段（按迁移号索引）
 
 | 迁移 | 表 / 字段 | 用途 |
 |---|---|---|
@@ -391,6 +391,8 @@ modernchat-new/
 | 0044 | `agent_audits.prev_hash/hash` + `agent_audit_heads` | Agent 审计哈希链 |
 | 0045 | `agent_approvals` | Agent 工具写/外部操作审批 |
 | 0046 | `agent_workflows` | Agent 跨会话定时任务 |
+| 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` 默认值 | 服务端托管会话密钥（E2EE 默认开启） |
+| 0048 | `users.password_hash` 放宽为 `VARCHAR(255)` | 容纳 Argon2id PHC 字符串（约 97 字符）；列宽 60 会截断成永远验不过的值 |
 
 其余新增结构：`messages` 增 `audit_status`/`audit_*`（内容审核异步回调）、`plugin_data`（用户插件账号级 KV）、`templates`/邮件模板等，完整定义以 `server/migrations/` 与 `server/internal/model/` 为准。
 
