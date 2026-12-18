@@ -467,7 +467,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 
 - `slog` JSON **双通道**：stdout + `LOG_DIR/app-YYYYMMDD.log`（默认 `logs/`，按天轮转、追加写入）；级别 `LOG_LEVEL`（默认 info）；禁止 fmt.Println
 - **日志保留**：`LOG_RETAIN_DAYS`（默认 15 天）；启动清理一次、之后每小时检查；仅删除 `app-*.log` 且文件名日期超期的文件，不误删其他内容
-- 请求日志（中间件）：`method, path, status, duration_ms, uid, ip`；按结果分级（5xx→error，4xx→warn，慢请求 >500ms→warn 并标 `slow`）
+- 请求日志（中间件）：`request_id, method, path, status, duration_ms, uid, ip`；按结果分级（5xx→error，4xx→warn，慢请求 >500ms→warn 并标 `slow`）。`request_id` 同时通过 `X-Request-Id` 响应头返回；上游已带合法值（`^[A-Za-z0-9._-]{8,64}$`）时沿用，否则生成 32 位十六进制随机值——带换行/引号等字符的上游值会被替换，避免日志注入
 - 安全事件日志（warn）：登录失败（用户名+IP，不记密码）、封禁登录拒绝、限流命中（key/path/ip）、WS Origin 拒绝、WS 握手失败（坏令牌/过期令牌/封禁）、站长封禁/重置密码/插件全局下架
 - 关键业务日志（info）：注册、登录成功、好友申请/同意/拒绝/删除、会话创建/加入/退出/改名/踢人/转让、插件安装/升级/启停/卸载、消息撤回、WS connect/disconnect
 - 消息落库（debug）：conv/msg/sender/类型/字数，**不记录正文**
