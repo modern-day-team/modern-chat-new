@@ -269,6 +269,13 @@ func main() {
 
 	// 宿主能力依赖：与 Hub 共用同一组 store，避免多实例口径漂移。
 	pluginUsers := store.NewUserStore(db)
+	// 旧版本首个注册账号被写成 admin 而非 owner：启动时幂等补齐站长，避免存量站点
+	// 的在线更新 / 站长转让永久 403（已有站长时不改动）。
+	if promoted, oErr := pluginUsers.EnsureSiteOwner(); oErr != nil {
+		slog.Warn("ensure site owner failed", "err", oErr.Error())
+	} else if promoted {
+		slog.Info("site owner backfilled from earliest admin")
+	}
 	pluginConvs := store.NewConversationStore(db)
 	pluginMsgs := store.NewMessageStore(db)
 	messageOutbox := store.NewMessageOutboxStore(db)
