@@ -55,23 +55,24 @@ func (s *UserStore) CreateWithAdminElection(u *model.User) error {
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&model.User{}).Count(&count).Error; err != nil {
 			return err
 		}
 		u.Role = "user"
 		if count == 0 {
-			u.Role = "admin"
+			// 首任账号是站长（DB 里 role='owner'；读库时由 AfterFind 归一为 admin + IsOwner）。
+			u.Role = "owner"
 		}
 		if err := tx.Create(u).Error; err != nil {
 			return err
 		}
-		// 兜底：已存在 id 更小的 admin 时本次降级（id 最小者为站长）
-		if u.Role == "admin" {
+		// 兜底：已存在 id 更小的管理账号时本次降级（id 最小者为站长）
+		if u.Role == "owner" {
 			var smaller int64
 			if err := tx.Model(&model.User{}).
-				Where("role = ? AND id < ?", "admin", u.ID).Count(&smaller).Error; err != nil {
+				Where("role IN ? AND id < ?", []string{"owner", "admin"}, u.ID).Count(&smaller).Error; err != nil {
 				return err
 			}
 			if smaller > 0 {
@@ -87,11 +88,29 @@ func (s *UserStore) CreateWithAdminElection(u *model.User) error {
 		return tx.Model(&model.User{}).Where("id = ?", u.ID).
 			Update("avatar_color", u.AvatarColor).Error
 	})
+	if err != nil {
+		return err
+	}
+	// 与读库口径一致：DB 保留 owner，对外模型归一为 admin + owner=true，
+	// 避免注册响应里出现前端未识别的 role=owner。
+	if u.Role == "owner" {
+		u.IsOwner = true
+		u.Role = "admin"
+	}
+	return nil
 }
 
 func (s *UserStore) Create(u *model.User) error { return s.db.Create(u).Error }
 
 func (s *UserStore) Save(u *model.User) error { return s.db.Save(u).Error }
+
+// UpdateProfileFields 字段级更新资料列（昵称/头像/邮箱等），不触碰密码/封禁/2FA/角色等安全字段。
+func (s *UserStore) UpdateProfileFields(id uint, fields map[string]any) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	return s.db.Model(&model.User{}).Where("id = ?", id).Updates(fields).Error
+}
 
 // UpdateTwofaSecret 只更新待启用的 TOTP 密钥，避免整行 Save 覆盖并发封禁/改密。
 func (s *UserStore) UpdateTwofaSecret(uid uint, secret string) error {
@@ -280,7 +299,7 @@ func (s *UserStore) UpdateProfile(id uint, nickname *string, email *string) erro
 
 // Search 按用户名或昵称模糊匹配（前缀通配，走不了索引，量级可接受）。
 func (s *UserStore) Search(kw string, limit int) ([]model.UserBrief, error) {
-	var rows []model.UserBrief
+	rows := make([]model.UserBrief, 0)
 	pat := "%" + likeEscape(kw) + "%"
 	err := s.db.Model(&model.User{}).
 		Select("id, username, nickname, avatar_color, avatar_thumb, avatar").

@@ -299,7 +299,9 @@ function resolveDocLink(href: string): string | null {
   return candidates.length === 1 ? candidates[0][1] : null
 }
 
+let loadSeq = 0
 async function loadDoc() {
+  const seq = ++loadSeq
   loading.value = true
   failed.value = false
   html.value = ''
@@ -313,22 +315,27 @@ async function loadDoc() {
 
   try {
     const res = await fetch(`${import.meta.env.BASE_URL}${path}`)
+    let rendered: string
     if (!res.ok) {
       // 英文缺失时回退中文
       if (lang.value === 'en') {
         const fallback = await fetch(`${import.meta.env.BASE_URL}${zhPath}`)
         if (!fallback.ok) throw new Error(String(fallback.status))
-        html.value = await renderMd(await fallback.text(), true)
+        rendered = await renderMd(await fallback.text(), true)
       } else {
         throw new Error(String(res.status))
       }
     } else {
-      html.value = await renderMd(await res.text(), false)
+      rendered = await renderMd(await res.text(), false)
     }
+    // 只有最新一次加载能写回页面，避免慢请求覆盖后切换的文档。
+    if (seq !== loadSeq) return
+    html.value = rendered
   } catch {
+    if (seq !== loadSeq) return
     failed.value = true
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

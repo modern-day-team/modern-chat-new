@@ -39,7 +39,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `DB_MAX_IDLE_CONNS` | `50` | no | Max idle connections; falls back to `MaxOpen/4` if negative or above `DB_MAX_OPEN_CONNS` |
 | `DB_CONN_MAX_LIFETIME_MINUTES` | `60` | no | Connection max lifetime in minutes; ≤0 falls back to 60. Watch `modernchat_db_pool_wait_count_total` for saturation |
 | `JWT_SECRET` | none | **yes** (prod) | signing key, **≥32 bytes**; production refuses to start unset. Generate: `openssl rand -hex 32`. **Changing it makes stored SMTP / Tencent Cloud SES / Redis / object storage secrets undecryptable** (see §2.1) |
-| `MIGRATE` | `false` | no | `true` runs the embedded versioned SQL at startup. Migrations are compiled into the binary; a missing source, dirty schema or version below the code's expected version fails startup |
+| `MIGRATE` | `false` | no | `true` / `1` / `yes` / `on` runs the embedded versioned SQL at startup. Migrations are compiled into the binary; a missing source, dirty schema or version below the code's expected version fails startup |
 | `FRONTEND_URL` | `http://localhost:5173` | **yes** | allowed frontend origins, comma-separated. Used for the **WS Origin whitelist + CORS whitelist** and the site base of recovery links. List every client origin (e.g. desktop dev `http://localhost:1420`, mobile debug address); omissions cause that client's WS handshake and cross-origin REST to be rejected |
 | `MIN_CLIENT_VERSION` | empty | no | minimum client version (e.g. `0.2.0`). Clients probe `GET /api/client/version` and prompt upgrades; **empty = no limit**, never blocks older clients |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | no | trusted reverse-proxy ranges; **setting it explicitly to an empty string = trust no proxy** (XFF is then not used to derive client IPs) |
@@ -74,6 +74,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `LEGACY_API_SECRET` | empty | no | legacy migration secret (at least 32 bytes), must match `MC_MIGRATE_SECRET` in the legacy site's `chat/migrate_config.php`. When empty, every `/api/migrate/*` endpoint answers "migration disabled" |
 | `LEGACY_DB_DSN` | empty | no | legacy database (**read-only account**) DSN; the migrator only reads and never writes. Production shape: `legacy_ro:<password>@tcp(127.0.0.1:3306)/chat?charset=utf8mb4&parseTime=True&loc=Local` |
 | `LEGACY_UPLOAD_BASE` | empty | no | public prefix of the legacy upload directory (e.g. `https://legacy.example.com/chat/`), used to rewrite legacy avatar relative paths into reachable URLs. When empty, relative-path avatars are treated as unset (returned empty); absolute `http(s)://` addresses pass through unchanged |
+| `LEGACY_TZ` | empty | no | timezone of legacy database timestamps (IANA name, e.g. `Asia/Shanghai`). Empty uses the server's local timezone; legacy timestamps carry no zone, so set it explicitly when migrating across zones |
 | `BACKUP_DIR` | `<DATA_DIR>/backups` | no | database backup output directory |
 | `BACKUP_INTERVAL_HOURS` | `0` | no | automatic backup interval in hours; `0` = only the manual "Backup now" in the admin console |
 | `BACKUP_RETAIN` | `7` | no | number of automatic backups to retain (oldest deleted beyond this) |

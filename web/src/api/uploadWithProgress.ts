@@ -72,6 +72,8 @@ function removeTask(id: string) {
   const index = uploadTasks.findIndex(t => t.id === id)
   if (index >= 0) uploadTasks.splice(index, 1)
   const runtime = runtimes.get(id)
+  // 排队中或进行中的任务被移除时一并取消，避免队列回调之后再真正发起上传。
+  if (runtime?.abort) runtime.abort()
   if (runtime?.timer) clearTimeout(runtime.timer)
   runtimes.delete(id)
 }
@@ -480,10 +482,14 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
     task.percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100
   }
 
+  let cancelRequested = false
+  let abortActive: (() => void) | null = null
+  const abortError = () => new DOMException('The operation was aborted.', 'AbortError')
+
   const attempt = async (): Promise<T> => {
     const controller = new AbortController()
-    const runtime = runtimes.get(id)
-    if (runtime) runtime.abort = () => controller.abort()
+    abortActive = () => controller.abort()
+    if (cancelRequested) controller.abort()
 
     if (PRESIGNABLE_KINDS.has(input.kind)) {
       let presign: PresignResponse | null = null
@@ -589,6 +595,13 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const start = () => {
       void acquireUploadSlot().then((release) => {
+        // 排队期间被取消：拿到槽位后直接作废并释放，不能继续真正上传。
+        if (cancelRequested) {
+          release()
+          task.status = 'cancelled'
+          reject(abortError())
+          return
+        }
         task.status = 'uploading'
         attempt()
           .then(result => {
@@ -609,15 +622,24 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
             task.error = error instanceof Error ? error.message : String(error)
             reject(error)
           })
-          .finally(release)
+          .finally(() => {
+            abortActive = null
+            release()
+          })
       })
     }
 
     runtimes.set(id, {
-      retry: start,
+      retry: () => {
+        cancelRequested = false
+        abortActive = null
+        start()
+      },
+      // 不能在这里递归调用 runtime.abort()（它指向自己）；只标记取消并中止当前请求。
       abort: () => {
-        const runtime = runtimes.get(id)
-        if (runtime?.abort) runtime.abort()
+        if (cancelRequested) return
+        cancelRequested = true
+        abortActive?.()
       },
     })
     start()

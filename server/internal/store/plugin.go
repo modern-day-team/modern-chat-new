@@ -61,8 +61,9 @@ func (s *PluginStore) Active(userID uint) ([]model.Plugin, error) {
 }
 
 // Delete 卸载。
-func (s *PluginStore) Delete(id, userID uint) error {
-	return s.db.Where("id = ? AND installed_by = ?", id, userID).Delete(&model.Plugin{}).Error
+func (s *PluginStore) Delete(id, userID uint) (bool, error) {
+	res := s.db.Where("id = ? AND installed_by = ?", id, userID).Delete(&model.Plugin{})
+	return res.RowsAffected > 0, res.Error
 }
 
 // AdminRow 站长视角的插件聚合行（按 name 聚合所有用户的安装记录）。

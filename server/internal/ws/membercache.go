@@ -34,13 +34,25 @@ func (h *Hub) MemberUserIDsCached(convID uint) ([]uint, error) {
 			return e.ids, nil
 		}
 	}
-	ids, err := h.memberFlights.Do(convID, func() ([]uint, error) {
-		return h.deps.Convs.MemberUserIDs(convID)
-	})
+	for attempt := 0; attempt < 2; attempt++ {
+		epoch := h.membersEpoch.Load()
+		ids, err := h.memberFlights.Do(convID, func() ([]uint, error) {
+			return h.deps.Convs.MemberUserIDs(convID)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if h.membersEpoch.Load() == epoch {
+			h.membersCache.Store(convID, &membersEntry{ids: ids, at: time.Now()})
+			return ids, nil
+		}
+		// 查询期间成员发生变更：结果可能已过期，不写缓存并重查。
+	}
+	ids, err := h.deps.Convs.MemberUserIDs(convID)
 	if err != nil {
 		return nil, err
 	}
-	h.membersCache.Store(convID, &membersEntry{ids: ids, at: now})
+	h.membersCache.Store(convID, &membersEntry{ids: ids, at: time.Now()})
 	return ids, nil
 }
 
@@ -48,12 +60,14 @@ func (h *Hub) MemberUserIDsCached(convID uint) ([]uint, error) {
 // 同时失效这些成员的相关受众缓存——会话成员变化会改变 presence / user_change
 // 的广播目标，不失效的话新成员最长 20 秒收不到在线状态。
 func (h *Hub) InvalidateMembers(convID uint) {
-	if v, ok := h.membersCache.Load(convID); ok {
-		if e, ok := v.(*membersEntry); ok {
-			for _, uid := range e.ids {
-				h.relatedCache.Delete(uid)
-			}
-		}
-	}
+	// 代次自增让在途的成员/相关受众查询结果失效，不会在失效后被写回缓存。
+	h.membersEpoch.Add(1)
+	h.relatedEpoch.Add(1)
 	h.membersCache.Delete(convID)
+	// 成员变化可能涉及新成员（旧缓存里没有他），无法只删旧成员的相关缓存，
+	// 直接清空整张相关受众缓存（条目本来就短 TTL、规模有限）。
+	h.relatedCache.Range(func(key, _ any) bool {
+		h.relatedCache.Delete(key)
+		return true
+	})
 }

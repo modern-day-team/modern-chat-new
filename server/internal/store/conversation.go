@@ -172,6 +172,19 @@ func (s *ConversationStore) RemoveMember(convID, userID uint) error {
 		Delete(&model.ConversationMember{}).Error
 }
 
+// RemoveMemberWithInbox 在同一事务里移除成员行与收件箱行，避免中途失败留下
+// 「已不是成员但收件箱仍存在」或相反的永久不一致。
+func (s *ConversationStore) RemoveMemberWithInbox(convID, userID uint) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("conversation_id = ? AND user_id = ?", convID, userID).
+			Delete(&model.ConversationMember{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id = ? AND conversation_id = ?", userID, convID).
+			Delete(&model.UserConversation{}).Error
+	})
+}
+
 // Rename 群主改群名。
 // SetPrefs 更新「我对这个会话」的个人设置（置顶 / 免打扰）。
 //
@@ -234,16 +247,65 @@ func (s *ConversationStore) DeleteInbox(userID, convID uint) error {
 
 // ClearHistory 清空该用户在该会话的聊天记录：设置水位并重置预览/未读。
 func (s *ConversationStore) ClearHistory(userID, convID uint, upTo uint64) error {
-	return s.db.Model(&model.UserConversation{}).
-		Where("user_id = ? AND conversation_id = ?", userID, convID).
-		Updates(map[string]any{
-			"cleared_before_id":    upTo,
-			"unread_count":         0,
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var uc model.UserConversation
+		if err := tx.Where("user_id = ? AND conversation_id = ?", userID, convID).
+			First(&uc).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		// 水位只进不退：传更小的 upTo 不能回退已清空的历史。
+		cleared := upTo
+		if uc.ClearedBeforeID > cleared {
+			cleared = uc.ClearedBeforeID
+		}
+		// 已读游标同样只进不退，避免过期 upTo 把游标拽回去。
+		cursor := upTo
+		if uc.LastReadMessageID > cursor {
+			cursor = uc.LastReadMessageID
+		}
+		// 清空后仍有并发新消息（id > cursor）时保留其未读，不能被清零吞掉；
+		// 只统计对本人可见（未删除/未管理员删除）且非本人发送的消息。
+		var remaining int64
+		if err := tx.Model(&model.Message{}).
+			Where("conversation_id = ? AND id > ? AND admin_deleted_at IS NULL AND sender_id <> ? "+
+				"AND NOT EXISTS (SELECT 1 FROM message_deletions d WHERE d.user_id = ? AND d.message_id = messages.id)",
+				convID, cursor, userID, userID).
+			Count(&remaining).Error; err != nil {
+			return err
+		}
+		updates := map[string]any{
+			"cleared_before_id":    cleared,
+			"unread_count":         remaining,
 			"mention_unread":       false,
-			"last_read_message_id": upTo,
+			"last_read_message_id": cursor,
 			"last_message_id":      nil,
 			"last_message_at":      nil,
-		}).Error
+		}
+		if remaining > 0 {
+			// 还有更新消息：回填收件箱预览为最新一条可见消息
+			var last struct {
+				ID        uint64
+				CreatedAt time.Time
+			}
+			if err := tx.Raw(`
+				SELECT m.id, m.created_at FROM messages m
+				LEFT JOIN message_deletions d ON d.message_id = m.id AND d.user_id = ?
+				WHERE m.conversation_id = ? AND m.id > ? AND d.message_id IS NULL AND m.admin_deleted_at IS NULL
+				ORDER BY m.id DESC LIMIT 1`, userID, convID, cursor).Scan(&last).Error; err != nil {
+				return err
+			}
+			if last.ID > 0 {
+				updates["last_message_id"] = last.ID
+				updates["last_message_at"] = last.CreatedAt
+			}
+		}
+		return tx.Model(&model.UserConversation{}).
+			Where("user_id = ? AND conversation_id = ?", userID, convID).
+			Updates(updates).Error
+	})
 }
 
 // LatestMessageID 会话当前最新消息 id（用于清空水位）。
@@ -707,7 +769,9 @@ func (s *ConversationStore) latestVisibleMap(userID uint, convIDs []uint) (map[u
 			FROM messages m
 			LEFT JOIN message_deletions d ON d.message_id = m.id AND d.user_id = ?
 			WHERE m.conversation_id IN ? AND d.message_id IS NULL AND m.admin_deleted_at IS NULL
-		) ranked WHERE rn = 1`, userID, convIDs).Scan(&rows).Error
+		  AND m.id > COALESCE((SELECT uc.cleared_before_id FROM user_conversations uc
+			WHERE uc.user_id = ? AND uc.conversation_id = m.conversation_id), 0)
+		) ranked WHERE rn = 1`, userID, convIDs, userID).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

@@ -163,7 +163,7 @@ pkg_update() {
 mkdir -p "$STATE_DIR" "$LOG_DIR"
 if [ -z "$INSTALL_DIR" ]; then
   for d in /opt/modernchat /www/wwwroot/modernchat /root/modernchat; do
-    if [ -f "$STATE_DIR/install-state" ] && grep -q "^PARAM_INSTALL_DIR=$d\$" "$STATE_DIR" 2>/dev/null; then
+    if [ -f "$STATE_FILE" ] && grep -q "^PARAM_INSTALL_DIR=$d\$" "$STATE_FILE" 2>/dev/null; then
       INSTALL_DIR="$d"; info "发现未完成的安装（$d），将从上次进度继续"; break
     fi
   done

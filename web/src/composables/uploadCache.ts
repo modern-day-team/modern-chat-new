@@ -237,6 +237,8 @@ export function warmCachedObjectURL(url: string, blob: Blob): void {
  * 取得该 URL 的可用渲染地址：命中缓存返回 blob: 地址，否则返回 null。
  * 命中时会累加引用计数，用完必须调用 releaseCachedObjectURL。
  */
+const pendingAcquires = new Map<string, Promise<Blob | null>>()
+
 export async function acquireCachedObjectURL(url: string): Promise<string | null> {
   if (!url) return null
   const existing = objectUrls.get(url)
@@ -244,7 +246,21 @@ export async function acquireCachedObjectURL(url: string): Promise<string | null
     refCounts.set(url, (refCounts.get(url) || 0) + 1)
     return existing
   }
-  const blob = await getUploadCache(url)
+  // 同一 URL 的并发首次获取共享一次 IndexedDB 读取：否则会各自 createObjectURL
+  // 并互相覆盖 Map/引用计数，卸载一方时误 revoke 另一方仍在用的地址。
+  let pending = pendingAcquires.get(url)
+  if (!pending) {
+    pending = getUploadCache(url).finally(() => {
+      pendingAcquires.delete(url)
+    })
+    pendingAcquires.set(url, pending)
+  }
+  const blob = await pending
+  const existingAfter = objectUrls.get(url)
+  if (existingAfter) {
+    refCounts.set(url, (refCounts.get(url) || 0) + 1)
+    return existingAfter
+  }
   if (!blob) return null
   let objectUrl: string
   try {

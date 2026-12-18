@@ -21,6 +21,7 @@ var (
 	ErrConvInviteNotFound   = errors.New("邀请链接不存在")
 	ErrConvInviteExpired    = errors.New("邀请链接已失效")
 	ErrConvOwnerCannotLeave = errors.New("群主不能退群，请先转让")
+	ErrConvLeaveForbidden   = errors.New("单聊和系统会话不能退出")
 )
 
 // convStore 消费方定义的窄接口（由 store.ConversationStore 实现）。
@@ -144,8 +145,20 @@ func (s *ConversationService) ValidateInvite(token string) (*model.ConversationI
 	return inv, nil
 }
 
-// Leave 退群（群主须先转让），返回退群后的剩余成员 ID 供 handler 广播。
+// Leave 退群（群主须先转让；仅群聊可退出），返回退群后的剩余成员 ID 供 handler 广播。
 func (s *ConversationService) Leave(convID, meID uint) ([]uint, error) {
+	conv, err := s.convs.ByID(convID)
+	if err != nil {
+		return nil, err
+	}
+	if conv == nil {
+		return nil, ErrConvNotFound
+	}
+	if conv.Type != 2 {
+		// 单聊退出会留下唯一键被占用的残余会话，导致这对用户永久无法再发起单聊；
+		// 系统会话退出会收不到公告。两者都不允许主动退出。
+		return nil, ErrConvLeaveForbidden
+	}
 	m, err := s.convs.MemberOf(convID, meID)
 	if err != nil {
 		return nil, err
@@ -190,8 +203,16 @@ func (s *ConversationService) InitInboxes(convID uint, userIDs ...uint) error {
 	return s.messages.UpsertInbox(rows)
 }
 
+// convMemberInboxRemover 由 store.ConversationStore 实现：成员与收件箱同事务移除。
+type convMemberInboxRemover interface {
+	RemoveMemberWithInbox(convID, userID uint) error
+}
+
 // LeaveCleanup 移除成员与其收件箱行。
 func (s *ConversationService) LeaveCleanup(convID, userID uint) error {
+	if r, ok := s.convs.(convMemberInboxRemover); ok {
+		return r.RemoveMemberWithInbox(convID, userID)
+	}
 	if err := s.convs.RemoveMember(convID, userID); err != nil {
 		return err
 	}

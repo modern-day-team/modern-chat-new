@@ -124,13 +124,26 @@ func (h *AuthHandler) mailGuardByEmail(email, ip, kind string) bool {
 	}
 	r, err := h.mailSends.Guard(ops, email, ip, time.Now())
 	if err != nil {
-		slog.Warn("mail guard unavailable, allow", "err", err.Error(), "kind", kind)
-		return true
+		// 与 mailGuard 保持一致 fail-closed：计数表故障期间不能放开批量发信。
+		slog.Error("mail guard unavailable, fail closed", "err", err.Error(), "kind", kind)
+		return false
 	}
 	if r != nil {
 		slog.Warn("mail restricted", "kind", kind, "reason", r.Reason, "until", r.Until)
 		return false
 	}
+	return true
+}
+
+// reserveMailGuard 同步完成风控判定并立即占额（guard + record 在同一把进程锁内），
+// 避免并发请求都在前一个请求异步 record 之前通过 guard 绕过限额。
+func (h *AuthHandler) reserveMailGuard(email, ip, kind string) bool {
+	h.mailMu.Lock()
+	defer h.mailMu.Unlock()
+	if !h.mailGuardByEmail(email, ip, kind) {
+		return false
+	}
+	h.mailRecord(email, ip, kind)
 	return true
 }
 

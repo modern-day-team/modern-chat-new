@@ -436,7 +436,10 @@ func (h *AuthHandler) ssoFetchProfile(access string) (*ssoProfile, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var p ssoProfile
-	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
+	dec := json.NewDecoder(resp.Body)
+	// sub 常是 64 位数字 ID，必须保留原始文本，否则解码成 float64 会丢精度。
+	dec.UseNumber()
+	if err := dec.Decode(&p); err != nil {
 		return nil, fmt.Errorf("解析用户资料失败")
 	}
 	if strings.TrimSpace(p.Username) == "" {
