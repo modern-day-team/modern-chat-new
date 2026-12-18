@@ -17,7 +17,7 @@ func TestUploadMetaReturnsOwnedObjectSize(t *testing.T) {
 	h := newTestUploadHandler(st, store.DefaultOps())
 	target := "/api/upload/meta?url=" + url.QueryEscape("https://cdn.example.com/2026/12/a.mp4")
 	c, w := newTestContext(http.MethodGet, target, "")
-	h.Meta(c, w)
+	h.Meta(c)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", w.Code, w.Body.String())
 	}
@@ -30,7 +30,7 @@ func TestUploadMetaRejectsForeignOrLocalURL(t *testing.T) {
 	h := newTestUploadHandler(ownedMetaStorage{&fakeStorage{statSize: 123}}, store.DefaultOps())
 	for _, raw := range []string{"", "https://evil.example/x.mp4", "/uploads/2026/12/a.mp4", "https://cdn.example.com/../x"} {
 		c, w := newTestContext(http.MethodGet, "/api/upload/meta?url="+url.QueryEscape(raw), "")
-		h.Meta(c, w)
+		h.Meta(c)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("url=%q status=%d body=%s", raw, w.Code, w.Body.String())
 		}
@@ -40,7 +40,7 @@ func TestUploadMetaRejectsForeignOrLocalURL(t *testing.T) {
 func TestUploadMetaRequiresObjectStorageInspector(t *testing.T) {
 	h := newTestUploadHandler(plainStorage{}, store.DefaultOps())
 	c, w := newTestContext(http.MethodGet, "/api/upload/meta?url="+url.QueryEscape("https://cdn.example.com/a.mp4"), "")
-	h.Meta(c, w)
+	h.Meta(c)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -50,7 +50,7 @@ func TestUploadMetaDoesNotLeakStorageErrors(t *testing.T) {
 	st := ownedMetaStorage{&fakeStorage{statErr: http.ErrHandlerTimeout}}
 	h := newTestUploadHandler(st, store.DefaultOps())
 	c, w := newTestContext(http.MethodGet, "/api/upload/meta?url="+url.QueryEscape("https://cdn.example.com/a.mp4"), "")
-	h.Meta(c, w)
+	h.Meta(c)
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
