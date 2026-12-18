@@ -469,12 +469,15 @@ func New(d Deps) *gin.Engine {
 		// 图片 / 语音上传：按用户限流（10 次/分），避免被当图床刷
 		if uploadH != nil {
 			uploadLimit := middleware.RateLimit(newLimiter("upload", 10, 10), middleware.KeyByUID)
+			// confirm 单独一个桶：它每次都会向对象存储发 HEAD 请求，跟普通上传共用一个桶时
+			// 既能被拿来打满上传配额，也会让 HEAD 风暴直接压在业务服务器上。
+			uploadConfirmLimit := middleware.RateLimit(newLimiter("upload-confirm", 30, 10), middleware.KeyByUID)
 			authed.POST("/upload", uploadLimit, uploadH.Upload)
 
 			// 浏览器直传：签发预签名凭据（POST policy 或 PUT；本地存储返回 supported=false，前端回退 multipart）。
 			authed.POST("/upload/presign", uploadLimit, uploadH.Presign)
 			// 浏览器直传（PUT 方式）完成后的服务端核验：校验对象大小/类型并清理非法对象。
-			authed.POST("/upload/confirm", uploadLimit, uploadH.Confirm)
+			authed.POST("/upload/confirm", uploadConfirmLimit, uploadH.Confirm)
 		}
 		authed.POST("/plugins/from-url", pluginLimit, pluginH.FromURL)
 		authed.PATCH("/plugins/:id", pluginH.SetEnabled)
