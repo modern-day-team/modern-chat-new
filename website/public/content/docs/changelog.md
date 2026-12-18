@@ -11,6 +11,7 @@
 ### 新增
 
 - **对象存储全厂商浏览器直传**：只要配置了任意厂商的对象存储，上传默认由浏览器直接上传到对象存储，不再经业务服务器中转。按服务商选择直传协议：腾讯云 COS、AWS S3、MinIO 与自建 S3（`custom`）使用带 `content-length-range` 的表单 POST policy；阿里云 OSS、华为 OBS、百度 BOS、火山 TOS、金山 KS3、UCloud 使用预签名 PUT（无法在签名里约束文件大小），由新增的 `POST /api/upload/confirm` 在服务端核验对象实际大小与类型，超限时自动删除该对象。
+- **直传凭据改为一次性消费**：`POST /api/upload/confirm` 校验通过后在调用对象存储前就把凭据作废，单次签发最多触发一次服务端校验，重复确认需重新签发；凭据条数上界 4096（超出淘汰最早到期者），有效期与预签名 TTL 对齐（预签名到期后再宽限 5 分钟）。
 - **「上传失败时允许服务器中转」开关**：后台新增该开关（默认关闭）。关闭时若对象存储已配置，服务器会拒绝中转上传入口并提示「已配置对象存储，上传需直传」；开启后直传失败才允许回退到服务器中转。本地磁盘存储不受影响，始终允许中转。
 - **更新重启前向在线客户端广播断连提示**：更新流程触发重启前，服务器向所有已连接的 WebSocket 客户端广播一条 `server_restart` 消息，前端以全局提示显示「服务器即将重启更新，您的连接会暂时断开。」（8 秒）。仅在真正会重启时发送；回调异常不影响重启。
 - **腾讯云 COS 浏览器直传**：`COSStorage` 补齐 `Presigner`（手工实现 COS 表单 POST policy 签名，含 `content-length-range`、`key`、`Content-Type`）与 `PublicURL`，`POST /api/upload/presign` 对 COS 返回 `supported: true`，浏览器直接上传到对象存储，不再经业务服务器中转。签名按 COS 实际校验方式实现：`StringToSign` 是 `sha1(policy 原文 JSON)`（不带 `sha1;KeyTime;` 前缀），策略条件里写 `{"q-sign-time": KeyTime}`、表单字段写 `q-key-time`。注意直传路径不经过服务端 `convertToWebP` 图片转码，图片按原始格式上传。

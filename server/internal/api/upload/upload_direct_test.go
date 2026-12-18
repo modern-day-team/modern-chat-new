@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -488,6 +489,38 @@ func TestIssuedKeysSweepsExpired(t *testing.T) {
 	r.registerWithExpiry("fresh", "image", 1<<20, 0, time.Now().Add(time.Minute))
 	if len(r.keys) != 1 {
 		t.Fatalf("清扫后条数 = %d, want 1", len(r.keys))
+	}
+}
+
+// 并发 confirm 抢同一个 key：consume 必须原子，只能有一个拿到凭据。
+func TestIssuedKeysConsumeIsAtomic(t *testing.T) {
+	r := newIssuedKeys()
+	r.registerWithExpiry("only", "image", 1<<20, 0, time.Now().Add(time.Minute))
+
+	const workers = 32
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	found := 0
+	start := make(chan struct{})
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, state := r.consume("only"); state == issuedFound {
+				mu.Lock()
+				found++
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if found != 1 {
+		t.Fatalf("并发 consume 命中数 = %d, want 1", found)
+	}
+	if len(r.keys) != 0 {
+		t.Fatalf("凭据表长度 = %d, want 0", len(r.keys))
 	}
 }
 

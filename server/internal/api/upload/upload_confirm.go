@@ -138,6 +138,28 @@ func (r *issuedKeys) lookup(key string) (issuedKey, issuedLookup) {
 	return v, issuedFound
 }
 
+// consume 原子地取出凭据并作废（命中即删除，同一 key 只有一个调用者能拿到）。
+//
+// 与 lookup + forget 两步式相比，这里把「查询」和「删除」放进同一把锁：
+// 并发 confirm 只有一个能拿到 issuedFound，其余全部收到 issuedMissing，
+// 从根上保证单个 key 最多触发一次下游 HEAD。
+func (r *issuedKeys) consume(key string) (issuedKey, issuedLookup) {
+	if r == nil || key == "" {
+		return issuedKey{}, issuedMissing
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v, ok := r.keys[key]
+	if !ok {
+		return issuedKey{}, issuedMissing
+	}
+	delete(r.keys, key)
+	if time.Now().After(v.expiresAt) {
+		return issuedKey{}, issuedExpired
+	}
+	return v, issuedFound
+}
+
 // forget 消费掉凭据（confirm 成功后一次性作废）。
 func (r *issuedKeys) forget(key string) {
 	if r == nil {
@@ -181,7 +203,9 @@ func (h *UploadHandler) Confirm(c *gin.Context) {
 	}
 
 	key := strings.TrimSpace(req.Key)
-	issued, state := h.issued.lookup(key)
+	// consume 是原子的「取出并作废」：并发 confirm 只有一个能拿到凭据，
+	// 因此即便有人并发重放同一个 key，下游 HEAD 也只会发生一次。
+	issued, state := h.issued.consume(key)
 	if state == issuedExpired {
 		httpx.Fail(c, http.StatusBadRequest, "上传凭据已过期，请重新上传")
 		return
@@ -196,9 +220,6 @@ func (h *UploadHandler) Confirm(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "上传参数与凭据不一致")
 		return
 	}
-	// 先消费凭据再做 HEAD：confirm 失败可以重新上传，但 HEAD 每次都要打对象存储。
-	// 凭据一次性之后，单个 key 能触发的下游 HEAD 天然只有一次，堵住刷 HEAD 的风暴。
-	h.issued.forget(key)
 	if issued.maxSize > 0 && issued.maxSize < maxSize {
 		maxSize = issued.maxSize
 	}
