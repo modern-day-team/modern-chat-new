@@ -52,21 +52,21 @@ jobs:
         # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
         # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
         run: |
-          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.9.1
+          pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.9.2
           gatekeeper review --ci --fail-closed --json
         env:
-          # 0.9.1 模型接口改为显式单值：base_url / model / api_key 必填，其余请求参数统一走 LLM_EXTRA；
-          # 0.7~0.8 的多 key / 多线路故障转移、流式输出与 CALL/TOTAL 预算环境变量在 0.9.x 已移除。
+          # 0.9.x 模型接口为显式单值：base_url / model / api_key 必填，其余请求参数统一走 LLM_EXTRA；
+          # 0.7~0.8 的多 key / 多线路故障转移、流式输出与 CALL/TOTAL 预算环境变量已移除。
           # 使用 SenseNova OpenAI 兼容接口；模型 key 与门禁 access key 分开。
           GATEKEEPER_LLM_BASE_URL: "https://token.sensenova.cn/v1"
-          GATEKEEPER_LLM_MODEL: "sensenova-6.8-flash-lite"
+          GATEKEEPER_LLM_MODEL: "sensenova-6.9-flash"
           GATEKEEPER_LLM_API_KEY: ${{ secrets.SENSENOVA_API_KEY }}
           # 单次请求超时 300s（SDK 默认重试 2 次仍低于 20 分钟 job）；SenseNova 接受 reasoning_effort=low。
           GATEKEEPER_LLM_EXTRA: '{"reasoning_effort":"low","timeout":300}'
           # 不注入变更文件全文，减少大 PR 的输入体积。
           GATEKEEPER_FILE_CONTEXT: "0"
           # 第二遍专项审查对所有 PR 开启（不设 DEEP_REVIEW_PATHS 即不做路径过滤），
-          # 用 Flash Lite 时以双遍覆盖换取更稳的漏报控制；调用与耗时约翻倍。
+          # 用轻量模型时以双遍覆盖换取更稳的漏报控制；调用与耗时约翻倍。
           GATEKEEPER_DEEP_REVIEW: "1"
           # critical 候选默认 2 票校验，调到 3 票降低轻量模型误报（只在出现 critical 时多花调用）。
           GATEKEEPER_VERIFY_PASSES: "3"
