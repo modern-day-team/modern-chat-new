@@ -1136,3 +1136,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **根因**：浏览器直传曾把 `storage.publicBase`（CDN 加速域名）同时用作上传目标，表单 POST 打到 CDN 根路径后被拒（400 MalformedPOSTRequest / 403 AccessDenied）；6 MB 级请求在上传途中被提前拒绝时，Chrome 上报为 `net::ERR_HTTP2_PROTOCOL_ERROR`，前端按网络层失败重试 3 次仍失败。
 - **修复**：`COSStorage.cosPostEndpoint` 与 `S3Storage.PresignPost` 改回对象存储源站域名（`host` / minio 默认地址），移除 `uploadBase` / `rewriteUploadOrigin`；`publicBase` 仅用于 `PublicURL` 生成读取地址，接口形状与前端代码不变。
 - **不变式**：POST policy 仍带 `content-length-range` 与签名校验，不改用无长度约束的 PUT；直传失败与中转回退策略沿用 `storage.allowRelayFallback`。
+
+### 13.44 全量代码审查缺陷修复（2026-12-18）
+
+- **安全边界**：本地存储不再误走直传失败分支；PUT 预签名绑定 `Content-Type` 且 `confirm` 缺失类型按非法对象清理，直传 MIME 白名单拒绝 HTML/SVG；插件卸载先校验归属再清理 KV；用户/服务端插件 KV 上限 5000 并在事务内串行计数；SSRF 补齐 `0.0.0.0/8`；MCP 强制 HTTPS；WASM 宿主调用错误返回 i32 `-1` 并限制入参长度；GC 读取 E2EE 保护集失败时中止，避免误删密文媒体；密码再认证统一计入账号锁定键；全新安装首任账号为站长。
+- **数据一致性**：单聊/系统会话禁止退群；`clientMsgId` 回放只允许本人未删除消息；已读/撤回/管理员删除/仅自己删除的未读与清空水位修正，收藏/搜索改为左连接保留 Agent 消息；E2EE 会话密钥首次生成原子化；迁移好友 SQL 括号与 `GroupDone` 预算逻辑修正。
+- **并发与生命周期**：Agent 运行先抢占终态再落消息；成员/相关受众缓存加失效代次；自动更新重复启动保护；迁移 tick 串行化；设置缓存版本校验；停机等待工作流/源码监听/定时备份；插件 runtime 注入完成后才启动；`LEGACY_TZ` 提供旧站时区解析。
+- **前端健壮性**：编辑消息 await、上传排队取消、重发异常、E2EE 预览与解密回退、对象 URL 并发缓存、重连切会话、扫码登录/录音/插件宿主/通话接听的异步竞态、blob 下载延迟回收与官网文档加载序号。
+- **全量记录**：见 `CHANGELOG.md` `[未发布]`。

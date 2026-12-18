@@ -475,6 +475,9 @@ let chunks: Blob[] = []
 let recTimer: number | undefined
 /** 组件卸载（切会话会重建整个消息区）导致的停止：录音作废，不再发送 */
 let recordingCancelled = false
+let recordStarting = false
+let recordToken = 0
+let composerUnmounted = false
 
 const recLabel = computed(() => {
   const m = Math.floor(recSeconds.value / 60)
@@ -495,17 +498,27 @@ async function toggleRecord() {
     return
   }
   const convId = convStore.currentConvId
-  if (!convId || uploading.value) return
+  if (!convId || uploading.value || recordStarting) return
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     void MessagePlugin.warning(t('message.recordUnsupported'))
     return
   }
 
+  recordStarting = true
+  const token = ++recordToken
   let stream: MediaStream
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true })
   } catch {
+    recordStarting = false
     void MessagePlugin.error(t('message.micDenied'))
+    return
+  } finally {
+    recordStarting = false
+  }
+  // 等待授权期间组件已卸载、切到别的会话或开启了新的录音：释放麦克风并放弃本次录音。
+  if (composerUnmounted || token !== recordToken || convStore.currentConvId !== convId) {
+    stream.getTracks().forEach((tr) => tr.stop())
     return
   }
 
@@ -555,6 +568,8 @@ async function toggleRecord() {
 }
 
 onBeforeUnmount(() => {
+  composerUnmounted = true
+  recordToken += 1
   clearRecTimer()
   if (recording.value) {
     recordingCancelled = true
@@ -573,17 +588,20 @@ function onInput() {
   detectMention()
 }
 
-function send() {
+async function send() {
   const content = text.value.trim()
   const convId = convStore.currentConvId
   if (!content || !convId || !canSpeak.value) return
   // 编辑模式：只提交正文，引用 / @ / 转发语义保持不变
   if (editing.value) {
-    const ok = convStore.editMessage(editing.value.id, content)
+    const editId = editing.value.id
+    const ok = await convStore.editMessage(editId, content)
     if (!ok) {
       void MessagePlugin.error(t('message.editFailed'))
       return
     }
+    // 异步期间用户可能已切换编辑目标：只在仍编辑同一条时收尾。
+    if (editing.value?.id !== editId) return
     convStore.setEditingMessage(null)
     text.value = ''
     return

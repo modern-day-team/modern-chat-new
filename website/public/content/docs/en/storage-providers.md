@@ -43,6 +43,7 @@ The admin "System settings → Object storage" page has a Provider dropdown:
 - **AccessKey / SecretKey**: static credentials. SecretKey is encrypted at rest and
   never echoed; leaving it blank keeps the stored value.
 - **PublicBase / CDN domain**: public URL prefix used in messages; recommended to be a CDN domain. A missing scheme is normalized to `https://`; only when blank falls back to `scheme://endpoint/bucket`. **Browser direct uploads (POST policy forms and presigned PUT) always target the storage Endpoint / bucket origin host** — CDNs usually cache GET only and reject uploads (form POST gets 400 / 403, and an early rejection of a large upload shows up as `net::ERR_HTTP2_PROTOCOL_ERROR`); only reads use this CDN domain.
+- **Direct-upload validation boundary**: presigned PUT signs `Content-Type` into the request headers; `/api/upload/confirm` fails closed, requiring the object and a readable allowed `Content-Type`, and deletes objects on disallowed types (such as `text/html`, `image/svg+xml`) or oversized uploads. The local disk storage's `/api/upload/presign` always returns `reason: "local_storage"` so the client continues with multipart relay.
 
 ### Why addressing style matters
 

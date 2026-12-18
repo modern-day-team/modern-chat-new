@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -40,7 +41,7 @@ func NewBackupService(dsn, dir string, retain int, dumpPath string) *BackupServi
 // Dir 备份目录（后台展示/下载列表用）。
 func (b *BackupService) Dir() string { return b.dir }
 
-var dsnRe = regexp.MustCompile(`^([^:]+):(.*)@tcp\(([^)]+)\)/([^?]+)`)
+var dsnRe = regexp.MustCompile(`^([^:@]+)(?::(.*))?@tcp\(([^)]+)\)/([^?]+)`)
 
 // parseDSN 拆出 mysqldump 需要的连接参数。
 func parseDSN(dsn string) (user, pass, host, port, db string, err error) {
@@ -136,14 +137,24 @@ func (b *BackupService) cleanup() {
 
 // Loop 定时备份；interval <= 0 时直接返回（不启用自动备份）。
 func (b *BackupService) Loop(interval time.Duration) {
+	b.LoopContext(context.Background(), interval)
+}
+
+// LoopContext 可取消的定时备份循环（优雅停机时取消并等待退出）。
+func (b *BackupService) LoopContext(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		return
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	for range t.C {
-		if _, err := b.RunOnce(); err != nil {
-			slog.Error("scheduled backup failed", "err", err.Error())
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := b.RunOnce(); err != nil {
+				slog.Error("scheduled backup failed", "err", err.Error())
+			}
 		}
 	}
 }

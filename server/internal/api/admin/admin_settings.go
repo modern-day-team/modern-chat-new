@@ -249,8 +249,8 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		},
 		SMTPEnabled:  h.mailer.Config().Enabled(),
 		RedisEnabled: all[store.KeyRedisAddr] != "",
-		StorageApplied: all[store.KeyStorageEndpoint] != "" && all[store.KeyStorageBucket] != "" &&
-			all[store.KeyStorageAccessKey] != "" && all[store.KeyStorageSecretKey] != "",
+		StorageApplied: storageConfigured(all[store.KeyStorageProvider], all[store.KeyStorageEndpoint],
+			all[store.KeyStorageRegion], all[store.KeyStorageBucket], all[store.KeyStorageAccessKey], all[store.KeyStorageSecretKey]),
 		RedisNeedsRestart: true,
 	}
 
@@ -444,10 +444,9 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 	storageNeedsRestart := req.Storage != nil
 	// 「已生效」必须四项齐全（endpoint/bucket/AK/SK）：缺任一凭证时
 	// service.NewStorage 会回退本地磁盘，页面却显示云存储已生效，会误导排查。
-	storageApplied := h.settings.Get(store.KeyStorageEndpoint) != "" &&
-		h.settings.Get(store.KeyStorageBucket) != "" &&
-		h.settings.Get(store.KeyStorageAccessKey) != "" &&
-		h.settings.Get(store.KeyStorageSecretKey) != ""
+	storageApplied := storageConfigured(h.settings.Get(store.KeyStorageProvider), h.settings.Get(store.KeyStorageEndpoint),
+		h.settings.Get(store.KeyStorageRegion), h.settings.Get(store.KeyStorageBucket),
+		h.settings.Get(store.KeyStorageAccessKey), h.settings.Get(store.KeyStorageSecretKey))
 	c.JSON(http.StatusOK, gin.H{
 		"ok":                  true,
 		"redisNeedsRestart":   redisNeedsRestart,
@@ -690,6 +689,13 @@ func (h *AdminHandler) TestSMTP(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+// storageConfigured 判断对象存储是否已具备生效条件：endpoint 允许留空由服务商模板
+// （如 cos/aws/oss 的 EndpointTemplate + region）推导，不能只看手填字段。
+func storageConfigured(provider, endpoint, region, bucket, accessKey, secretKey string) bool {
+	resolved := service.ResolveEndpoint(provider, endpoint, service.ResolveRegion(provider, region))
+	return resolved != "" && bucket != "" && accessKey != "" && secretKey != ""
+}
+
 // reloadSMTP 把库里的 SMTP 配置套到 Mailer；库里没配过（含被站长清空）时回落到环境变量。
 // 注意不能直接 return：否则清空 SMTP 后 Mailer 仍保留旧配置，界面显示"已生效"却还在发信。
 func (h *AdminHandler) reloadSMTP() {
@@ -699,42 +705,7 @@ func (h *AdminHandler) reloadSMTP() {
 		cfg = h.cfg.SMTP
 	}
 	h.mailer.SetConfig(cfg)
-
-	// 同时把库里的 SES 模板配置套到 Mailer。
-	// 凭据以环境变量为准（config.go 明确「SES 凭据只来自环境变量」），
-	// 库里残留的旧凭据只在环境变量缺失时兜底，否则一次后台保存就会用旧密钥覆盖新密钥。
-	ses := h.cfg.SES
-	if ses.SecretID == "" && cfg.SESSecretID != "" {
-		ses.SecretID = cfg.SESSecretID
-	}
-	if ses.SecretKey == "" && cfg.SESSecretKey != "" {
-		ses.SecretKey = cfg.SESSecretKey
-	}
-	// 区域为空时不能覆盖环境变量：否则 sendSES 会回落到 ap-guangzhou，
-	// 而 SES 模板是按区域隔离的，结果是「模板找不到」。
-	if cfg.SESRegion != "" {
-		ses.Region = cfg.SESRegion
-	}
-	// 发件人同理：环境变量没配时用后台填的发件地址。
-	if ses.From == "" && cfg.From != "" {
-		ses.From = cfg.From
-	}
-	if cfg.SESTemplateID != "" {
-		ses.TemplateCode = cfg.SESTemplateID
-	}
-	if cfg.SESResetTemplateID != "" {
-		ses.TemplateReset = cfg.SESResetTemplateID
-	}
-	if cfg.SESNoticeTemplateID != "" {
-		ses.TemplateNotice = cfg.SESNoticeTemplateID
-	}
-	if cfg.SESLoginTemplateID != "" {
-		ses.TemplateLogin = cfg.SESLoginTemplateID
-	}
-	if cfg.SESAnnounceTemplateID != "" {
-		ses.TemplateAnnounce = cfg.SESAnnounceTemplateID
-	}
-	h.mailer.SetSESConfig(ses)
+	h.mailer.SetSESConfig(service.MergeSESConfig(h.cfg.SES, cfg))
 }
 
 func describeSettings(req settingsPayload) string {

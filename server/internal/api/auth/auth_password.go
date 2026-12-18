@@ -39,7 +39,8 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 	_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Email))
 	key := service.CanonicalEmail(req.Email)
 	ip := c.ClientIP()
-	if u != nil && h.mailerReady() && h.mailGuardByEmail(key, ip, "reset") {
+	// 风控判定与占额同步完成，避免并发请求都在异步 record 之前通过检查。
+	if u != nil && h.mailerReady() && h.reserveMailGuard(key, ip, "reset") {
 		go func(userID uint, to, username string) {
 			token := httpx.RandomToken(32)
 			if err := h.resets.Create(userID, token); err != nil {
@@ -48,7 +49,6 @@ func (h *AuthHandler) Forgot(c *gin.Context) {
 			}
 			link := h.cfg.FrontendURLs[0] + "/forgot?token=" + token
 			h.mailer.SendResetLink(to, username, link, token)
-			h.mailRecord(key, ip, "reset")
 		}(u.ID, req.Email, u.Username)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})

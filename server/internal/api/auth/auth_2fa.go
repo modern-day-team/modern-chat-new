@@ -165,8 +165,7 @@ func (h *AuthHandler) TwofaTotpEnable(c *gin.Context) {
 		httpx.Internal(c, fErr)
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(full.PasswordHash), []byte(req.Password)) != nil {
-		httpx.Fail(c, http.StatusBadRequest, "请输入当前密码")
+	if !h.reauthPassword(c, full, req.Password, "2fa-setup", "请输入当前密码", "密码错误次数过多") {
 		return
 	}
 	if me.TwofaSecret == "" {
@@ -245,8 +244,7 @@ func (h *AuthHandler) TwofaEmailEnable(c *gin.Context) {
 		httpx.Internal(c, fErr)
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(full.PasswordHash), []byte(req.Password)) != nil {
-		httpx.Fail(c, http.StatusBadRequest, "请输入当前密码")
+	if !h.reauthPassword(c, full, req.Password, "2fa-setup", "请输入当前密码", "密码错误次数过多") {
 		return
 	}
 	if me.Email == nil || *me.Email == "" {

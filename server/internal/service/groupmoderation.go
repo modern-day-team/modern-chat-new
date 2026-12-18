@@ -270,11 +270,20 @@ func (s *GroupModerationService) Kick(convID, callerID, targetID uint) ([]uint, 
 	if caller.Role == "admin" && target.Role == "admin" {
 		return nil, ErrGroupAdminPeer
 	}
-	if err := s.convs.RemoveMember(convID, targetID); err != nil {
-		return nil, err
-	}
-	if err := s.inbox.RemoveInbox(targetID, convID); err != nil {
-		return nil, err
+	// store 实现支持事务时同事务移除成员与收件箱；测试/最小实现走两步。
+	if r, ok := s.convs.(interface {
+		RemoveMemberWithInbox(convID, userID uint) error
+	}); ok {
+		if err := r.RemoveMemberWithInbox(convID, targetID); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := s.convs.RemoveMember(convID, targetID); err != nil {
+			return nil, err
+		}
+		if err := s.inbox.RemoveInbox(targetID, convID); err != nil {
+			return nil, err
+		}
 	}
 	return s.ids(convID)
 }

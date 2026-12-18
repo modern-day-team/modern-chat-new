@@ -226,13 +226,23 @@ async function startCall(toUserId: number, type: MediaType = 'video', convId = 0
 /** 被叫接听。 */
 async function accept() {
   if (state.value !== 'incoming' || accepting) return
+  const targetCallId = callId.value
   accepting = true
   try {
     await loadIceConfig()
-    if (!createPC() || !(await getMedia())) return
+    // 等待 ICE 配置 / 权限弹窗期间对方可能已挂断或自己点了拒绝
+    if (state.value !== 'incoming' || callId.value !== targetCallId) return
+    if (!createPC() || !(await getMedia())) {
+      if (state.value !== 'incoming' || callId.value !== targetCallId) cleanup()
+      return
+    }
+    if (state.value !== 'incoming' || callId.value !== targetCallId) {
+      cleanup()
+      return
+    }
     state.value = 'connecting'
     armConnectingTimer()
-    if (!post({ type: 'call.accept', callId: callId.value })) {
+    if (!post({ type: 'call.accept', callId: targetCallId })) {
       cleanup()
       state.value = 'idle'
       callId.value = ''

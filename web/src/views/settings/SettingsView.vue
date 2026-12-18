@@ -519,11 +519,15 @@ async function enableEmail() {
 /** 恢复码以文本文件下载（仅展示一次，用户自行保存） */
 function downloadRecovery() {
   const blob = new Blob([twofaRecovery.value.join('\n')], { type: 'text/plain;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
+  a.href = url
   a.download = 'modernchat-recovery-codes.txt'
+  a.style.display = 'none'
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(a.href)
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 /** 启用流程收尾：隐藏恢复码展示 */

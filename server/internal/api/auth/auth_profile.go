@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -31,19 +30,30 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 	if token != "" && h.sessions != nil {
 		if cl, err := middleware.ParseToken(token, h.cfg.JWTSecret); err == nil && cl.SID != "" {
+			u, uErr := h.users.ByIDBasic(cl.UID)
+			if uErr != nil {
+				// 查库失败时不能假装已退出：否则会话未被撤销，旧 JWT 在 TTL 内仍可使用。
+				slog.Error("logout load user failed", "uid", cl.UID, "err", uErr.Error())
+				httpx.Fail(c, http.StatusInternalServerError, "退出登录失败，请稍后重试")
+				return
+			}
 			// 已被 token_version 作废的历史令牌不能撤销当前会话/踢线。
-			if u, uErr := h.users.ByIDBasic(cl.UID); uErr != nil || u == nil || u.TokenVersion != cl.TV {
+			if u == nil || u.TokenVersion != cl.TV {
 				middleware.ClearAuthCookie(c)
 				c.JSON(http.StatusOK, gin.H{"ok": true})
 				return
 			}
 			sess, sErr := h.sessions.ActiveBySID(cl.SID)
 			if sErr != nil {
-				// 撤销失败不该让退出接口 500：cookie 仍会被清，前端也会清本地 token
-				slog.Warn("logout load session failed", "err", sErr.Error())
-			} else if sess != nil && sess.UserID == cl.UID {
+				slog.Error("logout load session failed", "uid", cl.UID, "err", sErr.Error())
+				httpx.Fail(c, http.StatusInternalServerError, "退出登录失败，请稍后重试")
+				return
+			}
+			if sess != nil && sess.UserID == cl.UID {
 				if _, rErr := h.sessions.Revoke(cl.UID, sess.ID); rErr != nil {
-					slog.Warn("logout revoke session failed", "uid", cl.UID, "err", rErr.Error())
+					slog.Error("logout revoke session failed", "uid", cl.UID, "err", rErr.Error())
+					httpx.Fail(c, http.StatusInternalServerError, "退出登录失败，请稍后重试")
+					return
 				}
 			}
 			// 撤销只影响后续 HTTP 鉴权；已建立的 WS 仍缓存着握手时的身份，
@@ -200,8 +210,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		// （XSS / 恶意扩展 / 共用机器的残留登录），只验新邮箱归属的话，
 		// 拿到会话就能把账号邮箱改成攻击者的地址，再走忘记密码接管账号。
 		if emailChanged {
-			if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
-				httpx.Fail(c, http.StatusBadRequest, "密码不正确")
+			if !h.reauthPassword(c, u, req.Password, "email-change", "密码不正确", "密码错误次数过多") {
 				return
 			}
 		}
@@ -247,10 +256,30 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		}
 		// 邮箱没变化：什么都不做（不改验证状态，避免「只改昵称」把它清掉）
 	}
-	// 落库前重新读整行：上面的头像转存（落盘 / 对象存储）可能耗时数百毫秒，
-	// 期间管理员可能已封禁或重置密码。沿用函数开头读到的旧行整行 Save 会把
-	// banned_until / token_version / password_hash 覆盖回旧值。用最新行承载
-	// 安全字段，只覆盖本次请求实际改动的资料列，把并发窗口缩到一次查询。
+	// 只按本次请求实际改动的字段做字段级 UPDATE：头像转存可能耗时数百毫秒，
+	// 期间管理员可能已封禁/重置密码/改 2FA，整行 Save 会把安全字段覆盖回旧值。
+	updates := make(map[string]any)
+	if req.Nickname != nil {
+		updates["nickname"] = u.Nickname
+	}
+	if req.Avatar != nil {
+		updates["avatar"] = u.Avatar
+		// 换主图时 AvatarThumb 可能被清空，必须一并带上
+		updates["avatar_thumb"] = u.AvatarThumb
+	}
+	if req.AvatarThumb != nil {
+		updates["avatar_thumb"] = u.AvatarThumb
+	}
+	if emailChanged {
+		updates["email"] = u.Email
+		updates["email_verified"] = u.EmailVerified
+	}
+	if len(updates) > 0 {
+		if err := h.users.UpdateProfileFields(me.ID, updates); err != nil {
+			httpx.Internal(c, err)
+			return
+		}
+	}
 	fresh, err := h.users.ByID(me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
@@ -260,26 +289,7 @@ func (h *AuthHandler) UpdateMe(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户不存在"})
 		return
 	}
-	if req.Nickname != nil {
-		fresh.Nickname = u.Nickname
-	}
-	if req.Avatar != nil {
-		fresh.Avatar = u.Avatar
-		// 换主图时 AvatarThumb 可能被清空，必须一并带上
-		fresh.AvatarThumb = u.AvatarThumb
-	}
-	if req.AvatarThumb != nil {
-		fresh.AvatarThumb = u.AvatarThumb
-	}
-	if emailChanged {
-		fresh.Email = u.Email
-		fresh.EmailVerified = u.EmailVerified
-	}
 	u = fresh
-	if err := h.users.Save(u); err != nil {
-		httpx.Internal(c, err)
-		return
-	}
 	// 资料变更实时同步：广播给好友与同会话成员（含本人多端），
 	// 否则对方会话列表里的昵称/头像要刷新页面才更新。
 	httpx.NotifyFor(c).NotifyUserChange(u.ID, u.Nickname, u.Avatar, u.AvatarColor)
@@ -318,8 +328,7 @@ func (h *AuthHandler) EmailCodeChange(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	if req.Password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
-		httpx.Fail(c, http.StatusBadRequest, "密码不正确")
+	if !h.reauthPassword(c, u, req.Password, "email-change", "密码不正确", "密码错误次数过多") {
 		return
 	}
 	email := service.NormalizeEmail(req.Email)

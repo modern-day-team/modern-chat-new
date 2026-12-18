@@ -57,8 +57,8 @@ func ParseConfig(raw string) (*Config, error) {
 		}
 		seen[s.Name] = true
 		u, err := url.Parse(strings.TrimSpace(s.URL))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			return nil, fmt.Errorf("MCP server %s URL 非法", s.Name)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			return nil, fmt.Errorf("MCP server %s URL 非法（必须是 HTTPS）", s.Name)
 		}
 		if len(s.AllowedHosts) == 0 {
 			return nil, fmt.Errorf("MCP server %s 必须配置 allowedHosts", s.Name)

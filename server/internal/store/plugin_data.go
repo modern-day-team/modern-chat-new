@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -8,6 +9,12 @@ import (
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
+
+// PluginDataMaxKeys 单用户单插件最多保存的键数量，防止无限写入撑爆数据库。
+const PluginDataMaxKeys = 5000
+
+// ErrPluginDataKeyLimit 表示键数量已达上限。
+var ErrPluginDataKeyLimit = errors.New("插件存储键数量已达上限")
 
 // PluginDataStore 用户插件的服务端私有 KV。
 // key / value 的长度校验在 handler 完成，store 只负责存取。
@@ -29,20 +36,44 @@ func (s *PluginDataStore) Get(userID, pluginID uint, key string) (string, bool, 
 }
 
 // Set 写入一项（不存在则插入，存在则覆盖 value 与 updated_at）。
+// 新增键会在事务内先锁住该用户行再计数，避免并发写入同时越过键数上限。
 func (s *PluginDataStore) Set(userID, pluginID uint, key, value string) error {
 	now := time.Now()
 	row := &model.UserPluginData{
 		UserID: userID, PluginID: pluginID, Key: key,
 		Value: value, UpdatedAt: now,
 	}
-	return s.db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "user_id"}, {Name: "plugin_id"}, {Name: "key"},
-		},
-		DoUpdates: clause.Assignments(map[string]any{
-			"value": value, "updated_at": now,
-		}),
-	}).Create(row).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		var locked int
+		if err := tx.Raw("SELECT 1 FROM users WHERE id = ? FOR UPDATE", userID).Scan(&locked).Error; err != nil {
+			return err
+		}
+		var existing int64
+		if err := tx.Model(&model.UserPluginData{}).
+			Where("user_id = ? AND plugin_id = ? AND `key` = ?", userID, pluginID, key).
+			Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing == 0 {
+			var n int64
+			if err := tx.Model(&model.UserPluginData{}).
+				Where("user_id = ? AND plugin_id = ?", userID, pluginID).
+				Count(&n).Error; err != nil {
+				return err
+			}
+			if n >= PluginDataMaxKeys {
+				return ErrPluginDataKeyLimit
+			}
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{
+				{Name: "user_id"}, {Name: "plugin_id"}, {Name: "key"},
+			},
+			DoUpdates: clause.Assignments(map[string]any{
+				"value": value, "updated_at": now,
+			}),
+		}).Create(row).Error
+	})
 }
 
 // Delete 删除一项。

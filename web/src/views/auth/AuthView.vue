@@ -330,6 +330,7 @@ const qrState = ref<'pending' | 'expired'>('pending')
 const qrBusy = ref(false)
 let qrToken = ''
 let qrTimer: ReturnType<typeof setInterval> | null = null
+let qrSeq = 0
 
 function stopQrPolling() {
   if (qrTimer) {
@@ -339,6 +340,7 @@ function stopQrPolling() {
 }
 
 async function openQrLogin() {
+  const seq = ++qrSeq
   stopQrPolling()
   qrOpen.value = true
   qrBusy.value = true
@@ -346,33 +348,42 @@ async function openQrLogin() {
   qrImg.value = ''
   try {
     const s = await authApi.qrStart()
+    if (seq !== qrSeq || !qrOpen.value) return
     qrToken = s.token
     // 二维码编码库只在用户真正点「扫码登录」时加载：登录首屏/账号密码流程不下载。
     const { default: QRCode } = await import('qrcode')
+    if (seq !== qrSeq || !qrOpen.value) return
     // 二维码内容 = 本站确认页地址：手机扫码后在该页用已登录会话确认
-    qrImg.value = await QRCode.toDataURL(`${location.origin}${import.meta.env.BASE_URL}qr/${s.token}`, {
+    const img = await QRCode.toDataURL(`${location.origin}${import.meta.env.BASE_URL}qr/${s.token}`, {
       width: 220,
       margin: 1,
     })
+    if (seq !== qrSeq || !qrOpen.value) return
+    qrImg.value = img
     qrTimer = setInterval(pollQr, 2500)
     void pollQr()
   } catch {
-    qrState.value = 'expired'
+    if (seq === qrSeq) qrState.value = 'expired'
   } finally {
-    qrBusy.value = false
+    if (seq === qrSeq) qrBusy.value = false
   }
 }
 
 function closeQrLogin() {
+  qrSeq += 1
   stopQrPolling()
   qrToken = ''
+  qrImg.value = ''
   qrOpen.value = false
 }
 
 async function pollQr() {
   if (!qrToken) return
+  const token = qrToken
   try {
-    const s = await authApi.qrStatus(qrToken)
+    const s = await authApi.qrStatus(token)
+    // 请求期间弹层被关闭/重新打开：丢弃过期结果，不能自动登录或另开定时器。
+    if (!qrToken || qrToken !== token) return
     if (s.status === 'confirmed') {
       stopQrPolling()
       qrToken = ''
@@ -414,6 +425,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  qrSeq += 1
   stopQrPolling()
   // 2FA 邮箱倒计时在登录成功后本会自动停，但用户中途离开页面时必须立即清掉
   stopTwofaEmailTimer()

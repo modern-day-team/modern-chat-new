@@ -176,10 +176,16 @@ func New(d Deps) *gin.Engine {
 	// 系统设置与上传存储由 main 装配（Hub 也要用同一个 Storage 做 URL 归属校验）
 	settings := d.Settings
 	// 启动时用库里的配置覆盖环境变量：后台改过的值重启后继续生效
-	if cfg, ok := settings.SMTPConfig(d.Cfg.SMTP.LogResetLink); ok {
-		d.Mailer.SetConfig(cfg)
-		slog.Info("smtp config loaded from database", "host", cfg.Host, "port", cfg.Port)
+	mailCfg, mailOK := settings.SMTPConfig(d.Cfg.SMTP.LogResetLink)
+	if mailOK {
+		d.Mailer.SetConfig(mailCfg)
+		slog.Info("smtp config loaded from database", "host", mailCfg.Host, "port", mailCfg.Port)
+	} else {
+		mailCfg = d.Cfg.SMTP
 	}
+	// 与后台保存后的 reloadSMTP 同口径：启动时也要把库里的 SES 模板/区域/发件人
+	// 合并进 Mailer，否则重启后 SES 配置丢失、Ready() 误判可用却发送失败。
+	d.Mailer.SetSESConfig(service.MergeSESConfig(d.Cfg.SES, mailCfg))
 
 	// 注册邮箱验证码：哈希密钥由 JWT_SECRET 派生（换密钥后旧码自动失效）
 	emailCodes := store.NewEmailCodeStore(d.DB, d.Cfg.JWTSecret)
@@ -332,7 +338,8 @@ func New(d Deps) *gin.Engine {
 	)
 	{
 		authed.GET("/me", authH.Me)
-		authed.PATCH("/me", authH.UpdateMe)
+		profileLimit := middleware.RateLimit(newLimiter("profile", 30, 10), middleware.KeyByUID)
+		authed.PATCH("/me", profileLimit, authH.UpdateMe)
 		// 扫码登录：手机端（已登录）确认授权桌面登录；维护模式随组内中间件 503
 		authed.POST("/auth/qr/confirm", authH.QRConfirm)
 		// 两步验证：状态 / 开启（TOTP、邮箱）/ 关闭（需密码再认证）

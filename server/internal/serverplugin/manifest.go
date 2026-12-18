@@ -24,7 +24,9 @@ const (
 )
 
 var (
-	versionRe   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	versionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	// nameRe 与用户插件保持同一字符集：拒绝 / \ 换行 引号 等会破坏路由或请求头的字符。
+	nameRe      = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]*$`)
 	pageIDRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,60}$`)
 	routePathRe = regexp.MustCompile(`^/[A-Za-z0-9/_.-]*$`)
 )
@@ -107,6 +109,9 @@ func ParseManifest(raw []byte) (*Manifest, error) {
 func (m *Manifest) Validate() error {
 	if n := len([]rune(m.Name)); n < 1 || n > maxNameChars {
 		return fmt.Errorf("%w: name 需为 1-%d 个字符", ErrInvalid, maxNameChars)
+	}
+	if !nameRe.MatchString(m.Name) {
+		return fmt.Errorf("%w: name 只能包含字母、数字、空格、点、下划线和连字符", ErrInvalid)
 	}
 	if !versionRe.MatchString(m.Version) {
 		return fmt.Errorf("%w: version 需为 x.y.z 形式", ErrInvalid)

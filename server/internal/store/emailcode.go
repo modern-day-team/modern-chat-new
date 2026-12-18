@@ -146,10 +146,11 @@ func (s *EmailCodeStore) Verify(email, purpose, code string) (bool, error) {
 
 	// 原子累加尝试次数：并发的错误提交不会互相覆盖（原来的读-改-写会丢计数），
 	// 达到上限时同一条 UPDATE 顺带作废该码。
-	return false, s.db.Model(&model.EmailCode{}).
-		Where("id = ? AND used_at IS NULL", row.ID).
-		Updates(map[string]any{
-			"attempts": gorm.Expr("attempts + 1"),
-			"used_at":  gorm.Expr("CASE WHEN attempts + 1 >= ? THEN ? ELSE used_at END", emailCodeMaxAttempts, now),
-		}).Error
+	// 显式控制 SET 子句顺序：先按旧 attempts 判定作废，再自增。
+	// GORM 对 map 更新按 key 排序会先加 attempts，MySQL 单表 UPDATE 左到右求值
+	// 会让第 4 次输错就提前作废（设计为 5 次）。
+	return false, s.db.Exec(
+		"UPDATE email_codes SET used_at = CASE WHEN attempts + 1 >= ? THEN ? ELSE used_at END, attempts = attempts + 1 WHERE id = ? AND used_at IS NULL",
+		emailCodeMaxAttempts, now, row.ID,
+	).Error
 }

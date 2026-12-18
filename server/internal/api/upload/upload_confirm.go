@@ -259,14 +259,18 @@ func (h *UploadHandler) Confirm(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "上传内容与申报大小不符")
 		return
 	}
-	// 类型校验：对象存储的 HEAD 不保证返回 Content-Type（部分厂商对 PUT 直传的对象
-	// 直接省略该头），此时不能判成"类型不符"把合法文件删掉，只在拿到类型时校验。
-	if stat.ContentType != "" {
-		if msg := validatePresignType(kind, stat.ContentType); msg != "" {
-			h.discardObject(ctx, inspector, key)
-			httpx.Fail(c, http.StatusBadRequest, "文件类型与上传类型不符")
-			return
-		}
+	// 类型校验：不能因为对象存储 HEAD 没返回 Content-Type 就放行，否则可以借 PUT
+	// 直传写入任意可执行内容（如 HTML/SVG）。PUT 预签名已把 Content-Type 签进请求头，
+	// 正常客户端上传后 HEAD 必然能读到类型；缺失一律按非法对象清理。
+	if strings.TrimSpace(stat.ContentType) == "" {
+		h.discardObject(ctx, inspector, key)
+		httpx.Fail(c, http.StatusBadRequest, "文件缺少内容类型，请重新上传")
+		return
+	}
+	if msg := validatePresignType(kind, stat.ContentType); msg != "" {
+		h.discardObject(ctx, inspector, key)
+		httpx.Fail(c, http.StatusBadRequest, "文件类型与上传类型不符")
+		return
 	}
 
 	url := key
