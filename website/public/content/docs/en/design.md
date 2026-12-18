@@ -155,7 +155,7 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + backend one-command environment
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 versioned SQL (0001…0046, production, ExpectedVersion=46)
+│   ├── migrations/                 versioned SQL (0001…0048, production, ExpectedVersion=48)
 │   ├── tests/integration/          integration tests (//go:build integration)
 │   ├── data/uploads/               uploaded media (local storage; gitignored)
 │   ├── cmd/server/main.go / cmd/agentd/ / cmd/wsbench/
@@ -352,7 +352,7 @@ modernchat-new/
 > with the key derived from `JWT_SECRET` (`store/secretbox.go`) — **changing `JWT_SECRET` makes these values undecryptable**.
 > Public APIs never echo secret plaintext and only return `hasPass` / `hasSecretKey`; an empty value on submit means "do not modify".
 
-### New tables and fields in migrations 0033–0046
+### New tables and fields in migrations 0033–0048
 
 | Migration | Table / field | Purpose |
 |---|---|---|
@@ -367,6 +367,8 @@ modernchat-new/
 | 0044 | `agent_audits.prev_hash/hash` + `agent_audit_heads` | Agent audit hash chain |
 | 0045 | `agent_approvals` | Agent write/external tool approvals |
 | 0046 | `agent_workflows` | Agent cross-conversation scheduled workflows |
+| 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` default | server-managed conversation keys (E2EE on by default) |
+| 0048 | `users.password_hash` widened to `VARCHAR(255)` | holds ~97-char Argon2id PHC strings; a width of 60 truncates them into values that never verify |
 
 Full definitions follow `server/migrations/` and `server/internal/model/`.
 

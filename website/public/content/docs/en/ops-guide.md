@@ -417,15 +417,15 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | composite index `friends (friend_id, status)` | index only, no data changes; safe off-peak (Online DDL in MySQL 8 does not lock the table) | drop the index; friend reverse lookups fall back to a full scan (performance regression only, no data risk) |
 | `0032_user_avatar_thumb` | nullable `users.avatar_thumb` TEXT column | adds a column only, no data changes; legacy users have an empty thumb and the frontend falls back to the full image | drop the column; thumbs are not restored, regenerated on the user's next avatar change |
 
-> Numbering note: the repo contains migrations 0001–0046 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
+> Numbering note: the repo contains migrations 0001–0048 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
 >
-> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=46`) instead of appearing to succeed on an old schema.
+> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=48`) instead of appearing to succeed on an old schema.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).
 Full rationale and verification items: [Security & Migration Guide.md](安全与迁移指南.md) §6.
 
-### 5.2 Migrations 0033–0046 Overview
+### 5.2 Migrations 0033–0048 Overview
 
 | Migration | Content | Impact |
 |---|---|---|
@@ -437,8 +437,10 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 | `0042_e2ee` | `e2ee_*` tables + `conversations.e2ee_enabled` | additive, opt-in; **must use the migrations to match explicit model table/column names** |
 | `0043_agent_runtime`–`0045_agent_approvals` | agents, bindings, run events, audit chain, approvals and `messages.sender_kind/sender_agent_*` | new tables and nullable columns; existing messages default to `sender_kind='user'` |
 | `0046_agent_workflows` | cross-conversation scheduled Agent workflows | new table; scheduler claims due rows every 30s |
+| `0047_e2ee_escrow` | conversation-key escrow table; `conversations.e2ee_enabled` defaults to 1 and existing rows are backfilled | existing conversations switch to E2EE; the escrow lets the server decrypt, so confirm no escrowed conversations before rolling back |
+| `0048_password_hash_length` | widens `users.password_hash` to `VARCHAR(255)` | width-only change, no data touched; rolling back to `VARCHAR(60)` makes upgraded hashes fail on the next write under strict mode |
 
-> All of 0033–0046 ship in 0.14.0 and run automatically with `MIGRATE=true`; back up before upgrading. A schema behind `ExpectedVersion=46` or dirty refuses to start.
+> All of 0033–0048 run automatically with `MIGRATE=true` (0047 / 0048 belong to the `[Unreleased]` batch and ship with the next release package); back up before upgrading. A schema behind `ExpectedVersion=48` or dirty refuses to start.
 
 > Never run `go test -tags integration ./tests/integration/` against a production database: the integration tests DELETE all business tables first.
 
