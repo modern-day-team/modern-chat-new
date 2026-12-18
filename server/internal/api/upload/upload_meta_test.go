@@ -8,12 +8,12 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
-type ownedMetaStorage struct{ *fakeStorage }
+type ownedMetaStorage struct{ *fakeStorageWithInspector }
 
 func (ownedMetaStorage) Owns(string) bool { return true }
 
 func TestUploadMetaReturnsOwnedObjectSize(t *testing.T) {
-	st := ownedMetaStorage{&fakeStorage{statSize: 123456}}
+	st := ownedMetaStorage{&fakeStorageWithInspector{&fakeStorage{statSize: 123456}}}
 	h := newTestUploadHandler(st, store.DefaultOps())
 	target := "/api/upload/meta?url=" + url.QueryEscape("https://cdn.example.com/2026/12/a.mp4")
 	c, w := newTestContext(http.MethodGet, target, "")
@@ -27,7 +27,7 @@ func TestUploadMetaReturnsOwnedObjectSize(t *testing.T) {
 }
 
 func TestUploadMetaRejectsForeignOrLocalURL(t *testing.T) {
-	h := newTestUploadHandler(ownedMetaStorage{&fakeStorage{statSize: 123}}, store.DefaultOps())
+	h := newTestUploadHandler(ownedMetaStorage{&fakeStorageWithInspector{&fakeStorage{statSize: 123}}}, store.DefaultOps())
 	for _, raw := range []string{"", "https://evil.example/x.mp4", "/uploads/2026/12/a.mp4", "https://cdn.example.com/../x"} {
 		c, w := newTestContext(http.MethodGet, "/api/upload/meta?url="+url.QueryEscape(raw), "")
 		h.Meta(c)
@@ -47,7 +47,7 @@ func TestUploadMetaRequiresObjectStorageInspector(t *testing.T) {
 }
 
 func TestUploadMetaDoesNotLeakStorageErrors(t *testing.T) {
-	st := ownedMetaStorage{&fakeStorage{statErr: http.ErrHandlerTimeout}}
+	st := ownedMetaStorage{&fakeStorageWithInspector{&fakeStorage{statErr: http.ErrHandlerTimeout}}}
 	h := newTestUploadHandler(st, store.DefaultOps())
 	c, w := newTestContext(http.MethodGet, "/api/upload/meta?url="+url.QueryEscape("https://cdn.example.com/a.mp4"), "")
 	h.Meta(c)
