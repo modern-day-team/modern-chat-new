@@ -129,7 +129,7 @@ function parseResponseHeaders(raw: string): Headers {
 }
 
 /** 上传层的网络错误（XHR onerror / ontimeout），区别于服务端返回的 4xx/5xx。 */
-class UploadNetworkError extends Error {}
+export class UploadNetworkError extends Error {}
 
 /** 用 XHR 发请求并把进度回调出来，返回与 fetch 同构的 Response。 */
 export function uploadWithProgress(
@@ -254,29 +254,70 @@ export async function postToPresigned(
 
   // 直传走 CDN 加速域名时偶发 522（EdgeOne 回源超时），网络层失败自动重试；
   // policy 15 分钟内可重复使用且同 key 覆盖写，重试安全。
-  const attempts = 3
+  try {
+    return await withUploadRetry(
+      async () => {
+        const response = await uploadWithProgress(postUrl, body, {
+          method: 'POST',
+          onProgress: options.onProgress,
+          signal: options.signal,
+          withCredentials: false,
+        })
+        return response.ok
+      },
+      { signal: options.signal },
+    )
+  } catch (error) {
+    // 重试耗尽后把网络层失败翻译成可操作提示：加速域名不可达 / DNS 或 TLS 出错 / 被 CORS 拦截 / CDN 522
+    // 与服务端返回 4xx/5xx 是两类根因，前者翻 CDN 与桶的 CORS、回源配置，后者看 policy 与签名。
+    if (error instanceof UploadNetworkError) throw new Error(i18n.global.t('upload.directNetworkFailed'))
+    throw error
+  }
+}
+
+/** 可被 AbortSignal 中断的等待：取消上传时立即抛 AbortError，不必等完整个退避时间。 */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('上传已取消', 'AbortError'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('上传已取消', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    // 兜底：信号可能恰好在注册监听前就已取消，此时不会触发 abort 事件。
+    if (signal?.aborted) onAbort()
+  })
+}
+
+export interface UploadRetryOptions {
+  attempts?: number
+  signal?: AbortSignal
+  backoff?: (attempt: number) => number
+}
+
+/**
+ * 直传网络层失败的重试：只重试 UploadNetworkError（XHR onerror / ontimeout）；
+ * AbortError 原样透传（用户主动取消），其它错误（服务端 4xx/5xx 等）不重试直接抛出。
+ */
+export async function withUploadRetry<T>(run: () => Promise<T>, options: UploadRetryOptions = {}): Promise<T> {
+  const attempts = options.attempts ?? 3
+  const backoff = options.backoff ?? ((attempt: number) => 600 * attempt)
   for (let attempt = 1; ; attempt++) {
+    if (options.signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
     try {
-      const response = await uploadWithProgress(postUrl, body, {
-        method: 'POST',
-        onProgress: options.onProgress,
-        signal: options.signal,
-        withCredentials: false,
-      })
-      return response.ok
+      return await run()
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
-      // 只有网络层失败（XHR onerror / ontimeout）才归为「上传地址无法连接」；
-      // 其它错误保留原始 error 向上冒泡，避免掩盖真实原因。
       if (!(error instanceof UploadNetworkError)) throw error
-      if (attempt < attempts) {
-        await new Promise(resolve => setTimeout(resolve, 600 * attempt))
-        if (options.signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
-        continue
-      }
-      // 网络层失败（加速域名不可达 / DNS 或 TLS 出错 / 被 CORS 拦截 / CDN 522）与「服务端返回 4xx/5xx」
-      // 是两类根因：前者翻 CDN 与桶的 CORS、回源配置，后者看 policy 与签名，故分开提示。
-      throw new Error(i18n.global.t('upload.directNetworkFailed'))
+      if (attempt >= attempts) throw error
+      await abortableSleep(backoff(attempt), options.signal)
     }
   }
 }
