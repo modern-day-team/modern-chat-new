@@ -5,6 +5,7 @@ import { currentLang, setLang as applyLang, type Lang } from '@/i18n'
 import {
   normalizeVideoAutoLoad,
   VIDEO_AUTOLOAD_DEFAULTS,
+  videoAutoLoadSizeTenths,
   type VideoAutoLoadPreference,
 } from '@/config/videoPreference'
 
@@ -148,7 +149,7 @@ export const usePrefsStore = defineStore('prefs', () => {
   function setVideoAutoLoad(value: Partial<VideoAutoLoadPreference>): boolean {
     if (value.maxMB !== undefined) {
       const maxMB = value.maxMB
-      if (typeof maxMB !== 'number' || !Number.isFinite(maxMB) || maxMB < 1 || maxMB > 1024 || (maxMB * 10) % 1 !== 0) {
+      if (typeof maxMB !== 'number' || videoAutoLoadSizeTenths(maxMB) === null) {
         return false
       }
     }

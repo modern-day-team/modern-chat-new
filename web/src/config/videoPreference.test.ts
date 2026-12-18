@@ -7,6 +7,7 @@ import {
   exceedsAutoLoadLimit,
   normalizeVideoAutoLoad,
   requiresVideoAutoLoadConfirmation,
+  stepVideoAutoLoadSize,
 } from './videoPreference'
 import { VIDEO_AUTOLOAD_KEY, usePrefsStore } from '@/stores/prefs'
 
@@ -86,5 +87,34 @@ describe('自动加载视频偏好', () => {
     [{ enabled: true, maxMB: 600 }, { enabled: true, maxMB: 600 }, false],
   ])('超过 512 MB 的保存确认边界：%o', (next, saved, expected) => {
     expect(requiresVideoAutoLoadConfirmation(next, saved)).toBe(expected)
+  })
+
+  it.each([
+    [1, 1.1],
+    [1.1, 1.2],
+    [1.2, 1.3],
+    [15.5, 15.6],
+    [100.1, 100.2],
+    [1.9, 2],
+  ])('加减以 0.1 MB 为单位且不会生成非法中间值：%s → %s', (before, expected) => {
+    expect(stepVideoAutoLoadSize(before, 1)).toBe(expected)
+    expect(normalizeVideoAutoLoad({ enabled: true, maxMB: expected }).maxMB).toBe(expected)
+  })
+
+  it.each([
+    [1, 1],
+    [1.1, 1],
+    [1.2, 1.1],
+    [15.5, 15.4],
+    [1024, 1023.9],
+    [513, 512.9],
+  ])('减号不会越界或丢掉原有小数：%s → %s', (before, expected) => {
+    expect(stepVideoAutoLoadSize(before, -1)).toBe(expected)
+    expect(normalizeVideoAutoLoad({ enabled: true, maxMB: expected }).maxMB).toBe(expected)
+  })
+
+  it('加号不会越过 1024 MB', () => {
+    expect(stepVideoAutoLoadSize(1024, 1)).toBe(1024)
+    expect(stepVideoAutoLoadSize(1024, -1)).toBe(1023.9)
   })
 })

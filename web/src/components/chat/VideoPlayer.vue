@@ -31,12 +31,16 @@ const emit = defineEmits<{ (e: 'unsupported'): void }>()
 
 const autoLoadPending = ref(false)
 const autoLoading = ref(false)
+let activeCheck: AbortController | null = null
 
-/** 未自动加载时重新开放手动加载；手动播放、已加载/失败及主动关闭不因偏好变化而中断。 */
-function allowAutoPrepare() {
-  if (!activated.value) autoLoadPending.value = false
+function cancelAutoPrepare() {
+  autoLoadPending.value = false
+  activeCheck?.abort()
+  activeCheck = null
+  autoLoading.value = false
 }
 
+/** 未自动加载时重新开放手动加载；手动播放、已加载/失败及主动关闭不因偏好变化而中断。 */
 function loadAutomatically() {
   if (document.visibilityState !== 'visible' || autoLoadPending.value || autoLoading.value) return
   if (!prefs.videoAutoLoad.enabled) return
@@ -45,16 +49,28 @@ function loadAutomatically() {
 }
 
 function reevaluateAutoLoad() {
-  allowAutoPrepare()
+  cancelAutoPrepare()
   loadAutomatically()
 }
 watch(() => prefs.videoAutoLoad.maxMB, reevaluateAutoLoad)
 watch(() => prefs.videoAutoLoad.enabled, reevaluateAutoLoad)
 watch(() => props.autoLoadBytes, reevaluateAutoLoad)
-watch(() => props.src, () => {
+watch([() => props.src, () => props.sourceUrl], ([src, source], [previousSrc, previousSource]) => {
+  cancelAutoPrepare()
+  playGeneration += 1
+  // 发送端本地缓存命中时，src 会从同一消息的远端地址换成 blob: 别名。
+  // 这是同一媒体换了更近的读源，不是换了一个视频：保留已加载/播放状态。
+  if (
+    source &&
+    source === previousSource &&
+    src !== source &&
+    src.startsWith('blob:') &&
+    src !== previousSrc
+  ) {
+    if (!activated.value && !failed.value && prefs.videoAutoLoad.enabled) activate(false)
+    return
+  }
   activated.value = false
-  autoLoadPending.value = false
-  autoLoading.value = false
   failed.value = false
   current.value = 0
   duration.value = 0
@@ -69,15 +85,16 @@ watch(() => props.src, () => {
  */
 async function prepareAutomatically() {
   const token = props.src
-  if (autoLoading.value || activated.value || failed.value) return
+  if (activeCheck || autoLoading.value || activated.value || failed.value) return
   autoLoadPending.value = false
   if (document.visibilityState !== 'visible' || !prefs.videoAutoLoad.enabled) return
   if (props.autoLoadBytes != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)) return
-  autoLoading.value = true
   const confirmedSize = props.autoLoadBytes
   let measuredSize = confirmedSize != null && confirmedSize > 0 ? confirmedSize : null
   if (confirmedSize == null) {
     const controller = new AbortController()
+    activeCheck = controller
+    autoLoading.value = true
     const timeout = window.setTimeout(() => controller.abort(), 10_000)
     try {
       const response = await fetch(props.sourceUrl || props.src, {
@@ -99,10 +116,13 @@ async function prepareAutomatically() {
       measuredSize = null
     } finally {
       window.clearTimeout(timeout)
+      if (activeCheck === controller) {
+        activeCheck = null
+        autoLoading.value = false
+      }
     }
   }
-  if (props.src !== token) return
-  autoLoading.value = false
+  if (props.src !== token || failed.value) return
   if (
     measuredSize != null &&
     document.visibilityState === 'visible' &&
@@ -115,8 +135,10 @@ async function prepareAutomatically() {
 
 const onPageVisibility = () => {
   if (document.visibilityState === 'visible') loadAutomatically()
-  else autoLoadPending.value = false
+  else cancelAutoPrepare()
 }
+
+onBeforeUnmount(cancelAutoPrepare)
 
 /**
  * 解码失败（code 3）或容器/编码不被支持（code 4）时通知上层：
@@ -136,6 +158,7 @@ const trackEl = ref<HTMLElement | null>(null)
 /** 是否已绑定 src（未激活时整个组件零网络请求） */
 const activated = ref(false)
 const failed = ref(false)
+let playGeneration = 0
 const playing = ref(false)
 /** 正在缓冲（等待下一帧数据） */
 const waiting = ref(false)
@@ -184,16 +207,18 @@ function hideControlsNow() {
 
 /** 首次交互或自动加载：绑定 src；仅点击时自动播放。 */
 function activate(withSound = true) {
-  if (activated.value) return
+  if (activated.value || failed.value) return
   activated.value = true
+  const pendingPlay = ++playGeneration
   autoLoadPending.value = false
   failed.value = false
-  if (withSound) {
-    // 下一帧再 play：等 src 绑定完成
-    requestAnimationFrame(() => {
+  if (!withSound) return
+  // 下一帧再 play：等 src 绑定完成；离开页面/更换源后不再启动旧媒体。
+  requestAnimationFrame(() => {
+    if (pendingPlay === playGeneration && activated.value && !failed.value) {
       void videoEl.value?.play().catch(() => undefined)
-    })
-  }
+    }
+  })
 }
 
 function toggle() {
@@ -209,6 +234,7 @@ function toggle() {
 
 function retry() {
   failed.value = false
+  playGeneration += 1
   activated.value = false
   current.value = 0
   duration.value = 0

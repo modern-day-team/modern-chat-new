@@ -68,6 +68,8 @@ import {
   VIDEO_AUTOLOAD_MAX_MB,
   VIDEO_AUTOLOAD_MIN_MB,
   requiresVideoAutoLoadConfirmation,
+  stepVideoAutoLoadSize,
+  videoAutoLoadSizeTenths,
 } from '@/config/videoPreference'
 import { useWsStore } from '@/stores/ws'
 
@@ -659,14 +661,8 @@ function applyVideoAutoLoad(enabled: boolean, maxMB: number) {
 function submitVideoAutoLoadSize() {
   if (videoAutoLoadBusy.value) return
   const raw = videoSizeDraft.value.trim()
-  const maxMB = Number(raw)
-  const valid =
-    raw !== '' &&
-    Number.isFinite(maxMB) &&
-    maxMB >= VIDEO_AUTOLOAD_MIN_MB &&
-    maxMB <= VIDEO_AUTOLOAD_MAX_MB &&
-    (Number.isInteger(maxMB) || /^\d+\.\d$/.test(raw))
-  if (!valid) {
+  const tenths = /^[+]?\d+(?:\.\d)?$/.test(raw) ? videoAutoLoadSizeTenths(Number(raw)) : null
+  if (tenths === null) {
     videoSizeError.value = t('settings.videoAutoLoadInvalid', {
       min: VIDEO_AUTOLOAD_MIN_MB,
       max: VIDEO_AUTOLOAD_MAX_MB,
@@ -674,7 +670,20 @@ function submitVideoAutoLoadSize() {
     return
   }
   videoSizeError.value = ''
-  applyVideoAutoLoad(prefs.videoAutoLoad.enabled, maxMB)
+  applyVideoAutoLoad(prefs.videoAutoLoad.enabled, tenths / 10)
+}
+
+function stepVideoAutoLoadSizeValue(direction: 1 | -1) {
+  const tenths = videoAutoLoadSizeTenths(prefs.videoAutoLoad.maxMB)
+  if (
+    tenths === null ||
+    (tenths === VIDEO_AUTOLOAD_MIN_MB * 10 && direction < 0) ||
+    (tenths === VIDEO_AUTOLOAD_MAX_MB * 10 && direction > 0)
+  ) {
+    return
+  }
+  videoSizeDraft.value = ''
+  applyVideoAutoLoad(prefs.videoAutoLoad.enabled, stepVideoAutoLoadSize(prefs.videoAutoLoad.maxMB, direction))
 }
 
 function confirmVideoAutoLoadSize() {
@@ -1004,7 +1013,7 @@ function goBack() {
                 variant="text"
                 size="small"
                 :disabled="videoAutoLoadBusy || prefs.videoAutoLoad.maxMB <= VIDEO_AUTOLOAD_MIN_MB"
-                @click="applyVideoAutoLoad(prefs.videoAutoLoad.enabled, prefs.videoAutoLoad.maxMB - 1)"
+                @click="stepVideoAutoLoadSizeValue(-1)"
               >
                 −
               </UiButton>
@@ -1027,7 +1036,7 @@ function goBack() {
                 variant="text"
                 size="small"
                 :disabled="videoAutoLoadBusy || prefs.videoAutoLoad.maxMB >= VIDEO_AUTOLOAD_MAX_MB"
-                @click="applyVideoAutoLoad(prefs.videoAutoLoad.enabled, prefs.videoAutoLoad.maxMB + 1)"
+                @click="stepVideoAutoLoadSizeValue(1)"
               >
                 +
               </UiButton>

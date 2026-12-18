@@ -59,7 +59,8 @@ export function readVideoMemoryWarning(tab: string | null): string | null {
       sessionStorage.removeItem(VIDEO_MEMORY_WARNING_KEY)
       return null
     }
-    return `${notice.maxMB}MB`
+    if (notice.maxMB !== VIDEO_AUTOLOAD_DEFAULTS.maxMB) return null
+    return String(notice.maxMB)
   } catch {
     return null
   }

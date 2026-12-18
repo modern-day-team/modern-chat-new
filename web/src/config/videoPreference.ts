@@ -12,6 +12,19 @@ export interface VideoAutoLoadPreference {
   maxMB: number
 }
 
+/** 输入与加减都用十分之一 MB 的整数刻度，避免 1.2 - 0.1 之类的浮点尾数。 */
+export function videoAutoLoadSizeTenths(maxMB: number): number | null {
+  const tenths = Math.round(maxMB * 10)
+  if (!Number.isSafeInteger(tenths) || Math.abs(tenths - maxMB * 10) > 1e-7) return null
+  if (tenths < VIDEO_AUTOLOAD_MIN_MB * 10 || tenths > VIDEO_AUTOLOAD_MAX_MB * 10) return null
+  return tenths
+}
+
+export function stepVideoAutoLoadSize(maxMB: number, direction: 1 | -1): number {
+  const current = videoAutoLoadSizeTenths(maxMB) ?? VIDEO_AUTOLOAD_DEFAULTS.maxMB * 10
+  return Math.min(VIDEO_AUTOLOAD_MAX_MB * 10, Math.max(VIDEO_AUTOLOAD_MIN_MB * 10, current + direction)) / 10
+}
+
 export function normalizeVideoAutoLoad(value: unknown): VideoAutoLoadPreference {
   const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
   const maxMB = raw.maxMB
@@ -22,7 +35,7 @@ export function normalizeVideoAutoLoad(value: unknown): VideoAutoLoadPreference 
       Number.isFinite(maxMB) &&
       maxMB >= VIDEO_AUTOLOAD_MIN_MB &&
       maxMB <= VIDEO_AUTOLOAD_MAX_MB &&
-      (Number.isInteger(maxMB) || (maxMB * 10) % 1 === 0)
+      videoAutoLoadSizeTenths(maxMB) !== null
         ? maxMB
         : VIDEO_AUTOLOAD_DEFAULTS.maxMB,
   }

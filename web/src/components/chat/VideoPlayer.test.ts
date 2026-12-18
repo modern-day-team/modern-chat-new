@@ -16,6 +16,7 @@ describe('视频延迟加载与自动加载', () => {
   let app: ReturnType<typeof createApp> | undefined
   const play = vi.fn(async () => {})
   const fetchMedia = vi.fn()
+  const blobUrls = new Set<string>()
   let frames: FrameRequestCallback[] = []
   let pinia: ReturnType<typeof createPinia>
 
@@ -25,13 +26,23 @@ describe('视频延迟加载与自动加载', () => {
     localStorage.clear()
     frames = []
     fetchMedia.mockReset()
+    blobUrls.clear()
     play.mockClear()
     vi.stubGlobal('fetch', fetchMedia)
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:modernchat-${blobUrls.size}`
+      blobUrls.add(url)
+      return url
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+      blobUrls.delete(url)
+    })
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       frames.push(cb)
       return frames.length
     })
     Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: play })
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', { configurable: true, value: vi.fn() })
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
   })
 
@@ -39,18 +50,27 @@ describe('视频延迟加载与自动加载', () => {
     app?.unmount()
     app = undefined
     vi.useRealTimers()
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
   async function flushPromises() {
-    for (let n = 0; n < 6; n++) await Promise.resolve()
+    for (let n = 0; n < 6; n++) {
+      await Promise.resolve()
+      await nextTick()
+    }
     await nextTick()
   }
 
   async function mountVideo(settings = { enabled: true, maxMB: 15 }, extra = {}) {
     usePrefsStore().setVideoAutoLoad(settings)
     const props = reactive({ src: '/uploads/video.mp4', sourceUrl: '/uploads/video.mp4', autoLoadBytes: 4 * MB_BYTES, ...extra })
-    const instance = createApp({ render: () => h(VideoPlayer, props) })
+    let nativeVideo: HTMLVideoElement | null = null
+    const instance = createApp({
+      render: () => h(VideoPlayer, { ...props, ref: (value: unknown) => {
+        nativeVideo = (value as { $?: { setupState?: { videoEl?: HTMLVideoElement } } } | null)?.$?.setupState?.videoEl ?? null
+      } }),
+    })
     app = instance
     instance.use(pinia)
     instance.config.warnHandler = (message) => { throw new Error(message) }
@@ -68,6 +88,10 @@ describe('视频延迟加载与自动加载', () => {
       },
       get cover() {
         return root.querySelector('.mc-video__cover')
+      },
+      get element() {
+        if (!nativeVideo) throw new Error(`missing mounted video element: ${root.innerHTML}`)
+        return nativeVideo!
       },
       props,
       unmount: () => instance.unmount(),
@@ -193,6 +217,61 @@ describe('视频延迟加载与自动加载', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await flushPromises()
     expect(w.src).toBe('/uploads/video.mp4')
+    w.unmount()
+  })
+
+  it('上传缓存从远端地址换成 Blob 时保留自动加载结果和播放状态，不重新发 HEAD', async () => {
+    fetchMedia.mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '4096' } }))
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    expect(w.src).toBe('/uploads/video.mp4')
+    w.props.src = URL.createObjectURL(new Blob(['local video']))
+    await flushPromises()
+    expect(w.element.getAttribute('src')).toBe('blob:modernchat-0')
+    expect(w.preload).toBe('auto')
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    w.props.autoLoadBytes = 12 * MB_BYTES
+    await flushPromises()
+    expect(w.element.getAttribute('src')).toBe('blob:modernchat-0')
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    w.unmount()
+    fetchMedia.mockClear()
+    play.mockClear()
+    frames = []
+
+    const remote = await mountVideo(undefined, { autoLoadBytes: 16 * MB_BYTES })
+    await flushPromises()
+    expect(remote.cover).not.toBeNull()
+    remote.cover!.dispatchEvent(new Event('click', { bubbles: true }))
+    for (const cb of frames) cb(1)
+    const beforeBlobSwitch = frames.length
+    remote.props.src = URL.createObjectURL(new Blob(['clicked video']))
+    await flushPromises()
+    expect(remote.video.getAttribute('src')).toBe('blob:modernchat-1')
+    expect(remote.preload).toBe('auto')
+    expect(fetchMedia).not.toHaveBeenCalled()
+    expect(play).toHaveBeenCalledTimes(1)
+    for (const cb of frames.slice(beforeBlobSwitch)) cb(1)
+    expect(play).toHaveBeenCalledTimes(1)
+    remote.unmount()
+  })
+
+  it('远端 HEAD 期间切换至本地 Blob，取消旧检查且不重复加载本地视频', async () => {
+    const pending: AbortSignal[] = []
+    fetchMedia.mockImplementationOnce((_url: string, init: RequestInit) => {
+      if (init.signal) pending.push(init.signal)
+      return new Promise(() => {})
+    })
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    w.props.src = URL.createObjectURL(new Blob(['local video']))
+    await flushPromises()
+    expect(w.element.getAttribute('src')).toBe('blob:modernchat-0')
+    expect(pending[0]!.aborted).toBe(true)
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    w.props.src = '/uploads/new-release.mp4'
+    await flushPromises()
+    expect(fetchMedia).toHaveBeenCalledTimes(2)
     w.unmount()
   })
 })
