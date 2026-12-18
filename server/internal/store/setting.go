@@ -77,6 +77,9 @@ const (
 	KeySiteRequireEmailVerify = "site.requireEmailVerify"
 	// 语音/视频通话：默认开启；关闭后前端隐藏入口、WS 信令拒绝发起。
 	KeySiteCallEnabled = "site.callEnabled"
+	// 端到端加密全局开关：默认开启；关闭后所有会话按明文收发，
+	// 用户侧不再暴露开关，只有管理员/站长可在系统设置里控制。
+	KeyE2EEEnabled = "e2ee.enabled"
 
 	// 安全
 	KeySecurityLoginMaxAttempts = "security.loginMaxAttempts"
@@ -114,6 +117,7 @@ var knownKeys = map[string]bool{
 	KeySiteName: true, KeySiteAllowRegister: true,
 	KeySiteMaintenanceMode: true, KeySiteMaintenanceMsg: true, KeySiteRequireInviteCode: true,
 	KeySiteRequireEmailVerify: true, KeySiteCallEnabled: true,
+	KeyE2EEEnabled:       true,
 	KeyChatMaxMessageLen: true, KeyChatRecallMinutes: true, KeyChatMaxGroupMembers: true,
 	KeyChatBlockedWords: true,
 	KeyUploadMaxImageMB: true, KeyUploadMaxAudioMB: true, KeyUploadMaxFileMB: true,
@@ -283,7 +287,9 @@ type Ops struct {
 	// RequireEmailVerify 注册需邮箱验证（默认开）
 	RequireEmailVerify bool
 	// CallEnabled 语音/视频通话（默认开；关闭后 WS 信令拒绝发起）
-	CallEnabled      bool
+	CallEnabled bool
+	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文处理）
+	E2EEEnabled      bool
 	MaxMessageLength int
 	RecallMinutes    int
 	MaxGroupMembers  int
@@ -363,6 +369,7 @@ func DefaultOps() Ops {
 		// 首个账号（站长）在 Register 里豁免，不会把部署者锁在门外。
 		RequireEmailVerify: true,
 		CallEnabled:        true,
+		E2EEEnabled:        true,
 		MaxMessageLength:   1000,
 		RecallMinutes:      2,
 		MaxGroupMembers:    200,
@@ -442,6 +449,10 @@ func OpsFrom(all map[string]string) Ops {
 	// 默认开：只有显式写 "false" 才关闭（升级后不突然禁用现有通话）
 	if strings.TrimSpace(all[KeySiteCallEnabled]) == "false" {
 		out.CallEnabled = false
+	}
+	// 默认开：只有显式写 "false" 才关闭端到端加密
+	if strings.TrimSpace(all[KeyE2EEEnabled]) == "false" {
+		out.E2EEEnabled = false
 	}
 
 	out.MaxMessageLength = clampInt(all[KeyChatMaxMessageLen], 100, 5000, def.MaxMessageLength)

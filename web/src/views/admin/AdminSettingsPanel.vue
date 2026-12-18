@@ -53,7 +53,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   },
   redis: { addr: '', db: '0', pass: '' },
   storage: { provider: 'custom', endpoint: '', region: '', bucket: '', accessKey: '', secretKey: '', publicBase: '' },
-  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true },
+  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, e2eeEnabled: true },
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },
@@ -357,6 +357,15 @@ onBeforeUnmount(() => {})
           <UiSwitch :value="settingsForm.site.callEnabled" @change="(v: boolean) => (settingsForm.site.callEnabled = v)" />
           <span class="text-placeholder">
             {{ settingsForm.site.callEnabled ? t('admin.callEnabledOn') : t('admin.callEnabledOff') }}
+          </span>
+        </div>
+      </label>
+      <label class="mc-settings__field">
+        <span>{{ t('admin.siteE2EEEnabled') }}</span>
+        <div class="mc-settings__switch-row">
+          <UiSwitch :value="settingsForm.site.e2eeEnabled" @change="(v: boolean) => (settingsForm.site.e2eeEnabled = v)" />
+          <span class="text-placeholder">
+            {{ settingsForm.site.e2eeEnabled ? t('admin.e2eeEnabledOn') : t('admin.e2eeEnabledOff') }}
           </span>
         </div>
       </label>

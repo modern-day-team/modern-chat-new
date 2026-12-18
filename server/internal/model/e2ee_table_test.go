@@ -13,6 +13,7 @@ func TestE2EETableNamesMatchMigrations(t *testing.T) {
 		{"identity", E2EEIdentity{}.TableName(), "e2ee_identities"},
 		{"conv_key", E2EEConvKey{}.TableName(), "e2ee_conv_keys"},
 		{"protected_url", E2EEProtectedURL{}.TableName(), "e2ee_protected_urls"},
+		{"conv_secret", E2EEConvSecret{}.TableName(), "e2ee_conv_secrets"},
 	}
 	for _, tc := range cases {
 		if tc.got != tc.want {

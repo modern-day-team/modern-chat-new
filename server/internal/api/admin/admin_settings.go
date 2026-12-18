@@ -142,6 +142,9 @@ type siteSetting struct {
 	// CallEnabled 语音/视频通话（默认开；关闭后入口隐藏且 WS 信令拒绝）。
 	// 用指针区分「未传」与「显式 false」：老前端整体 PUT 时不致误关通话。
 	CallEnabled *bool `json:"callEnabled"`
+	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文收发）。
+	// 同样用指针：未传时保持原值，避免旧前端整体 PUT 时误关加密。
+	E2EEEnabled *bool `json:"e2eeEnabled"`
 }
 
 // securitySetting 登录安全策略。
@@ -262,6 +265,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		RequireInviteCode:  ops.RequireInviteCode,
 		RequireEmailVerify: ops.RequireEmailVerify,
 		CallEnabled:        &ops.CallEnabled,
+		E2EEEnabled:        &ops.E2EEEnabled,
 	}
 	view.Security = securitySetting{
 		LoginMaxAttempts: ops.LoginMaxAttempts,
@@ -561,6 +565,10 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		if s.CallEnabled != nil {
 			updates[store.KeySiteCallEnabled] = strconv.FormatBool(*s.CallEnabled)
 		}
+		// e2eeEnabled 同理：未传时保持原值，避免旧前端整体 PUT 时误关加密。
+		if s.E2EEEnabled != nil {
+			updates[store.KeyE2EEEnabled] = strconv.FormatBool(*s.E2EEEnabled)
+		}
 	}
 	if s := req.Security; s != nil {
 		updates[store.KeySecurityLoginMaxAttempts] = strconv.Itoa(s.LoginMaxAttempts)
@@ -748,6 +756,9 @@ func describeSettings(req settingsPayload) string {
 	}
 	if req.Site != nil && req.Site.CallEnabled != nil {
 		parts = append(parts, "call="+strconv.FormatBool(*req.Site.CallEnabled))
+	}
+	if req.Site != nil && req.Site.E2EEEnabled != nil {
+		parts = append(parts, "e2ee="+strconv.FormatBool(*req.Site.E2EEEnabled))
 	}
 	return strings.Join(parts, " ")
 }

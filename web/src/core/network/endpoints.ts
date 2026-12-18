@@ -308,7 +308,7 @@ export const e2eeApi = {
   getIdentities: (userIds: number[]) =>
     http.get<{ identities: Record<string, string> }>(`/e2ee/identities?userIds=${userIds.join(',')}`),
   getConvKey: (convId: number) =>
-    http.get<{ enabled: boolean; found: boolean; fromPublicKey?: string; wrappedKey?: string }>(`/e2ee/conversations/${convId}/key`),
+    http.get<{ enabled: boolean; found: boolean; fromPublicKey?: string; wrappedKey?: string; key?: string }>(`/e2ee/conversations/${convId}/key`),
   putConvKeys: (convId: number, fromPublicKey: string, keys: { toUserId: number; wrappedKey: string }[]) =>
     http.put<{ ok: true }>(`/e2ee/conversations/${convId}/keys`, { fromPublicKey, keys }),
   setEnabled: (convId: number, enabled: boolean) =>
@@ -1033,6 +1033,8 @@ export interface AdminSettingsPayload {
     requireEmailVerify: boolean
     /** 语音/视频通话开关（optional：老后端不传时保持默认） */
     callEnabled?: boolean
+    /** 端到端加密全局开关（仅管理端可改，默认开启） */
+    e2eeEnabled?: boolean
   }
   chat: ChatRules
   upload: UploadLimits
