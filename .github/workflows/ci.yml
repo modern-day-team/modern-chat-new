@@ -120,7 +120,11 @@ jobs:
 
   e2e:
     name: 前端 E2E（Playwright 冒烟）
-    runs-on: ubuntu-latest
+    # 固定 24.04 而不是 ubuntu-latest：latest 已滚动到 26.04，而 Playwright 1.56.1
+    # 的 install --with-deps 只支持到 24.04，直接报 "Playwright does not support
+    # chromium on ubuntu26.04-x64" 并 exit 1（2026-12-18 main 上同样复现）。
+    # 等 Playwright 支持 26.04 后再改回 ubuntu-latest。
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
