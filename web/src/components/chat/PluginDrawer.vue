@@ -322,8 +322,8 @@ async function uninstall(plugin: Plugin) {
 </script>
 
 <template>
-  <!-- TDesign 的 Drawer 只有 visible prop（没有 modelValue），必须写全 v-model:visible，
-       否则值会被当作 HTML 属性落到 DOM 上，抽屉永远停在屏幕外 -->
+  <!-- UiDrawer 以 visible prop 控制显隐，必须写全 v-model:visible，
+       写成裸 v-model 会让值落到 DOM 属性上，抽屉永远停在屏幕外 -->
   <UiDrawer v-model:visible="visible" :header="t('plugin.title')" size="420px">
     <div class="mc-plugins">
       <!-- 安装 -->

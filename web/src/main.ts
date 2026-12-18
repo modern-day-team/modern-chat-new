@@ -4,12 +4,11 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
-import { loadTDesignLocale } from './i18n/tdesign'
 import { usePrefsStore } from './stores/prefs'
 
-// 样式全量引入（体积仅数十 KB，且避免漏样式）；
-// 组件一律在 SFC 内按需 import（不 app.use(TDesign)），否则整库无法 tree-shake。
-import 'tdesign-vue-next/es/style/index.css'
+// 设计令牌（--td-* 现为项目自有，见 assets/tokens.css）+ 全局样式。
+// Naive UI 组件一律在 SFC 内按需 import（不 app.use），按需打包并由 NaiveConfig 提供主题/语言。
+import './assets/tokens.css'
 import './assets/main.css'
 // 栅格系统：项目组四端共用，本文件是唯一真源（见 docs/frontend/UI设计方案.md §3.6）
 import './assets/grid.css'
@@ -26,9 +25,6 @@ app.use(router)
 // 外观偏好：先应用主题与 <html lang>，避免首屏闪烁
 const prefs = usePrefsStore(pinia)
 prefs.init()
-// 英文界面在挂载前取回 TDesign 语言包（约 5KB gzip），避免表格/表单文案
-// 先按内置中文渲染再切英文；中文直接命中组件库内置默认，无额外请求。
-await loadTDesignLocale(prefs.lang)
 
 app.mount('#app')
 

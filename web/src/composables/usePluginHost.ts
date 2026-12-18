@@ -347,7 +347,7 @@ function createHost() {
             return
           }
           for (const [k, v] of Object.entries(vars)) {
-            // 仅放行 TDesign 设计令牌，杜绝任意 CSS 注入
+            // 仅放行 --td-* 设计令牌（项目自有令牌层），杜绝任意 CSS 注入
             if (typeof k === 'string' && /^--td-[a-z0-9-]+$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/url\(|;|\{/i.test(v)) {
               // 第一次改某个变量时记下原值：插件停用/卸载后要还原，
               // 否则主站会一直停留在「被这个插件换过肤」的状态，只有刷新才恢复

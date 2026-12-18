@@ -4,7 +4,7 @@ import { defineConfig, presetWind3 } from 'unocss'
  * UnoCSS 配置
  *
  * 颜色值全部指向产品的 CSS 变量（--td-* / --mc-*），因此：
- * - 亮/暗主题切换自动生效（变量由 TDesign 主题体系维护）
+ * - 亮/暗主题切换自动生效（变量由 assets/tokens.css 项目自有令牌维护）
  * - 原子类与存量手写样式取同一套色值，迁移期间不会出现两套色板
  *
  * 用法示例：`bg-surface text-ink-2 border-line rounded-lg px-3 py-2`

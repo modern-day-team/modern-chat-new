@@ -73,7 +73,7 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | Layer | Choice |
 |---|---|
 | Frontend | Vue 3 + Vite + TypeScript + Pinia + Vue Router |
-| UI | **UnoCSS atomic classes + in-house control layer `components/ui/Ui*`** (15 components); `tdesign-vue-next` remains only for admin tables, tabs and auth-page forms. Colors/radii/font sizes/motion all use the `--td-*` and `--mc-*` tokens, so plugins can reskin directly |
+| UI | **UnoCSS atomic classes + in-house control layer `components/ui/Ui*`** (15 components) + **Naive UI** (only auth/forgot forms, admin tables and plugin declarative nodes); icons are local inline SVGs. Colors/radii/font sizes/motion all use project-owned `--td-*` (`assets/tokens.css`) and `--mc-*` tokens, so plugins can reskin directly |
 | Long lists | vue-virtual-scroller (virtual scrolling for message streams) |
 | Storage | Local disk (`DATA_DIR/uploads`) or **S3-compatible object storage** (MinIO / AWS S3 / OSS / COS), switchable in the admin console |
 | Realtime | Native WebSocket wrapper (25s heartbeat + exponential-backoff reconnect) |

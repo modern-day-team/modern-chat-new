@@ -59,8 +59,8 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 | Layer | Choice | Notes |
 |---|---|---|
 | Frontend | Vue 3 + Vite + TS + Pinia + Vue Router | Fully separated from the backend |
-| UI | **UnoCSS + in-house `components/ui/Ui*`** | 15 `Ui*` controls are the main force (plus 2 settings helpers); `tdesign-vue-next` remains only for admin tables/tabs and auth-page forms (see §2.1) |
-| Icons | `tdesign-icons-vue-next` | Same origin as TDesign, no conflict when mixed with in-house controls |
+| UI | **UnoCSS + in-house `components/ui/Ui*` + Naive UI** | 15 `Ui*` controls are the main force (plus 2 settings helpers); the remaining forms, tables and declarative nodes use `naive-ui` (see §2.1); TDesign has been removed |
+| Icons | local `components/ui/icons.ts` | 24×24 inline SVG icon set (39 icons), no external icon package |
 | Long lists | `vue-virtual-scroller` | Virtual scrolling for message streams |
 | Realtime | Native WebSocket wrapper | Heartbeat + reconnect |
 | Backend | Go 1.26+ / Gin | `go 1.26.0` in `go.mod`; the dependency chain does not allow a lower version |
@@ -75,27 +75,26 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 
 ### 2.1 UI choice notes
 
-**Current state: UnoCSS atomic classes + an in-house control layer as the main force, TDesign shrunk to a residue.**
+**Current state: UnoCSS atomic classes + an in-house `Ui*` control layer as the main force, with Naive UI taking the remaining form/table/declarative nodes; TDesign has been fully removed (2026-12-19).**
 
 Early on the whole site used `tdesign-vue-next`, but two real problems led to a gradual migration:
 
 1. **Uncontrollable styles**: changing a button's height/radius required overriding multiple layers of TDesign internal selectors, and broke easily on upgrades.
 2. **Bundle size**: with TDesign imported in full the chunk reached 1,371 kB.
 
-The migration strategy was **batched by risk**, with per-page screenshot regression after each batch, rather than a one-shot rewrite:
+The migration landed in two stages:
 
-| Batch | Replaced | Result |
+| Stage | Replaced | Result |
 |---|---|---|
 | A | Button / Input / Tag / Badge | 12 files |
 | B | Dialog / Popup / Drawer | 11 overlays |
 | C | Select / Slider / Switch / Checkbox / InputNumber / Tooltip | 14 files |
-| — | **Keep TDesign** | admin `TTable`/`TTabs`, auth page `TForm`/`TFormItem`, `TConfigProvider` |
+| D | Remaining components moved to Naive UI: auth/forgot `NForm`/`NFormItem`, admin `NDataTable`/`NPagination` (wrapped as `NaiveTable`), declarative `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` | `tdesign-vue-next` and `tdesign-icons-vue-next` removed; icons replaced by local `components/ui/icons.ts` |
 
-**Why the remainder stays**: `Table` (sort/filter/pagination/row slots) and `Tabs` are costly to build in-house with low payoff, and only appear on low-frequency admin pages; rewriting `TForm`'s validation semantics (rules/trigger timing) is riskier than the perceived gain.
+**Key constraints**:
 
-**Key constraints** (must hold both during and after the migration):
-
-- **Colors/radii/font sizes/motion always go through tokens**: `--td-*` (variables provided by TDesign, still the color palette base) and `--mc-*` (project-owned font sizes, radii, durations, easing, shadows, materials). Both control sets consume the same variables, so the visuals don't clash.
+- **Colors/radii/font sizes/motion always go through tokens**: `--td-*` is now owned by the project in `assets/tokens.css` (same prefix kept for 600+ existing styles and the plugin `api.theme.apply` contract that only allows `--td-*`), and `--mc-*` holds project-owned font sizes, radii, durations, easing, shadows and materials. Naive UI is aligned to the same palette via `components/common/naiveTheme.ts` (`themeOverrides` + `darkTheme`).
+- **Naive UI is on demand**: no `app.use`; `components/common/NaiveConfig.vue` provides locale/theme only inside auth/admin routes, and the declarative renderer wraps its own asynchronous chunk in `NConfigProvider`, so the chat entry never preloads the component library.
 - **UnoCSS's `/alpha` modifier does not work on CSS variables**: when a tint is needed, use the `*-soft` / `*-line` steps predefined in `uno.config.ts` with `color-mix`; do not write `bg-success/12`.
 - **In-house buttons must use `border-none`**: `<button>` carries browser default borders and a gray background, which become a "white ring/white block" in dark mode.
 - **Plugin whitelist renderers** (§8.2) live in `components/declarative/`, decoupled from host controls; plugins depend on no concrete component library.
@@ -804,7 +803,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Presigned upload now covers `audio` / `sticker` / `video` in addition to `image` / `file`, with per-kind limits and mp4/webm/mov/mp3/m4a/aac/ogg/opus/wav extensions.
 - Presigned PUT no longer sends site cookies (`withCredentials=false`), avoiding object-storage CORS credential preflight failures; multipart keeps auth cookies.
 - `storage.publicBase` is used for public file URLs (CDN domain); a missing scheme gets `https://`, and Endpoint/Bucket is only the fallback. Presigned PUT still targets the storage endpoint because CDNs normally do not accept uploads.
-- Upload progress card uses TDesign theme tokens with a dark-mode fallback instead of a fixed dark surface.
+- Upload progress card uses design tokens with a dark-mode fallback instead of a fixed dark surface.
 - The admin role action is shown only to the owner; admins can edit ordinary users' nickname/email via `PUT /api/admin/users/:id`, but cannot edit admins/owner or change roles.
 
 ### 13.14 All login paths enforce 2FA and recovery-code fixes (2026-12-05)
@@ -1086,3 +1085,15 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Failure mode**: empty strings, malformed PHC and incompatible versions all return `ErrInvalidHash` and are treated as a mismatch — no panic, no fallback to plaintext comparison. Parameters like `m=0` / `p=0`, which would make `argon2.IDKey` panic, are rejected during parsing.
 - **Invariant (do not regress)**: legacy migration still copies `$2y$` bcrypt hashes verbatim (only the verification entry point changed); it must not "re-hash during migration" because the migration process never sees the legacy plaintext.
 - **Verification**: `passhash` unit tests cover round-trip, salt randomness, bcrypt compatibility and upgrade flag, parameter-change detection, ten malformed hashes and Dummy stability; the `service` migration test now asserts "bcrypt copied verbatim and verifiable, plaintext converted to Argon2id, placeholder rejects an empty password"; `go build ./...`, `go vet ./...` and `go test ./...` all pass.
+
+### 13.47 Web UI component library fully switched from TDesign to Naive UI (2026-12-19)
+
+- **Motivation**: after batches A–C moved buttons, inputs, overlays, selectors and similar controls to in-house `Ui*`, TDesign still remained for the auth `TForm`, admin `TTable`, locale/theme `ConfigProvider`, declarative nodes and icon package; that kept two theme systems and an extra icon dependency. Naive UI is the designated target library.
+- **Dependencies**: removed `tdesign-vue-next` and `tdesign-icons-vue-next`; added `naive-ui` (2.45.3). No TDesign stylesheet is imported.
+- **Project-owned design tokens**: new `web/src/assets/tokens.css` carries the complete light/dark `--td-*` variable sets (palette, font sizes, radii, sizes). The old prefix is kept so 600+ existing styles, `uno.config.ts` mappings and the plugin theme API (`ui:theme` / `api.theme.apply` allows only `--td-*`) need zero changes; `components/common/naiveTheme.ts` maps Naive UI common colors onto the same palette via `themeOverrides` + `darkTheme`.
+- **Auth/forgot forms**: `TForm/TFormItem` → `NForm/NFormItem`, rules moved to Naive `FormRules` (confirm-password uses a `validator` returning `Error`), submit validates first then sends; the default 24px feedback-area min-height is tightened for the compact layout, and the register password hint becomes inline helper text.
+- **Admin tables**: new `components/ui/NaiveTable.vue` (`NDataTable` + `NPagination`) keeps the existing `colKey`/`title`/`width` column shape, named cell slots, `pagination` + `page-change` and `row-click` semantics, so all five admin/group tables need no template rewrite; dark/light header and hover styles target `.n-data-table` selectors.
+- **Declarative UI nodes**: `button/input/textarea/checkbox/switch/divider` use Naive controls (textarea via `NInput type="textarea"`, switch text wrapped in a label), `DeclarativeSelect.vue` lazily loads `NSelect` and falls back to a native `select` on failure; the renderer wraps its async chunk in `NConfigProvider` so locale/theme follow `prefs` without entering the chat entry bundle.
+- **Config and icons**: `TdConfig.vue` / `i18n/tdesign.ts` replaced by `NaiveConfig.vue` (wraps auth and admin routes only); 39 icons moved to `components/ui/icons.ts` as inline SVGs (same export names, supports `size` and attribute fallthrough), removing the external icon dependency.
+- **Docs synced**: README / AGENTS / frontend guide / UI design / plugin token contract (only `--td-*` may be changed by plugins) updated, including Chinese and English site mirrors.
+- **Verification**: `vue-tsc --build` passes; oxlint 0 warnings, eslint 0 issues; Vitest 33 files / 309 tests pass; production build passes with the entry `index` chunk at 5.35 KB gzip and Naive UI split into auth/admin/declarative async chunks only (chat entry loads no component library).

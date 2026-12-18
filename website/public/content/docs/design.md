@@ -61,8 +61,8 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 前端 | Vue 3 + Vite + TS + Pinia + Vue Router | 前后端完全分离 |
-| UI | **UnoCSS + 自研 `components/ui/Ui*`** | 15 个自研 `Ui*` 控件为主力（另有 2 个设置类辅助组件）；`tdesign-vue-next` 仅剩后台表格/页签与认证页表单（见 §2.1） |
-| 图标 | `tdesign-icons-vue-next` | 与 TDesign 同源，与自研控件混用无冲突 |
+| UI | **UnoCSS + 自研 `components/ui/Ui*` + Naive UI** | 15 个自研 `Ui*` 控件为主力（另有 2 个设置类辅助组件）；残余的表单/表格/声明式节点用 `naive-ui`（见 §2.1），TDesign 已移除 |
+| 图标 | 本地 `components/ui/icons.ts` | 24×24 内联 SVG 图标集（39 个），不再依赖外部图标包 |
 | 大列表 | `vue-virtual-scroller` | 消息流虚拟滚动 |
 | 实时 | 原生 WebSocket 封装 | 心跳 + 重连 |
 | 后端 | Go 1.26+ / Gin | `go.mod` 的 `go 1.26.0`；依赖链不允许更低版本 |
@@ -77,27 +77,26 @@
 
 ### 2.1 UI 方案说明
 
-**现状：UnoCSS 原子类 + 自研控件层为主，TDesign 收缩为残余。**
+**现状：UnoCSS 原子类 + 自研 `Ui*` 控件层为主，Naive UI 接管残余的表单/表格/声明式节点；TDesign 已彻底移除（2026-12-19）。**
 
 早期全站使用 `tdesign-vue-next`，但遇到两个实际问题，因此逐步迁移：
 
 1. **样式不可控**：改一个按钮的高度/圆角要覆盖多层 TDesign 内部选择器，且升级时容易失效。
 2. **体积**：TDesign 全量引入时 chunk 达 1,371 kB。
 
-迁移策略是**按风险分批**，每批替换后逐页截图回归，而不是一次性重写：
+迁移分两阶段完成：
 
-| 批次 | 替换内容 | 结果 |
+| 阶段 | 替换内容 | 结果 |
 |---|---|---|
 | A | Button / Input / Tag / Badge | 12 个文件 |
 | B | Dialog / Popup / Drawer | 11 处浮层 |
 | C | Select / Slider / Switch / Checkbox / InputNumber / Tooltip | 14 个文件 |
-| — | **保留 TDesign** | 后台 `TTable`/`TTabs`、认证页 `TForm`/`TFormItem`、`TConfigProvider` |
+| D | 残余组件迁到 Naive UI：认证/找回页 `NForm`/`NFormItem`、后台 `NDataTable`/`NPagination`（封装为 `NaiveTable`）、声明式节点 `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` | 移除 `tdesign-vue-next` 与 `tdesign-icons-vue-next`；图标改为本地 `components/ui/icons.ts` |
 
-**保留部分的理由**：`Table`（排序/筛选/分页/行插槽）与 `Tabs` 自研成本高、收益低，且只在低频的后台页；`TForm` 的校验语义（rules/触发时机）重写风险大于观感收益。
+**关键约束**：
 
-**关键约束**（迁移期与迁移后都必须遵守）：
-
-- **颜色/圆角/字号/动效一律走令牌**：`--td-*`（TDesign 提供的变量，仍作为色板底座）与 `--mc-*`（项目自建的字号、圆角、时长、缓动、阴影、材质）。两套控件吃同一套变量，所以视觉不打架。
+- **颜色/圆角/字号/动效一律走令牌**：`--td-*` 由项目自有的 `assets/tokens.css` 维护（沿用旧前缀，兼容 600+ 处存量样式与插件 `api.theme.apply` 只放行 `--td-*` 的契约），`--mc-*` 是项目自建的字号、圆角、时长、缓动、阴影、材质；Naive UI 的配色由 `components/common/naiveTheme.ts`（`themeOverrides` + `darkTheme`）对齐同一色板。
+- **Naive UI 按需使用**：不 `app.use`；`components/common/NaiveConfig.vue` 只在认证/后台路由提供语言与主题，声明式渲染器在自身异步 chunk 内包一层 `NConfigProvider`，确保聊天首屏入口不预加载组件库。
 - **UnoCSS 的 `/alpha` 修饰对 CSS 变量无效**：需要淡色时用 `uno.config.ts` 里用 `color-mix` 预定义的 `*-soft` / `*-line` 档位，不要写 `bg-success/12`。
 - **自研按钮必须 `border-none`**：`<button>` 自带浏览器默认边框与灰底，暗色下会成为"白圈/白块"。
 - **插件白名单渲染器**（§8.2）走 `components/declarative/`，与主站控件解耦，插件不依赖任何具体组件库。
@@ -838,7 +837,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **前端状态机**：乐观消息本地 id 改为「时间戳×1000 + 自增序号」，消除同毫秒碰撞；历史上翻增加 20 页上限（`loadMore` 是前置插入，不能复用裁剪最新消息的 `trimMessages`）；`DynamicScrollerItem` 增加 `sizeDependencies`，编辑/表情/撤回后重新测量。
 - **上传与 PWA**：预签名请求加 15s 超时；上传执行进入并发为 3 的全局队列；Service Worker 保留上一版缓存，避免长开页面懒加载 chunk 404；插件深链等待 iframe `addPage` 注册后再判定 notFound。
 - **文案与安全**：vue-i18n 字面 `|` 统一用 `{'|'}` 转义，回退语言固定 `zh-CN`；登录 / 2FA / SSO 回流统一 `safeRedirect` 站内白名单；令牌审计改为退出码 1 的真实门禁，上传卡片 / 后台进度条硬编码颜色改走 `--td-*` / `--mc-*` 令牌。
-- **包体**：聊天页低频面板改异步组件，Vite 不再强制合并 TDesign 大 chunk；`npm test` 固定 `--pool=forks` 以兼容 Node 26。
+- **包体**：聊天页低频面板改异步组件，第三方组件库大 chunk 不再强制合并；`npm test` 固定 `--pool=forks` 以兼容 Node 26。
 - **跨端契约**：新增 `scripts/check-contracts.mjs`，CI 校验 `contracts/*.sha256`（LF 归一化）、REST 版本样本与 CHANGELOG 一致、WS 帧类型存在于 `proto.ts`；金样本版本同步到 0.13.0。
 - **CI / 发版**：AI 审查缺密钥时 fail-closed；集成测试在 `DB_DSN` / `CI` 环境下连接失败直接 FAIL；Release 强制 tag 版本号等于 CHANGELOG 基准，增加 `concurrency` 与按 tag 精确资产列表；官网 i18n 特殊字符自检进 CI。
 - **运维脚本**：`update-release.sh` 支持指定 tag 并输出版本对比；`install.sh` 强制校验 sha256 与执行位、备份 nginx 配置；Markdown 纳入预压缩并由 nginx `text/markdown` 提供；插件同步校验能发现残留副本；文档站补齐旧站迁移方案与邮件模板目录镜像。
@@ -856,7 +855,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **全类型直传**：预签名白名单从 `image/file` 扩展到 `audio/sticker/video`；`presignKindMax` 与 `validatePresign` 使用各类型的后台上限（表情固定 2 MB），支持 mp4 / webm / mov / mp3 / m4a / aac / ogg / opus / wav 等扩展名。
 - **跨域直传**：预签名 PUT 不再携带站点 Cookie（`withCredentials=false`），避免对象存储 CORS 因 credentials 预检失败而回退到业务服务器；multipart 仍保留 Cookie 与鉴权。
 - **CDN 域名**：`storage.publicBase` 作为消息中的公开文件地址；后台未填协议时自动补 `https://`，留空才回退 Endpoint/Bucket。后台文案改为「CDN 加速域名」。
-- **上传小窗主题**：`UploadProgressStack` 的容器色 / 文字色 / 边框全部走 TDesign 令牌并补深色主题兜底，不再在亮色界面出现固定深色卡片。
+- **上传小窗主题**：`UploadProgressStack` 的容器色 / 文字色 / 边框全部走设计令牌并补深色主题兜底，不再在亮色界面出现固定深色卡片。
 - **后台角色边界**：前端只在当前账号为站长时展示「设为 / 取消管理员」；后端 `SetRole` 继续强制站长专属。
 - **管理员编辑用户资料**：新增 `PUT /api/admin/users/:id`，仅允许改昵称与邮箱；邮箱唯一、改后清除已验证标记；非站长不能编辑管理员 / 站长资料。详情弹窗新增编辑表单。
 
@@ -1161,3 +1160,15 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **失败口径**：空串、畸形 PHC、版本不兼容一律返回 `ErrInvalidHash` 并按不匹配处理，不 panic、不回退明文比较；`m=0` / `p=0` 这类会让 `argon2.IDKey` panic 的参数在解析阶段就挡掉。
 - **不变式（勿退化）**：旧站迁移仍原样保留 `$2y$` bcrypt 哈希（只是校验入口换成 `passhash`），不能改成"迁移时重算"——迁移进程拿不到旧站明文。
 - **验证**：`passhash` 单测覆盖往返、盐随机、bcrypt 兼容与待升级标记、参数变更检测、10 种畸形哈希、Dummy 稳定性；`service` 的迁移单测改为断言"bcrypt 原样复制且可校验、明文转 Argon2id、空口令占位不可用空密码登录"；`go build ./...`、`go vet ./...`、`go test ./...` 全绿。
+
+### 13.47 Web 端 UI 组件库由 TDesign 全面切换为 Naive UI（2026-12-19）
+
+- **动机**：前几批已把按钮 / 输入 / 浮层 / 选择器等主力控件迁到自研 `Ui*`，TDesign 仅剩认证页 `TForm`、后台 `TTable`、语言/主题 `ConfigProvider`、声明式节点与图标包；但依赖本身仍在（样式全量引入、图标包独立、配置组件两套主题体系），且腾讯组件库的既定迁移目标为 Naive UI。
+- **依赖替换**：移除 `tdesign-vue-next` 与 `tdesign-icons-vue-next`，引入 `naive-ui`（2.45.3）。不再引入任何 TDesign 样式文件。
+- **设计令牌自有化**：新增 `web/src/assets/tokens.css`，由项目自行持有完整亮/暗两套 `--td-*` 变量（色板、字号、圆角、尺寸）。保留旧前缀是为了 600+ 处存量样式、`uno.config.ts` 映射与插件主题 API（`ui:theme` / `api.theme.apply` 只放行 `--td-*`）零改动；`components/common/naiveTheme.ts` 通过 `themeOverrides` + `darkTheme` 把 Naive UI 的通用色值对齐同一色板。
+- **认证/找回表单**：`TForm/TFormItem` → `NForm/NFormItem`，规则改为 Naive 的 `FormRules`（确认密码用 `validator` 返回 `Error`），提交统一 `validate()` 后执行；紧凑布局下收紧 `NFormItem` 反馈区默认 24px 的最小高度，注册密码提示改为表单项内说明文案。
+- **后台表格**：新增 `components/ui/NaiveTable.vue`（`NDataTable` + `NPagination`），兼容原有 `colKey/title/width` 列定义、具名单元格插槽、`pagination` + `page-change` 与 `row-click` 语义，后台用户/插件/服务端插件/审计与群组管理五张表零模板改写；深色/亮色表头与悬停样式改用 `.n-data-table` 选择器。
+- **声明式 UI 节点**：`button/input/textarea/checkbox/switch/divider` 改用 Naive 控件（文本域走 `NInput type="textarea"`，开关文案以 `label` 包裹），`DeclarativeSelect.vue` 懒加载 `NSelect` 并在失败时回退原生 `select`；渲染器在自身异步 chunk 内包 `NConfigProvider`，语言与明暗跟随 `prefs`，不进入聊天首屏入口包。
+- **配置与图标**：`TdConfig.vue` / `i18n/tdesign.ts` 改为 `NaiveConfig.vue`（仅包裹认证、后台路由）；39 个图标改为 `components/ui/icons.ts` 的本地内联 SVG（导出名不变，支持 `size` 与透传属性），零外部图标依赖。
+- **文档同步**：README / AGENTS / 前端技术方案 / UI 设计方案 / 插件令牌口径（`--td-*` 仍为唯一允许插件改写的令牌前缀）一并更新，官网中文与英文镜像同步。
+- **验证**：`vue-tsc --build` 通过；`oxlint` 0 警告、`eslint` 0 问题；Vitest 33 文件 309 用例全过；生产构建通过，入口 `index` chunk 5.35 KB gzip，Naive UI 仅随认证/后台/声明式异步 chunk 分包，聊天首屏入口不加载组件库。

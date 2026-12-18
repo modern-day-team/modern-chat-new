@@ -5,7 +5,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { DesktopIcon, MoonIcon, PaletteIcon, SunnyIcon, TranslateIcon } from 'tdesign-icons-vue-next'
+import { DesktopIcon, MoonIcon, PaletteIcon, SunnyIcon, TranslateIcon } from '@/components/ui/icons'
 
 import { SCENE_PRESETS, usePrefsStore, type SceneEffect } from '@/stores/prefs'
 
