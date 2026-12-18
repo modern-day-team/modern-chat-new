@@ -625,6 +625,7 @@ onBeforeUnmount(() => {})
       <label class="mc-settings__field mc-settings__field--wide">
         <span>{{ t('admin.storagePublicBase') }}</span>
         <UiInput v-model="settingsForm.storage.publicBase" :placeholder="t('admin.storagePublicBaseHint')" />
+        <span class="mc-settings__warn">{{ t('admin.storagePublicBaseWarn') }}</span>
       </label>
       <label class="mc-settings__field mc-settings__field--wide">
         <span>{{ t('admin.uploadRelayFallback') }}</span>

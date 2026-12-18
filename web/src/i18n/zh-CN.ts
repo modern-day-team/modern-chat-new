@@ -971,6 +971,7 @@ export default {
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN 加速域名（推荐）',
     storagePublicBaseHint: '如 https://cdn.example.com；消息中的文件地址走该域名，留空才回退 Endpoint/Bucket',
+    storagePublicBaseWarn: '若不配置加速域名，遇到攻击时您的流量或余额会快速消耗，若没有配置余额或流量使用上限则可能导致损失，通常 DDoS 攻击或 CC 攻击规模较大，强烈推荐配置该域名',
     uploadRelayFallback: '上传失败时允许服务器中转',
     uploadRelayFallbackHint: '开启后，浏览器直传对象存储失败时文件会改经业务服务器转发，占用服务器带宽；关闭则直接报错，不回退。',
     storageRestartHint:

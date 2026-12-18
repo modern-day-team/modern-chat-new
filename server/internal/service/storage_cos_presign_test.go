@@ -219,7 +219,8 @@ func TestCOSPostSignatureChangesWithSecretAndPolicy(t *testing.T) {
 func TestCOSStoragePresignPostFields(t *testing.T) {
 	s := &COSStorage{
 		bucket: testCOSBucket, region: "ap-chengdu", host: testCOSHost,
-		publicBase: "https://cdn.example.com", secretID: testCOSSecretID, secretKey: testCOSSecretKey,
+		publicBase: "https://cdn.example.com", uploadBase: "https://cdn.example.com",
+		secretID: testCOSSecretID, secretKey: testCOSSecretKey,
 		now: fixedCOSClock(t),
 	}
 	now := s.now()
@@ -227,8 +228,8 @@ func TestCOSStoragePresignPostFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if postURL != "https://"+testCOSHost+"/" {
-		t.Fatalf("postUrl = %q", postURL)
+	if postURL != "https://cdn.example.com/" {
+		t.Fatalf("配了加速域名时 postUrl 应走加速域名, got %q", postURL)
 	}
 
 	wantKeyTime := strconv.FormatInt(now.Unix(), 10) + ";" + strconv.FormatInt(now.Unix()+int64((15*time.Minute)/time.Second), 10)
@@ -291,6 +292,20 @@ func TestCOSStoragePresignPostRequiresCredentials(t *testing.T) {
 	s := &COSStorage{bucket: testCOSBucket, host: testCOSHost, now: fixedCOSClock(t)}
 	if _, _, err := s.PresignPost(context.Background(), "a.png", "image/png", 1, 10, time.Minute); !errors.Is(err, ErrPresignNotSupported) {
 		t.Fatalf("缺少凭据时应返回 ErrPresignNotSupported，得到 %v", err)
+	}
+}
+
+func TestCOSStoragePresignPostWithoutCDNFallsBackToBucket(t *testing.T) {
+	s := &COSStorage{
+		bucket: testCOSBucket, host: testCOSHost,
+		secretID: testCOSSecretID, secretKey: testCOSSecretKey, now: fixedCOSClock(t),
+	}
+	postURL, _, err := s.PresignPost(context.Background(), "a.png", "image/png", 1, 10, time.Minute)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := "https://" + testCOSHost + "/"; postURL != want {
+		t.Fatalf("未配置加速域名时应回退桶默认域名, got %q want %q", postURL, want)
 	}
 }
 
