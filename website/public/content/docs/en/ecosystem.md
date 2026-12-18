@@ -71,7 +71,7 @@ Current implementation status per client (golden samples are the full contract; 
 | E2EE send/receive (`enc1.` envelope + escrowed key, enabled by default in core) | ✅ | ✅ | ✅ (Android AES-GCM; H5 placeholder) |
 | Agent messages / frames (`message_agent` / `agent.*` / `e2ee_state`) | ✅ full streaming | final message & on-device envelope display; streaming frames ignored | final message & on-device envelope display; streaming frames ignored |
 | Login 2FA second factor | password / QR / SSO paths | QR followed by second factor (TOTP/email/recovery) | password login second factor (TOTP/email/recovery) |
-| Version negotiation `GET /api/client/version` | ✅ | ✅ | — (identity headers only) |
+| Version negotiation `GET /api/client/version` | ✅ | ✅ | ✅ (login/home upgrade notice, non-blocking) |
 | QR login | confirm side | initiator (echoes `bind` + 2FA) | confirm side (Discover → Scan: paste link/ticket, calls `confirm` only) |
 | Client identity `X-Client-*` | ✅ | ✅ | ✅ |
 
