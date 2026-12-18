@@ -109,7 +109,7 @@ func (s *MigrateService) ensureLegacyUser(legacyID int32, row *legacyUserRow) (u
 	password := legacyPasswordHash(row.Password)
 	nickname := legacyNickname(row.Username, legacyID)
 	avatar := legacyAvatarURL(s.cfg.LegacyUploadBase, row.Avatar)
-	legacyCreatedAt := parseLegacyTime(row.CreatedAtS)
+	legacyCreatedAt := s.legacy.parseTime(row.CreatedAtS)
 
 	emailCleared := false
 	for attempt := 0; attempt < 20; attempt++ {
@@ -200,7 +200,7 @@ func (s *MigrateService) migrateFriends(job *model.MigrationJob) error {
 			}
 			return err
 		}
-		created := parseLegacyTime(f.CreatedAtS)
+		created := s.legacy.parseTime(f.CreatedAtS)
 		if created.IsZero() {
 			created = time.Now()
 		}
@@ -267,7 +267,7 @@ func (s *MigrateService) migrateGroups(job *model.MigrationJob) error {
 				return err
 			}
 			cm := model.ConversationMember{ConversationID: conv.ID, UserID: memberUID, Role: "member"}
-			if joined := parseLegacyTime(m.JoinedAtS); !joined.IsZero() {
+			if joined := s.legacy.parseTime(m.JoinedAtS); !joined.IsZero() {
 				cm.JoinedAt = joined
 			}
 			if err := s.convs.AddMembersIgnoreDuplicate([]model.ConversationMember{cm}); err != nil {
@@ -325,7 +325,7 @@ func (s *MigrateService) ensureLegacyGroupConv(uid uint, g legacyGroupRow) (*mod
 	if name == "" {
 		name = fmt.Sprintf("旧站群聊%d", g.ID)
 	}
-	created := parseLegacyTime(g.CreatedAtS)
+	created := s.legacy.parseTime(g.CreatedAtS)
 	if created.IsZero() {
 		created = time.Now()
 	}
@@ -414,28 +414,31 @@ func (s *MigrateService) migrateMessages(job *model.MigrationJob) error {
 		cur.PrivateDone = true
 	}
 
-	if !cur.GroupDone && budget > 0 {
-		limit := budget
-		rows, err := s.legacy.groupMessages(legacyID, cur.GroupID, limit)
-		if err != nil {
-			return err
+	if !cur.GroupDone {
+		if budget <= 0 {
+			// 本轮预算被私聊用光：保留 GroupDone=false，下个 tick 继续拉群消息，
+			// 不能把「没轮到」当成「已经拉完」。
+		} else {
+			limit := budget
+			rows, err := s.legacy.groupMessages(legacyID, cur.GroupID, limit)
+			if err != nil {
+				return err
+			}
+			cur.GroupID = legacyMaxID(cur.GroupID, rows)
+			msgs, err := s.buildGroupMessages(uid, filterLegacyRows(rows, excludeGroups))
+			if err != nil {
+				return err
+			}
+			inserted, err := s.insertLegacyMessages(msgs)
+			if err != nil {
+				return err
+			}
+			processed += inserted
+			budget -= inserted
+			if len(rows) < limit {
+				cur.GroupDone = true
+			}
 		}
-		cur.GroupID = legacyMaxID(cur.GroupID, rows)
-		msgs, err := s.buildGroupMessages(uid, filterLegacyRows(rows, excludeGroups))
-		if err != nil {
-			return err
-		}
-		inserted, err := s.insertLegacyMessages(msgs)
-		if err != nil {
-			return err
-		}
-		processed += inserted
-		budget -= inserted
-		if len(rows) < limit {
-			cur.GroupDone = true
-		}
-	} else {
-		cur.GroupDone = true
 	}
 
 	job.Done += processed
@@ -520,7 +523,7 @@ func (s *MigrateService) buildGroupMessages(uid uint, rows []legacyMessageRow) (
 			}
 			return nil, fmt.Errorf("查询迁移群会话失败: %w", err)
 		}
-		out = append(out, legacyMessageModel(conv.ID, uid, r))
+		out = append(out, legacyMessageModel(conv.ID, uid, r, s.legacy.loc))
 	}
 	return out, nil
 }
@@ -528,8 +531,12 @@ func (s *MigrateService) buildGroupMessages(uid uint, rows []legacyMessageRow) (
 // legacyMessageModel 旧站消息行 → 新站消息。
 // 文件/图片消息转文本占位；is_deleted=1 → is_recalled=1（保留正文）；
 // created_at 原样保留；client_msg_id="legacy-<旧id>" 保证幂等。
-func legacyMessageModel(convID, senderUID uint, r legacyMessageRow) model.Message {
-	created := parseLegacyTime(r.CreatedAtS)
+func legacyMessageModel(convID, senderUID uint, r legacyMessageRow, locs ...*time.Location) model.Message {
+	var loc *time.Location
+	if len(locs) > 0 {
+		loc = locs[0]
+	}
+	created := parseLegacyTime(r.CreatedAtS, loc)
 	if created.IsZero() {
 		created = time.Now()
 	}

@@ -1,13 +1,17 @@
 package auth
 
 import (
+	"fmt"
 	"log/slog"
+	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -41,6 +45,43 @@ type AuthHandler struct {
 	migrate *service.MigrateService
 	// sessions 登录会话存储：登录时按设备指纹激活会话行，nil 时退化为随机 sid（测试）
 	sessions *store.SessionStore
+	// mailMu 序列化「发信风控判定 + 占额」，防止并发请求同时通过检查。
+	mailMu sync.Mutex
+}
+
+// reauthPassword 校验当前密码并将失败计入独立的账号锁定键（scope:username）。
+// 仅有登录会话的攻击者不能靠不限次数的再认证接口爆破当前密码。
+func (h *AuthHandler) reauthPassword(c *gin.Context, u *model.User, password, scope, wrongMsg, lockedMsg string) bool {
+	if u == nil {
+		httpx.Fail(c, http.StatusUnauthorized, "用户不存在")
+		return false
+	}
+	ops := store.DefaultOps()
+	if h.settings != nil {
+		ops = h.settings.Ops()
+	}
+	key := scope + ":" + u.Username
+	if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
+		if locked, remaining, err := h.loginAttempts.IsLocked(key); err != nil {
+			httpx.Internal(c, err)
+			return false
+		} else if locked {
+			httpx.Fail(c, http.StatusTooManyRequests,
+				fmt.Sprintf("%s，请 %d 分钟后重试", lockedMsg, int(remaining.Minutes())+1))
+			return false
+		}
+	}
+	if password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+		if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
+			_ = h.loginAttempts.Fail(key, ops.LoginMaxAttempts, ops.LoginLockMinutes)
+		}
+		httpx.Fail(c, http.StatusBadRequest, wrongMsg)
+		return false
+	}
+	if h.loginAttempts != nil {
+		_ = h.loginAttempts.Reset(key)
+	}
+	return true
 }
 
 func NewAuthHandler(

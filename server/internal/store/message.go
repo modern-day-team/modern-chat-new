@@ -18,6 +18,9 @@ import (
 // 调用方应回查原消息并回放，而不是给用户报“发送失败”。
 var ErrDuplicateMessage = errors.New("duplicate client message")
 
+// ErrMessageGone 消息已撤回或被管理员删除，不能再编辑/回应。
+var ErrMessageGone = errors.New("message recalled or deleted")
+
 // MessageStore 消息与收件箱。
 type MessageStore struct{ db *gorm.DB }
 
@@ -71,7 +74,7 @@ func (s *MessageStore) ByIDs(ids []uint64) (map[uint64]*model.Message, error) {
 // 需要正文或要写 Content 的路径（edit / 幂等回放）仍用 ByID。
 func (s *MessageStore) ByIDMeta(id uint) (*model.Message, error) {
 	var m model.Message
-	err := s.db.Select("id", "conversation_id", "sender_id", "msg_type", "is_recalled", "created_at").
+	err := s.db.Select("id", "conversation_id", "sender_id", "msg_type", "is_recalled", "admin_deleted_at", "created_at").
 		First(&m, id).Error
 	if err == gorm.ErrRecordNotFound {
 		return nil, nil
@@ -159,15 +162,16 @@ func (s *MessageStore) AttachReply(rows []model.Message) error {
 	}
 
 	var targets []struct {
-		ID         uint64
-		SenderID   uint
-		MsgType    string
-		Content    string
-		IsRecalled bool
-		Nickname   string
+		ID             uint64
+		SenderID       uint
+		MsgType        string
+		Content        string
+		IsRecalled     bool
+		AdminDeletedAt *time.Time
+		Nickname       string
 	}
 	if err := s.db.Table("messages AS m").
-		Select("m.id, m.sender_id, m.msg_type, m.content, m.is_recalled, COALESCE(u.nickname, '') AS nickname").
+		Select("m.id, m.sender_id, m.msg_type, m.content, m.is_recalled, m.admin_deleted_at, COALESCE(u.nickname, '') AS nickname").
 		Joins("LEFT JOIN users u ON u.id = m.sender_id").
 		Where("m.id IN ?", ids).
 		Scan(&targets).Error; err != nil {
@@ -177,7 +181,7 @@ func (s *MessageStore) AttachReply(rows []model.Message) error {
 	briefs := make(map[uint64]model.ReplyBrief, len(targets))
 	for _, t := range targets {
 		content := t.Content
-		if t.IsRecalled {
+		if t.IsRecalled || t.AdminDeletedAt != nil {
 			content = ""
 		} else if r := []rune(content); len(r) > 60 {
 			// 引用块只做提示，截断避免撑破气泡
@@ -234,8 +238,9 @@ func (s *MessageStore) RecallWithUnreadAdjust(id uint, convID, senderID uint, ms
 			return nil
 		}
 		return tx.Model(&model.UserConversation{}).
-			Where("conversation_id = ? AND user_id <> ? AND unread_count > 0 AND last_read_message_id < ?",
-				convID, senderID, msgID).
+			Where("conversation_id = ? AND user_id <> ? AND unread_count > 0 AND last_read_message_id < ? "+
+				"AND NOT EXISTS (SELECT 1 FROM message_deletions d WHERE d.message_id = ? AND d.user_id = user_conversations.user_id)",
+				convID, senderID, msgID, msgID).
 			UpdateColumn("unread_count", gorm.Expr("GREATEST(unread_count - 1, 0)")).Error
 	})
 	return changed, at, err
@@ -350,10 +355,12 @@ func (s *MessageStore) MarkRead(userID, convID uint, upToID uint64) (int64, erro
 	// 结果是红点永远消不掉。带上未读条件即可兜住这种情况，且不影响幂等。
 	// last_read 用 GREATEST 只进不退：否则补报一个更小的 upToID 会把游标拽回去，
 	// 之后的历史消息会重新变成「未读」，分页取新消息也会重复。
+	// 过期/乱序的小 upToID 不能清掉之后新消息的未读：只在它不小于当前
+	// last_read_message_id 时才更新；等于游标时仍允许兜底清掉历史遗留不一致的未读。
 	res := s.db.Model(&model.UserConversation{}).
 		Where(
-			"user_id = ? AND conversation_id = ? AND (last_read_message_id < ? OR unread_count > 0)",
-			userID, convID, upToID,
+			"user_id = ? AND conversation_id = ? AND (COALESCE(last_read_message_id, 0) < ? OR (COALESCE(last_read_message_id, 0) = ? AND unread_count > 0))",
+			userID, convID, upToID, upToID,
 		).
 		Updates(map[string]any{
 			"unread_count":         0,
@@ -387,9 +394,14 @@ func (s *MessageStore) InboxOf(userID, convID uint) (*model.UserConversation, er
 // 消息本体不删除，对方仍可见；同一消息重复删除是幂等的。
 func (s *MessageStore) DeleteForUser(userID uint, msg *model.Message) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&model.MessageDeletion{UserID: userID, MessageID: msg.ID}).Error; err != nil {
-			return err
+		ins := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&model.MessageDeletion{UserID: userID, MessageID: msg.ID})
+		if ins.Error != nil {
+			return ins.Error
+		}
+		if ins.RowsAffected == 0 {
+			// 已经删过：幂等返回，不能重复扣未读/回退预览。
+			return nil
 		}
 		// 删掉的是自己尚未读过的他人消息：未读 -1（与撤回的处理口径一致）
 		if msg.SenderID != userID {
@@ -411,7 +423,9 @@ func (s *MessageStore) DeleteForUser(userID uint, msg *model.Message) error {
 			SELECT m.id, m.created_at FROM messages m
 			LEFT JOIN message_deletions d ON d.message_id = m.id AND d.user_id = ?
 			WHERE m.conversation_id = ? AND d.message_id IS NULL AND m.admin_deleted_at IS NULL
-			ORDER BY m.id DESC LIMIT 1`, userID, msg.ConversationID).Scan(&last).Error; err != nil {
+			  AND m.id > COALESCE((SELECT uc.cleared_before_id FROM user_conversations uc
+				WHERE uc.user_id = ? AND uc.conversation_id = ?), 0)
+			ORDER BY m.id DESC LIMIT 1`, userID, msg.ConversationID, userID, msg.ConversationID).Scan(&last).Error; err != nil {
 			return err
 		}
 		updates := map[string]any{"last_message_id": nil, "last_message_at": nil}
@@ -445,11 +459,11 @@ func (s *MessageStore) Favorites(userID uint, limit int) ([]model.FavoriteView, 
 	rows := make([]model.FavoriteView, 0, 100)
 	if err := s.db.Table("message_favorites f").
 		Select(`f.message_id, m.conversation_id, c.type AS conv_type,
-			COALESCE(c.name, '') AS conv_name, m.sender_id, u.nickname AS sender_nickname,
+			COALESCE(c.name, '') AS conv_name, m.sender_id, COALESCE(u.nickname, '') AS sender_nickname,
 			m.msg_type, m.content, m.is_recalled, m.created_at, f.created_at AS favorited_at`).
 		Joins("JOIN messages m ON m.id = f.message_id").
 		Joins("JOIN conversations c ON c.id = m.conversation_id").
-		Joins("JOIN users u ON u.id = m.sender_id").
+		Joins("LEFT JOIN users u ON u.id = m.sender_id").
 		Where("f.user_id = ? AND m.admin_deleted_at IS NULL", userID).
 		// 清空水位：用户清空过的消息不再以全文形式下发（与 chat.go 的清空语义一致）
 		Where("m.id > COALESCE((SELECT uc.cleared_before_id FROM user_conversations uc "+
@@ -561,10 +575,10 @@ func (s *MessageStore) searchOnce(userID, convID uint, kw string, limit int, ful
 	}
 	q := s.db.Table("messages m").
 		Select(`m.id AS message_id, m.conversation_id, c.type AS conv_type,
-			COALESCE(c.name, '') AS conv_name, m.sender_id, u.nickname AS sender_nickname,
+			COALESCE(c.name, '') AS conv_name, m.sender_id, COALESCE(u.nickname, '') AS sender_nickname,
 			m.msg_type, m.content, m.created_at`).
 		Joins("JOIN conversations c ON c.id = m.conversation_id").
-		Joins("JOIN users u ON u.id = m.sender_id").
+		Joins("LEFT JOIN users u ON u.id = m.sender_id").
 		Where(cond, args...).
 		Where("EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = m.conversation_id AND cm.user_id = ?)", userID).
 		Where("NOT EXISTS (SELECT 1 FROM message_deletions d WHERE d.user_id = ? AND d.message_id = m.id)", userID).
@@ -603,9 +617,15 @@ func fulltextPhrase(kw string) string {
 func (s *MessageStore) UpdateContent(id uint, content string) (time.Time, error) {
 	now := time.Now()
 	res := s.db.Model(&model.Message{}).
-		Where("id = ? AND is_recalled = ?", id, false).
+		Where("id = ? AND is_recalled = ? AND admin_deleted_at IS NULL", id, false).
 		Updates(map[string]any{"content": content, "edited_at": now})
-	return now, res.Error
+	if res.Error != nil {
+		return time.Time{}, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return time.Time{}, ErrMessageGone
+	}
+	return now, nil
 }
 
 // SetReaction 设置某人对某条消息的表情（同一人只保留一个）。

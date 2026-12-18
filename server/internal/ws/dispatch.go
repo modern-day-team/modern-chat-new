@@ -363,9 +363,12 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	// 幂等由 (conversation_id, client_msg_id) 唯一索引兜底：正常新消息直接写，
 	// 不再先发一条 SELECT；只有并发重发 / 断线重试命中唯一键时才回查原消息。
 	if err := h.deps.Messages.CreateWithInbox(msg, memberIDs, outbox); err != nil {
-		// 并发重发命中唯一键：回查已落库的那条并回放，避免用户看到假失败。
+		// 并发重发命中唯一键：只有同一发送者、仍可见（未撤回/未管理员删除）的原消息
+		// 才允许幂等回放；否则重放 clientMsgId 会泄露已删正文或他人历史消息。
 		if errors.Is(err, store.ErrDuplicateMessage) {
-			if existing, qErr := h.deps.Messages.ByClientMsg(f.ConvID, f.ClientMsgID); qErr == nil && existing != nil {
+			if existing, qErr := h.deps.Messages.ByClientMsg(f.ConvID, f.ClientMsgID); qErr == nil &&
+				existing != nil && existing.SenderID == c.UserID &&
+				!existing.IsRecalled && existing.AdminDeletedAt == nil {
 				one := []model.Message{*existing}
 				if aErr := h.deps.Messages.AttachReply(one); aErr == nil {
 					existing.ReplyTo = one[0].ReplyTo
@@ -558,7 +561,7 @@ func (h *Hub) handleRecall(c *Client, f *clientFrame) {
 		return
 	}
 	msg, err := h.deps.Messages.ByIDMeta(uint(f.MessageID))
-	if err != nil || msg == nil || msg.SenderID != c.UserID {
+	if err != nil || msg == nil || msg.SenderID != c.UserID || msg.AdminDeletedAt != nil {
 		return
 	}
 	// 退群/被踢后不能再撤回：撤回会给当前成员广播 message_update，
@@ -647,6 +650,10 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		h.sendError(c, "已撤回的消息不能编辑")
 		return
 	}
+	if msg.AdminDeletedAt != nil {
+		h.sendError(c, "消息已被删除，不能编辑")
+		return
+	}
 	if msg.MsgType != "text" {
 		h.sendError(c, "只有文本消息可以编辑")
 		return
@@ -691,6 +698,10 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 	}
 	now, err := h.deps.Messages.UpdateContent(msg.ID, content)
 	if err != nil {
+		if errors.Is(err, store.ErrMessageGone) {
+			h.sendError(c, "消息已撤回或被删除，不能编辑")
+			return
+		}
 		slog.Error("ws edit update", "err", err.Error(), "msg", msg.ID)
 		h.sendError(c, "服务器开小差了，请稍后再试")
 		return
@@ -715,7 +726,7 @@ func (h *Hub) handleReaction(c *Client, f *clientFrame) {
 		return
 	}
 	msg, err := h.deps.Messages.ByIDMeta(uint(f.MessageID))
-	if err != nil || msg == nil || msg.IsRecalled {
+	if err != nil || msg == nil || msg.IsRecalled || msg.AdminDeletedAt != nil {
 		return
 	}
 	if !h.requireMember(c, msg.ConversationID) {

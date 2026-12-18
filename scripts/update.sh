@@ -20,6 +20,7 @@
 # 设计取舍：升级由运维脚本执行，应用内不提供"触发 git pull"的接口——
 # 那等于给管理员账号挂上远程代码执行，账号一旦泄露就等于丢服务器。
 set -euo pipefail
+info() { printf "==> %s\n" "$*"; }
 
 BRANCH="${BRANCH:-main}"
 NO_RESTART=0

@@ -67,6 +67,18 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if h.loginAttempts != nil {
 		_ = h.loginAttempts.Reset(username)
 	}
+	// bcrypt 耗时几十到上百毫秒，期间账号可能被开启 2FA、封禁或重置密码。
+	// 落库/签票前重读最新行，避免按旧快照绕过刚开启的两步验证或封禁。
+	fresh, fErr := h.users.ByID(u.ID)
+	if fErr != nil {
+		httpx.Internal(c, fErr)
+		return
+	}
+	if fresh == nil {
+		httpx.Fail(c, http.StatusBadRequest, "用户名或密码错误")
+		return
+	}
+	u = fresh
 	if u.IsBanned() {
 		slog.Warn("login rejected: banned", "uid", u.ID, "username", u.Username, "ip", c.ClientIP())
 		msg := "账号已被封禁"

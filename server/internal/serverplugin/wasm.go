@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/plugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service/qrsession"
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 const (
@@ -212,11 +214,19 @@ func (r *Runtime) invokeWASM(ctx context.Context, wp *wasmPlugin, input []byte) 
 	return stdout.Bytes(), nil
 }
 
+// wasmMaxOpLen 宿主调用名长度上限（最长 op 名约 20 字节，留足余量）。
+const wasmMaxOpLen = 64
+
 func (r *Runtime) wasmHostCall(ctx context.Context, wp *wasmPlugin, mod api.Module, stack []uint64) uint64 {
 	mem := mod.Memory()
 	opPtr, opLen := uint32(stack[0]), uint32(stack[1])
 	reqPtr, reqLen := uint32(stack[2]), uint32(stack[3])
 	outPtr, outCap := uint32(stack[4]), uint32(stack[5])
+	// 先限制长度再读取：否则 guest 可声明接近 256MiB 的 opLen/reqLen，
+	// 下面的 string()/json.Unmarshal 会在宿主堆上复制同样大小的数据绕过 WASM 内存上限。
+	if opLen > wasmMaxOpLen || reqLen > wasmMaxInput {
+		return ^uint64(0)
+	}
 	opBytes, ok := mem.Read(opPtr, opLen)
 	if !ok {
 		return ^uint64(0)
@@ -231,7 +241,8 @@ func (r *Runtime) wasmHostCall(ctx context.Context, wp *wasmPlugin, mod api.Modu
 		out, _ = json.Marshal(map[string]string{"error": err.Error()})
 	}
 	if uint32(len(out)) > outCap || !mem.Write(outPtr, out) {
-		return 1 << 63
+		// 返回 i32 -1：1<<63 的低 32 位是 0，guest 会误认为成功。
+		return ^uint64(0)
 	}
 	return uint64(len(out))
 }
@@ -310,20 +321,10 @@ func (r *Runtime) dispatchHostCall(ctx context.Context, wp *wasmPlugin, op strin
 		}
 		// 单插件最多 5000 个键：value 已限 64KB，但没有键数上限时反复写新键
 		// 仍可把 DB 撑到任意大小；更新已有键不受限制。
-		existing, gerr := wp.kv.Get(wp.id, in.Key)
-		if gerr != nil {
-			return nil, gerr
-		}
-		if existing == "" {
-			n, cerr := wp.kv.Count(wp.id)
-			if cerr != nil {
-				return nil, cerr
-			}
-			if n >= 5000 {
+		if err := wp.kv.SetLimited(wp.id, in.Key, in.Value, 5000); err != nil {
+			if errors.Is(err, store.ErrServerPluginKVLimit) {
 				return nil, fmt.Errorf("kv 键数量已达上限（5000）")
 			}
-		}
-		if err := wp.kv.Set(wp.id, in.Key, in.Value); err != nil {
 			return nil, err
 		}
 		return []byte(`{"ok":true}`), nil
@@ -596,7 +597,13 @@ func (r *Runtime) hostHTTP(ctx context.Context, wp *wasmPlugin, raw []byte) ([]b
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"status": status, "body": json.RawMessage(body)})
+	// JSON / 空响应保持原结构（兼容现有插件），非 JSON 文本/二进制改为字符串返回，
+	// 否则 json.RawMessage 会在序列化阶段直接失败，普通 HTTP 接口根本无法使用。
+	var bodyVal any = string(body)
+	if len(body) > 0 && json.Valid(body) {
+		bodyVal = json.RawMessage(body)
+	}
+	return json.Marshal(map[string]any{"status": status, "body": bodyVal})
 }
 
 func (r *Runtime) hostAIChat(ctx context.Context, wp *wasmPlugin, raw []byte) ([]byte, error) {

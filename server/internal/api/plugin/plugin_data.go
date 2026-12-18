@@ -1,9 +1,11 @@
 package plugin
 
 import (
-	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"errors"
 	"net/http"
 	"strconv"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 
 	"github.com/gin-gonic/gin"
 
@@ -119,6 +121,10 @@ func (h *PluginDataHandler) Set(c *gin.Context) {
 	}
 	me := middleware.UserFrom(c)
 	if err := h.data.Set(me.ID, id, req.Key, req.Value); err != nil {
+		if errors.Is(err, store.ErrPluginDataKeyLimit) {
+			httpx.Fail(c, http.StatusBadRequest, "插件存储键数量已达上限")
+			return
+		}
 		httpx.Internal(c, err)
 		return
 	}

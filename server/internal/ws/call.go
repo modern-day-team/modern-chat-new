@@ -404,6 +404,10 @@ func (h *Hub) handleCallReject(c *Client, f *clientFrame) {
 	h.calls.remove(f.CallID)
 	// 被叫拒接后给该方向加冷却，避免主叫立即重呼反复响铃。
 	h.calls.coolDown(info.fromUID, info.toUID)
+	// 其他被叫设备（手机 + 网页/多标签页）必须同步收到结束帧，否则会一直响铃。
+	h.ToUserExcept(info.toUID, c.sid, ginH{
+		"type": "call.ended", "callId": f.CallID, "reason": "rejected",
+	})
 	h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.rejected", "callId": f.CallID})
 }
 

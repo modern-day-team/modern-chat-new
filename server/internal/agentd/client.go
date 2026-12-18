@@ -58,9 +58,15 @@ func (c *Client) Execute(ctx context.Context, tool string, input []byte) ([]byte
 		return nil, fmt.Errorf("agentd 请求失败")
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
+	const maxRespBytes = 128 << 10
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("agentd 响应读取失败")
+	}
+	if len(raw) > maxRespBytes {
+		// JSON 转义可能把接近 64KB 的输出膨胀到 128KB 以上：必须明确报错，
+		// 不能把截断后的半截 JSON 当完整响应用，否则工具结果会静默丢失。
+		return nil, fmt.Errorf("agentd 响应超过 %dKB 上限", maxRespBytes>>10)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("agentd 返回 %d", resp.StatusCode)

@@ -125,8 +125,14 @@ func (e *E2EEEscrow) EnsureConvKey(convID uint) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := e.convSecret.PutConvSecret(convID, wrapped); err != nil {
+	// 只在缺失时写入并取回最终胜出的封装值：并发首次请求不会各自生成随机 CK
+	// 再互相覆盖，避免先返回给调用方的 CK 与库中最终 CK 不一致导致消息无法解密。
+	winner, err := e.convSecret.InsertConvSecretIfAbsent(convID, wrapped)
+	if err != nil {
 		return nil, err
+	}
+	if winner != "" && winner != wrapped {
+		return e.openKey(convID, winner)
 	}
 	return ck, nil
 }

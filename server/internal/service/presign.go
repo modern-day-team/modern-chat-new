@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -54,28 +55,61 @@ var extMime = map[string]string{
 	".pdf":  "application/pdf",
 	".zip":  "application/zip",
 	".txt":  "text/plain",
+	".json": "application/json",
 }
 
 // mimeExt 是 contentType 到扩展名的反向映射，用于客户端只给 contentType 的情况。
 var mimeExt = map[string]string{
-	"image/jpeg":      ".jpg",
-	"image/png":       ".png",
-	"image/webp":      ".webp",
-	"image/gif":       ".gif",
-	"audio/mpeg":      ".mp3",
-	"audio/mp4":       ".m4a",
-	"audio/aac":       ".aac",
-	"audio/ogg":       ".ogg",
-	"audio/opus":      ".opus",
-	"audio/wav":       ".wav",
-	"audio/webm":      ".webm",
-	"video/webm":      ".webm",
-	"video/mp4":       ".mp4",
-	"video/quicktime": ".mov",
-	"video/x-m4v":     ".m4v",
-	"application/pdf": ".pdf",
-	"application/zip": ".zip",
-	"text/plain":      ".txt",
+	"image/jpeg":       ".jpg",
+	"image/png":        ".png",
+	"image/webp":       ".webp",
+	"image/gif":        ".gif",
+	"audio/mpeg":       ".mp3",
+	"audio/mp4":        ".m4a",
+	"audio/aac":        ".aac",
+	"audio/ogg":        ".ogg",
+	"audio/opus":       ".opus",
+	"audio/wav":        ".wav",
+	"audio/webm":       ".webm",
+	"video/webm":       ".webm",
+	"video/mp4":        ".mp4",
+	"video/quicktime":  ".mov",
+	"video/x-m4v":      ".m4v",
+	"application/pdf":  ".pdf",
+	"application/zip":  ".zip",
+	"text/plain":       ".txt",
+	"application/json": ".json",
+}
+
+// PresignMimeAllowed 校验直传声明的 kind 与解析后的 MIME 是否匹配白名单。
+// 与本地 Save 使用同一套类型表：image/音频/视频各走自己的白名单，file 走群文件白名单，
+// 明确拒绝 text/html、image/svg+xml 等可在浏览器同源渲染为页面的类型。
+func PresignMimeAllowed(kind, mime string) bool {
+	mime = strings.ToLower(strings.TrimSpace(mime))
+	if i := strings.IndexByte(mime, ';'); i >= 0 {
+		mime = strings.TrimSpace(mime[:i])
+	}
+	switch kind {
+	case "image", "sticker":
+		_, ok := imageTypes[mime]
+		return ok
+	case "audio":
+		if _, ok := audioTypes[mime]; ok {
+			return true
+		}
+		return mime == "audio/aac" || mime == "audio/opus"
+	case "video":
+		_, ok := videoTypes[mime]
+		return ok
+	case "file":
+		switch mime {
+		case "application/json", "audio/wav", "audio/x-wav", "audio/aac", "audio/opus":
+			return true
+		}
+		_, ok := fileTypes[mime]
+		return ok
+	}
+	return false
 }
 
 // PresignKey 生成直传使用的存储 key，并返回应当签入预签名 URL 的 Content-Type。
@@ -146,7 +180,13 @@ func clampPresignTTL(ttl time.Duration) time.Duration {
 // PresignPut 为 S3 兼容存储签发 PUT 直传地址。
 func (s *S3Storage) PresignPut(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
 	ttl = clampPresignTTL(ttl)
-	u, err := s.client.PresignedPutObject(ctx, s.bucket, key, ttl)
+	// 把 Content-Type 签进预签名头：客户端无法把 PNG 声明改成 text/html 或 image/svg+xml
+	// 再 PUT 到同一 URL（对象存储验签会要求请求头与签名一致）。大小仍由 confirm 核验。
+	headers := http.Header{}
+	if ct := strings.TrimSpace(contentType); ct != "" {
+		headers.Set("Content-Type", ct)
+	}
+	u, err := s.client.PresignHeader(ctx, http.MethodPut, s.bucket, key, ttl, nil, headers)
 	if err != nil {
 		return "", err
 	}

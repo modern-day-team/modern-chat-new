@@ -198,14 +198,30 @@ func (s *SettingStore) All() (map[string]string, error) {
 	}
 	s.mu.RUnlock()
 
+	for attempt := 0; attempt < 2; attempt++ {
+		revBefore := s.rev.Load()
+		loaded, err := s.load()
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		// 加载期间若 Save/Invalidate 已推进版本，不能把旧快照写回缓存；重读一次。
+		if s.rev.Load() != revBefore {
+			s.mu.Unlock()
+			continue
+		}
+		s.cache = loaded
+		s.mu.Unlock()
+		cp := make(map[string]string, len(loaded))
+		for k, v := range loaded {
+			cp[k] = v
+		}
+		return cp, nil
+	}
 	loaded, err := s.load()
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	s.cache = loaded
-	s.mu.Unlock()
-
 	cp := make(map[string]string, len(loaded))
 	for k, v := range loaded {
 		cp[k] = v
@@ -399,12 +415,11 @@ func (s *SettingStore) Ops() Ops {
 		return *p
 	}
 	all, err := s.All()
-	var out Ops
 	if err != nil {
-		out = DefaultOps()
-	} else {
-		out = OpsFrom(all)
+		// DB 瞬时错误时不要把 DefaultOps() 缓存起来（否则故障恢复后仍长期用默认值）。
+		return DefaultOps()
 	}
+	out := OpsFrom(all)
 	s.ops.Store(&out)
 	return out
 }

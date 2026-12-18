@@ -43,6 +43,40 @@ func (m *Mailer) SetConfig(cfg config.SMTPConfig) {
 	m.mu.Unlock()
 }
 
+// MergeSESConfig 将库里保存的 SES 模板/区域/发件人合并到环境变量基准配置：
+// 凭据以环境变量为准，库里旧凭据只在环境变量缺失时兜底；区域/模板/发件人以后台配置为准。
+func MergeSESConfig(base config.SESConfig, cfg config.SMTPConfig) config.SESConfig {
+	ses := base
+	if ses.SecretID == "" && cfg.SESSecretID != "" {
+		ses.SecretID = cfg.SESSecretID
+	}
+	if ses.SecretKey == "" && cfg.SESSecretKey != "" {
+		ses.SecretKey = cfg.SESSecretKey
+	}
+	if cfg.SESRegion != "" {
+		ses.Region = cfg.SESRegion
+	}
+	if ses.From == "" && cfg.From != "" {
+		ses.From = cfg.From
+	}
+	if cfg.SESTemplateID != "" {
+		ses.TemplateCode = cfg.SESTemplateID
+	}
+	if cfg.SESResetTemplateID != "" {
+		ses.TemplateReset = cfg.SESResetTemplateID
+	}
+	if cfg.SESNoticeTemplateID != "" {
+		ses.TemplateNotice = cfg.SESNoticeTemplateID
+	}
+	if cfg.SESLoginTemplateID != "" {
+		ses.TemplateLogin = cfg.SESLoginTemplateID
+	}
+	if cfg.SESAnnounceTemplateID != "" {
+		ses.TemplateAnnounce = cfg.SESAnnounceTemplateID
+	}
+	return ses
+}
+
 // SetSESConfig 热更新 SES 通道配置（后台保存系统设置后调用）。
 func (m *Mailer) SetSESConfig(ses config.SESConfig) {
 	m.mu.Lock()

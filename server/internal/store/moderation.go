@@ -55,8 +55,33 @@ func (s *ModerationStore) Report(reporterID, messageID uint, reason string) (boo
 // 消息本体保留（便于审计与申诉），仅通过查询过滤让所有成员看不到。
 func (s *ModerationStore) AdminDeleteMessage(messageID, by uint) (bool, error) {
 	now := time.Now()
-	res := s.db.Model(&model.Message{}).
-		Where("id = ? AND admin_deleted_at IS NULL", messageID).
-		Updates(map[string]any{"admin_deleted_at": now, "admin_deleted_by": by})
-	return res.RowsAffected > 0, res.Error
+	changed := false
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var msg model.Message
+		if err := tx.Select("id", "conversation_id", "sender_id", "admin_deleted_at").
+			First(&msg, messageID).Error; err != nil {
+			return err
+		}
+		if msg.AdminDeletedAt != nil {
+			return nil
+		}
+		res := tx.Model(&model.Message{}).
+			Where("id = ? AND admin_deleted_at IS NULL", messageID).
+			Updates(map[string]any{"admin_deleted_at": now, "admin_deleted_by": by})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		changed = true
+		// 被删消息对成员不再可见，未读计数同步回退（排除发送者与已「仅自己删除」
+		// 而扣过一次的用户，避免重复扣减）。
+		return tx.Model(&model.UserConversation{}).
+			Where("conversation_id = ? AND user_id <> ? AND unread_count > 0 AND last_read_message_id < ? "+
+				"AND NOT EXISTS (SELECT 1 FROM message_deletions d WHERE d.message_id = ? AND d.user_id = user_conversations.user_id)",
+				msg.ConversationID, msg.SenderID, msg.ID, msg.ID).
+			UpdateColumn("unread_count", gorm.Expr("GREATEST(unread_count - 1, 0)")).Error
+	})
+	return changed, err
 }
