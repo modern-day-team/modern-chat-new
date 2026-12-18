@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
@@ -88,11 +87,9 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
-// dummyHash 恒定时间路径用：用户不存在时也执行一次 bcrypt 比对，抹平主要时序差异。
-var dummyHash = func() string {
-	h, _ := bcrypt.GenerateFromPassword([]byte("timing-equalizer"), 10)
-	return string(h)
-}()
+// 恒定时间路径：用户不存在时也执行一次等价哈希比对，抹平主要时序差异。
+// 用 passhash.Dummy()（内部惰性生成并缓存），不要在这里 init 期算一次
+// 19 MiB 的 Argon2id——测试进程也会跟着变慢。
 
 // issueLoginToken 登录签发统一入口：按设备指纹生成稳定 sid，并在签发前激活会话行。
 // 所有登录/注册/2FA/扫码/SSO/迁移路径都必须走这里，否则仍会刷出重复设备。

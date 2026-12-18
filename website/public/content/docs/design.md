@@ -33,7 +33,7 @@
 ### 1.3 本期做 / 不做
 
 **本期做（IM 基本盘 + 插件运行时）**
-- 账号（bcrypt + JWT + 找回密码 / 邮箱验证码）、好友（搜索/申请/同意/删除）、拉黑与举报
+- 账号（Argon2id + JWT + 找回密码 / 邮箱验证码）、好友（搜索/申请/同意/删除）、拉黑与举报
 - 单聊、群聊（创建/搜索/加入/邀请/邀请链接/退群/群成员）、初始公共群、会话列表（最后消息 + 未读 + 归档）
 - 已读回执、未读数、撤回（时限后台可配，提示 3 分钟后自动移除）、消息编辑（**5 分钟内、仅文本**）、"对方正在输入"、在线/离线、送达 / 已读状态、多端已读同步
 - **图片 / 语音 / 视频消息**（图片发送前压缩，每张图只存一份；视频选本地文件上传，默认 ≤30 MB，原生播放器内联播放）、消息收藏、转发、仅自己删除、清空记录
@@ -69,7 +69,7 @@
 | WS | `github.com/gorilla/websocket` | |
 | DB | MySQL 8.0 / GORM，utf8mb4 | |
 | 鉴权 | JWT HS256（7 天），带 `token_version` | |
-| 密码 | `golang.org/x/crypto/bcrypt` | |
+| 密码 | `internal/passhash`：新口令 Argon2id（19 MiB / 2 轮 / 1 线程），历史 bcrypt 兼容校验并在线升级 | |
 | 限流 | `golang.org/x/time/rate` | 内存令牌桶 |
 | 迁移 | 开发 AutoMigrate；生产 `golang-migrate` 版本化 SQL | |
 
@@ -210,7 +210,7 @@ modernchat-new/
 |---|---|
 | id | 主键 |
 | username | 唯一，登录名 |
-| password_hash | bcrypt |
+| password_hash | Argon2id PHC 字符串（`VARCHAR(255)`）；存量 bcrypt 仍可校验，登录时在线升级 |
 | nickname | 展示名 |
 | avatar_color | 默认头像取色 |
 | email | 可空，唯一 |
@@ -1145,3 +1145,15 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **降级口径**：`Outbox` 仅在 `Hub.OutboxEnabled()` 为真时注入，同步分发（`DispatchNow`）环境不消费 `message_outbox`，按积压判失败会把实例永久摘流；`DB == nil` 时 `checks.database = unconfigured` 但不算未就绪（测试/嵌入式场景）。
 - **边界**：探针不做鉴权也**不走维护中间件**——维护中的实例对「摘流」仍是就绪的；`/api/health` 保留兼容旧部署与 uptime 监控。多实例下就绪只反映本实例，不聚合跨实例状态（与 ADR-0001 单副本一致）。
 - **验证**：`api/site/health_test.go` 覆盖存活忽略依赖、DB 失败、积压超阈值 / 未超阈值 / 默认阈值、积压查询失败、未启用 outbox 六类分支；`go build ./...`、`go vet`、相关包 `go test` 全绿。
+
+### 13.46 口令哈希升级到 Argon2id（2026-12-18）
+
+- **动机**：`bcrypt`（cost 10）没有内存硬度，GPU/ASIC 上的离线爆破成本远低于内存硬哈希；并且它把 72 字节以上的口令静默截断——用户以为设了长口令，实际只有前 72 字节参与校验。
+- **实现**：新增 `internal/passhash`，`Hash` 产出 PHC 字符串（`m=19456,t=2,p=1`，19 MiB / 2 轮 / 1 线程），`Verify` / `Check` 同时识别 Argon2id 与 bcrypt（`$2a$` / `$2b$` / `$2y$`），`NeedsRehash` 判断参数是否落后。全部调用点（注册、重置、SSO 建号、旧站迁移、2FA 与改密的密码再认证、站长密码校验）统一改走该包，代码里不再直接调 `bcrypt`。
+- **参数取舍**：不取 64 MiB 档——登录接口虽按 IP 限流，但同时登录的用户会真正并发占内存，小内存 VPS 上 64 MiB × N 会把进程 OOM。19 MiB 已让离线爆破代价远高于 bcrypt cost 10，同时保持单次校验在几十毫秒量级。
+- **在线升级**：登录成功且 `NeedsRehash` 为真时重算写回，走新增的 `UserStore.UpdatePasswordHash`（只改一列，**不** bump `token_version`）。用 `SetPasswordAndBumpTV` 会把用户所有设备踢下线，一次例行升级变成集体掉线。
+- **必须配套的迁移**：`users.password_hash` 原为 `VARCHAR(60)`（bcrypt 定长 60），Argon2id 的 PHC 串约 97 字符。迁移 `0048` 放宽到 `VARCHAR(255)` 并同步模型 `size:255`；不迁移的话严格模式注册直接报错、非严格模式静默截断后永远验不过。`ExpectedVersion` 47→48。
+- **时序抹平**：用户不存在时执行 `passhash.Check(passhash.Dummy(), ...)`；`Dummy()` 的口令源每次进程启动随机生成，不写死字符串——写死的值一旦被用户设成密码，"永不匹配"的前提就失效。
+- **失败口径**：空串、畸形 PHC、版本不兼容一律返回 `ErrInvalidHash` 并按不匹配处理，不 panic、不回退明文比较；`m=0` / `p=0` 这类会让 `argon2.IDKey` panic 的参数在解析阶段就挡掉。
+- **不变式（勿退化）**：旧站迁移仍原样保留 `$2y$` bcrypt 哈希（只是校验入口换成 `passhash`），不能改成"迁移时重算"——迁移进程拿不到旧站明文。
+- **验证**：`passhash` 单测覆盖往返、盐随机、bcrypt 兼容与待升级标记、参数变更检测、10 种畸形哈希、Dummy 稳定性；`service` 的迁移单测改为断言"bcrypt 原样复制且可校验、明文转 Argon2id、空口令占位不可用空密码登录"；`go build ./...`、`go vet ./...`、`go test ./...` 全绿。

@@ -2,13 +2,13 @@ package admin
 
 import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
@@ -224,7 +224,7 @@ func (h *AdminUpdateHandler) checkPassword(admin *model.User, password string) b
 	if err != nil || u == nil || u.PasswordHash == "" {
 		return false
 	}
-	return bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) == nil
+	return passhash.Check(u.PasswordHash, password)
 }
 
 // requireOwner 在线更新执行与设置（启动更新、更新方式、自动更新、实时源码更新）仅站长可操作。

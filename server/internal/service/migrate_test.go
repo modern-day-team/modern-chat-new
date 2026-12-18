@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 )
 
 // TestBcryptAcceptsLegacy2yHash 证明 PHP 旧站的 `$2y$` bcrypt 哈希可以被
@@ -45,25 +46,29 @@ func TestBcryptAcceptsLegacy2yHash(t *testing.T) {
 
 // TestLegacyPasswordHash 旧库密码哈希的复制/占位策略。
 func TestLegacyPasswordHash(t *testing.T) {
-	// 合法 bcrypt 哈希（含 $2y$）原样复制
+	// 合法 bcrypt 哈希（含 $2y$）原样复制：迁移必须保留旧算法，
+	// 否则 PHP 旧站账号的既有口令会在导入后失效。
 	const legacy = "$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi"
 	if got := legacyPasswordHash(ptrLegacy(legacy)); got != legacy {
 		t.Fatalf("$2y$ 哈希应原样复制，得到 %q", got)
 	}
-	// 明文密码（旧站异常数据）：降级为对明文生成 bcrypt，保证仍可登录
-	plain := legacyPasswordHash(ptrLegacy("plain-secret"))
-	if !isBcryptHash(plain) {
-		t.Fatalf("明文密码应转成 bcrypt 哈希，得到 %q", plain)
+	if !passhash.Check(legacy, "password") {
+		t.Fatal("复制过来的 $2y$ 哈希应能被统一校验入口验证")
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(plain), []byte("plain-secret")); err != nil {
-		t.Fatalf("明文降级哈希校验失败: %v", err)
+	// 明文密码（旧站异常数据）：转成当前算法（Argon2id），保证仍可登录
+	plain := legacyPasswordHash(ptrLegacy("plain-secret"))
+	if !strings.HasPrefix(plain, "$argon2id$") {
+		t.Fatalf("明文密码应转成 Argon2id 哈希，得到 %q", plain)
+	}
+	if !passhash.Check(plain, "plain-secret") {
+		t.Fatal("明文降级哈希校验失败")
 	}
 	// 空密码：生成随机占位哈希，不允许空密码登录
 	empty := legacyPasswordHash(nil)
-	if !isBcryptHash(empty) {
-		t.Fatalf("空密码应生成占位哈希，得到 %q", empty)
+	if empty == "" {
+		t.Fatal("空密码应生成占位哈希")
 	}
-	if err := bcrypt.CompareHashAndPassword([]byte(empty), []byte("")); err == nil {
+	if passhash.Check(empty, "") {
 		t.Fatal("空密码占位哈希不应能被空密码验证通过")
 	}
 }

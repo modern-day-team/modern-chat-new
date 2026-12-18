@@ -132,6 +132,16 @@ Cookie 名 `mc_auth`，与 localStorage 里的 JWT **是同一个字符串**（`
 - 未验证邮箱必须由用户先登录本地账号后显式绑定，不能再由回调自动认领；
 - 维护模式下禁止 SSO 新建本地账号，已有账号登录不受影响。
 
+### 2.2.3 口令存储（2026-12-18 起）
+
+- **算法**：新口令一律写成 Argon2id 的 PHC 字符串（`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`），参数 19 MiB / 2 轮 / 1 线程。统一入口 `server/internal/passhash`，任何新代码**不要**再直接调用 `bcrypt`。
+- **为什么不留 bcrypt**：bcrypt 无内存硬度、且 72 字节以上被静默截断；但它仍是 0.14 之前所有账号与旧站导入账号的格式，只认 Argon2id 会让这些账号永久无法登录，所以校验侧必须两种都认。
+- **在线升级**：登录成功且 `passhash.NeedsRehash` 为真时，用新算法重算并写回。这条路径只改 `password_hash`，**不推进 `token_version`**（`UserStore.UpdatePasswordHash`）——否则一次例行升级会把用户所有设备踢下线；改密语义仍走 `SetPasswordAndBumpTV`。
+- **列宽**：`users.password_hash` 是 `VARCHAR(255)`（迁移 `0048`）。保持 60 会让 Argon2id 哈希在严格模式下直接报错、在非严格模式下被截断成永远验不过的值。
+- **时序**：用户不存在时执行 `passhash.Check(passhash.Dummy(), ...)`；`Dummy()` 的口令源每次进程启动随机，不写死常量（写死的字符串一旦被当成密码设上去，"永不匹配"的前提就失效了）。
+- **失败口径**：无法识别的哈希（空串、畸形 PHC、版本不兼容）一律按"不匹配"处理，不 panic、不降级为明文比较（`passhash.Verify` 返回 `ErrInvalidHash`）。
+- **已知限制**：不做口令强度字典校验、不做泄露库比对；哈希参数固定为常量，未做成可配置项（改参数会让所有既有 Argon2id 哈希进入"待升级"状态，属于需要单独评估的变更）。
+
 ### 2.3 `token_version` 的失效语义
 
 - 登录/注册时把用户当前 `token_version` 写进 JWT 的 `tv`；

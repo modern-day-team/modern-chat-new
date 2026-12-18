@@ -158,6 +158,15 @@ func (s *UserStore) SetPasswordAndBumpTV(id uint, hash string) error {
 	}).Error
 }
 
+// UpdatePasswordHash 只改口令哈希，**不**推进 token_version。
+//
+// 专用于登录成功后的哈希在线升级（bcrypt → Argon2id）：这是不改变凭据
+// 语义的内部迁移，推进 token_version 会把用户其他设备全部踢下线，
+// 一次例行升级就变成集体掉线。改密场景仍然走 SetPasswordAndBumpTV。
+func (s *UserStore) UpdatePasswordHash(id uint, hash string) error {
+	return s.db.Model(&model.User{}).Where("id = ?", id).Update("password_hash", hash).Error
+}
+
 // ByIDBasic 只取身份与状态列（不含 PasswordHash 与 Avatar）。
 // /uploads 媒体鉴权与 WS 连接状态复核这类高频路径只需要 id / 封禁态 /
 // token_version，全行拉取等于把 DB 读放大固定在请求速率上。返回值不可用于

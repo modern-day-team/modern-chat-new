@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
@@ -168,7 +168,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 10)
+	hash, err := passhash.Hash(req.Password)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -176,7 +176,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	u := &model.User{
 		Username:     req.Username,
-		PasswordHash: string(hash),
+		PasswordHash: hash,
 		Nickname:     nickname,
 	}
 	if emailPtr != nil {

@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
@@ -39,10 +39,21 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 	bad := true
 	if u == nil {
-		// 用户不存在也执行一次等价 bcrypt，抹平用户名枚举的时序差。
-		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(req.Password))
-	} else if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) == nil {
+		// 用户不存在也执行一次等价哈希，抹平用户名枚举的时序差。
+		_ = passhash.Check(passhash.Dummy(), req.Password)
+	} else if passhash.Check(u.PasswordHash, req.Password) {
 		bad = false
+		// 历史 bcrypt（含旧站迁移）在此在线升级；失败不影响本次登录，
+		// 下次登录会再试一次。
+		if passhash.NeedsRehash(u.PasswordHash) {
+			if newHash, hErr := passhash.Hash(req.Password); hErr == nil {
+				if sErr := h.users.UpdatePasswordHash(u.ID, newHash); sErr != nil {
+					slog.Warn("password rehash failed", "uid", u.ID, "err", sErr.Error())
+				}
+			} else {
+				slog.Warn("password rehash failed", "uid", u.ID, "err", hErr.Error())
+			}
+		}
 	}
 	if bad {
 		if locking {
