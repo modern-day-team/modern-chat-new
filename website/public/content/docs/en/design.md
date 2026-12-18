@@ -922,7 +922,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Local storage**: the identity private key moved from plaintext `localStorage` to a passphrase-encrypted IndexedDB blob, unlocked per session; legacy plaintext copies are migrated and removed on unlock.
 - **Rate limit**: all seven E2EE REST endpoints share a per-UID `e2ee` limiter to throttle bulk identity enumeration.
 - **Outbox shutdown**: `RunOutbox` gets a cancellable context and WaitGroup; shutdown cancels dispatch and drains the current batch before closing the plugin runtime, Hub and DB.
-- **Outbox metrics**: `/api/metrics` adds `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` and `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`, reusing the 60s TTL cache with no high-cardinality labels.
+- **Outbox metrics**: `/api/metrics` adds `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` and `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds` (histogram), reusing the 60s TTL cache with no high-cardinality labels.
 - **CI gate**: the `Auto Merge` job exits non-zero when `gh pr merge --auto` actually fails; a PR merged during retries still counts as success.
 
 ### 13.31 Agent conversation runtime P0 (2026-12-15)
@@ -1003,10 +1003,11 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 
 ### 13.36 Agent SLO metrics (P5, first slice, 2026-12-15)
 
-- **Metrics**: `/api/metrics` adds `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`, `run_duration_seconds_sum/count`, `first_token_seconds_sum/count`, `tool_calls_total` and `approvals_total`. All are process-local atomics with no user/conversation labels, avoiding high cardinality.
+- **Metrics**: `/api/metrics` adds `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`, `run_duration_seconds`, `first_token_seconds` (both histograms since 2026-12-18), `tool_calls_total` and `approvals_total`. All are process-local atomics with no user/conversation labels, avoiding high cardinality.
 - **Collection points**: `handleAgentInvoke` counts started after creating the run; `finishAgentRun` counts done/failed/canceled and duration on a terminal transition; `agentBatcher` records first-token latency on the first text delta; `runAgentTool` / `runApprovedTool` count tools and approvals.
 - **Use**: first-token P95, run success rate and tool/approval rates can be paneled in Prometheus/Grafana; the P0 first-token target becomes observable data, though this slice does not set a hard threshold.
-- **Boundaries**: counts are per process (aggregate per replica, consistent with ADR-0001 single-instance); they reset on restart; only sum/count (mean) is exposed, not high-precision histograms — per-Agent/user P95 histograms are future work.
+- **Histograms (2026-12-18)**: `run_duration_seconds` and `first_token_seconds` were upgraded from sum/count to Prometheus histograms (`_bucket{le}` + `_sum` + `_count`). `metrics.hist` is hand-written with one atomic counter per bucket and lock-free reads, so `client_golang` is still not a dependency. Bucket bounds are fixed at `0.01/0.025/0.05/0.1/0.25/0.5/1/2.5/5/10/30/60/120/300` seconds, covering milliseconds through five minutes; the `_sum` / `_count` names are unchanged so existing dashboards need no edits, and `histogram_quantile(0.95, ...)` computes P95. The same mechanism covers outbox dispatch duration (`modernchat_outbox_dispatch_duration_seconds`). Buckets are emitted cumulatively — emitting per-bucket counts breaks quantiles, and `hist_test.go` locks that invariant.
+- **Boundaries**: counts are per process (aggregate per replica, consistent with ADR-0001 single-instance); they reset on restart; histograms deliberately carry no Agent/user labels (high cardinality would blow up the series count) and only provide global quantiles — per-run latency still lives in the audit table and logs.
 
 ### 13.37 On-device Agent (P4, 2026-12-15)
 

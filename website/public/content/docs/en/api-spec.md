@@ -454,8 +454,8 @@ HTTP status + `{"error": "<Chinese message>"}`. Messages are shown to users dire
 - Slow queries: GORM `SlowThreshold=200ms` logs a warning
 - panics: Recover middleware → 500 + error-level with stack
 - Health check `GET /api/health`, no auth; liveness `GET /api/livez` (no dependencies) and readiness `GET /api/readyz` (DB ping + 5-minute outbox backlog threshold) are also unauthenticated
-- Agent SLO: `modernchat_agent_slo_runs_total{status}` / `run_duration_seconds_sum|count` / `first_token_seconds_sum|count` / `tool_calls_total` / `approvals_total` — process-local atomic counters with no high-cardinality labels.
-- Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty
+- Agent SLO: `modernchat_agent_slo_runs_total{status}` / `run_duration_seconds` (histogram) / `first_token_seconds` (histogram) / `tool_calls_total` / `approvals_total` — process-local atomics with no high-cardinality labels.
+- Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty. Duration metrics (outbox dispatch, Agent run, first token) are histograms with `_bucket{le}` series usable through `histogram_quantile` for P95/P99; the `_sum` / `_count` names keep the old convention.
 
 ## 9. Config & Deployment
 

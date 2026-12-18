@@ -996,7 +996,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **本机存储**：身份私钥从 `localStorage` 明文迁移到 IndexedDB 口令加密 blob；刷新后需输入恢复口令解锁，旧明文副本在解锁流程中自动迁移并清除。会话密钥 CK 仍沿用现有本地缓存口径。
 - **限流**：E2EE 七个 REST 端点共用按 UID 的 `e2ee` 限流桶，压制 `GetIdentities` 批量枚举。
 - **Outbox 停机**：启动时为 `RunOutbox` 建独立可取消 ctx 与 WaitGroup；停机时先 cancel 并等待本轮 drain，再关闭插件 runtime、Hub 与 DB，消除 worker 在 DB 关闭后仍持事务的竞态。
-- **Outbox 指标**：`/api/metrics` 新增 `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`；沿用 60s TTL 缓存，不引入高基数标签。
+- **Outbox 指标**：`/api/metrics` 新增 `modernchat_outbox_pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds`（2026-12-18 起为直方图）；沿用 60s TTL 缓存，不引入高基数标签。
 - **CI 门禁**：`Auto Merge` job 在 `gh pr merge --auto` 确实失败时以非 0 退出，不再只打 warning 后显示绿。
 
 ### 13.31 Agent 会话运行时 P0（2026-12-15）
@@ -1078,10 +1078,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 ### 13.36 Agent SLO 指标（P5 第一批，2026-12-15）
 
-- **指标**：`/api/metrics` 新增 `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`、`run_duration_seconds_sum/count`、`first_token_seconds_sum/count`、`tool_calls_total`、`approvals_total`。全部用进程内原子量累加，无用户/会话标签，避免高基数。
+- **指标**：`/api/metrics` 新增 `modernchat_agent_slo_runs_total{status="started|done|failed|canceled"}`、`run_duration_seconds`、`first_token_seconds`（两者 2026-12-18 起为直方图）、`tool_calls_total`、`approvals_total`。全部用进程内原子量累加，无用户/会话标签，避免高基数。
 - **采集点**：`handleAgentInvoke` 建 run 后计 started；`finishAgentRun` 命中终态后计 done/failed/canceled 与耗时；`agentBatcher` 首个文本增量计首 token；`runAgentTool`/`runApprovedTool` 计工具与审批。
 - **用途**：首 token P95、run 成功率、工具/审批频率可直接在 Prometheus/Grafana 出面板；P0 验收里的「首 token P95」从口头指标变成可观测数据，但不在本批设硬阈值。
-- **边界**：进程内计数，多副本需按实例聚合（与 ADR-0001 单实例一致）；重启归零；没有按 Agent/用户维度的 P95 直方图桶，只有 sum/count（可算均值），高精度分位数留给后续引入直方图。
+- **直方图化（2026-12-18）**：`run_duration_seconds` 与 `first_token_seconds` 从 sum/count 升级为 Prometheus 直方图（`_bucket{le}` + `_sum` + `_count`），`metrics.hist` 手写实现、每桶一个原子计数、读侧无锁，仍未引入 `client_golang`。桶上界固定为 `0.01/0.025/0.05/0.1/0.25/0.5/1/2.5/5/10/30/60/120/300` 秒，覆盖毫秒级到 5 分钟；`_sum`/`_count` 名字不变，既有看板无需改动，`histogram_quantile(0.95, ...)` 即可算 P95。同一套机制也应用在 outbox 投递耗时（`modernchat_outbox_dispatch_duration_seconds`）。`_bucket` 按累计口径输出——写成本段计数会让分位数算错，`hist_test.go` 锁住该不变式。
+- **边界**：进程内计数，多副本需按实例聚合（与 ADR-0001 单实例一致）；重启归零；直方图刻意不带 Agent/用户维度标签（高基数会撑爆 series），只给全局分位数；精确到单次 run 的耗时仍看审计表与日志。
 
 ### 13.37 端侧 Agent（P4，2026-12-15）
 

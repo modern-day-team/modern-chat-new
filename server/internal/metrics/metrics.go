@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,23 +56,75 @@ var (
 	countsOutbox   outboxCounts
 
 	// Outbox 投递计数由 ws worker 直接累加，不查库、无高基数标签。
-	outboxDispatchTotal    atomic.Uint64
-	outboxDispatchFailed   atomic.Uint64
-	outboxDispatchDurSumNS atomic.Uint64
-	outboxDispatchDurCount atomic.Uint64
+	outboxDispatchTotal  atomic.Uint64
+	outboxDispatchFailed atomic.Uint64
+	outboxDispatchDur    = newHist()
 
 	// Agent SLO（P5）：run 状态、首 token、工具/审批计数。进程内原子量，无高基数标签。
-	agentRunsStarted   atomic.Uint64
-	agentRunsDone      atomic.Uint64
-	agentRunsFailed    atomic.Uint64
-	agentRunsCanceled  atomic.Uint64
-	agentRunDurSumNS   atomic.Uint64
-	agentRunDurCount   atomic.Uint64
-	agentFirstTokSumNS atomic.Uint64
-	agentFirstTokCount atomic.Uint64
-	agentToolCalls     atomic.Uint64
-	agentApprovals     atomic.Uint64
+	agentRunsStarted  atomic.Uint64
+	agentRunsDone     atomic.Uint64
+	agentRunsFailed   atomic.Uint64
+	agentRunsCanceled atomic.Uint64
+	agentToolCalls    atomic.Uint64
+	agentApprovals    atomic.Uint64
+	agentRunDur       = newHist()
+	agentFirstTokDur  = newHist()
 )
+
+// durationBuckets 是所有耗时直方图共用的固定上界（秒）。
+//
+// 设计文档 §13.36 留的口子就是「只有 sum/count，高精度分位数留给直方图」：
+// sum/count 只能算均值，P95 会被长尾拉平。桶太少会让分位数跳变，
+// 太多则放大每次抓取的体积——这组覆盖「毫秒级到 5 分钟」的实际区间，
+// 且刻意不带 user/conv 标签（高基数会撑爆 Prometheus 的 series）。
+var durationBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}
+
+// hist 是手写的 Prometheus 直方图：每个桶一个原子计数，读侧无锁，
+// 与项目「不引入额外依赖」的口径一致（未引入 client_golang）。
+type hist struct {
+	// counts 比 durationBuckets 多一格，最后一格是 +Inf（超过最大上界）。
+	counts []atomic.Uint64
+	sumNS  atomic.Uint64
+	total  atomic.Uint64
+}
+
+func newHist() *hist {
+	return &hist{counts: make([]atomic.Uint64, len(durationBuckets)+1)}
+}
+
+// observe 记录一次观测。负值按 0 处理：计时器精度问题不该造出负桶。
+func (h *hist) observe(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	sec := d.Seconds()
+	idx := len(durationBuckets)
+	for i, ub := range durationBuckets {
+		if sec <= ub {
+			idx = i
+			break
+		}
+	}
+	h.counts[idx].Add(1)
+	h.sumNS.Add(uint64(d))
+	h.total.Add(1)
+}
+
+// write 按 Prometheus 文本格式输出：_bucket 必须是**累计**计数（le 为「小于等于」），
+// 否则 histogram_quantile 算出来的分位数没有意义。
+func (h *hist) write(b *strings.Builder, name, help string) {
+	fmt.Fprintf(b, "# HELP %s %s\n", name, help)
+	fmt.Fprintf(b, "# TYPE %s histogram\n", name)
+	var cum uint64
+	for i, ub := range durationBuckets {
+		cum += h.counts[i].Load()
+		fmt.Fprintf(b, "%s_bucket{le=%q} %d\n", name, strconv.FormatFloat(ub, 'g', -1, 64), cum)
+	}
+	cum += h.counts[len(durationBuckets)].Load()
+	fmt.Fprintf(b, "%s_bucket{le=\"+Inf\"} %d\n", name, cum)
+	fmt.Fprintf(b, "%s_sum %.6f\n", name, float64(h.sumNS.Load())/float64(time.Second))
+	fmt.Fprintf(b, "%s_count %d\n", name, h.total.Load())
+}
 
 type outboxCounts struct {
 	Pending          int64
@@ -82,15 +135,14 @@ type outboxCounts struct {
 
 const countsTTL = time.Minute
 
-// ObserveOutboxDispatch 记录一次 outbox 投递结果，供 /api/metrics 暴露延迟与失败率。
+// ObserveOutboxDispatch 记录一次 outbox 投递结果，供 /api/metrics 暴露延迟分布与失败率。
 func ObserveOutboxDispatch(d time.Duration, failed bool) {
 	outboxDispatchTotal.Add(1)
 	if failed {
 		outboxDispatchFailed.Add(1)
 	}
 	if d > 0 {
-		outboxDispatchDurSumNS.Add(uint64(d))
-		outboxDispatchDurCount.Add(1)
+		outboxDispatchDur.observe(d)
 	}
 }
 
@@ -108,8 +160,7 @@ func ObserveAgentRunEnd(status string, d time.Duration) {
 		agentRunsFailed.Add(1)
 	}
 	if d > 0 {
-		agentRunDurSumNS.Add(uint64(d))
-		agentRunDurCount.Add(1)
+		agentRunDur.observe(d)
 	}
 }
 
@@ -118,8 +169,7 @@ func ObserveAgentFirstToken(d time.Duration) {
 	if d <= 0 {
 		return
 	}
-	agentFirstTokSumNS.Add(uint64(d))
-	agentFirstTokCount.Add(1)
+	agentFirstTokDur.observe(d)
 }
 
 // ObserveAgentToolCall / ObserveAgentApproval 记录工具与审批次数。
@@ -295,12 +345,7 @@ func render() string {
 	b.WriteString("# HELP modernchat_outbox_dispatch_failed_total Outbox 投递失败总数\n")
 	b.WriteString("# TYPE modernchat_outbox_dispatch_failed_total counter\n")
 	fmt.Fprintf(&b, "modernchat_outbox_dispatch_failed_total %d\n", outboxDispatchFailed.Load())
-	b.WriteString("# HELP modernchat_outbox_dispatch_duration_seconds_sum Outbox 投递耗时总和（秒）\n")
-	b.WriteString("# TYPE modernchat_outbox_dispatch_duration_seconds_sum counter\n")
-	fmt.Fprintf(&b, "modernchat_outbox_dispatch_duration_seconds_sum %.6f\n", float64(outboxDispatchDurSumNS.Load())/float64(time.Second))
-	b.WriteString("# HELP modernchat_outbox_dispatch_duration_seconds_count Outbox 投递耗时样本数\n")
-	b.WriteString("# TYPE modernchat_outbox_dispatch_duration_seconds_count counter\n")
-	fmt.Fprintf(&b, "modernchat_outbox_dispatch_duration_seconds_count %d\n", outboxDispatchDurCount.Load())
+	outboxDispatchDur.write(&b, "modernchat_outbox_dispatch_duration_seconds", "Outbox 投递耗时分布（秒）")
 
 	b.WriteString("# HELP modernchat_agent_slo_runs_total Agent run 总数（按终态）\n")
 	b.WriteString("# TYPE modernchat_agent_slo_runs_total counter\n")
@@ -308,18 +353,8 @@ func render() string {
 	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"done\"} %d\n", agentRunsDone.Load())
 	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"failed\"} %d\n", agentRunsFailed.Load())
 	fmt.Fprintf(&b, "modernchat_agent_slo_runs_total{status=\"canceled\"} %d\n", agentRunsCanceled.Load())
-	b.WriteString("# HELP modernchat_agent_slo_run_duration_seconds_sum Agent run 总耗时（秒）\n")
-	b.WriteString("# TYPE modernchat_agent_slo_run_duration_seconds_sum counter\n")
-	fmt.Fprintf(&b, "modernchat_agent_slo_run_duration_seconds_sum %.6f\n", float64(agentRunDurSumNS.Load())/float64(time.Second))
-	b.WriteString("# HELP modernchat_agent_slo_run_duration_seconds_count Agent run 耗时样本数\n")
-	b.WriteString("# TYPE modernchat_agent_slo_run_duration_seconds_count counter\n")
-	fmt.Fprintf(&b, "modernchat_agent_slo_run_duration_seconds_count %d\n", agentRunDurCount.Load())
-	b.WriteString("# HELP modernchat_agent_slo_first_token_seconds_sum 首 token 耗时总和（秒）\n")
-	b.WriteString("# TYPE modernchat_agent_slo_first_token_seconds_sum counter\n")
-	fmt.Fprintf(&b, "modernchat_agent_slo_first_token_seconds_sum %.6f\n", float64(agentFirstTokSumNS.Load())/float64(time.Second))
-	b.WriteString("# HELP modernchat_agent_slo_first_token_seconds_count 首 token 样本数\n")
-	b.WriteString("# TYPE modernchat_agent_slo_first_token_seconds_count counter\n")
-	fmt.Fprintf(&b, "modernchat_agent_slo_first_token_seconds_count %d\n", agentFirstTokCount.Load())
+	agentRunDur.write(&b, "modernchat_agent_slo_run_duration_seconds", "Agent run 耗时分布（秒）")
+	agentFirstTokDur.write(&b, "modernchat_agent_slo_first_token_seconds", "Agent 首 token 耗时分布（秒）")
 	b.WriteString("# HELP modernchat_agent_slo_tool_calls_total 工具调用总数\n")
 	b.WriteString("# TYPE modernchat_agent_slo_tool_calls_total counter\n")
 	fmt.Fprintf(&b, "modernchat_agent_slo_tool_calls_total %d\n", agentToolCalls.Load())
