@@ -379,6 +379,7 @@ Windows 本地开发不走升级脚本：拉取后直接重新构建运行即可
 - **一键安装**：`scripts/install.sh`（宝塔面板风格：环境自检补装 → 下载发行版（无需 Go / Node / git）→ 建库 → systemd + nginx → 输出站点地址，详见运维手册 §3.1）
 - **Docker**：`docker compose up -d --build` 起 MySQL + 后端；前端构建后可由 `deploy/nginx.compose.conf` 的 nginx 容器托管（用法见 `docker-compose.yml` 末尾注释）
 - **裸机**：`go build -o modernchat-server ./cmd/server`；前端 `npm run build` 产物交 Nginx，`/api` 反代 `:8080`，`/ws` 加 `Upgrade` / `Connection` 头（`deploy/nginx.conf.example`）
+- **HTTP/2 与 HTTP/3**：示例 nginx 配置默认开启 HTTP/2（`http2 on`），并给出 HTTP/3 的 QUIC 监听与 `Alt-Svc`；需要 nginx ≥ 1.26（带 `http_v3_module`）、TLS 1.3 与放行 UDP 443，浏览器 ↔ nginx 之间生效，回源与 WebSocket 仍是 HTTP/1.1（详见运维手册 §3.4）
 - 生产必须设置：`GIN_MODE=release`、`JWT_SECRET`（≥32 字节，缺省拒绝启动）、`FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）、`MIGRATE=true`
 - 配置（DB DSN、JWT_SECRET、SMTP）走环境变量，不进仓库
 - 本期为**单实例**架构（在线状态、Hub 路由与消息 outbox 消费都在本进程内存）；多副本部署会让连在其他实例上的用户收不到消息，水平扩展列入二期

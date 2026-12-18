@@ -671,6 +671,7 @@ saving in the admin console validates ranges explicitly (out of range 400) witho
 ## 10. Deployment
 
 - Frontend `npm run build` → static files served by Nginx; Nginx reverse-proxies `/api` to `:8080`, `/ws` with `Upgrade`/`Connection` headers (examples: `deploy/nginx.conf.example` bare-metal / `deploy/nginx.compose.conf` containers).
+- **HTTP/2 / HTTP/3**: TLS terminates at nginx; browsers get HTTP/2 (`http2 on`) and HTTP/3 (`listen 443 quic` + `Alt-Svc: h3`), while the upstream hop and `/ws` stay on HTTP/1.1 (WebSocket does not run over h2/h3). QUIC requires nginx ≥ 1.26, TLS 1.3 and UDP 443 — see ops guide §3.4.
 - Local one-command environment: `docker-compose.yml` (MySQL 8 + backend, first start runs `MIGRATE=true` to create tables).
 - Production creates tables with versioned SQL from `migrations/`, not AutoMigrate.
 - Production must set `JWT_SECRET` (release mode refuses to start without it) and `FRONTEND_URL` (WS Origin whitelist + password-recovery links).
