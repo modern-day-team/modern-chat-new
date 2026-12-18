@@ -80,6 +80,14 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
+      # staticcheck 补 go vet 不覆盖的一类问题：未使用的函数/字段（U1000）、
+      # 无效赋值（SA4006）、恒真比较（SA4000）、错误文案规范（ST1005）等。
+      # 版本固定：分析器升级会引入新检查，不能让它悄悄改变门禁口径。
+      - name: staticcheck
+        working-directory: server
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          "$(go env GOPATH)/bin/staticcheck" ./...
       - name: go test（单元测试，含竞态检测）
         working-directory: server
         run: go test -race ./...

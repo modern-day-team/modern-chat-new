@@ -667,6 +667,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
+- `server` job 的静态检查链：`gofmt -l`（未格式化即失败）→ `go vet ./...` → `staticcheck ./...`（固定 `honnef.co/go/tools@v0.8.2`）→ `go test -race ./...` → 集成测试。`staticcheck` 补的是 `go vet` 不覆盖的一类问题：未使用的函数/字段（U1000）、赋值后再未读取（SA4006）、恒真比较（SA4000，典型是 `if x() == x()` 这种把纯函数调用写重复的断言）、错误文案以大写英文开头（ST1005）。版本固定是因为分析器升级会引入新检查，不能让它悄悄改变门禁口径；升级 `staticcheck` 要单独走 PR 并说明新增了哪类检测。
 
 ### 9.3 CodeQL 代码扫描
 

@@ -104,8 +104,10 @@ func TestRandomHex(t *testing.T) {
 	if _, err := hex.DecodeString(s); err != nil {
 		t.Fatalf("输出应为合法十六进制: %v", err)
 	}
-	// 随机性：两次结果不应相同
-	if randomHex(16) == randomHex(16) {
+	// 随机性：两次结果不应相同（先落到变量，避免 staticcheck SA4000 把
+	// 同一表达式两侧判为「必然相等」的写法）
+	a, b := randomHex(16), randomHex(16)
+	if a == b {
 		t.Fatal("两次随机结果相同，随机源异常")
 	}
 }
