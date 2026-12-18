@@ -470,6 +470,10 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 - 结构化日志（JSON 行），默认写到 `server/logs/`（`LOG_DIR`），同时输出 stdout
 - 轮转与保留：`LOG_RETAIN_DAYS`（默认 15 天）
+- 请求关联 ID：每个请求行都带 `request_id`，同一个值同时出现在响应头 `X-Request-Id`。
+  - 上游是 nginx 时用内置变量透传（示例配置里每个回源 location 都有 `proxy_set_header X-Request-Id $request_id;`）。这样 nginx access log 与应用的 `http` 日志能用同一个值对上；
+  - 应用只接受 `^[A-Za-z0-9._-]{8,64}$` 的上游值，其余（含换行、引号、超长）一律替换为新生成的值——这个头会原样写进日志，不校验等于开放日志注入；
+  - 用户报障时先要 `X-Request-Id`，再 `grep '<id>' logs/app-*.log`，就能拿到该次请求的完整链路（同一次请求内的业务日志目前不自动带该字段，超时/慢请求排查以 `http` 行为主）
 - 关键事件：
 
 | 日志关键字 | 含义 |

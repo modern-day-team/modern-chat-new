@@ -448,6 +448,10 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 
 - Structured logs (JSON lines), default to `server/logs/` (`LOG_DIR`) plus stdout
 - Rotation & retention: `LOG_RETAIN_DAYS` (default 15 days)
+- Request correlation ID: every request line carries `request_id`, and the same value is returned in the `X-Request-Id` response header.
+  - With nginx in front, forward its built-in variable (the sample configs set `proxy_set_header X-Request-Id $request_id;` in every proxying location), so nginx access logs and the application's `http` lines share one value;
+  - the server only accepts upstream values matching `^[A-Za-z0-9._-]{8,64}$`; everything else (newlines, quotes, over-length) is replaced with a freshly generated value — the header is written verbatim into logs, so skipping validation would enable log injection;
+  - when a user reports a problem, ask for the `X-Request-Id` first and then `grep '<id>' logs/app-*.log` (business log lines inside one request do not carry the field yet; timeout/slow-request triage relies on the `http` lines)
 - Key events:
 
 | Log keyword | Meaning |

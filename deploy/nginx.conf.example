@@ -134,6 +134,9 @@ server {
         # TLS 在 nginx 终止、回源是明文；不传这个头后端会以为请求是 HTTP，
         # 于是登录 cookie 不带 Secure，可被同域 http:// 请求带出。
         proxy_set_header X-Forwarded-Proto $scheme;
+        # 请求关联 ID：用 nginx 内置 $request_id，后端沿用同值写日志与响应头，
+        # 用户报障时给的正是这个值。应用侧会校验格式，带换行/引号的伪造值会被替换。
+        proxy_set_header X-Request-Id $request_id;
         client_max_body_size 2m;   # 插件上传 1MB + 余量
     }
 
@@ -144,6 +147,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
         client_max_body_size 210m;
         proxy_request_buffering off;
     }
@@ -157,6 +161,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
     }
 
     # WebSocket（/ws 握手 + 升级）
@@ -175,6 +180,7 @@ server {
         # 覆盖客户端自带的 XFF：边缘 nginx 只信真实对端地址，避免伪造 IP。
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
         proxy_read_timeout 300s;   # 心跳 25s，留足余量
         proxy_send_timeout 300s;
     }
