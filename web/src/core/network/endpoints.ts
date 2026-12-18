@@ -205,7 +205,7 @@ export const mediaApi = {
 /** 直传确认：PUT 预签名不绑定长度，由服务端 HEAD 校验大小/类型并清理超限对象（需登录）。 */
 export const uploadApi = {
   /** 服务端代查对象存储大小（只接受本站存储的 URL）；浏览器 HEAD 受对象存储 CORS 限制时使用。 */
-  meta: (url: string) => http.get<{ size: number }>('/upload/meta', { url }),
+  meta: (url: string, signal?: AbortSignal) => http.getAbortable<{ size: number }>('/upload/meta', { url }, signal),
   confirm: (body: { kind: string; key: string; size: number }) =>
     http.post<{ ok: boolean; url: string; size: number; contentType?: string }>('/upload/confirm', body),
 }
