@@ -447,7 +447,7 @@ HTTP status + `{"error": "<Chinese message>"}`. Messages are shown to users dire
 
 - `slog` JSON **dual channel**: stdout + `LOG_DIR/app-YYYYMMDD.log` (default `logs/`, daily rotation, append-only); level `LOG_LEVEL` (default info); fmt.Println forbidden
 - **Retention**: `LOG_RETAIN_DAYS` (default 15); cleaned once at startup then checked hourly; only deletes `app-*.log` files whose filename date expired — never anything else
-- Request logs (middleware): `method, path, status, duration_ms, uid, ip`; leveled by result (5xx→error, 4xx→warn, slow >500ms→warn with `slow`)
+- Request logs (middleware): `request_id, method, path, status, duration_ms, uid, ip`; leveled by result (5xx→error, 4xx→warn, slow >500ms→warn with `slow`). `request_id` is also returned in the `X-Request-Id` response header; a valid upstream value (`^[A-Za-z0-9._-]{8,64}$`) is reused, otherwise a 32-hex-char random ID is generated — upstream values containing newlines or quotes are replaced to prevent log injection
 - Security event logs (warn): login failures (username+IP, never passwords), banned login refusals, rate-limit hits (key/path/ip), WS Origin refusals, WS handshake failures (bad/expired tokens/bans), admin ban/reset/global-takedown
 - Key business logs (info): register, login success, friend apply/accept/reject/delete, conversation create/join/leave/rename/kick/transfer, plugin install/upgrade/enable/uninstall, message recall, WS connect/disconnect
 - Message persistence (debug): conv/msg/sender/type/length, **never the content**

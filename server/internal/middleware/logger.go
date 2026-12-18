@@ -27,6 +27,11 @@ func Logger() gin.HandlerFunc {
 			"duration_ms", cost.Milliseconds(),
 			"ip", c.ClientIP(),
 		}
+		// 关联 ID 放在最前面：用户报障时给的往往就是这一个值，
+		// 日志里没有它就只能靠时间窗口猜。
+		if id := RequestIDFrom(c); id != "" {
+			attrs = append([]any{"request_id", id}, attrs...)
+		}
 		if v, ok := c.Get("uid"); ok {
 			attrs = append(attrs, "uid", v)
 		}
