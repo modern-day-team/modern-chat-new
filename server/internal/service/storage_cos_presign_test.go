@@ -219,8 +219,8 @@ func TestCOSPostSignatureChangesWithSecretAndPolicy(t *testing.T) {
 func TestCOSStoragePresignPostFields(t *testing.T) {
 	s := &COSStorage{
 		bucket: testCOSBucket, region: "ap-chengdu", host: testCOSHost,
-		publicBase: "https://cdn.example.com", uploadBase: "https://cdn.example.com",
-		secretID: testCOSSecretID, secretKey: testCOSSecretKey,
+		publicBase: "https://cdn.example.com",
+		secretID:   testCOSSecretID, secretKey: testCOSSecretKey,
 		now: fixedCOSClock(t),
 	}
 	now := s.now()
@@ -228,8 +228,10 @@ func TestCOSStoragePresignPostFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if postURL != "https://cdn.example.com/" {
-		t.Fatalf("配了加速域名时 postUrl 应走加速域名, got %q", postURL)
+	// 回归：加速域名（CDN）不接受 POST Object 表单直传，postUrl 必须打桶源站域名；
+	// 加速域名只用于 PublicURL 读取地址。
+	if want := "https://" + testCOSHost + "/"; postURL != want {
+		t.Fatalf("配了加速域名时 postUrl 仍应打桶源站域名, got %q want %q", postURL, want)
 	}
 
 	wantKeyTime := strconv.FormatInt(now.Unix(), 10) + ";" + strconv.FormatInt(now.Unix()+int64((15*time.Minute)/time.Second), 10)
@@ -305,7 +307,7 @@ func TestCOSStoragePresignPostWithoutCDNFallsBackToBucket(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if want := "https://" + testCOSHost + "/"; postURL != want {
-		t.Fatalf("未配置加速域名时应回退桶默认域名, got %q want %q", postURL, want)
+		t.Fatalf("postUrl 应为桶默认域名, got %q want %q", postURL, want)
 	}
 }
 

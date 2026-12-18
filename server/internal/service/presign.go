@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -179,28 +178,7 @@ func (s *S3Storage) PresignPost(ctx context.Context, key, contentType string, mi
 	if err != nil {
 		return "", nil, err
 	}
-	return rewriteUploadOrigin(u, s.uploadBase), fields, nil
-}
-
-// rewriteUploadOrigin 把 POST 表单直传地址的 scheme://host 换成配置的加速域名，
-// 路径与查询参数保留（POST policy 签名只覆盖 policy 与凭据，不绑定 host）。
-// uploadBase 为空（未配置加速域名）时原样返回默认地址。
-func rewriteUploadOrigin(u *url.URL, uploadBase string) string {
-	if u == nil {
-		return ""
-	}
-	base := strings.TrimRight(strings.TrimSpace(uploadBase), "/")
-	if base == "" {
-		return u.String()
-	}
-	parsed, err := url.Parse(base)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return u.String()
-	}
-	out := *u
-	out.Scheme = parsed.Scheme
-	out.Host = parsed.Host
-	return out.String()
+	return u.String(), fields, nil
 }
 
 // PublicURL 返回 S3 对象的公网访问地址。
