@@ -253,7 +253,7 @@ func (h *ConversationHandler) CreateInviteLink(c *gin.Context) {
 		httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
 		return
 	}
-	if conv.MuteAll && member.Role != "owner" && member.Role != "admin" {
+	if conv.MuteAll && !h.convs.CanBypassMuteAll(conv, member) {
 		httpx.Fail(c, http.StatusForbidden, "群已开启全员禁言，只有群主和管理员可以生成邀请链接")
 		return
 	}

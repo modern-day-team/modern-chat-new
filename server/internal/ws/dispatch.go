@@ -227,11 +227,9 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, "系统通知会话只能由站长公告写入", f.ClientMsgID)
 		return
 	}
-	if conv != nil && conv.MuteAll {
-		if member.Role != "owner" && member.Role != "admin" {
-			h.sendError(c, "群已开启全员禁言，只有群主和管理员可以发言", f.ClientMsgID)
-			return
-		}
+	if conv != nil && conv.MuteAll && !h.deps.Convs.CanBypassMuteAll(conv, member) {
+		h.sendError(c, "群已开启全员禁言，只有群主和管理员可以发言", f.ClientMsgID)
+		return
 	}
 	// 消息长度上限与敏感词可在后台调整，默认 1000 / 无敏感词
 	ops := store.DefaultOps()
@@ -667,7 +665,7 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		return
 	}
 	if conv, cErr := h.deps.Convs.ByID(msg.ConversationID); cErr == nil && conv != nil && conv.MuteAll &&
-		member.Role != "owner" && member.Role != "admin" {
+		!h.deps.Convs.CanBypassMuteAll(conv, member) {
 		h.sendError(c, "群已开启全员禁言，只有群主和管理员可以编辑消息")
 		return
 	}

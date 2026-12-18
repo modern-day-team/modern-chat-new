@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -66,13 +66,23 @@ onBeforeUnmount(() => {
   convStore.flushDraft(myConvId)
 })
 
-/** 群全员禁言：普通成员不能发言，群主/管理员不受影响 */
+/** 群全员禁言：提示对所有成员常驻展示；普通成员不能发言，群主/管理员不受影响 */
+const muteAllActive = computed(() => {
+  const c = convStore.convById(convStore.currentConvId)
+  return !!c && c.type === 2 && !!c.muteAll
+})
 const muteAllBlocked = computed(() => {
   const id = convStore.currentConvId
   const c = convStore.convById(id)
   if (!c || c.type !== 2 || !c.muteAll) return false
-  const role = myMember.value?.role
-  return !role || role === 'member'
+  // 公共聊天室按系统权限（站长 / 管理员）判定能否发言：唯一识别标志是默认群名（与后端 IsPublicGroup 一致）
+  const isPublicRoom = c.name === '公共聊天室'
+  if (isPublicRoom) return !(auth.user?.owner === true || auth.user?.role === 'admin')
+  // 会话列表接口自带 myRole，成员接口还没回来时也能拿到角色
+  const role = myMember.value?.role || c.myRole
+  // 成员列表尚未加载时不能臆断为被禁言（此前 !role 会让群主也被误判）
+  if (!role) return false
+  return role === 'member'
 })
 
 const canSpeak = computed(() => !mutedUntil.value && !muteAllBlocked.value)
@@ -702,7 +712,7 @@ function onKeydown(e: KeyboardEvent) {
       <div v-if="mutedUntil" class="mc-composer__mute">
         {{ t('group.mutedHint', { time: fmtMuted(mutedUntil) }) }}
       </div>
-      <div v-else-if="muteAllBlocked" class="mc-composer__mute">
+      <div v-else-if="muteAllActive" class="mc-composer__mute">
         {{ t('group.muteAllHint') }}
       </div>
 

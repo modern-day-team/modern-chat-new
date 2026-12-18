@@ -1328,6 +1328,13 @@ export default {
       'Clear the static cache for this site? Offline assets will be downloaded again; your session and preferences are kept.',
     cacheCleared: 'Local cache cleared',
     cacheClearFailed: 'Failed to clear the cache. Please try again.',
+    clearAllCache: 'Clear all cache (incl. cookie)',
+    clearAllCacheHint: 'Clears all local cache, local preferences and cookies for this site and signs you out; end-to-end encryption keys are kept',
+    clearAllCacheBtn: 'Clear all',
+    clearAllCacheConfirmTitle: 'Clear all cache',
+    clearAllCacheConfirmBody:
+      'Clear all local cache, local preferences and cookies for this site? You will need to sign in again; end-to-end encryption keys are kept.',
+    clearAllCacheDone: 'Cleared. Redirecting to the sign-in page.',
     uploadCacheUsage: 'Sender file cache',
     uploadCacheUsageHint: 'Copies of files uploaded from this client; reopening them reads local data instead of downloading again',
     uploadCacheClear: 'Clear upload file cache',

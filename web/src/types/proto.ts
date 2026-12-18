@@ -92,6 +92,8 @@ export interface Conversation {
   archived?: boolean
   /** 群全员禁言（群主/管理员不受影响） */
   muteAll?: boolean
+  /** 我在该群里的成员角色（owner / admin / member，单聊为空） */
+  myRole?: 'owner' | 'admin' | 'member' | ''
   /** 有未读的 @我 消息：免打扰时也要提示「有人@我」 */
   mentionUnread: boolean
   /** 群公告（仅群聊），空串表示没有 */

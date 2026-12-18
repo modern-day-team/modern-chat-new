@@ -520,6 +520,7 @@ type convRow struct {
 	Muted             bool
 	Archived          bool
 	MuteAll           bool
+	MyRole            string
 	MentionUnread     bool
 	Announcement      *string
 	AnnouncementAt    *time.Time
@@ -535,10 +536,12 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 		       uc.last_message_id, uc.last_message_at, uc.last_read_message_id, uc.unread_count,
 		       uc.pinned, uc.muted, uc.archived, uc.mention_unread,
 		       c.mute_all,
+		       COALESCE(cm.role, '') AS my_role,
 		       c.announcement, c.announcement_at, c.announcement_by,
 		       COALESCE(au.nickname, '') AS announcement_who
 		FROM user_conversations uc
 		JOIN conversations c ON c.id = uc.conversation_id
+		LEFT JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = uc.user_id
 		LEFT JOIN users au ON au.id = c.announcement_by
 		WHERE uc.user_id = ?
 		ORDER BY uc.pinned DESC, uc.last_message_at DESC`, userID).Scan(&rows).Error
@@ -655,6 +658,7 @@ func (s *ConversationStore) ListFor(userID uint) ([]model.ConversationView, erro
 			Muted:             r.Muted,
 			Archived:          r.Archived,
 			MuteAll:           r.MuteAll,
+			MyRole:            r.MyRole,
 			MentionUnread:     r.MentionUnread,
 		}
 		if r.Announcement != nil {
@@ -1040,6 +1044,34 @@ const MaxGroupMembers int64 = 200
 
 // DefaultGroupName 初始公开群名称：所有人都可以加入。
 const DefaultGroupName = "公共聊天室"
+
+// IsPublicGroup 公共聊天室：唯一识别标志是「群聊 + 名字等于默认公开群」。
+// 之所以不看 owner_id：历史数据里公开群可能被写入了 owner_id（线上即如此），
+// 而普通群在群主退出后 owner_id 会变成 NULL，两种情况都会误判，故只认名字。
+// 名字与 EnsureDefaultGroup 的查找条件一致，用户自建群撞名同样是既有隐患。
+func IsPublicGroup(c *model.Conversation) bool {
+	if c == nil || c.Type != 2 {
+		return false
+	}
+	return c.Name != nil && *c.Name == DefaultGroupName
+}
+
+// CanBypassMuteAll 全员禁言豁免判定。
+// 普通群：群主 / 管理员（conversation_members.role）；
+// 公共聊天室没有真实群主，权限按系统角色划分（users.role：owner=站长 / admin=管理员）。
+func (s *ConversationStore) CanBypassMuteAll(conv *model.Conversation, member *model.ConversationMember) bool {
+	if member != nil && (member.Role == "owner" || member.Role == "admin") {
+		return true
+	}
+	if !IsPublicGroup(conv) || member == nil {
+		return false
+	}
+	var role string
+	if err := s.db.Model(&model.User{}).Where("id = ?", member.UserID).Pluck("role", &role).Error; err != nil {
+		return false
+	}
+	return role == "owner" || role == "admin"
+}
 
 // EnsureDefaultGroup 取初始公开群（type=2、无群主），不存在则创建。
 // created=true 表示本次新建，调用方据此决定是否把现有用户批量加入。

@@ -93,7 +93,7 @@ func NewConversationHandler(
 		settings: settings, storage: storage,
 		favorites: service.NewFavoriteService(msgs),
 		lifecycle: service.NewConversationService(convs, users, friends, mod, msgs),
-		groupMod:  service.NewGroupModerationService(convs, msgs),
+		groupMod:  service.NewGroupModerationService(convs, msgs).WithSystemRoles(users),
 	}
 }
 
