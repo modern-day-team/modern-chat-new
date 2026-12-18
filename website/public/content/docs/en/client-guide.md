@@ -1,6 +1,6 @@
 # Client Integration Guide
 
-> Applies to: Web (`web/`), the Tauri 2 desktop app (`Modernchat-desktop`), the Flutter mobile app (`Modernchat-mobile`), and SSO / Hub components that call the main site's APIs.
+> Applies to: Web (`web/`), the Tauri 2 desktop app (`Modernchat-desktop`), the Kuikly/KMP mobile app (`Modernchat-mobile`), and SSO / Hub components that call the main site's APIs.
 > The API contract is defined in `docs/api-spec.md` (API Specification); this document covers **cross-platform conventions and pitfalls only**.
 
 ## 1. Server address and origin registration
@@ -11,17 +11,19 @@ All clients use the same backend: REST prefix `/api`, WebSocket `/ws`, uploads `
   - Web dev `http://localhost:5173`; production `https://chat.example.com`
   - Tauri dev `http://localhost:1420` (the `devUrl` in `tauri.conf.json`)
   - Tauri production `tauri://localhost` / `https://tauri.localhost` (Windows uses the latter)
-  - Flutter Web debug ports as applicable
-- Native clients without an `Origin` (Flutter Android/iOS via Dio, Go programs) are not subject to the origin whitelist, but still need a valid JWT.
+  - Kuikly H5 debug ports as applicable
+- Native clients without an `Origin` (Android Kuikly/KMP network stack, Go programs) are not subject to the origin whitelist, but still need a valid JWT.
 - `FRONTEND_URL` is also used as the password-reset link prefix — don't list only one address and break links for other platforms.
 
 ## 2. Login and tokens
 
-- Password login: `POST /api/auth/login {username,password}` → `{token,user}`; with 2FA enabled it first returns `{twofa:true,ticket,method}`, then `POST /api/auth/2fa/verify {ticket,code}` for the token.
-- Desktop apps should use QR login: `POST /api/auth/qr/start` renders a QR code → poll `POST /api/auth/qr/status` every 2.5s → receive the token on `confirmed`. The mobile side calls `POST /api/auth/qr/confirm`. Tickets are single-use (the first successful poll consumes it; retries get nothing); poll with a POST body so the token never enters access logs. **When the account has 2FA enabled, `confirmed` carries `twofa:true,ticket,method` instead of a token** — call `POST /api/auth/2fa/verify {ticket,code}` to obtain the session.
+- Password login: `POST /api/auth/login {username,password}` → `{token,user}`; with 2FA enabled it first returns `{twofa:true,ticket,method}`, then `POST /api/auth/2fa/verify {ticket,code}` for the token (5 verification attempts per ticket; `POST /api/auth/2fa/email-code {ticket}` sends the login email code without consuming that budget).
+- Desktop apps should use QR login: `POST /api/auth/qr/start` → `{token, expiresAt, bind}`, render the QR → poll `POST /api/auth/qr/status {token, bind?}` every 2.5s → receive the token on `confirmed`. The mobile side calls `POST /api/auth/qr/confirm`. Tickets are single-use (the first successful poll consumes it; retries get nothing); poll with a POST body so the token never enters access logs. **When the account has 2FA enabled, `confirmed` carries `twofa:true,ticket,method` instead of a token** — call `POST /api/auth/2fa/verify {ticket,code}` to obtain the session.
   - **QR payload format**: `https://<site>/app/qr/<ticket>` (the ticket is `start`'s `token`, 256-bit random). Desktop can set `VITE_QR_BASE` to the site front-end address (defaults to the API base); **mobile only needs the last URL path segment as the ticket** — it does not need to open that URL.
-  - **State machine**: `pending` / `confirmed` (with `token` + `user`) / `expired` (5 minutes or already consumed); on `expired` the desktop should call `start` again. `confirm` requires a valid mobile JWT; an invalid ticket returns 400.
-  - **Implemented**: `Modernchat-desktop` `src/components/QrLogin.vue` (generate + poll + store token) and `Modernchat-mobile` `qr_confirm_page.dart` (`mobile_scanner` + ticket extraction + confirmation dialog). New clients can follow the same contract.
+  - **Initiator binding (`bind`)**: `start` also sets the `mc_qr_bind` HttpOnly cookie (path `/api/auth/qr`, `SameSite=Lax`) for browser clients and returns `bind` in the body. `status` accepts either the matching cookie or a matching body `bind`; when neither matches, a confirmed ticket is invalidated and returns `expired`. **Tauri desktop and native clients, which cannot rely on cross-site cookies, must echo `bind` in every `status` body** (keep it in memory; never in URLs or logs).
+  - **State machine**: `pending` / `confirmed` (with `token` + `user`, or `twofa:true,ticket,method`) / `expired` (5 minutes, already consumed, or bind mismatch); on `expired` the desktop should call `start` again. `confirm` requires a valid mobile JWT; an invalid ticket returns 400.
+  - **Implemented**: `Modernchat-desktop` `src/composables/useQrLogin.ts` / `src/components/QrLogin.vue` (generate + poll + `bind` echo + 2FA second factor); `Modernchat-mobile` QR confirmation (`QrLoginPage.kt`) lives on the `docs/sync-main-collaboration` branch pending merge into main and only parses the ticket and calls `confirm` — do not poll `status` on the phone.
+  - **E2EE compatibility**: the core enables E2EE by default for all conversations (`enc1.` envelope). Clients should fetch the escrowed conversation key via `GET /api/e2ee/conversations/:id/key` (`key` is base64url 32 bytes) and encrypt/decrypt with `AES-256-GCM`, AAD `mc-e2ee|<convId>|<purpose>`; never fall back to plaintext when encryption fails. Non-E2EE clients must show a placeholder instead of rendering ciphertext as text or media URLs.
 - SSO flow: `GET /api/auth/sso/start?redirect=` → hub → `callback` → `POST /api/auth/sso/exchange {ticket}`; if the account has 2FA enabled, exchange returns `{twofa:true,ticket,method}` and the client must call `POST /api/auth/2fa/verify {ticket,code}` before receiving a token.
 - **Hub is the OAuth Provider (landed 2026-11-23)**: the group's unified sign-in centre is `Modernchat-Hub`, not the SSO service itself. This site is an OAuth client with **zero code changes** — configure:
   - `SSO_HUB_URL` = Hub public base URL (e.g. `https://hub.example.com`)
@@ -31,7 +33,7 @@ All clients use the same backend: REST prefix `/api`, WebSocket `/ws`, uploads `
   - Hub endpoints: `GET /oauth/authorize` (requires Hub login), `POST /api/oauth/token` (JSON body, **no `grant_type`**), `GET /api/oauth/userinfo`; redirect_uri is exact-matched; codes are one-time/5 min, tokens 24 h. This site links or creates accounts by `username` + `email`.
 - Token storage:
   - **Always call REST with `Authorization: Bearer <token>`.** REST only accepts Bearer (not cookies, to avoid CSRF); the `mc_auth` cookie is only for browser media loading (`/uploads`) and WS fallback.
-  - Web: `localStorage` (key `mc_token`). Desktop/mobile: platform secure storage (Tauri keychain plugin or encrypted file, Flutter `flutter_secure_storage`). **Never write tokens to logs, crash reports, or URLs.**
+  - Web: `localStorage` (key `mc_token`). Desktop/mobile: platform secure storage (Tauri OS keychain, Android platform secure storage). **Never write tokens to logs, crash reports, or URLs.**
   - JWT lasts 7 days. Password change / reset / ban / `logout-others` invalidate `token_version`; on 401 clear the local token and go to login.
 - Logout: `POST /api/auth/logout` only clears the cookie and does not revoke the JWT. Use `POST /api/me/logout-others` for global sign-out, or `DELETE /api/me/sessions/:id` to sign out one device.
 
@@ -39,7 +41,7 @@ All clients use the same backend: REST prefix `/api`, WebSocket `/ws`, uploads `
 
 - Authenticated requests may send these headers (optional, ≤32 chars, invalid values ignored):
   - `X-Client-Platform`: `web` | `desktop` | `mobile` | `tablet` | `other`
-  - `X-Client-Type`: subtype such as `tauri` / `flutter-android` / `flutter-ios` / `browser`
+  - `X-Client-Type`: subtype such as `tauri` / `kuikly-android` / `kuikly-h5` / `browser`
   - `X-Client-Version`: app version, e.g. `0.1.0`
 - Every JWT contains a 128-bit session ID (`sid`). The server records it on first request using the headers above, then only refreshes `lastSeenAt`. `GET /api/me/sessions` lists sessions; `DELETE /api/me/sessions/:id` revokes one (the token is rejected immediately and its WS is disconnected).
 - WS handshakes also accept `?platform=&clientType=&appVersion=` for flows like QR login where the token arrives before the client identity.

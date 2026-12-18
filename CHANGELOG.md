@@ -34,6 +34,7 @@
 
 ### 修复
 
+- **跨端认证与文档口径对齐（扫码 `bind` 令牌 / 2FA 邮箱发码 / E2EE 托管说明）**：`POST /api/auth/qr/start` 响应新增 `bind`，`POST /api/auth/qr/status` 改为 Cookie 或 body `bind` 任一与签发值一致即放行——解决 Tauri 桌面端与原生端跨站无法保存/携带 `mc_qr_bind` Cookie、确认后轮询恒返回 `expired` 导致扫码登录不可用的问题（浏览器 Cookie 路径保持不变，缺失或不匹配仍作废票据）；`POST /api/auth/2fa/email-code` 改用只读校验票据（`twofaPeekTicket`），不再消耗 verify 的 5 次校验额度，避免重复发码把正确验证码也作废。同步补齐《后端需求规格》《API文档》《客户端接入指南》《设计文档》《项目组架构与集成》中 2FA 响应字段、E2EE 默认开启与服务端托管会话密钥（方案 A）的过时/矛盾描述，并更新移动端形态与跨端能力矩阵
 - **文档口径与代码对齐（迁移版本号 / 自动更新默认值）**：README、设计文档、后端需求规格、server/README 与运维手册仍写「0001…0046，ExpectedVersion=46」，而代码实际是 `ExpectedVersion=48`（`0047_e2ee_escrow`、`0048_password_hash_length` 已入库）；同时 `0033–0046` 的迁移概览表漏了这两条，运维按表核对会以为最新只到 0046。现统一为 0048，并补齐 0047 / 0048 的表结构、影响与回滚注意。另修正 `server/.env.example` 把 `AUTO_UPDATE` 写成「默认开」的错误事实——代码是 `getBool("AUTO_UPDATE", false)`、README 与运维手册均为默认关闭，照旧注释配置会与预期相反
 
 - **升级 Go 工具链与 x/net，修复 5 个已知漏洞并接入 govulncheck 门禁**：`govulncheck` 首次扫描发现 5 个标准库漏洞（GO-2026-7037 / 7039 / 7049 / 7051 / 7052，涉及 `net/http`、`mime/multipart` 与 `golang.org/x/net` 的 HTTP/2 实现），上传接口的 `MultipartReader` 与 `FormName` 都在受影响调用路径上。`server/go.mod` 的 `go` 指令升到 `1.26.12`（CI 的 `setup-go` 读 `go-version-file`，自动跟随），`golang.org/x/net` 升到 `v0.64.0`（连带 `x/crypto` / `x/sys` / `x/text`），复扫为 `No vulnerabilities found`。CI 的 `server` job 在 `go vet` 之后新增固定版本 `govulncheck@v1.11.0` 的扫描步骤，用默认 source 模式只拦「代码实际调用到」的漏洞，避免间接依赖的未触达 CVE 把门禁刷成噪音

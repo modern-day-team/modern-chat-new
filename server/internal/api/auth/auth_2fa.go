@@ -69,6 +69,22 @@ func twofaIssueTicket(userID uint) (string, error) {
 	return token, nil
 }
 
+// twofaPeekTicket 只校验票据有效性，不消耗尝试次数。
+// 用于登录期发邮箱验证码（可能是重发/网络重试），避免发码把 verify 的
+// 5 次校验额度提前用完导致正确验证码也失效。
+func twofaPeekTicket(token string) (userID uint, alive bool) {
+	twofaTickets.Lock()
+	defer twofaTickets.Unlock()
+	t, ok := twofaTickets.m[token]
+	if !ok || time.Now().After(t.expires) || t.attempts >= twofaTicketMaxTries {
+		if ok {
+			delete(twofaTickets.m, token)
+		}
+		return 0, false
+	}
+	return t.userID, true
+}
+
 // twofaTakeTicket 取票据（同时计一次尝试）：连续错 5 次作废票据，强制重新走密码登录。
 func twofaTakeTicket(token string) (userID uint, alive bool) {
 	twofaTickets.Lock()
@@ -363,7 +379,7 @@ func (h *AuthHandler) TwofaEmailCodeForLogin(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	uid, alive := twofaTakeTicket(strings.TrimSpace(req.Ticket))
+	uid, alive := twofaPeekTicket(strings.TrimSpace(req.Ticket))
 	if !alive {
 		httpx.Fail(c, http.StatusBadRequest, "登录会话已失效，请重新登录")
 		return
