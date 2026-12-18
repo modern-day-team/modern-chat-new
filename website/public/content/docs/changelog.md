@@ -10,6 +10,7 @@
 
 ### 新增
 
+- **更新重启前向在线客户端广播断连提示**：更新流程触发重启前，服务器向所有已连接的 WebSocket 客户端广播一条 `server_restart` 消息，前端以全局提示显示「服务器即将重启更新，您的连接会暂时断开。」（8 秒）。仅在真正会重启时发送；回调异常不影响重启。
 - **腾讯云 COS 浏览器直传**：`COSStorage` 补齐 `Presigner`（手工实现 COS 表单 POST policy 签名，含 `content-length-range`、`key`、`Content-Type`）与 `PublicURL`，`POST /api/upload/presign` 对 COS 返回 `supported: true`，浏览器直接上传到对象存储，不再经业务服务器中转。签名按 COS 实际校验方式实现：`StringToSign` 是 `sha1(policy 原文 JSON)`（不带 `sha1;KeyTime;` 前缀），策略条件里写 `{"q-sign-time": KeyTime}`、表单字段写 `q-key-time`。注意直传路径不经过服务端 `convertToWebP` 图片转码，图片按原始格式上传。
 - **发送端本地文件缓存**：本客户端上传成功的文件 Blob 存入 IndexedDB（512 MB 上限、LRU 淘汰），之后在同一浏览器渲染该 URL 时直接使用本地 Blob，不再回源下载；设置页「本地缓存」新增占用统计与清空入口，清理时不影响聊天记录与登录状态。
 - **版本更新页：部署方式识别、一键部署与实时源码更新（默认关闭）**：新增 `UPDATE_SOURCE_DIR` / `UPDATE_BINARY_DIR` / `UPDATE_FRONTEND_DIR` / `UPDATE_GIT_URL` / `UPDATE_UNIT` 配置与 systemd 单元自动探测，版本更新页展示部署方式（源码 / 二进制 / Docker）与目录设置；支持一键部署（确认弹窗倒计时 → 站长密码校验 → 实时进度）；「实时源码更新」区块位于「保存设置」按钮上方，开启前有风险提示与密码校验，开启后每 120 秒检查 GitHub 并自动更新。
