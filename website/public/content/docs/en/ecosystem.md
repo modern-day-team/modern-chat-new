@@ -72,7 +72,7 @@ Current implementation status per client (golden samples are the full contract; 
 | Agent messages / frames (`message_agent` / `agent.*` / `e2ee_state`) | ✅ full streaming | final message & on-device envelope display; streaming frames ignored | final message & on-device envelope display; streaming frames ignored |
 | Login 2FA second factor | password / QR / SSO paths | QR followed by second factor (TOTP/email/recovery) | password login second factor (TOTP/email/recovery) |
 | Version negotiation `GET /api/client/version` | ✅ | ✅ | — (identity headers only) |
-| QR login | confirm side | initiator (echoes `bind` + 2FA) | confirm side (`docs/sync-main-collaboration` branch pending merge into main) |
+| QR login | confirm side | initiator (echoes `bind` + 2FA) | confirm side (Discover → Scan: paste link/ticket, calls `confirm` only) |
 | Client identity `X-Client-*` | ✅ | ✅ | ✅ |
 
 Flow for a new frame: main-repo golden sample → copy to client repos that need it and implement → update this table.
