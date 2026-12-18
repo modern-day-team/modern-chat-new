@@ -1136,3 +1136,12 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **根因**：浏览器直传曾把 `storage.publicBase`（CDN 加速域名）同时用作上传目标，表单 POST 打到 CDN 根路径后被拒（400 MalformedPOSTRequest / 403 AccessDenied）；6 MB 级请求在上传途中被提前拒绝时，Chrome 上报为 `net::ERR_HTTP2_PROTOCOL_ERROR`，前端按网络层失败重试 3 次仍失败。
 - **修复**：`COSStorage.cosPostEndpoint` 与 `S3Storage.PresignPost` 改回对象存储源站域名（`host` / minio 默认地址），移除 `uploadBase` / `rewriteUploadOrigin`；`publicBase` 仅用于 `PublicURL` 生成读取地址，接口形状与前端代码不变。
 - **不变式**：POST policy 仍带 `content-length-range` 与签名校验，不改用无长度约束的 PUT；直传失败与中转回退策略沿用 `storage.allowRelayFallback`。
+
+### 13.45 存活 / 就绪探针拆分（2026-12-18）
+
+- **动机**：ADR-0001「与后续改进的关系」列出 `/livez` 与 `/readyz` 拆分；原实现只有 `/api/health` 恒回 `{"status":"ok"}`，编排器只能用同一信号决定重启与摘流，数据库抖动会被误判成进程死亡。
+- **实现**：`api/site/health.go` 新增 `Livez` 与 `Prober.Readyz`。存活探针不触达任何依赖；就绪探针在 2 秒超时内 ping `*sql.DB`，并按 `store.MessageOutboxStore.Backlog()` 判断积压——最早一条 `pending` 事件的 `next_attempt_at` 逾期超过 5 分钟即判 `lagging` 返回 503。
+- **为什么单独查积压**：`/api/metrics` 的 outbox 统计带 60s TTL，探针拿它会在 worker 停摆后继续报健康；`Backlog()` 走一条未缓存查询，退避中（到期时间在未来）的事件按 0 处理，只有真该发却没发的事件才推高逾期。
+- **降级口径**：`Outbox` 仅在 `Hub.OutboxEnabled()` 为真时注入，同步分发（`DispatchNow`）环境不消费 `message_outbox`，按积压判失败会把实例永久摘流；`DB == nil` 时 `checks.database = unconfigured` 但不算未就绪（测试/嵌入式场景）。
+- **边界**：探针不做鉴权也**不走维护中间件**——维护中的实例对「摘流」仍是就绪的；`/api/health` 保留兼容旧部署与 uptime 监控。多实例下就绪只反映本实例，不聚合跨实例状态（与 ADR-0001 单副本一致）。
+- **验证**：`api/site/health_test.go` 覆盖存活忽略依赖、DB 失败、积压超阈值 / 未超阈值 / 默认阈值、积压查询失败、未启用 outbox 六类分支；`go build ./...`、`go vet`、相关包 `go test` 全绿。

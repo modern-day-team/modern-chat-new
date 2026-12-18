@@ -24,7 +24,7 @@
 | Agent / AI | Agent 管理与会话绑定、OpenAI 兼容 SSE 流式运行、审计哈希链与校验、工具注册表与审批、WASM 沙箱 `agentd`、MCP 外部工具源、跨会话定时任务、端侧 Agent（E2EE 会话，浏览器执行） |
 | 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、启停 / 卸载、代码下发、全局下架、SDK v5 宿主 API；服务端插件：JSON manifest / WASM，提供页面 / 动态 API / 事件 / 定时任务与宿主能力 |
 | 站长 | 用户分页列表、封禁 / 解封 / 重置密码 / 角色 / 会话，插件上下架，公告 / 审计 / 邀请码 / 系统设置 / 备份 / 对象存储 / 在线更新 / 死信重放 / 站长转让 |
-| 运维 | 健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`、结构化日志、多级限流（内存或 Redis 共享配额）、跨实例踢线 Pub/Sub、一键升级脚本 |
+| 运维 | 健康检查 `/api/health`、存活/就绪探针 `/api/livez` `/api/readyz`、版本 `/api/version`、Prometheus `/api/metrics`、结构化日志、多级限流（内存或 Redis 共享配额）、跨实例踢线 Pub/Sub、一键升级脚本 |
 
 **接口类型**：REST（JSON，前缀 `/api`）+ WebSocket（`/ws`）。文件存储可选本地磁盘或 S3 兼容对象存储（图片 / 语音 / 视频 / 群文件 / 头像）；头像由前端裁成 256px + 64px 两张 data URL 提交，服务端转存到当前 Storage 并在 DB 只留 URL，未上传时按 id 取色生成。无强制第三方服务依赖（邮件通道 SMTP / API / 腾讯云 SES 三选一，Redis 可选）。
 
@@ -245,7 +245,9 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/outbox/failed?limit=20` | 站长 / 管理员 | `MessageOutbox[]`：超过重试上限（10 次）被转入 `failed` 的死信投递事件，按 id 倒序，`limit` 默认 20、上限 200。字段 `{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`；不含 `recipients_json` / `plugin_payload`（避免泄露成员快照与插件数据） |
 | POST `/api/admin/outbox/:id/replay` | 站长 / 管理员 | `{ok:true,replayed:true}`；仅 `failed` 行可重放：清零 attempts、清空 last_error、`next_attempt_at=now` 回到 `pending`，下一轮 worker 重新投递（至少一次语义，前端按 message id / clientMsgId 幂等）。非 failed 行或不存在返回 `{ok:false,replayed:false}`；写审计 `outbox_replay` |
-| GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活） |
+| GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活；等价于 `livez`，保留兼容） |
+| GET `/api/livez` | 免鉴权 | `{"status":"ok"}`；**存活探针**，不访问数据库等任何外部依赖。数据库抖一下只应摘流，不应让编排器重启进程 |
+| GET `/api/readyz` | 免鉴权 | 就绪探针。`200 {"status":"ok","checks":{...}}`；数据库 ping 失败 / outbox 积压逾期超过 5 分钟 / 积压查询失败时 `503 {"status":"unavailable","checks":{...},"error":"服务未就绪"}`。`checks.database` 取 `ok` / `unreachable` / `unconfigured`；`checks.outbox` 为 `{state,pending,oldestSeconds}`，`state` 取 `ok` / `lagging` / `unreadable`，未启用 outbox（同步分发环境）时该检查项整体省略。维护模式不影响本接口 |
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
@@ -471,7 +473,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - 消息落库（debug）：conv/msg/sender/类型/字数，**不记录正文**
 - 慢查询：GORM `SlowThreshold=200ms` 记 warning
 - panic：Recover 中间件 → 500 + error 级含堆栈
-- 健康检查 `GET /api/health` 免鉴权
+- 健康检查 `GET /api/health` 免鉴权；存活 `GET /api/livez`（不碰依赖）、就绪 `GET /api/readyz`（DB ping + outbox 积压 5 分钟阈值）同样免鉴权
 - Agent SLO：`modernchat_agent_slo_runs_total{status}` / `run_duration_seconds_sum|count` / `first_token_seconds_sum|count` / `tool_calls_total` / `approvals_total`，进程内原子计数、无高基数标签。
 - Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。
 

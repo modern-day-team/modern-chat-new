@@ -63,6 +63,8 @@ type Deps struct {
 	Push *service.PushService
 	// ServerPlugins 服务端插件运行时（main 构造并启动；测试可为 nil）
 	ServerPlugins *serverplugin.Runtime
+	// Outbox 消息分发事件存储（main 与 Hub 共用同一实例；测试可为 nil）
+	Outbox *store.MessageOutboxStore
 }
 
 // New 装配引擎。
@@ -259,6 +261,21 @@ func New(d Deps) *gin.Engine {
 	api := r.Group("/api")
 	api.GET("/health", siteapi.Health)
 	api.GET("/version", siteapi.Version)
+	// 存活 / 就绪探针（免鉴权、不走维护模式）：编排器与负载均衡据此重启或摘流。
+	// livez 不碰外部依赖；readyz 检查 DB 可达与 outbox 积压。
+	api.GET("/livez", siteapi.Livez)
+	prober := siteapi.Prober{MaxLag: siteapi.DefaultOutboxMaxLag}
+	if d.DB != nil {
+		if sqlDB, err := d.DB.DB(); err == nil {
+			prober.DB = sqlDB
+		}
+	}
+	// 只有 outbox worker 确实在跑时才检查积压：降级为同步分发（DispatchNow）的
+	// 环境不消费 message_outbox，按积压判失败会把自己永久摘流。
+	if d.Outbox != nil && d.WS != nil && d.WS.OutboxEnabled() {
+		prober.Backlog = d.Outbox.Backlog
+	}
+	api.GET("/readyz", prober.Readyz)
 	// Prometheus 指标（可通过 METRICS_TOKEN 加 Bearer 保护）
 	api.GET("/metrics", metrics.Handler(d.Cfg.MetricsToken, d.Cfg.GinMode != "release"))
 	// 站点信息（免鉴权）：站点名、注册开关、消息长度/撤回时限/上传上限。

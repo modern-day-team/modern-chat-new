@@ -169,6 +169,7 @@ Paths kept available (deliberate by design — do not change):
 - `/api/auth/login` — **the only entry for admin login**, must remain
 - `/api/site` — the frontend maintenance page relies on it for the site name and text
 - `/api/health`, `/api/version` — health probes
+- `/api/livez`, `/api/readyz` — liveness / readiness probes (readiness still works in maintenance mode: shedding traffic and maintenance are two different things)
 
 **Standard flow**:
 
@@ -459,6 +460,16 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 | `gorm` | SQL warnings (parameters redacted, values never printed) |
 
 - Health check: `GET /api/health` (no auth)
+- Liveness probe: `GET /api/livez` (no auth), always `{"status":"ok"}`, **never touches the database**. Its only job is "is the process still alive and worth restarting"
+- Readiness probe: `GET /api/readyz` (no auth). 200 means it can take traffic, 503 means it should be shed:
+  - `checks.database`: `ok` / `unreachable` / `unconfigured` (a failed DB ping returns 503)
+  - `checks.outbox`: `{state,pending,oldestSeconds}`; `state=lagging` means the oldest pending event is more than 5 minutes overdue (worker stalled or events keep failing), which returns 503. Environments without outbox (synchronous dispatch) omit this check and are never failed by it
+  - Each check has a 2-second timeout, so a hung database yields a fast 503 instead of hanging the probe
+  - Typical wiring: K8s `livenessProbe: /api/livez`, `readinessProbe: /api/readyz`; docker-compose can keep using `/api/health`
+  ```bash
+  curl -fsS http://127.0.0.1:8080/api/readyz || echo "not ready — check outbox and the database"
+  ```
+  Note that `/api/readyz` returning 503 must **not** be wired to restarts — restarting on a brief database outage only slows recovery. Restart conditions belong to `/api/livez` only
 - Version info: `GET /api/version`
 - agentd: `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`; Agent SLO lives under `modernchat_agent_slo_*` (runs/duration/first_token/tool_calls/approvals).
 - Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
