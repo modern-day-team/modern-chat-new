@@ -106,7 +106,9 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 
 	presigner, ok := h.storage.(service.Presigner)
 	if !ok {
-		c.JSON(200, gin.H{"supported": false, "kind": kind})
+		// reason 让前端能区分「本地磁盘本来就不支持直传」和「已配对象存储但签名失败」：
+		// 前者继续走 multipart 中转，后者必须按直传失败提示，否则真实原因会被中转文案盖住。
+		c.JSON(200, gin.H{"supported": false, "kind": kind, "reason": "local_storage"})
 		return
 	}
 
@@ -131,7 +133,7 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 			if putErr != nil && !errors.Is(putErr, service.ErrPresignNotSupported) {
 				slog.Warn("presign put failed", "err", putErr.Error(), "kind", kind)
 			}
-			c.JSON(200, gin.H{"supported": false, "kind": kind})
+			c.JSON(200, gin.H{"supported": false, "kind": kind, "reason": "presign_failed"})
 			return
 		}
 		h.issued.register(key, kind, maxSize, req.Size)
@@ -154,7 +156,7 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 		if postErr != nil && !errors.Is(postErr, service.ErrPresignNotSupported) {
 			slog.Warn("presign post policy failed", "err", postErr.Error(), "kind", kind)
 		}
-		c.JSON(200, gin.H{"supported": false, "kind": kind})
+		c.JSON(200, gin.H{"supported": false, "kind": kind, "reason": "presign_failed"})
 		return
 	}
 	h.issued.register(key, kind, maxSize, req.Size)

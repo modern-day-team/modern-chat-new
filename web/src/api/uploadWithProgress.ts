@@ -199,6 +199,12 @@ export interface PresignResponse {
   method?: 'POST' | 'PUT'
   /** PUT 直传的裸上传地址（method === 'PUT' 时提供）。 */
   uploadUrl?: string
+  /**
+   * supported === false 的原因（后端只在失败时下发）：
+   * local_storage = 本地磁盘存储，本来就没有直传能力，继续走中转；
+   * presign_failed = 已配置对象存储但签名失败，必须按直传失败暴露原因。
+   */
+  reason?: 'local_storage' | 'presign_failed'
 }
 
 /** 与后端 presignKindMax 对齐：所有上传类型都应优先直传对象存储。 */
@@ -470,8 +476,12 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
       } else if (!presign) {
         // presign 请求本身失败（网络/500 等）：按直传失败处理，是否回退由开关决定。
         directError = new Error(i18n.global.t('upload.directFailed'))
+      } else if (presign.supported === false && presign.reason === 'presign_failed') {
+        // 已配置对象存储但签名失败：不能当成「本地存储不支持直传」静默走 multipart，
+        // 否则真实原因会被中转路径的 403 文案盖住。
+        directError = new Error(i18n.global.t('upload.directFailed'))
       }
-      // presign.supported === false：本地磁盘存储，保持现状继续走 multipart 中转，不算失败。
+      // presign.supported === false 且本地磁盘存储：继续走 multipart 中转，不算失败。
 
       if (directError && !relayFallbackEnabled()) {
         // 契约要求：直传失败且未开启中转时不得静默中转，必须抛出可读错误。
