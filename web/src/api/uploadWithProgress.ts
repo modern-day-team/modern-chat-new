@@ -128,6 +128,9 @@ function parseResponseHeaders(raw: string): Headers {
   return headers
 }
 
+/** 上传层的网络错误（XHR onerror / ontimeout），区别于服务端返回的 4xx/5xx。 */
+class UploadNetworkError extends Error {}
+
 /** 用 XHR 发请求并把进度回调出来，返回与 fetch 同构的 Response。 */
 export function uploadWithProgress(
   url: string,
@@ -176,9 +179,9 @@ export function uploadWithProgress(
         reject(error instanceof Error ? error : new Error('上传响应解析失败'))
       }
     }
-    xhr.onerror = () => reject(new Error('网络错误，上传失败'))
+    xhr.onerror = () => reject(new UploadNetworkError('网络错误，上传失败'))
     xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'))
-    xhr.ontimeout = () => reject(new Error('上传超时'))
+    xhr.ontimeout = () => reject(new UploadNetworkError('上传超时'))
 
     xhr.send(body)
   })
@@ -249,21 +252,33 @@ export async function postToPresigned(
   for (const [key, value] of Object.entries(fields)) body.append(key, value)
   body.append('file', blob, name)
 
-  let response: Response
-  try {
-    response = await uploadWithProgress(postUrl, body, {
-      method: 'POST',
-      onProgress: options.onProgress,
-      signal: options.signal,
-      withCredentials: false,
-    })
-  } catch (error) {
-    // 网络层失败（加速域名不可达 / DNS 或 TLS 出错 / 被 CORS 拦截）与「服务端返回 4xx/5xx」
-    // 是两类根因：前者翻 CDN 与桶的 CORS、回源配置，后者看 policy 与签名，故分开提示。
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
-    throw new Error(i18n.global.t('upload.directNetworkFailed'))
+  // 直传走 CDN 加速域名时偶发 522（EdgeOne 回源超时），网络层失败自动重试；
+  // policy 15 分钟内可重复使用且同 key 覆盖写，重试安全。
+  const attempts = 3
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await uploadWithProgress(postUrl, body, {
+        method: 'POST',
+        onProgress: options.onProgress,
+        signal: options.signal,
+        withCredentials: false,
+      })
+      return response.ok
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      // 只有网络层失败（XHR onerror / ontimeout）才归为「上传地址无法连接」；
+      // 其它错误保留原始 error 向上冒泡，避免掩盖真实原因。
+      if (!(error instanceof UploadNetworkError)) throw error
+      if (attempt < attempts) {
+        await new Promise(resolve => setTimeout(resolve, 600 * attempt))
+        if (options.signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+        continue
+      }
+      // 网络层失败（加速域名不可达 / DNS 或 TLS 出错 / 被 CORS 拦截 / CDN 522）与「服务端返回 4xx/5xx」
+      // 是两类根因：前者翻 CDN 与桶的 CORS、回源配置，后者看 policy 与签名，故分开提示。
+      throw new Error(i18n.global.t('upload.directNetworkFailed'))
+    }
   }
-  return response.ok
 }
 
 /**
