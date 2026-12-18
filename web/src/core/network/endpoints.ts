@@ -202,6 +202,12 @@ export const mediaApi = {
   },
 }
 
+/** 直传确认：PUT 预签名不绑定长度，由服务端 HEAD 校验大小/类型并清理超限对象（需登录）。 */
+export const uploadApi = {
+  confirm: (body: { kind: string; key: string; size: number }) =>
+    http.post<{ ok: boolean; url: string; size: number; contentType?: string }>('/upload/confirm', body),
+}
+
 export const convApi = {
   list: () => http.get<Conversation[]>('/conversations'),
   searchGroups: (kw: string) => http.get<Conversation[]>('/conversations/search', { kw }),
@@ -923,6 +929,8 @@ export interface AdminSettings {
   storageApplied: boolean
   /** Redis 限流器在启动时构造，改动需重启 */
   redisNeedsRestart: boolean
+  /** 直传失败是否允许服务器中转（顶层字段） */
+  uploadRelayFallback?: boolean
 }
 
 /** 站点公开配置（GET /api/site，无需登录） */
@@ -948,6 +956,8 @@ export interface SiteConfig {
   maxVideoMB: number
   /** 语音/视频通话总开关（站长后台可关） */
   call: { enabled: boolean }
+  /** 直传失败是否允许回退服务器中转（默认 false；老后端不传时按关闭处理） */
+  uploadRelayFallback?: boolean
 }
 
 export interface ChatRules {
@@ -1027,6 +1037,8 @@ export interface AdminSettingsPayload {
   chat: ChatRules
   upload: UploadLimits
   security: SecurityRules
+  /** 直传失败是否允许服务器中转（顶层字段） */
+  uploadRelayFallback?: boolean
 }
 
 export interface SecurityRules {

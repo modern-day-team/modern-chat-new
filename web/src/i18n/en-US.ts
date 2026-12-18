@@ -16,6 +16,10 @@ export default {
     close: 'Close',
     refresh: 'Refresh',
   },
+  upload: {
+    directFailed: 'Direct upload to object storage failed and server relay is disabled',
+    confirmFailed: 'Direct upload verification failed; the file may not have been stored',
+  },
   announcement: {
     title: 'Announcement',
     gotIt: 'Got it',
@@ -967,6 +971,8 @@ export default {
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN domain (recommended)',
     storagePublicBaseHint: 'e.g. https://cdn.example.com; file URLs use this domain, falling back to Endpoint/Bucket only when blank',
+    uploadRelayFallback: 'Allow server relay when upload fails',
+    uploadRelayFallbackHint: 'When enabled, files fall back to relaying through the business server if direct browser upload to object storage fails, consuming server bandwidth; when off, the upload fails with an error instead.',
     storageRestartHint:
       'ⓘ Fill in Endpoint and Bucket, save, then restart the service to switch to object storage. Existing files are not migrated.',
     auditHint: 'Records console write operations and plugin installs/upgrades: ban, force offline, role changes, plugin actions, installs and announcements.',

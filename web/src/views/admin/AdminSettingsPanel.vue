@@ -57,6 +57,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },
+  uploadRelayFallback: false,
 })
 
 const nginxBodyHint = computed(() => {
@@ -106,6 +107,7 @@ async function fetchSettings() {
         bucket: s.storage.bucket, accessKey: s.storage.accessKey, secretKey: '', publicBase: s.storage.publicBase,
       },
       site: { ...s.site }, chat: { ...s.chat }, upload: { ...s.upload }, security: { ...s.security },
+      uploadRelayFallback: s.uploadRelayFallback ?? false,
     }
     void loadStorageStats()
     void loadBackups()
@@ -623,6 +625,13 @@ onBeforeUnmount(() => {})
       <label class="mc-settings__field mc-settings__field--wide">
         <span>{{ t('admin.storagePublicBase') }}</span>
         <UiInput v-model="settingsForm.storage.publicBase" :placeholder="t('admin.storagePublicBaseHint')" />
+      </label>
+      <label class="mc-settings__field mc-settings__field--wide">
+        <span>{{ t('admin.uploadRelayFallback') }}</span>
+        <div class="mc-settings__switch-row">
+          <UiSwitch :value="settingsForm.uploadRelayFallback" @change="(v: boolean) => (settingsForm.uploadRelayFallback = v)" />
+          <span class="mc-settings__hint">{{ t('admin.uploadRelayFallbackHint') }}</span>
+        </div>
       </label>
     </div>
     <p class="mc-settings__warn">{{ t('admin.storageRestartHint') }}</p>

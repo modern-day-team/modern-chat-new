@@ -16,6 +16,10 @@ export default {
     close: '关闭',
     refresh: '刷新',
   },
+  upload: {
+    directFailed: '直传对象存储失败，且当前未开启服务器中转',
+    confirmFailed: '直传校验失败，文件可能未成功写入对象存储',
+  },
   announcement: {
     title: '全站公告',
     gotIt: '知道了',
@@ -967,6 +971,8 @@ export default {
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN 加速域名（推荐）',
     storagePublicBaseHint: '如 https://cdn.example.com；消息中的文件地址走该域名，留空才回退 Endpoint/Bucket',
+    uploadRelayFallback: '上传失败时允许服务器中转',
+    uploadRelayFallbackHint: '开启后，浏览器直传对象存储失败时文件会改经业务服务器转发，占用服务器带宽；关闭则直接报错，不回退。',
     storageRestartHint:
       'ⓘ 填好 Endpoint 与 Bucket 并保存后，重启服务即切换到对象存储；未填则继续使用本地磁盘。已上传的历史文件不会自动迁移。',
     auditHint: '记录后台写操作与插件安装/升级：封禁、踢下线、角色调整、插件处理、插件安装与公告。',

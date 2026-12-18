@@ -28,6 +28,8 @@ export const useSiteStore = defineStore('site', () => {
     maxAudioMB: 5,
     maxFileMB: 20,
     maxVideoMB: 30,
+    // 直传失败是否允许回退服务器中转；保守默认关闭（失败即报错，不静默中转）
+    uploadRelayFallback: false,
     // 保守默认：站点配置未拉回前不显示通话入口，拉回后按站长设置纠正
     call: { enabled: false },
   })
