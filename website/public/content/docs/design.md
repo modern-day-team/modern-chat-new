@@ -1130,3 +1130,9 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **E2EE 与迁移表名对齐**：`E2EEIdentity` / `E2EEConvKey` / `E2EEProtectedURL` 显式 `TableName()`，`Conversation.E2EEEnabled` 显式列名 `e2ee_enabled`，修正生产按迁移建库后的表名/列名不一致。
 - **基线工具与指标**：新增 `server/cmd/wsbench` 万连接基线、`scripts/baseline-ws.k6.js`、`scripts/agent-slo-bench.mjs`；`/api/metrics` 增 outbox、Agent SLO、堆内存与 DB 池指标；实测口径见运维手册 §6.1。
 - **全量记录**：见 `CHANGELOG.md` 0.14.0 与 `[未发布]`。
+
+### 13.43 对象存储直传目标域名修复（2026-12-18）
+
+- **根因**：浏览器直传曾把 `storage.publicBase`（CDN 加速域名）同时用作上传目标，表单 POST 打到 CDN 根路径后被拒（400 MalformedPOSTRequest / 403 AccessDenied）；6 MB 级请求在上传途中被提前拒绝时，Chrome 上报为 `net::ERR_HTTP2_PROTOCOL_ERROR`，前端按网络层失败重试 3 次仍失败。
+- **修复**：`COSStorage.cosPostEndpoint` 与 `S3Storage.PresignPost` 改回对象存储源站域名（`host` / minio 默认地址），移除 `uploadBase` / `rewriteUploadOrigin`；`publicBase` 仅用于 `PublicURL` 生成读取地址，接口形状与前端代码不变。
+- **不变式**：POST policy 仍带 `content-length-range` 与签名校验，不改用无长度约束的 PUT；直传失败与中转回退策略沿用 `storage.allowRelayFallback`。

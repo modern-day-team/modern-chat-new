@@ -1055,3 +1055,9 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **E2EE naming alignment**: `E2EEIdentity` / `E2EEConvKey` / `E2EEProtectedURL` define explicit `TableName()`, `Conversation.E2EEEnabled` uses explicit column `e2ee_enabled`, fixing mismatches with production migrations.
 - **Baseline tools & metrics**: added `server/cmd/wsbench`, `scripts/baseline-ws.k6.js`, `scripts/agent-slo-bench.mjs`; `/api/metrics` adds outbox, Agent SLO, heap and DB pool metrics; see ops manual §6.1.
 - **Full log**: see `CHANGELOG.md` 0.14.0 and `[Unreleased]`.
+
+### 13.43 Object storage direct-upload target host fix (2026-12-18)
+
+- **Root cause**: browser direct uploads previously reused `storage.publicBase` (a CDN acceleration domain) as the upload target; the form POST hit the CDN root and was rejected (400 MalformedPOSTRequest / 403 AccessDenied). When a ~6 MB request was rejected mid-upload, Chrome surfaced `net::ERR_HTTP2_PROTOCOL_ERROR`, and the client retried 3 times as a network failure.
+- **Fix**: `COSStorage.cosPostEndpoint` and `S3Storage.PresignPost` now target the storage origin host (`host` / the minio default URL) again; `uploadBase` / `rewriteUploadOrigin` are removed. `publicBase` is only used by `PublicURL` for read URLs; the API shape and frontend code are unchanged.
+- **Invariants**: POST policies still carry `content-length-range` and signatures; the solution does not downgrade to unbounded PUT. Relay fallback still follows `storage.allowRelayFallback`.

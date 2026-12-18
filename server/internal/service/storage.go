@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -306,10 +305,6 @@ type S3Storage struct {
 	bucket     string
 	publicBase string
 	provider   string // 服务商 id（小写），决定浏览器直传方式
-	// uploadBase 仅在配置了加速域名（publicBase）时非空：浏览器直传（POST 表单）
-	// 的目标域名，避免把桶默认域名暴露出去；预签名 PUT 的签名覆盖 host，
-	// 换域名会 403，因此 PUT 仍打桶域名。
-	uploadBase string
 }
 
 func newS3Storage(cfg StorageConfig) (*S3Storage, error) {
@@ -345,20 +340,15 @@ func newS3Storage(cfg StorageConfig) (*S3Storage, error) {
 	}
 
 	base := strings.TrimSuffix(strings.TrimSpace(cfg.PublicBase), "/")
-	uploadBase := ""
 	if base == "" {
 		scheme := "https"
 		if !secure {
 			scheme = "http"
 		}
 		base = fmt.Sprintf("%s://%s/%s", scheme, endpoint, cfg.Bucket)
-	} else {
-		if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-			// 后台常把 CDN 域名填成 cdn.example.com；补全协议，避免消息里出现不可点击的相对地址。
-			base = "https://" + base
-		}
-		// 显式配置了加速域名才把它作为浏览器直传的目标域名；未配置时保持桶默认域名。
-		uploadBase = uploadOrigin(base)
+	} else if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+		// 后台常把 CDN 域名填成 cdn.example.com；补全协议，避免消息里出现不可点击的相对地址。
+		base = "https://" + base
 	}
 
 	return &S3Storage{
@@ -366,18 +356,7 @@ func newS3Storage(cfg StorageConfig) (*S3Storage, error) {
 		bucket:     cfg.Bucket,
 		publicBase: base,
 		provider:   strings.ToLower(strings.TrimSpace(cfg.Provider)),
-		uploadBase: uploadBase,
 	}, nil
-}
-
-// uploadOrigin 取 URL 的 scheme://host 部分（丢弃路径），作为浏览器直传的目标域名；
-// 无法解析时返回空串，调用方回退默认域名。
-func uploadOrigin(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return ""
-	}
-	return u.Scheme + "://" + u.Host
 }
 
 func (s *S3Storage) Kind() string { return "s3" }
