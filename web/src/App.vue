@@ -8,13 +8,33 @@ import UiMessageHost from '@/components/ui/UiMessageHost.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useBadgeStore } from '@/stores/badge'
 import { useSiteStore } from '@/stores/site'
+import { usePrefsStore } from '@/stores/prefs'
+import { VIDEO_AUTOLOAD_DEFAULTS } from '@/config/videoPreference'
+import {
+  clearVideoMemoryWarning,
+  readVideoMemoryWarning,
+  startVideoMemoryGuard,
+} from '@/composables/videoMemoryGuard'
+import { MessagePlugin } from '@/components/ui/feedback'
+import { useAppI18n } from '@/composables/useAppI18n'
 
 const site = useSiteStore()
 const auth = useAuthStore()
 const badge = useBadgeStore()
 const route = useRoute()
+const prefs = usePrefsStore()
+const { t } = useAppI18n()
+let stopMemoryGuard: (() => void) | undefined
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
+
+function sessionTabId(): string | null {
+  try {
+    return sessionStorage.getItem('mc_video_memory_tab')
+  } catch {
+    return null
+  }
+}
 
 /** 从后台切回前台：立刻补一次配置（轮询在后台是跳过的） */
 function onVisible() {
@@ -22,6 +42,33 @@ function onVisible() {
 }
 
 onMounted(() => {
+  const recoveredSize = readVideoMemoryWarning(sessionTabId())
+  if (recoveredSize) {
+    // 只有带本次标签页恢复凭据的提示才翻译并展示；保留完整文案 12 秒。
+    void MessagePlugin.warning({
+      content: t('settings.videoMemoryRecovered', { size: recoveredSize }),
+      duration: 12_000,
+    })
+    clearVideoMemoryWarning()
+  }
+  stopMemoryGuard = startVideoMemoryGuard({
+    recover: () => prefs.resetVideoAutoLoad(),
+    needsRecovery: () =>
+      prefs.videoAutoLoad.enabled ||
+      prefs.videoAutoLoad.maxMB !== VIDEO_AUTOLOAD_DEFAULTS.maxMB,
+    persistWarning: (tab, maxMB) => {
+      try {
+        sessionStorage.setItem(
+          'mc_video_memory_warning',
+          JSON.stringify({ tab, maxMB, createdAt: Date.now() }),
+        )
+        return true
+      } catch {
+        return false
+      }
+    },
+    reload: () => window.location.reload(),
+  })
   // 站点名 / 注册开关 / 撤回时限等：登录页与聊天区都要用
   void site.load()
   // 维护模式可能在用户在线时被站长打开，每 30 秒探一次，
@@ -36,6 +83,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopMemoryGuard?.()
   clearInterval(pollTimer)
   document.removeEventListener('visibilitychange', onVisible)
 })

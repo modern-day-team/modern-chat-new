@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { exceedsAutoLoadLimit } from '@/config/videoPreference'
+import { usePrefsStore } from '@/stores/prefs'
 
 /**
  * 现代视频播放器。
@@ -14,9 +16,107 @@ import { useAppI18n } from '@/composables/useAppI18n'
  * - 仍然按需加载：未点击前不绑定 src（零请求），16:9 占位不随列表跳动；
  * - 播放中无操作 2.6s 自动隐藏控制条，鼠标移动 / 键盘操作重新唤出。
  */
-const props = defineProps<{ src: string }>()
+const props = withDefaults(
+  defineProps<{
+    src: string
+    /** 原消息地址：区别于发送端本地 blob: 缓存地址，供自动加载确认远端大小。 */
+    sourceUrl?: string
+    autoLoadBytes?: number
+  }>(),
+  { sourceUrl: '', autoLoadBytes: undefined },
+)
 const { t } = useAppI18n()
+const prefs = usePrefsStore()
 const emit = defineEmits<{ (e: 'unsupported'): void }>()
+
+const autoLoadPending = ref(false)
+const autoLoading = ref(false)
+
+/** 未自动加载时重新开放手动加载；手动播放、已加载/失败及主动关闭不因偏好变化而中断。 */
+function allowAutoPrepare() {
+  if (!activated.value) autoLoadPending.value = false
+}
+
+function loadAutomatically() {
+  if (document.visibilityState !== 'visible' || autoLoadPending.value || autoLoading.value) return
+  if (!prefs.videoAutoLoad.enabled) return
+  if (props.autoLoadBytes != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)) return
+  autoLoadPending.value = true
+}
+
+function reevaluateAutoLoad() {
+  allowAutoPrepare()
+  loadAutomatically()
+}
+watch(() => prefs.videoAutoLoad.maxMB, reevaluateAutoLoad)
+watch(() => prefs.videoAutoLoad.enabled, reevaluateAutoLoad)
+watch(() => props.autoLoadBytes, reevaluateAutoLoad)
+watch(() => props.src, () => {
+  activated.value = false
+  autoLoadPending.value = false
+  autoLoading.value = false
+  failed.value = false
+  current.value = 0
+  duration.value = 0
+  bufferedEnd.value = 0
+  waiting.value = false
+  loadAutomatically()
+})
+
+/**
+ * 无尺寸时只发 HEAD 证明是否可加载，不拉取媒体正文；任一失败都保留手动播放。
+ * 若有上传前已确认的大小，则以该字节数直接决定，不因切换阈值重新下载大视频。
+ */
+async function prepareAutomatically() {
+  const token = props.src
+  if (autoLoading.value || activated.value || failed.value) return
+  autoLoadPending.value = false
+  if (document.visibilityState !== 'visible' || !prefs.videoAutoLoad.enabled) return
+  if (props.autoLoadBytes != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)) return
+  autoLoading.value = true
+  const confirmedSize = props.autoLoadBytes
+  let measuredSize = confirmedSize != null && confirmedSize > 0 ? confirmedSize : null
+  if (confirmedSize == null) {
+    const controller = new AbortController()
+    const timeout = window.setTimeout(() => controller.abort(), 10_000)
+    try {
+      const response = await fetch(props.sourceUrl || props.src, {
+        method: 'HEAD',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      const declaredLength = Number(response.headers.get('content-length'))
+      if (
+        response.ok &&
+        response.headers.get('content-length') !== null &&
+        Number.isFinite(declaredLength) &&
+        declaredLength > 0
+      ) {
+        measuredSize = declaredLength
+      }
+    } catch {
+      measuredSize = null
+    } finally {
+      window.clearTimeout(timeout)
+    }
+  }
+  if (props.src !== token) return
+  autoLoading.value = false
+  if (
+    measuredSize != null &&
+    document.visibilityState === 'visible' &&
+    !activated.value &&
+    !exceedsAutoLoadLimit(prefs.videoAutoLoad, measuredSize)
+  ) {
+    activate(false)
+  }
+}
+
+const onPageVisibility = () => {
+  if (document.visibilityState === 'visible') loadAutomatically()
+  else autoLoadPending.value = false
+}
 
 /**
  * 解码失败（code 3）或容器/编码不被支持（code 4）时通知上层：
@@ -82,22 +182,25 @@ function hideControlsNow() {
   if (playing.value) controlsVisible.value = false
 }
 
-/** 首次交互：绑定 src 并自动播放 */
-function activate() {
+/** 首次交互或自动加载：绑定 src；仅点击时自动播放。 */
+function activate(withSound = true) {
   if (activated.value) return
   activated.value = true
+  autoLoadPending.value = false
   failed.value = false
-  // 下一帧再 play：等 src 绑定完成
-  requestAnimationFrame(() => {
-    void videoEl.value?.play().catch(() => undefined)
-  })
+  if (withSound) {
+    // 下一帧再 play：等 src 绑定完成
+    requestAnimationFrame(() => {
+      void videoEl.value?.play().catch(() => undefined)
+    })
+  }
 }
 
 function toggle() {
   const v = videoEl.value
   if (!v) return
   if (!activated.value) {
-    activate()
+    activate(true)
     return
   }
   if (v.paused) void v.play().catch(() => undefined)
@@ -109,7 +212,7 @@ function retry() {
   activated.value = false
   current.value = 0
   duration.value = 0
-  requestAnimationFrame(() => activate())
+  requestAnimationFrame(() => activate(true))
 }
 
 function toggleMute() {
@@ -289,11 +392,18 @@ function onEnded() {
 
 onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('visibilitychange', onPageVisibility)
+  loadAutomatically()
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  document.removeEventListener('visibilitychange', onPageVisibility)
   if (hideTimer) clearTimeout(hideTimer)
+})
+
+watch(autoLoadPending, (pending) => {
+  if (pending) void prepareAutomatically()
 })
 </script>
 
@@ -315,7 +425,7 @@ onBeforeUnmount(() => {
       class="mc-video__media"
       :src="activated ? props.src : undefined"
       playsinline
-      preload="none"
+      :preload="activated ? 'auto' : 'none'"
       @loadedmetadata="onLoadedMeta"
       @timeupdate="onTimeUpdate"
       @progress="onProgress"
@@ -334,7 +444,7 @@ onBeforeUnmount(() => {
       type="button"
       class="mc-video__cover"
       :aria-label="t('message.videoPlay')"
-      @click.stop="activate"
+      @click.stop="activate(true)"
     >
       <span class="mc-video__cover-play" aria-hidden="true">
         <svg width="20" height="20" viewBox="0 0 24 24">
@@ -345,6 +455,16 @@ onBeforeUnmount(() => {
     </button>
 
     <!-- 缓冲中 -->
+    <button
+      v-else-if="autoLoading"
+      type="button"
+      class="mc-video__cover"
+      :aria-label="t('message.videoPlay')"
+      @click.stop="activate(true)"
+    >
+      <span class="mc-video__cover-hint">{{ t('common.loading') }}</span>
+    </button>
+
     <span v-else-if="waiting && !failed" class="mc-video__spinner" aria-hidden="true" />
 
     <!-- 播放失败 -->
