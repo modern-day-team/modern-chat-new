@@ -396,7 +396,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 ## 11. 与后端的契约边界
 
 - **类型**：`web/src/types/proto.ts` 与 `server/internal/model/view.go` 一一对应（字段名、类型、枚举值），改一侧必须改另一侧
-- **WS 帧**：`proto.ts` 的 `ClientFrame` / `ServerFrame` 对应后端 `ws/dispatch.go` 的上下行处理
+- **WS 帧**：`proto.ts` 的 `ClientFrame` / `ServerFrame` 对应后端 `ws/dispatch.go` 的上下行处理；`contracts/ws-frames.json` 是两端共享的金样本，`contracts/ws-frames.schema.json` 用 JSON Schema 约束它的结构，CI 里 `npm run check:contracts` 逐帧校验（字段类型/必填/枚举/多余字段/时间格式）。注意 `read` / `typing` / `recall` / `reaction` 在两个方向形状不同，schema 用 `C_` / `S_` 前缀分开定义
 - **错误**：后端返回 `{ error, code? }`，前端 `core/network/http.ts` 归一化成 `ApiError`；中文错误在 `i18n/errors.ts` 中映射为英文。`fetch` 的网络层异常统一包装成「网络连接失败」，非 401 的失败**不会**清登录态（只有 401 才清 token 并跳登录，且带 `?redirect=` 回到原页面）
 - **客户端标识**：`core/network/http.ts` 统一在 REST 请求头与 WS 握手 query 里带 `X-Client-Platform` / `X-Client-Type` / `X-Client-Version`（Web 固定 `web` / `browser` / 包版本）；服务端据此在会话列表里区分设备。桌面 / 移动构建改为自己的标识即可，无需改后端
 - **会话管理**：`authApi.sessions()` / `authApi.revokeSession(id)` 对应 `GET` / `DELETE /api/me/sessions`；撤销当前设备时前端自行清 token 并断 WS
