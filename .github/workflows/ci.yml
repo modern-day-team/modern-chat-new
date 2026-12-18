@@ -70,6 +70,16 @@ jobs:
       - name: go vet
         working-directory: server
         run: go vet ./...
+      # 依赖与标准库漏洞扫描：source 模式只报「代码实际调用到」的漏洞，
+      # 避免间接依赖的一堆未触达 CVE 把门禁刷成噪音。
+      # 版本固定（不用 @latest）：扫描器自己升级不应改变门禁口径。
+      # 已知修复路径：标准库漏洞靠 server/go.mod 的 go 指令（1.26.12+），
+      # 模块漏洞靠 go get 升级对应 require。
+      - name: 依赖漏洞扫描（govulncheck）
+        working-directory: server
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
       - name: go test（单元测试，含竞态检测）
         working-directory: server
         run: go test -race ./...

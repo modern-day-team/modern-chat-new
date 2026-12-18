@@ -672,6 +672,21 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - 未配置 `GATEKEEPER_ACCESS_KEY` 时工作流直接失败，拒绝自动合并（fail-closed）；配置后下一次 PR 事件自动生效。
 - 执行异常（网络 / 模型返回不合 schema）在 `--ci` 下降级放行，但会在评论与 `--json` 里标记，需人工复核。
 
+### 9.4 依赖与标准库漏洞扫描（govulncheck）
+
+`server` job 在 `go vet` 之后执行 `govulncheck@v1.11.0 ./...`，发现问题直接让 job 失败，属合并门禁的一部分。
+
+- **为什么固定版本**：扫描器自身升级不应改变门禁口径；升级 `govulncheck` 要单独走 PR 并在描述里说明新增了哪类检测。
+- **为什么用默认 source 模式**：它只报「代码实际调用到」的漏洞。模块清单里有几十个间接依赖，用 `-scan=module` 会把从未被调用的 CVE 也刷进来，门禁很快会被人习惯性绕过。
+- **修复路径**：报 `Standard library` 时升 `server/go.mod` 的 `go` 指令（CI 的 `setup-go` 读的就是 `go-version-file`，升它等于升 CI 工具链）；报具体模块时 `go get <module>@<fixed>` 后 `go mod tidy`。
+- **本地复现**：
+  ```bash
+  cd server
+  go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  ```
+- **首次接入结果（2026-12-18）**：扫出 5 个标准库漏洞（GO-2026-7037 / 7039 / 7049 / 7051 / 7052，受影响路径含 `net/http`、`mime/multipart`、`golang.org/x/net` 的 HTTP/2 实现），均在 `go 1.26.12` 与 `golang.org/x/net@v0.64.0` 修复；现已升到该版本并复扫为 `No vulnerabilities found`。
+- **注意**：`govulncheck` 依赖 `vuln.go.dev` 的在线数据库，内网或断网构建机会直接失败；这类环境应在 CI（有外网）里跑，而不是把扫描塞进离线发版脚本。
+
 ## 10. Agent WASM 工具沙箱（agentd）
 
 `agentd` 是独立于主服务的工具执行进程，只承载 Agent 的 WASM 工具（当前白名单 `echo`），避免模型工具执行占用 Hub 的 CPU / 内存。主服务通过 `AGENTD_ADDR` + `AGENTD_TOKEN` 调它；未配置时 `sandbox_echo` 直接返回「agentd 未配置」，内置的 `conv_search` / `conv_send` 不受影响。
