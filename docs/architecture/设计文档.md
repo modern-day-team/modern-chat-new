@@ -41,7 +41,7 @@
 - 插件沙箱 + 描述式 UI + 权限白名单 + 上传/URL 安装 + 同名升级 + TypeScript 服务端转译
 - 界面：中 / 英文切换、亮 / 暗 / 跟随系统主题、区域可拖拽调宽与抽屉形态、PWA、桌面通知 / Web Push
 - 运维：维护模式、登录失败锁定、注册邀请码、敏感词、Prometheus 指标、数据库备份、孤儿文件清理
-- **端到端加密（E2EE，会话级可选）**：X25519 身份密钥 + 每会话 AES-256-GCM 对称密钥，服务端只存密文；设计与降级矩阵见 §13.28
+- **端到端加密（E2EE，默认开启）**：每会话 AES-256-GCM 对称密钥（默认启用并由服务端托管，全局开关 `e2ee.enabled` 可关闭），密文以 `enc1.` 信封随消息传输；旧 X25519 身份包装为兼容路径；设计与降级矩阵见 §13.28
 - **登录增强**：两步验证 2FA（TOTP / 邮箱码 / 恢复码，全部登录路径统一接入）、扫码登录、登录会话管理、SSO 聚合登录与站长转让
 - **Agent 运行时**：流式会话 Agent、审计哈希链、内置工具与人类审批、WASM 沙箱 `agentd`、MCP 外部工具源、端侧 Agent（E2EE 会话）、Agent 市场深链与跨会话定时任务（§13.31–§13.40）
 - **消息可靠分发**：`message_outbox` 同事务写入 + 后台 worker 至少一次投递、死信查询与重放、有界异步队列；单实例拓扑决策见 ADR-0001
@@ -781,7 +781,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **修复：`FRONTEND_URL` 解析为空导致找回密码 panic**：`FRONTEND_URL=","` 或全空白项时 `FrontendURLs` 为空，`Forgot` 取 `[0]` 越界；现在 `config.Load` 直接返回错误并提示至少配置一个来源。
 
 ### 13.5 多端接入（2026-11-23）
-- **定位**：`Modernchat-new` 是项目组核心项目；`Modernchat-desktop`（Tauri 2）、`Modernchat-mobile`（Flutter）、SSO、Hub 均可独立运行，但都是本项目的组件。新增 `docs/ops/客户端接入指南.md` 作为跨端接入总入口。
+- **定位**：`Modernchat-new` 是项目组核心项目；`Modernchat-desktop`（Tauri 2）、`Modernchat-mobile`（Kuikly/KMP）、SSO、Hub 均可独立运行，但都是本项目的组件。新增 `docs/ops/客户端接入指南.md` 作为跨端接入总入口。
 - **CORS**：新增 `middleware/cors.go`，按 `FRONTEND_URL` 白名单精确回显 `Access-Control-Allow-Origin`（不回 `*`，因带凭据），预检 `OPTIONS` 直接 204；装在限流之前，避免预检被认证接口的 10/min 误伤。与 WS Origin 白名单共用同一配置。
 - **登录会话**：JWT claims 增加 `sid`（128 位随机）；`user_sessions` 表（迁移 0033）只存 sid 不存 token。会话行由 `Auth` / WS 握手**首次见到时 lazy 落库**，因此密码 / 2FA / 扫码 / SSO / 迁移 7 处签发点无需改动；扫码登录的客户端归属也由桌面端首次请求自动带对。老 token 无 sid 时跳过会话校验（兼容存量登录态）。
 - **单设备下线**：`GET /api/me/sessions` 列出各端会话，`DELETE /api/me/sessions/:id` 撤销该 sid 并踢对应 WS（`Hub.KickSession`），不影响其他设备；设置页账号卡片新增会话列表（L3，低频、仅本人）。
@@ -957,13 +957,14 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **预签名直传限长**：`Presigner` 新增 `PresignPost`，用 minio `PostPolicy.SetContentLengthRange(1, 类型上限)` 签 POST 表单；handler 在保留旧 PUT `uploadUrl` 的同时返回 `postUrl` / `postFields`，前端优先 POST multipart，签名失败则回退 multipart，不再回退无长度约束的 PUT。旧客户端仍走 PUT，但新前端与服务端同发时已闭合该风险。
 - **不变式**：REST 响应形状、错误文案与已发布契约不变；仅收紧权限与边界校验。
 
-### 13.28 端到端加密 E2EE（会话级可选，2026-12-13）
-**定位与威胁模型**：防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS 仍可在解锁状态下读取内存中的身份私钥）。本机不再明文持久化私钥，改用口令加密 blob + IndexedDB，降低静态窃取与旧 `localStorage` 副本泄露风险。E2EE 是**会话级 opt-in**：默认关闭，用户主动开启后该会话新消息走密文，历史明文消息不追溯加密。
+### 13.28 端到端加密 E2EE（会话级，2026-12-13；2026-12-16 起默认开启 + 服务端托管会话密钥）
+**定位与威胁模型**：设计目标为防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS 仍可在解锁状态下读取内存中的身份私钥）。本机不再明文持久化私钥，改用口令加密 blob + IndexedDB，降低静态窃取与旧 `localStorage` 副本泄露风险。2026-12-16 起调整为**默认开启**：新会话默认 `e2ee_enabled=1`，迁移 `0047_e2ee_escrow` 回填存量会话，管理端全局开关 `e2ee.enabled` 默认开。同时在原 X25519 身份密钥 + 逐成员包装（下文「兼容路径」）之外新增**方案 A 服务端托管会话密钥**：`GET /api/e2ee/conversations/:id/key` 对已验证成员直接返回明文 CK（`key`），换设备/新成员无需口令身份或逐人重发；此时服务端（管理员）凭托管密钥具备解密能力，后台群聊审查即依赖该能力。
 
 **密钥体系（实用版，非 Signal 双棘轮）**
-- **身份密钥 IK**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
-- **会话密钥 CK**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥，本地存 `mc_e2ee_ck_<convId>`。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
-- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。
+- **方案 A 托管 CK**：每个会话一把 32B 随机 AES-256 密钥，以 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`；主密钥取环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），格式为 32 字节 base64/hex。成员取钥时解封返回 `key`（base64url 无填充）；首次缺失时由服务端生成并封存。
+- **身份密钥 IK（兼容旧路径）**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
+- **会话密钥 CK（兼容旧路径）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥，本地存 `mc_e2ee_ck_<convId>`。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
+- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
 
 **服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
 | 能力 | 行为 |
@@ -979,7 +980,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 **已知限制（明确不做）**
 - 无前向保密 / 双棘轮：CK 泄露可解该会话全部历史；换设备靠恢复口令重新分发。
-- 群成员变更后，需任一在群且持有 CK 的成员为新人补发 wrappedCK。
+- 群成员变更：托管模式下新成员直接从 `GET /api/e2ee/conversations/:id/key` 取托管 CK，无需补发；兼容旧路径需任一在群且持有 CK 的成员为新人补发 wrappedCK。
 - 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
 - 解锁后私钥在内存中，XSS 仍可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。本地持久化已改为口令加密 blob，刷新后需重新解锁。
 - 备份 blob 仅恢复时用，口令离线派生，服务端无口令无法解密；口令丢失不可恢复。

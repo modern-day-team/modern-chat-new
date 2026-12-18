@@ -63,7 +63,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | 方法 路径 | 请求 | 响应 / 说明 |
 |---|---|---|
 | POST `/api/auth/register` | `{username, password, nickname, inviteCode?, email?, emailCode?}` | `{token, user}`；首个注册者自动成为站长。注册开关关闭→403；需邀请码→400；需邮箱验证时 `email`+`emailCode` 必填，验证码错→422；SMTP 未配置且要求验证→503（首账号豁免） |
-| POST `/api/auth/login` | `{username, password}` | `{token, user}`，并下发 `mc_auth` cookie。连续失败达阈值锁定（429），错误文案恒定不泄露账号是否存在 |
+| POST `/api/auth/login` | `{username, password}` | `{token, user}`，并下发 `mc_auth` cookie；开启 2FA 时只返回 `{twofa:true, ticket, method}`，需继续 `/api/auth/2fa/verify`。连续失败达阈值锁定（429），错误文案恒定不泄露账号是否存在 |
 | POST `/api/auth/logout` | — | `{ok:true}`；**免鉴权**，只清 cookie，不吊销 JWT、不踢 WS |
 | POST `/api/auth/forgot` | `{email}` | `{ok:true}`（无此邮箱也返回成功，防枚举） |
 | POST `/api/auth/reset` | `{token, newPassword}` | `{ok:true}`；`token_version+1` 全端失效 |
@@ -72,12 +72,12 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/auth/sso/start` | `?redirect=`（站内相对路径） | 302 → 聚合登录中心授权页 |
 | GET `/api/auth/sso/callback` | 中心回跳 `?code&state` | 校验 → 关联/建号 → 302 回 `/sso/callback?ticket&redirect` |
 | POST `/api/auth/sso/exchange` | `{ticket}` | `{token, user}`；开启 2FA 时返回 `{twofa:true,ticket,method}`，需继续 `/api/auth/2fa/verify`。**免鉴权**，票据一次性、5 分钟有效 |
-| POST `/api/auth/qr/start` | — | `{token, expiresAt}`；**免鉴权**。桌面端生成扫码会话（5 分钟），前端渲染成指向 `/app/qr/<token>` 的二维码 |
-| POST `/api/auth/qr/status` | `{token}` | `{status, token?, user?}`；**免鉴权**，桌面 2.5s 轮询（限流 60/min）。confirmed 一次性下发桌面 JWT |
+| POST `/api/auth/qr/start` | — | `{token, expiresAt, bind}`；**免鉴权**。桌面端生成扫码会话（5 分钟），前端渲染成指向 `/app/qr/<token>` 的二维码；同时下发 `mc_qr_bind` HttpOnly cookie（浏览器路径），响应体 `bind` 供 Tauri/原生客户端在 status body 回传 |
+| POST `/api/auth/qr/status` | `{token, bind?}` | `{status, token?, user?, twofa?, ticket?, method?}`；**免鉴权**，桌面 2.5s 轮询（限流 60/min）。发起方绑定校验：cookie 或 body `bind` 任一与 `start` 签发值一致，否则 confirmed 也作废返回 expired。confirmed 一次性下发桌面 JWT；开启 2FA 时改为返回 `{status:"confirmed", twofa:true, ticket, method}`，需继续 `/api/auth/2fa/verify` |
 | POST `/api/auth/qr/confirm` | `{token}` | `{ok:true}`；**需手机端 JWT**。授权桌面登录；二维码无效/过期→400 |
 | POST `/api/auth/migrate-login` | `{token, key}` | `{token, user}`；**免鉴权**，旧站迁移一次性票据（10 分钟），失败提示用原密码登录 |
-| POST `/api/auth/2fa/verify` | `{ticket, code}` | `{token, user}`；**免鉴权**。两步验证第二因子校验：6 位 = TOTP / 邮箱码（按开启方式），8 位十六进制（可带连字符）= 一次性恢复码；每票据最多试 5 次 |
-| POST `/api/auth/2fa/email-code` | `{ticket}` | `{ok:true, cooldownSeconds}`；**免鉴权**，登录两步验证阶段向本人邮箱发码（60s 冷却） |
+| POST `/api/auth/2fa/verify` | `{ticket, code}` | `{token, user}`；**免鉴权**。两步验证第二因子校验：6 位 = TOTP / 邮箱码（按开启方式），8 位十六进制（可带连字符）= 一次性恢复码；每票据最多 5 次校验尝试 |
+| POST `/api/auth/2fa/email-code` | `{ticket}` | `{ok:true, cooldownSeconds}`；**免鉴权**，登录两步验证阶段向本人邮箱发码（60s 冷却）；不消耗 verify 的 5 次尝试额度 |
 | GET `/api/me` | — | `User`（本人含 email / emailVerified） |
 | PATCH `/api/me` | `{nickname?, email?, avatar?, avatarThumb?, emailCode?}` | 更新后 `User`。换绑邮箱必须带 `emailCode`（发往新邮箱）；空串 `email`=解绑；avatar/avatarThumb 为 dataURL（服务端转存 Storage，DB 留 URL）或本站上传地址，空串清除。昵称/头像变更后广播 `user_change` |
 | POST `/api/me/email-code` | `{email}`（新邮箱） | `{ok:true, cooldownSeconds}`；被他人占用→409 |
@@ -233,19 +233,19 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 
 ### 8.2 端到端加密（E2EE）
 
-消息密文以 `content` 前缀 `enc1.` 自描述，**消息字段名零变更**；服务端只搬运公钥、加密备份与会话密钥封装，不接触私钥明文与消息正文。开关变化广播下行帧 `e2ee_state`。详细威胁模型与降级矩阵见设计文档 §13.28–§13.30。
+默认所有会话启用 E2EE（`conversations.e2ee_enabled` 默认 1，管理端全局开关 `e2ee.enabled` 默认开，显式设 `false` 时全部按明文处理）。消息密文以 `content` 前缀 `enc1.` 自描述，**消息字段名零变更**。服务端以**方案 A 托管会话密钥**：成员取 `key` 即可直接收发，换设备无需口令身份；服务端/管理员因此具备解密能力。开关变化广播下行帧 `e2ee_state`。详细威胁模型与降级矩阵见设计文档 §13.28–§13.30。
 
 | 方法 路径 | 权限 | 请求 / 响应 |
 |---|---|---|
 | PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：`publicKey` 为 base64url X25519（恰 32 字节），`backup` 为口令加密私钥 blob（≤8KB） |
 | GET `/api/e2ee/identity` | 登录 | `{backup, publicKey, registered}`：取自己的备份与已注册公钥 |
 | GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`；批量取公钥（≤500） |
-| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, found, fromPublicKey?, wrappedKey?}` |
+| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`；`enabled` 时直接返回托管会话密钥 `key`（base64url 32B，缺失则自动生成并封存） |
 | PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`；`fromPublicKey` 须等于调用者已注册公钥，目标须为本会话成员 |
 | PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥；写 `admin_audits` 并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：加密会话引用的 `/uploads/` 地址加入孤儿 GC 保护集（≤100） |
 
-降级口径：密文消息跳过敏感词 / chatcard 深校验 / 媒体归属；`@` 提及强制清空；会话预览固定 `[加密消息]`；消息搜索排除 `enc1.%`。以上接口共用按 UID 的 `e2ee` 限流（30 次/分）。
+降级口径：密文消息跳过敏感词 / chatcard 深校验 / 媒体归属；`@` 提及强制清空；会话列表密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`；消息搜索排除 `enc1.%`。客户端发送前用 CK 加密（AES-256-GCM，AAD `mc-e2ee|<convId>|<purpose>`，信封 `enc1.` + base64url(`[1][nonce12][ct]`)），接收遇 `enc1.` 解密；加密失败不得降级明文；加密媒体消息需上报 `protected-urls`。以上接口共用按 UID 的 `e2ee` 限流（30 次/分）。
 
 ### 8.3 Agent 运行时与定时任务
 

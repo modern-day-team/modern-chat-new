@@ -11,8 +11,8 @@ Modernchat-new is the project group's core (web chat platform); the other four r
 | **Modernchat-new (core)** | modern-chat-new | Go 1.26 + Vue 3 monorepo | The chat platform itself: REST / WS / plugins / E2EE / Agent / website / admin console | 5173, website 5174 / 8080 / 3306 | 0.14.0 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | Unified management panel: service registry & probing, update orchestration, unified admin backend, **OAuth Provider (unified login center)** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | Standalone SSO identity service: register/login, email codes, admin user management; can serve as the main repo's identity source without Hub | 5175 / 8090 / 3307 | 0.1.0 |
-| Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | Desktop client (QR login + minimal chat loop, tokens in OS keychain) | 1420 / — / — | 0.1.0 |
-| Modernchat-mobile | Modernchat-mobile | Flutter | Mobile client (Android / iOS, auth / chat / contacts / settings) | — / — / — | 1.0.0+1 |
+| Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | Desktop client (QR login + chat loop + media/calls/plugin host, tokens in OS keychain) | 1420 / — / — | 0.1.0 |
+| Modernchat-mobile | Modernchat-mobile | Kuikly/KMP (Android / H5) | Mobile client (login / conversations / chat / contacts, Android-first) | — / — / — | 1.0.0+1 |
 
 > Ports are development defaults for local alignment only. Randomized ports are safer in production (see the Ops manual); production values follow the deployment config.
 
@@ -56,7 +56,7 @@ The main repo supports three identity sources. **One main-repo instance should u
 
 1. Change contracts only in the main repo (Backend API Spec first, then golden samples and proto.ts), then copy to the client-side copies;
 2. Each copy lives next to a `*.sha256` fingerprint file; CI verifies "the copy was not hand-edited" — editing a copy without updating its fingerprint fails CI, preventing silent contract drift;
-3. Client tests consume the copies: desktop `src/core/network/ws.test.ts`, mobile `test/contract_frames_test.dart` read the JSON and assert field semantics;
+3. Client tests consume the copies: desktop `src/core/network/ws.test.ts`, mobile `shared/src/androidUnitTest/kotlin/com/modernchat/mobile/ContractFramesTest.kt` read the JSON and assert field semantics (mobile copy: `test/fixtures/contracts/ws_frames.json` + `ws_frames.sha256`);
 4. Golden samples are append-only in semantics: changing an existing field is a breaking change and requires version negotiation (§6) plus CHANGELOG entries on both ends.
 
 ## §4 Client capability matrix
@@ -66,10 +66,13 @@ Current implementation status per client (golden samples are the full contract; 
 | Capability | web | desktop | mobile |
 |---|---|---|---|
 | Core messaging loop (chat / typing / read / recall / edit) | ✅ | ✅ | ✅ |
-| reactions / delivery receipts / group admin / search & favorites | ✅ | — | — |
-| call.* voice / video signaling | ✅ | — | — |
-| Version negotiation `GET /api/client/version` | ✅ | ✅ | ✅ |
-| QR login | confirm side | initiator | confirm side |
+| reactions / delivery receipts / group admin / search & favorites | ✅ | ✅ | partial (reactions / search / forward; group admin & favorites pending `docs/sync-main-collaboration` branch merge) |
+| call.* voice / video signaling | ✅ | ✅ | — |
+| E2EE send/receive (`enc1.` envelope + escrowed key, enabled by default in core) | ✅ | ✅ | ✅ (Android AES-GCM; H5 placeholder) |
+| Agent messages / frames (`message_agent` / `agent.*` / `e2ee_state`) | ✅ full streaming | final message & on-device envelope display; streaming frames ignored | final message & on-device envelope display; streaming frames ignored |
+| Login 2FA second factor | password / QR / SSO paths | QR followed by second factor (TOTP/email/recovery) | password login second factor (TOTP/email/recovery) |
+| Version negotiation `GET /api/client/version` | ✅ | ✅ | — (identity headers only) |
+| QR login | confirm side | initiator (echoes `bind` + 2FA) | confirm side (Discover → Scan: paste link/ticket, calls `confirm` only) |
 | Client identity `X-Client-*` | ✅ | ✅ | ✅ |
 
 Flow for a new frame: main-repo golden sample → copy to client repos that need it and implement → update this table.
