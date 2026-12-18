@@ -3,6 +3,7 @@ package upload
 import (
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
@@ -10,7 +11,9 @@ import (
 
 type ownedMetaStorage struct{ *fakeStorageWithInspector }
 
-func (ownedMetaStorage) Owns(string) bool { return true }
+func (ownedMetaStorage) Owns(raw string) bool {
+	return !strings.Contains(raw, "..") && strings.HasPrefix(raw, "https://cdn.example.com/")
+}
 
 func TestUploadMetaReturnsOwnedObjectSize(t *testing.T) {
 	st := ownedMetaStorage{&fakeStorageWithInspector{&fakeStorage{statSize: 123456}}}
