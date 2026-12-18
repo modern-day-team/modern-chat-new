@@ -18,6 +18,7 @@ export default {
   },
   upload: {
     directFailed: '直传对象存储失败，且当前未开启服务器中转',
+    directNetworkFailed: '直传对象存储失败：上传地址无法连接，请检查加速域名与对象存储的跨域（CORS）配置',
     confirmFailed: '直传校验失败，文件可能未成功写入对象存储',
   },
   announcement: {
