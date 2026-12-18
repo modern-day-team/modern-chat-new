@@ -5,6 +5,7 @@ import { MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { exceedsAutoLoadLimit } from '@/config/videoPreference'
 import { usePrefsStore } from '@/stores/prefs'
+import { uploadApi } from '@/core/network/endpoints'
 
 /**
  * 现代视频播放器。
@@ -79,8 +80,33 @@ watch([() => props.src, () => props.sourceUrl], ([src, source], [previousSrc, pr
   loadAutomatically()
 })
 
+function isSameOriginMediaUrl(target: string): boolean {
+  if (target.startsWith('/')) return true
+  try {
+    return new URL(target).origin === window.location.origin
+  } catch {
+    return false
+  }
+}
+
+async function requestMediaSize(target: string, signal: AbortSignal): Promise<number | null> {
+  try {
+    if (isSameOriginMediaUrl(target)) {
+      const response = await fetch(target, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal })
+      const length = Number(response.headers.get('content-length'))
+      if (response.ok && response.headers.get('content-length') !== null && Number.isFinite(length) && length > 0) return length
+      return null
+    }
+    // 对象存储的 CORS 常不暴露 Content-Length；由已鉴权的后端代查大小，不拉媒体正文。
+    const result = await uploadApi.meta(target)
+    return Number.isFinite(result.size) && result.size > 0 ? result.size : null
+  } catch {
+    return null
+  }
+}
+
 /**
- * 无尺寸时只发 HEAD 证明是否可加载，不拉取媒体正文；任一失败都保留手动播放。
+ * 无尺寸时先证明大小再加载，任一失败都保留手动播放。
  * 若有上传前已确认的大小，则以该字节数直接决定，不因切换阈值重新下载大视频。
  */
 async function prepareAutomatically() {
@@ -97,23 +123,7 @@ async function prepareAutomatically() {
     autoLoading.value = true
     const timeout = window.setTimeout(() => controller.abort(), 10_000)
     try {
-      const response = await fetch(props.sourceUrl || props.src, {
-        method: 'HEAD',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: controller.signal,
-      })
-      const declaredLength = Number(response.headers.get('content-length'))
-      if (
-        response.ok &&
-        response.headers.get('content-length') !== null &&
-        Number.isFinite(declaredLength) &&
-        declaredLength > 0
-      ) {
-        measuredSize = declaredLength
-      }
-    } catch {
-      measuredSize = null
+      measuredSize = await requestMediaSize(props.sourceUrl || props.src, controller.signal)
     } finally {
       window.clearTimeout(timeout)
       if (activeCheck === controller) {
@@ -384,6 +394,15 @@ function onLoadedMeta() {
   const v = videoEl.value
   if (!v) return
   duration.value = Number.isFinite(v.duration) ? v.duration : 0
+  // 不自动播放时，部分 Chrome/Android 只加载元数据，画布会停在黑帧；
+  // 轻跳到首帧附近的可解码位置，复用浏览器自身绘制，不额外下载海报。
+  if (!playing.value && v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0) {
+    try {
+      v.currentTime = Math.min(0.01, v.duration / 2)
+    } catch {
+      /* 元数据刚就绪的个别 WebView 还不接受 seek，保留占位即可 */
+    }
+  }
 }
 
 function onTimeUpdate() {

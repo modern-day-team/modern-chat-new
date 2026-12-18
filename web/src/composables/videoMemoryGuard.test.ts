@@ -56,14 +56,16 @@ describe('页面 JS 堆保险', () => {
   }
 
   it.each([
-    [PAGE_MEMORY_LIMIT_BYTES - 1, 4096],
-    [PAGE_MEMORY_LIMIT_BYTES, 4096],
-    [PAGE_MEMORY_LIMIT_BYTES + 1, 4096],
-    [600 * MB_BYTES, 512],
-    [600 * MB_BYTES, 4096],
+    [PAGE_MEMORY_LIMIT_BYTES - 1, 4096, false],
+    [PAGE_MEMORY_LIMIT_BYTES, 4096, true],
+    [PAGE_MEMORY_LIMIT_BYTES + 1, 4096, true],
+    [600 * MB_BYTES, 512, true],
+    [600 * MB_BYTES, 4096, false],
+    [800 * MB_BYTES, 1024, false],
+    [Math.floor(1024 * MB_BYTES * 0.85), 1024, true],
   ])('按 2048 MB 或更低的实际堆上限判断：used=%d / limit=%d', (used, limitMB) => {
     expect(isPageMemoryExceeded({ used, limit: limitMB * MB_BYTES })).toBe(
-      used >= PAGE_MEMORY_LIMIT_BYTES || used >= limitMB * MB_BYTES,
+      used >= Math.min(PAGE_MEMORY_LIMIT_BYTES, Math.floor(limitMB * MB_BYTES * 0.85)),
     )
   })
 

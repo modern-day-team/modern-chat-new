@@ -11,6 +11,8 @@ import { useSiteStore } from '@/stores/site'
 import { usePrefsStore } from '@/stores/prefs'
 import { VIDEO_AUTOLOAD_DEFAULTS } from '@/config/videoPreference'
 import {
+  TAB_ID_KEY,
+  VIDEO_MEMORY_WARNING_KEY,
   clearVideoMemoryWarning,
   readVideoMemoryWarning,
   startVideoMemoryGuard,
@@ -30,7 +32,7 @@ let pollTimer: ReturnType<typeof setInterval> | undefined
 
 function sessionTabId(): string | null {
   try {
-    return sessionStorage.getItem('mc_video_memory_tab')
+    return sessionStorage.getItem(TAB_ID_KEY)
   } catch {
     return null
   }
@@ -59,7 +61,7 @@ onMounted(() => {
     persistWarning: (tab, maxMB) => {
       try {
         sessionStorage.setItem(
-          'mc_video_memory_warning',
+          VIDEO_MEMORY_WARNING_KEY,
           JSON.stringify({ tab, maxMB, createdAt: Date.now() }),
         )
         return true

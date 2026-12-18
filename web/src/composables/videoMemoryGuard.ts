@@ -12,7 +12,7 @@ export interface PageMemoryReading {
 const MEMORY_SAMPLE_MS = 5_000
 // 本页最后保存在标签页级，后台标签页刷新后仍可提示；不写入跨标签页的偏好或登录态。
 export const VIDEO_MEMORY_WARNING_KEY = 'mc_video_memory_warning'
-const TAB_ID_KEY = 'mc_video_memory_tab'
+export const TAB_ID_KEY = 'mc_video_memory_tab'
 
 function newTabID(): string {
   try {
@@ -42,11 +42,11 @@ export function readPageMemory(): PageMemoryReading | null {
   return { used, limit }
 }
 
-/** 堆上限小于 2 GB 的浏览器先到自身上限，仍需以实际可用上限为界限。 */
+/** 2 GB 为硬线；实际堆更小时留出 15% 余量，避免等到 OOM 已经发生才采样。 */
 export function isPageMemoryExceeded(reading: PageMemoryReading | null): boolean {
   if (reading === null) return false
   const { used, limit } = reading
-  return used >= limit || used >= PAGE_MEMORY_LIMIT_BYTES
+  return used >= Math.min(PAGE_MEMORY_LIMIT_BYTES, Math.floor(limit * 0.85))
 }
 
 export function readVideoMemoryWarning(tab: string | null): string | null {

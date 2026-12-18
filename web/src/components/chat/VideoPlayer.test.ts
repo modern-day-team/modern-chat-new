@@ -6,6 +6,8 @@ import { MB_BYTES } from '@/config/videoPreference'
 
 vi.mock('@/composables/useAppI18n', () => ({ useAppI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/i18n', () => ({ currentLang: () => 'zh-CN', setLang: vi.fn() }))
+const metaMedia = vi.hoisted(() => vi.fn())
+vi.mock('@/core/network/endpoints', () => ({ uploadApi: { meta: metaMedia } }))
 
 import VideoPlayer from './VideoPlayer.vue'
 import { usePrefsStore } from '@/stores/prefs'
@@ -26,6 +28,7 @@ describe('视频延迟加载与自动加载', () => {
     localStorage.clear()
     frames = []
     fetchMedia.mockReset()
+    metaMedia.mockReset()
     blobUrls.clear()
     play.mockClear()
     vi.stubGlobal('fetch', fetchMedia)
@@ -273,5 +276,39 @@ describe('视频延迟加载与自动加载', () => {
     await flushPromises()
     expect(fetchMedia).toHaveBeenCalledTimes(2)
     w.unmount()
+  })
+
+  it('跨域对象存储的 HEAD 被 CORS 挡住时，改用同源后端代查大小并自动加载', async () => {
+    metaMedia.mockResolvedValueOnce({ size: 4 * MB_BYTES })
+    const w = await mountVideo(undefined, {
+      sourceUrl: 'https://cdn.example.com/2026/12/a.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(metaMedia).toHaveBeenCalledWith('https://cdn.example.com/2026/12/a.mp4')
+    expect(w.src).toBe('/uploads/video.mp4')
+    expect(play).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('跨域对象存储经后端代查超过阈值时不加载，失败也保留手动入口', async () => {
+    metaMedia.mockResolvedValueOnce({ size: (15 * MB_BYTES) + 1 })
+    const tooBig = await mountVideo(undefined, {
+      sourceUrl: 'https://cdn.example.com/2026/12/big.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(tooBig.src).toBeNull()
+    tooBig.unmount()
+
+    metaMedia.mockRejectedValueOnce(new Error('network'))
+    const offline = await mountVideo(undefined, {
+      sourceUrl: 'https://cdn.example.com/2026/12/big.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(offline.src).toBeNull()
+    expect(offline.cover).not.toBeNull()
+    offline.unmount()
   })
 })

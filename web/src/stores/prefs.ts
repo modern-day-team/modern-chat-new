@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { currentLang, setLang as applyLang, type Lang } from '@/i18n'
@@ -278,13 +278,15 @@ export const usePrefsStore = defineStore('prefs', () => {
     applyTheme()
   }
 
-  window.addEventListener('storage', (event) => {
+  function onVideoAutoLoadStorage(event: StorageEvent) {
     if (event.key === VIDEO_AUTOLOAD_KEY || event.key === null) {
       const next = readVideoAutoLoad()
       videoAutoLoad.value.enabled = next.enabled
       videoAutoLoad.value.maxMB = next.maxMB
     }
-  })
+  }
+  window.addEventListener('storage', onVideoAutoLoadStorage)
+  onScopeDispose(() => window.removeEventListener('storage', onVideoAutoLoadStorage))
 
   /** 三态循环：跟随系统 → 亮 → 暗 */
   function cycleTheme() {

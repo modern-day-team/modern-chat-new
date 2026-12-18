@@ -55,7 +55,7 @@ if (!ctx) throw new Error('MessageRow 必须在 MessagePane 内使用（缺 mess
 const mediaSrc = useUploadCacheUrl(() => props.msg.content)
 const videoAutoLoad = useVideoAutoLoadStore()
 function videoAutoLoadBytesFor(message: Message): number | undefined {
-  return videoAutoLoad.sizeFor(message.id, message.clientMsgId)
+  return videoAutoLoad.sizeFor(message, auth.user?.id)
 }
 
 /**

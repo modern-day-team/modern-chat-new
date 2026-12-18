@@ -1,22 +1,24 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
+import type { Message } from '@/types/proto'
 
-/** 已确认上传字节数的消息；仅在本页保留，不作为新的服务端消息字段。 */
+/**
+ * 本端发送时已确认的上传字节数；仅在本页保留，不作为新的服务端消息字段。
+ * 只认当前用户自己发送的消息，绝不信任对端可复用的 clientMsgId。
+ */
 export const useVideoAutoLoadStore = defineStore('video-auto-load', () => {
   const sizes = ref(new Map<string, number>())
+  const ownKey = (clientMsgId: string) => `own:${clientMsgId}`
 
-  function sizeFor(messageId: number, clientMsgId?: string): number | undefined {
-    return clientMsgId ? sizes.value.get(clientMsgId) : sizes.value.get(String(messageId))
+  function sizeFor(message: Pick<Message, 'senderId' | 'clientMsgId'>, viewerId: number | undefined): number | undefined {
+    if (!viewerId || message.senderId !== viewerId || !message.clientMsgId) return undefined
+    return sizes.value.get(ownKey(message.clientMsgId))
   }
 
-  function record(messageId: number, clientMsgId: string | undefined, size: number, confirmed = false) {
-    if (!Number.isFinite(size) || size <= 0) return
-    const existing = sizeFor(messageId, clientMsgId)
-    if (!confirmed && existing != null) return
-    if (clientMsgId) sizes.value.set(clientMsgId, size)
-    // 乐观消息获服务端 id 后仍可按新 id 查到，不依赖本地上传缓存是否被清理。
-    if (messageId > 0) sizes.value.set(String(messageId), size)
+  function recordOwn(clientMsgId: string | undefined, size: number) {
+    if (!clientMsgId || !Number.isFinite(size) || size <= 0) return
+    sizes.value.set(ownKey(clientMsgId), size)
   }
 
-  return { sizes, sizeFor, record }
+  return { sizes, sizeFor, recordOwn }
 })

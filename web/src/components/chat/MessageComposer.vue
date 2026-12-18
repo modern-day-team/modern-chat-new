@@ -340,7 +340,7 @@ async function onVideoChange(e: Event) {
   try {
     const r = await mediaApi.upload('video', file, file.name || 'video.mp4')
     const sent = await sendMediaMsg(convId, 'video', r.url)
-    if (sent) videoAutoLoad.record(sent.id, sent.clientMsgId, file.size)
+    if (sent) videoAutoLoad.recordOwn(sent.clientMsgId, file.size)
   } catch (err) {
     void MessagePlugin.error(te(err))
   } finally {

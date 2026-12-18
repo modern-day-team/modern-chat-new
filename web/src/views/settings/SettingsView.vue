@@ -682,7 +682,6 @@ function stepVideoAutoLoadSizeValue(direction: 1 | -1) {
   ) {
     return
   }
-  videoSizeDraft.value = ''
   applyVideoAutoLoad(prefs.videoAutoLoad.enabled, stepVideoAutoLoadSize(prefs.videoAutoLoad.maxMB, direction))
 }
 
@@ -696,6 +695,8 @@ function confirmVideoAutoLoadSize() {
 function cancelVideoAutoLoadSize() {
   pendingVideoAutoLoad = null
   confirmLargeVideoLoad.value = false
+  videoSizeDraft.value = String(prefs.videoAutoLoad.maxMB)
+  videoSizeError.value = ''
 }
 
 function onLangChange(v: string) {
@@ -1024,7 +1025,7 @@ function goBack() {
                 inputmode="decimal"
                 min="1"
                 max="1024"
-                step="1"
+                step="0.1"
                 :value="videoSizeDraft"
                 :disabled="videoAutoLoadBusy"
                 :aria-invalid="Boolean(videoSizeError)"
