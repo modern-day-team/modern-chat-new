@@ -1281,45 +1281,42 @@ func (u *Updater) restartInstance() bool {
 	if unit == "" {
 		// 裸机 / nohup 部署没有 systemd 单元：SIGTERM 之后无人拉起进程，
 		// 服务会永久下线。这里只提示，绝不向自身发信号。
-		u.log("%s", "!! 未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
+		u.log("%s", "!! 更新失败：未识别到 systemd 单元，已跳过自动重启；请手动重启进程以加载新版本")
 		return false
 	}
 
-	// 确认会真正重启（连接会被断开）后，先广播一条提示再动手。
-	// 放在 unit == "" 早退之后：那条路径不会重启，广播会变成误导。
-	u.notifyBeforeRestart()
+	// 重启提示只在「确认重启会被执行」之后广播：任何失败分支都不得广播，
+	// 否则客户端会收到「即将重启」而服务其实没重启。
 
-	// 方式 1：直接 systemctl restart（以 root 运行时可用）。
+	// 方式 1：systemctl --no-block restart（以 root 运行时可用）。
+	// 必须用 --no-block：阻塞式 restart 会让当前进程随单元一起被终止，
+	// 既拿不到退出码，也无法在确认重启被接受之后再广播提示。
 	reason := ""
 	{
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		out, err := u.run(ctx, u.rootDir, "systemctl", "restart", unit)
+		out, err := u.run(ctx, u.rootDir, "systemctl", "--no-block", "restart", unit)
 		cancel()
 		if err == nil {
+			// 重启任务已被 systemd 接受：先广播提示，再留给 main 的 500ms 投递时间。
+			u.notifyBeforeRestart()
 			u.log("%s", "==> 已通过 systemctl 重启 systemd 单元："+unit)
 			return true
 		}
 		reason = tail(out, err)
 	}
 
-	// 方式 2/3：服务以非 root 运行时 systemctl 会被 systemd 拒绝（Access denied）。
+	// 方式 2：服务以非 root 运行时 systemctl 会被 systemd 拒绝（Access denied）。
 	// 主机侧 sudoers 白名单放行本 unit 的 restart 后，可用 sudo -n 重试。
-	// --no-block 版本让 systemctl 客户端在单元被停掉之前先返回成功，
-	// 避免客户端随单元一起被杀、拿不到退出码而误判为失败。
 	if sudo := u.which("sudo"); sudo != "" {
-		for _, args := range [][]string{
-			{"-n", "systemctl", "restart", unit},
-			{"-n", "systemctl", "--no-block", "restart", unit},
-		} {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			out, err := u.run(ctx, u.rootDir, sudo, args...)
-			cancel()
-			if err == nil {
-				u.log("%s", "==> 已通过 sudo systemctl 重启 systemd 单元："+unit)
-				return true
-			}
-			reason = tail(out, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := u.run(ctx, u.rootDir, sudo, "-n", "systemctl", "--no-block", "restart", unit)
+		cancel()
+		if err == nil {
+			u.notifyBeforeRestart()
+			u.log("%s", "==> 已通过 sudo systemctl 重启 systemd 单元："+unit)
+			return true
 		}
+		reason = tail(out, err)
 	} else {
 		reason = "未找到 sudo 可执行文件"
 	}
@@ -1329,13 +1326,15 @@ func (u *Updater) restartInstance() bool {
 	u.log("%s", "==> systemctl 重启不可用（"+reason+"），改用进程自重启：发送 SIGTERM 优雅停机，由 systemd（Restart=always）拉起新二进制")
 	if p, perr := os.FindProcess(os.Getpid()); perr == nil {
 		if serr := p.Signal(syscall.SIGTERM); serr != nil {
-			u.log("!! 发送 SIGTERM 失败：%v", serr)
+			u.fail("更新失败：发送 SIGTERM 失败：%v", serr)
 			return false
 		}
 	} else {
-		u.log("!! 获取自身进程句柄失败：%v", perr)
+		u.fail("更新失败：获取自身进程句柄失败：%v", perr)
 		return false
 	}
+	// 信号已发出，进程会被 systemd 拉起：此时才广播重启提示。
+	u.notifyBeforeRestart()
 	// 优雅停机通常 1–2 秒完成；保留兜底强退，避免信号被忽略时新版本永不上线。
 	time.Sleep(20 * time.Second)
 	os.Exit(0)
@@ -1348,10 +1347,16 @@ func (u *Updater) restartInstance() bool {
 // 让前端停止等待自动重连、直接展示手动重启提示。
 func (u *Updater) markRestartSkipped() {
 	u.mu.Lock()
+	// 自动重启失败时 restartInstance 已用 fail() 把任务落到 failed，
+	// 这里不得再覆盖成 restart_skipped（调用方是「失败就调用本函数」的写法）。
+	if u.phase == "failed" {
+		u.mu.Unlock()
+		return
+	}
 	u.phase = "restart_skipped"
 	u.busy = false
 	u.mu.Unlock()
-	u.log("%s", "!! 新版本已安装，但需要手动重启服务后才会生效（当前未识别到可自动重启的方式）")
+	u.log("%s", "!! 更新失败：新版本已安装，但需要手动重启服务后才会生效（当前未识别到可自动重启的方式）")
 }
 
 // ==================== 源码模式 ====================

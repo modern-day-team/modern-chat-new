@@ -125,7 +125,10 @@ export const useWsStore = defineStore('ws', () => {
         // 服务更新重启前的系统通知：连接随后会断开并自动重连。
         // toast 是本地 UI 状态，不受 WebSocket 断开影响。
         void MessagePlugin.info({
-          content: frame.message || '服务器即将重启更新，您的连接会暂时断开。',
+          // 兜底文案只在服务端漏传 message/类型不对时使用，避免把非字符串直接渲染进 DOM
+          content: typeof frame.message === 'string' && frame.message
+            ? frame.message
+            : '服务器即将重启更新，您的连接会暂时断开。',
           duration: 8000,
         })
         break
