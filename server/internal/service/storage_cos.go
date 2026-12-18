@@ -32,11 +32,6 @@ type COSStorage struct {
 	host       string // 桶域名（虚拟主机风格 host），用于历史直连地址改写
 	secretID   string // 仅用于签发浏览器直传凭据（POST policy / 预签名 URL）
 	secretKey  string
-	// uploadBase 是浏览器直传（POST 表单）的目标域名：配置了加速域名
-	// （publicBase）就用加速域名，没配则回退桶默认域名，避免把桶源站域名
-	// 暴露给浏览器。POST 表单签名只覆盖 policy，换域名不影响验签；
-	// 预签名 PUT 的签名覆盖 host，仍只能打桶域名。
-	uploadBase string
 	now        func() time.Time // 可注入时钟，单测断言固定时间下的签名
 }
 
@@ -82,15 +77,10 @@ func newCOSStorage(cfg StorageConfig) (*COSStorage, error) {
 		base = "https://" + base
 	}
 
-	// 直传目标域名：base 已包含「配了加速域名用加速域名、没配用桶域名」的
-	// 兜底逻辑（见上），浏览器直传沿用同一域名。
-	uploadBase := base
-
 	return &COSStorage{
 		client: client, bucket: bucket, region: region, publicBase: base, host: host,
 		// 凭据只用于签发浏览器直传凭据；日常读写仍由 AuthorizationTransport 现签。
 		secretID: cfg.AccessKey, secretKey: cfg.SecretKey, now: time.Now,
-		uploadBase: uploadBase,
 	}, nil
 }
 
