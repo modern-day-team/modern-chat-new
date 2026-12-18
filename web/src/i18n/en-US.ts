@@ -971,6 +971,7 @@ export default {
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN domain (recommended)',
     storagePublicBaseHint: 'e.g. https://cdn.example.com; file URLs use this domain, falling back to Endpoint/Bucket only when blank',
+    storagePublicBaseWarn: 'Without a CDN domain, an attack can rapidly consume your traffic or balance; without a traffic or balance cap this may cause losses. DDoS and CC attacks are usually large-scale, so configuring this domain is strongly recommended.',
     uploadRelayFallback: 'Allow server relay when upload fails',
     uploadRelayFallbackHint: 'When enabled, files fall back to relaying through the business server if direct browser upload to object storage fails, consuming server bandwidth; when off, the upload fails with an error instead.',
     storageRestartHint:

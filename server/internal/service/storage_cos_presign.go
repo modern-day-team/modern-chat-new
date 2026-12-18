@@ -143,10 +143,23 @@ func cosPostSignature(secretKey, keyTime string, policyRaw []byte) (signKey, str
 	return signKey, stringToSign, signature
 }
 
-// cosPostEndpoint 返回浏览器 POST 表单的目标地址：桶域名的根路径。
+// cosPostEndpoint 返回浏览器 POST 表单的目标地址：uploadBase 的根路径。
 // 不能用对象 URL：POST Object 的路径就是 "/"，key 由表单字段决定。
+//
+// policy 里写的是 bucket、签名只覆盖 policy，所以换域名不影响验签；
+// 但这只对 POST 成立：预签名 PUT 的签名覆盖了 host，只能打桶域名，换域名会 403。
 func (s *COSStorage) cosPostEndpoint() string {
-	return "https://" + s.host + "/"
+	base := strings.TrimSpace(s.uploadBase)
+	if base == "" {
+		// 未配置加速域名（或单测直接构造结构体）时回退桶默认域名。
+		host := strings.TrimSpace(s.host)
+		if host == "" {
+			return ""
+		}
+		host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+		base = "https://" + host
+	}
+	return strings.TrimRight(base, "/") + "/"
 }
 
 // PresignPost 为浏览器签发带 content-length-range 的 COS 表单直传凭据。
@@ -157,10 +170,10 @@ func (s *COSStorage) PresignPost(ctx context.Context, key, contentType string, m
 	if strings.TrimSpace(s.secretID) == "" || strings.TrimSpace(s.secretKey) == "" {
 		return "", nil, ErrPresignNotSupported
 	}
-	// host 为空时 cosPostEndpoint 会拼出 "https:///"：policy 与签名都合法，
+	// endpoint 为空说明直传域名没配上：policy 与签名都合法，
 	// 但浏览器会在真正上传时以网络错误失败，表现为「presign 成功、上传必然失败」。
 	// 在签发阶段就明确判为不支持，让调用方回退服务器中转。
-	if strings.TrimSpace(s.host) == "" {
+	if s.cosPostEndpoint() == "" {
 		return "", nil, ErrPresignNotSupported
 	}
 	ttl = clampPresignTTL(ttl)

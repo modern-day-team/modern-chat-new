@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -114,5 +115,29 @@ func TestLocalStoragePublicURL(t *testing.T) {
 	l.baseURL = "/media"
 	if got := l.PublicURL("/2026/01/abc.jpg"); got != "/media/2026/01/abc.jpg" {
 		t.Fatalf("PublicURL = %q", got)
+	}
+}
+
+func TestRewriteUploadOriginSwapsHostKeepsPathAndQuery(t *testing.T) {
+	u := &url.URL{Scheme: "https", Host: "bucket.s3.example.com", Path: "/", RawQuery: "x=1&y=2"}
+	if got, want := rewriteUploadOrigin(u, "https://cdn.example.com/"), "https://cdn.example.com/?x=1&y=2"; got != want {
+		t.Fatalf("rewriteUploadOrigin = %q, want %q", got, want)
+	}
+	// 未配置加速域名：保持对象存储默认地址不变。
+	if got, want := rewriteUploadOrigin(u, ""), "https://bucket.s3.example.com/?x=1&y=2"; got != want {
+		t.Fatalf("空 uploadBase 应原样返回, got %q, want %q", got, want)
+	}
+	// 非法 uploadBase：同样回退默认地址，不生成半成品 URL。
+	if got, want := rewriteUploadOrigin(u, "not a url"), "https://bucket.s3.example.com/?x=1&y=2"; got != want {
+		t.Fatalf("非法 uploadBase 应原样返回, got %q, want %q", got, want)
+	}
+}
+
+func TestUploadOriginExtractsSchemeAndHost(t *testing.T) {
+	if got := uploadOrigin("https://cdn.example.com/path/"); got != "https://cdn.example.com" {
+		t.Fatalf("uploadOrigin = %q", got)
+	}
+	if got := uploadOrigin("cdn.example.com"); got != "" {
+		t.Fatalf("缺少协议时 uploadOrigin 应返回空串, got %q", got)
 	}
 }
