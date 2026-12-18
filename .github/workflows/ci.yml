@@ -118,6 +118,35 @@ jobs:
         working-directory: web
         run: npm run build
 
+  e2e:
+    name: 前端 E2E（Playwright 冒烟）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 安装依赖
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: 安装 Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      # 冒烟跑在 vite dev server 上（Playwright 自己拉起，见 playwright.config.ts），
+      # /api 全部用 page.route 打桩，因此不需要 MySQL 与后端进程。
+      - name: E2E 冒烟
+        working-directory: web
+        run: npm run test:e2e
+      - name: 失败时上传 trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-trace
+          path: web/test-results
+          retention-days: 7
+
   website:
     name: 官网（website）
     runs-on: ubuntu-latest

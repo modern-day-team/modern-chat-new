@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import UnoCSS from 'unocss/vite'
@@ -72,5 +72,11 @@ export default defineConfig(({ mode }) => ({
         },
       },
     },
+  },
+  test: {
+    // 只跑 src 下的 Vitest 单测；e2e/ 是 Playwright 浏览器冒烟（npm run test:e2e），
+    // 默认的 include 会匹配到 *.spec.ts，导致两个 runner 互相抢同一批用例。
+    include: ['src/**/*.test.ts'],
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },
 }))

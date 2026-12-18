@@ -102,3 +102,8 @@ web/dist.old/
 # ===== 本地压缩包 / 导出快照（勿入库）=====
 *.zip
 server-examples/**/*.wasm
+
+# ===== Playwright（前端 E2E 产物）=====
+web/test-results/
+web/playwright-report/
+web/blob-report/

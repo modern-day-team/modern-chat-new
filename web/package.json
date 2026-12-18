@@ -14,7 +14,8 @@
     "lint:oxlint": "oxlint . --fix",
     "lint:eslint": "eslint . --fix --cache",
     "format": "prettier --write --experimental-cli src/",
-    "test": "vitest run --pool=forks"
+    "test": "vitest run --pool=forks",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@noble/curves": "^2.5.0",
@@ -28,6 +29,7 @@
     "vue-virtual-scroller": "^3.0.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.56.1",
     "@tsconfig/node24": "^24.0.5",
     "@types/node": "^24.13.4",
     "@types/qrcode": "^1.5.6",

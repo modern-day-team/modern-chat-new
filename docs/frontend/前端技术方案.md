@@ -389,7 +389,16 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - 网络层与重连退避 / 安全跳转（`core/network/*.test.ts`）
 - 格式化 / 下载 / 本地缓存 / 浮层与反馈控件 / 通话逻辑 / 深链解析
 
-质量门禁为 `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + 构建。新增功能或修复缺陷时应补对应 spec，不再只依赖类型检查（历史上 `PluginDrawer` 的 `v-model` 绑定问题就是类型检查放行、真机点击才发现的）。
+**浏览器级冒烟（Playwright）**：`npm run test:e2e`，配置见 `web/playwright.config.ts`，用例在 `web/e2e/`。
+
+- **只验证 happy-dom 覆盖不到的失败面**：应用能否在真浏览器启动（模块加载顺序、样式入口、顶层 `await`、`index.html` 内联脚本）、路由守卫是否真的重定向、启动过程有没有未捕获异常。这类问题会让页面白屏，而单测全绿。
+- **不依赖后端与 MySQL**：所有 `/api/**` 用 `page.route` 打桩，`/ws` 用 `page.routeWebSocket` 直接关闭。因此 CI 不需要起服务栈，也不会因为库里的数据不同而忽红忽绿。真实落库/双端加密这类场景属于集成测试的另一层，不放进这个 job。
+- **跑在 vite dev server 上**（Playwright 自动拉起，端口 5199）：冒烟要回答的是「源码能否在浏览器里跑起来」，用 dev server 比先 build 再 preview 快几十秒。
+- **两个坑**：① `vite` 的 base 是 `/app/`，`baseURL` 必须带上，否则 `/login` 落到站点根；② 本机 Node 解析 `localhost` 优先 `::1`，`webServer.url` 用 `127.0.0.1` 会一直等不到就绪。
+- CI 的 `e2e` job 独立于 `web` job（浏览器安装单独缓存，失败时上传 trace 供回放）。
+- Vitest 的 `include` 收窄为 `src/**/*.test.ts`（见 `vite.config.ts` 的 `test` 段），否则默认规则会匹配 `e2e/*.spec.ts`，两个 runner 抢同一批用例导致 `npm test` 直接失败。
+
+质量门禁为 `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + 构建（+ CI 的 `npm run test:e2e`）。新增功能或修复缺陷时应补对应 spec，不再只依赖类型检查（历史上 `PluginDrawer` 的 `v-model` 绑定问题就是类型检查放行、真机点击才发现的）。
 
 ---
 

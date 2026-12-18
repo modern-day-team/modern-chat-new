@@ -347,7 +347,16 @@ These two modules are the **only** allowed entry points; new pages must not re-i
 
 **Status**: the frontend now has Vitest automated tests (`npm test` runs `vitest run --pool=forks`; under Node 26 the default threads pool hangs, so forks is required). There are 26 spec files covering E2EE crypto & on-device Agent envelopes, conversation ordering/backfill, message rules/virtual-list item reuse/merge-forward snapshots/plugin market, plugin sandbox/permissions/UI description validation, network layer/reconnect/safe redirect, formatting/download/local cache/overlay controls/call logic/deep-link parsing.
 
-Quality gates are `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + build. Add a spec when fixing a bug or adding a feature instead of relying on type checking alone (historically `PluginDrawer`'s `v-model` bug passed type checks and only surfaced on real clicks).
+**Browser-level smoke (Playwright)**: `npm run test:e2e`, configured in `web/playwright.config.ts`, cases in `web/e2e/`.
+
+- **Only verifies failure modes happy-dom cannot cover**: whether the app boots in a real browser (module load order, style entry, top-level `await`, inline scripts in `index.html`), whether route guards really redirect, and whether startup throws uncaught errors. These cause a blank page while unit tests stay green.
+- **No backend or MySQL dependency**: all `/api/**` requests are stubbed with `page.route`, and `/ws` is closed via `page.routeWebSocket`. CI therefore needs no service stack and stays deterministic regardless of database contents. Real persistence / dual-end encryption scenarios belong to another integration layer and stay out of this job.
+- **Runs on the vite dev server** (launched by Playwright, port 5199): smoke answers "does the source boot in a browser", and the dev server is tens of seconds faster than build + preview.
+- **Two gotchas**: (1) vite's base is `/app/`, so `baseURL` must include it or `/login` lands at the site root; (2) local Node resolves `localhost` to `::1` first, so `webServer.url` set to `127.0.0.1` never becomes ready.
+- The CI `e2e` job is separate from the `web` job (browser install cached separately, trace uploaded on failure for replay).
+- Vitest's `include` is narrowed to `src/**/*.test.ts` (see the `test` section in `vite.config.ts`); otherwise the default pattern matches `e2e/*.spec.ts` too, and the two runners fight over the same specs, making `npm test` fail outright.
+
+Quality gates are `npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + build (+ CI's `npm run test:e2e`). Add a spec when fixing a bug or adding a feature instead of relying on type checking alone (historically `PluginDrawer`'s `v-model` bug passed type checks and only surfaced on real clicks).
 
 ---
 

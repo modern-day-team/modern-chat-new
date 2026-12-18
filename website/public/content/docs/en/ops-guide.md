@@ -645,6 +645,7 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.9.2` f
 - Head-branch cleanup runs in `delete-merged-branch.yml` after `AI PR Review` via `workflow_run`, with a 6-hour scheduled fallback. Do not make the Auto Merge job poll for the merge, or its own in-progress check keeps the PR UNSTABLE.
 - `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper, Merge Authorization plus the four CI jobs, so project-member PRs merge automatically. Native required approvals are 0; admins keep a break-glass bypass.
 - The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
+- The `e2e` job runs the frontend Playwright smoke (`web/e2e/`): all `/api` calls are stubbed and no MySQL or backend process is needed; it only checks "the app boots in a real browser + unauthenticated access control + no uncaught errors". On failure it uploads the trace from `web/test-results`, replay locally with `npx playwright show-trace <zip>`. **New jobs are not in the required ruleset by default**; add it to the repository Ruleset's required checks for it to actually block merges
 
 ### 9.3 CodeQL code scanning
 
