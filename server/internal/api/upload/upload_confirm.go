@@ -205,6 +205,8 @@ func (h *UploadHandler) Confirm(c *gin.Context) {
 	key := strings.TrimSpace(req.Key)
 	// consume 是原子的「取出并作废」：并发 confirm 只有一个能拿到凭据，
 	// 因此即便有人并发重放同一个 key，下游 HEAD 也只会发生一次。
+	// 取到凭据即作废，后续任何校验失败（含下方参数不一致）都需要重新 presign，
+	// 这是「一次性凭据」的必然结果，换来的是单 key 下游 HEAD 上限为 1。
 	issued, state := h.issued.consume(key)
 	if state == issuedExpired {
 		httpx.Fail(c, http.StatusBadRequest, "上传凭据已过期，请重新上传")
