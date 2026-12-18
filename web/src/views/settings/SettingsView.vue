@@ -3,6 +3,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiTag from '@/components/ui/UiTag.vue'
 import SettingsRow from '@/components/ui/SettingsRow.vue'
 import SettingsSegmented from '@/components/ui/SettingsSegmented.vue'
@@ -61,6 +62,15 @@ import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
 import { PANE_DEFAULTS, PANE_LIMITS, useLayoutStore, type PaneKey } from '@/stores/layout'
 import { usePrefsStore, type Theme } from '@/stores/prefs'
+import {
+  VIDEO_AUTOLOAD_CONFIRM_MB,
+  VIDEO_AUTOLOAD_DEFAULTS,
+  VIDEO_AUTOLOAD_MAX_MB,
+  VIDEO_AUTOLOAD_MIN_MB,
+  requiresVideoAutoLoadConfirmation,
+  stepVideoAutoLoadSize,
+  videoAutoLoadSizeTenths,
+} from '@/config/videoPreference'
 import { useWsStore } from '@/stores/ws'
 
 const router = useRouter()
@@ -75,6 +85,7 @@ const { t, te } = useAppI18n()
 // ===== 锚点导航（≥1200px 双栏，窄屏隐藏）=====
 const settingsSections = [
   'appearance',
+  'video-loading',
   'notifications',
   'layout',
   'account-profile',
@@ -130,6 +141,7 @@ const navGroups = computed<Array<{ title: string; items: SettingsNavItem[] }>>((
     title: t('settings.navPersonalization'),
     items: [
       { id: 'appearance', label: t('settings.navAppearance') },
+      { id: 'video-loading', label: t('settings.videoAutoLoad') },
       { id: 'notifications', label: t('settings.navNotifications') },
       { id: 'layout', label: t('settings.navLayout') },
     ],
@@ -596,6 +608,97 @@ function onThemeChange(v: string) {
   prefs.setTheme(v as Theme)
 }
 
+const videoSizeDraft = ref(String(prefs.videoAutoLoad.maxMB))
+const videoSizeError = ref('')
+const videoAutoLoadBusy = ref(false)
+const videoAutoLoadMessage = ref('')
+const confirmLargeVideoLoad = ref(false)
+let pendingVideoAutoLoad: { enabled: boolean; maxMB: number } | null = null
+let videoSaveMessageTimer: number | undefined
+
+watch(
+  () => prefs.videoAutoLoad.maxMB,
+  (maxMB) => {
+    videoSizeDraft.value = String(maxMB)
+    videoSizeError.value = ''
+  },
+)
+
+function onVideoAutoLoadSizeInput(event: Event) {
+  videoSizeDraft.value = (event.target as HTMLInputElement).value
+  videoSizeError.value = ''
+}
+
+function saveVideoAutoLoad(enabled: boolean, maxMB: number) {
+  videoAutoLoadBusy.value = true
+  const saved = prefs.setVideoAutoLoad({ enabled, maxMB })
+  videoAutoLoadBusy.value = false
+  videoSizeDraft.value = String(prefs.videoAutoLoad.maxMB)
+  videoAutoLoadMessage.value = saved
+    ? t('settings.videoAutoLoadSaved')
+    : t('settings.videoAutoLoadSaveFailed')
+  window.clearTimeout(videoSaveMessageTimer)
+  videoSaveMessageTimer = window.setTimeout(() => (videoAutoLoadMessage.value = ''), 3600)
+  if (!saved) void MessagePlugin.error(t('settings.videoAutoLoadSaveFailed'))
+}
+
+function applyVideoAutoLoad(enabled: boolean, maxMB: number) {
+  if (videoAutoLoadBusy.value) return
+  const next = { enabled, maxMB }
+  const saved = prefs.videoAutoLoad
+  if (
+    maxMB >= VIDEO_AUTOLOAD_MIN_MB &&
+    maxMB <= VIDEO_AUTOLOAD_MAX_MB &&
+    requiresVideoAutoLoadConfirmation(next, saved)
+  ) {
+    pendingVideoAutoLoad = next
+    confirmLargeVideoLoad.value = true
+    return
+  }
+  saveVideoAutoLoad(enabled, maxMB)
+}
+
+function submitVideoAutoLoadSize() {
+  if (videoAutoLoadBusy.value) return
+  const raw = videoSizeDraft.value.trim()
+  const tenths = /^[+]?\d+(?:\.\d)?$/.test(raw) ? videoAutoLoadSizeTenths(Number(raw)) : null
+  if (tenths === null) {
+    videoSizeError.value = t('settings.videoAutoLoadInvalid', {
+      min: VIDEO_AUTOLOAD_MIN_MB,
+      max: VIDEO_AUTOLOAD_MAX_MB,
+    })
+    return
+  }
+  videoSizeError.value = ''
+  applyVideoAutoLoad(prefs.videoAutoLoad.enabled, tenths / 10)
+}
+
+function stepVideoAutoLoadSizeValue(direction: 1 | -1) {
+  const tenths = videoAutoLoadSizeTenths(prefs.videoAutoLoad.maxMB)
+  if (
+    tenths === null ||
+    (tenths === VIDEO_AUTOLOAD_MIN_MB * 10 && direction < 0) ||
+    (tenths === VIDEO_AUTOLOAD_MAX_MB * 10 && direction > 0)
+  ) {
+    return
+  }
+  applyVideoAutoLoad(prefs.videoAutoLoad.enabled, stepVideoAutoLoadSize(prefs.videoAutoLoad.maxMB, direction))
+}
+
+function confirmVideoAutoLoadSize() {
+  const pending = pendingVideoAutoLoad
+  pendingVideoAutoLoad = null
+  confirmLargeVideoLoad.value = false
+  if (pending) saveVideoAutoLoad(pending.enabled, pending.maxMB)
+}
+
+function cancelVideoAutoLoadSize() {
+  pendingVideoAutoLoad = null
+  confirmLargeVideoLoad.value = false
+  videoSizeDraft.value = String(prefs.videoAutoLoad.maxMB)
+  videoSizeError.value = ''
+}
+
 function onLangChange(v: string) {
   void prefs.setLang(v === 'zh-CN' ? 'zh-CN' : 'en-US')
 }
@@ -657,6 +760,7 @@ function startCooldown(sec: number) {
 }
 
 onBeforeUnmount(stopCodeTimer)
+onBeforeUnmount(() => window.clearTimeout(videoSaveMessageTimer))
 
 async function sendChangeCode() {
   if (codeSending.value || codeCooldown.value > 0) return
@@ -877,6 +981,77 @@ function goBack() {
               <ChevronRightIcon class="settings-link-chevron" />
             </span>
           </SettingsRow>
+        </section>
+
+        <!-- 视频加载偏好：仅保存在当前浏览器，调整上限可即时作用于尚未加载的消息。 -->
+        <section id="video-loading" class="settings-card settings-section">
+          <h2 class="settings-card__title">{{ t('settings.videoAutoLoad') }}</h2>
+          <SettingsRow :title="t('settings.videoAutoLoad')" :description="t('settings.videoAutoLoadHint')">
+            <UiSwitch
+              :value="prefs.videoAutoLoad.enabled"
+              :disabled="videoAutoLoadBusy"
+              :aria-label="t('settings.videoAutoLoad')"
+              @change="applyVideoAutoLoad($event, prefs.videoAutoLoad.maxMB)"
+            />
+          </SettingsRow>
+          <SettingsRow
+            :title="t('settings.videoAutoLoadSize')"
+            :description="
+              t('settings.videoAutoLoadSizeHint', {
+                min: VIDEO_AUTOLOAD_MIN_MB,
+                max: VIDEO_AUTOLOAD_MAX_MB,
+                default: VIDEO_AUTOLOAD_DEFAULTS.maxMB,
+                warn: VIDEO_AUTOLOAD_CONFIRM_MB,
+              })
+            "
+            last
+          >
+            <form class="video-autoload-form" novalidate @submit.prevent="submitVideoAutoLoadSize">
+              <label class="video-autoload-form__label" :for="'video-autoload-size'">
+                {{ t('settings.videoAutoLoadSize') }}
+              </label>
+              <UiButton
+                variant="text"
+                size="small"
+                :disabled="videoAutoLoadBusy || prefs.videoAutoLoad.maxMB <= VIDEO_AUTOLOAD_MIN_MB"
+                @click="stepVideoAutoLoadSizeValue(-1)"
+              >
+                −
+              </UiButton>
+              <input
+                id="video-autoload-size"
+                class="video-autoload-form__input"
+                type="number"
+                inputmode="decimal"
+                min="1"
+                max="1024"
+                step="0.1"
+                :value="videoSizeDraft"
+                :disabled="videoAutoLoadBusy"
+                :aria-invalid="Boolean(videoSizeError)"
+                :aria-describedby="videoSizeError ? 'video-autoload-size-error' : undefined"
+                @input="onVideoAutoLoadSizeInput"
+              />
+              <span aria-hidden="true">{{ t('settings.videoAutoLoadMB') }}</span>
+              <UiButton
+                variant="text"
+                size="small"
+                :disabled="videoAutoLoadBusy || prefs.videoAutoLoad.maxMB >= VIDEO_AUTOLOAD_MAX_MB"
+                @click="stepVideoAutoLoadSizeValue(1)"
+              >
+                +
+              </UiButton>
+              <UiButton variant="outline" size="small" :disabled="videoAutoLoadBusy" type="submit">
+                {{ t('common.save') }}
+              </UiButton>
+              <p v-if="videoSizeError" id="video-autoload-size-error" class="video-autoload-form__error" role="alert">
+                {{ videoSizeError }}
+              </p>
+            </form>
+          </SettingsRow>
+          <p class="video-autoload-status" role="status" aria-live="polite">
+            {{ videoAutoLoadMessage }}
+          </p>
         </section>
 
         <!-- 桌面通知 -->
@@ -1360,6 +1535,16 @@ function goBack() {
 
       </div>
     </div>
+    <UiDialog
+      :visible="confirmLargeVideoLoad"
+      :header="t('settings.videoAutoLoadWarningTitle')"
+      :cancel-btn="t('common.cancel')"
+      :confirm-btn="{ content: t('settings.videoAutoLoadContinue'), theme: 'primary' }"
+      @confirm="confirmVideoAutoLoadSize"
+      @close="cancelVideoAutoLoadSize"
+    >
+      {{ t('settings.videoAutoLoadWarningBody') }}
+    </UiDialog>
   </div>
 </template>
 
@@ -1797,9 +1982,61 @@ function goBack() {
     margin-left: auto;
   }
 
-  .settings-actions {
+.settings-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+}
+.video-autoload-form {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.video-autoload-form__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.video-autoload-form__input {
+  width: 76px;
+  height: 30px;
+  padding: 3px 6px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.video-autoload-form__input[aria-invalid='true'] {
+  border-color: var(--td-error-color);
+}
+.video-autoload-form__error {
+  flex-basis: 100%;
+  text-align: right;
+  color: var(--td-error-color);
+  font-size: var(--mc-fs-sm);
+}
+.video-autoload-status {
+  min-height: 1.5em;
+  padding-top: 8px;
+  font-size: var(--mc-fs-sm);
+  color: var(--td-text-color-secondary);
+}
+@media (max-width: 768px) {
+  :deep(.settings-row__control) {
+    width: 100%;
+  }
+  .video-autoload-form {
     justify-content: flex-start;
-    flex-wrap: wrap;
   }
 }
 </style>

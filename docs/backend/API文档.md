@@ -188,6 +188,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/upload?kind=image\|audio\|sticker\|file\|video` | multipart `file` | `{kind, size, url}`。上限：图片 8MB / 语音 5MB / 表情 2MB / 群文件 20MB / 视频 30MB（后台可配）。**按文件头判真实类型**（伪装扩展名→400）；流式处理；每用户 10 次/分 |
 | POST `/api/upload/presign` | `{kind,name,size,contentType}` | 对象存储直传凭据；本地存储 `{supported:false}`。S3 返回 `{supported:true,key,publicUrl,contentType,expiresIn,uploadUrl,postUrl?,postFields?,preferredMethod?}`；**新客户端优先用 `postUrl`+`postFields` 发 POST multipart**（policy 签 `content-length-range=[1,类型上限]`，`file` 字段最后）；`uploadUrl` 是无长度约束的 PUT 兼容字段，仅供旧客户端 |
 | GET `/uploads/<年>/<月>/<文件名>` | — | 静态文件。**必须登录**（Bearer 或同源 `mc_auth` cookie）；未登录 401、封禁 403；维护模式非管理员不可访问；`Cache-Control: private`。S3 模式新文件由桶/CDN 直出 |
+| GET `/api/upload/meta?url=` | 本站对象存储 URL（≤1024 字符） | `{size}`（字节）。须登录；`Storage.Owns` 归属校验，拒绝任意 URL 与本地 `/uploads/`；由服务端向对象存储查询，不读正文；不可查询/上游失败返回 400/502；每用户 120 次/10 秒。供自动加载视频在不支持浏览器跨域 HEAD 的对象存储上确认大小 |
 | GET `/api/conversations/:id/files` | — | `ConversationFile[]`（≤100，新→旧） |
 | POST `/api/conversations/:id/files` | `{name, url, size}` | `ConversationFile`；`url` 须属本站存储 |
 | DELETE `/api/files/:id` | — | `{ok:true}`；上传者本人或群主 |
