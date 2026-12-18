@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"time"
 
 	"gorm.io/gorm"
@@ -134,6 +135,35 @@ func (s *MessageOutboxStore) Fail(id uint64, attempts int, errMsg string) error 
 
 // OutboxMaxAttempts 是重试上限，供后台展示「毒消息」阈值。
 func OutboxMaxAttempts() int { return outboxMaxAttempts }
+
+// Backlog 返回待分发事件条数与最早一条的逾期时长。
+//
+// 就绪探针要的是**未缓存**的实时值，而 /api/metrics 那份统计带 60 秒 TTL，
+// 探针拿它会在 worker 挂掉后一分钟内继续报健康，因此这里单独一条查询。
+// 逾期时长以 next_attempt_at 计：退避中的事件到期时间在未来，按 0 处理，
+// 只有真正该发却迟迟没发的事件才会把「最老积压」推高。
+func (s *MessageOutboxStore) Backlog() (pending int64, oldest time.Duration, err error) {
+	if s == nil || s.db == nil {
+		return 0, 0, nil
+	}
+	var row struct {
+		Total  int64
+		Oldest sql.NullTime
+	}
+	err = s.db.Model(&model.MessageOutbox{}).
+		Where("status = ?", outboxStatusPending).
+		Select("COUNT(*) AS total, MIN(next_attempt_at) AS oldest").
+		Scan(&row).Error
+	if err != nil {
+		return 0, 0, err
+	}
+	if row.Oldest.Valid {
+		if d := time.Since(row.Oldest.Time); d > 0 {
+			oldest = d
+		}
+	}
+	return row.Total, oldest, nil
+}
 
 // ListFailed 列出超过重试上限的死信事件（按 id 倒序，带上限防止全表扫描）。
 // 运营据此定位毒消息；前端按 message id / clientMsgId 去重，重放是安全的。

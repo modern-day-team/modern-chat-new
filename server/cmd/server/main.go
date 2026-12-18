@@ -389,6 +389,7 @@ func main() {
 		AutoUpdater:    autoScheduler,
 		SourceWatch:    sourceWatcher,
 		ServerPlugins:  serverPluginRuntime,
+		Outbox:         messageOutbox,
 	})
 
 	// 只设读头/空闲超时，不设 ReadTimeout / WriteTimeout：

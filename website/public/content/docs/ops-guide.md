@@ -191,6 +191,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 - `/api/auth/login` —— **管理员登录的唯一入口**，必须保留
 - `/api/site` —— 前端维护页要靠它拿站点名与文案
 - `/api/health`、`/api/version` —— 探活
+- `/api/livez`、`/api/readyz` —— 存活 / 就绪探针（就绪探针在维护模式下仍可用，摘流与维护是两件事）
 
 **标准流程**：
 
@@ -481,6 +482,16 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `gorm` | SQL 警告（参数已脱敏，不打印参数值） |
 
 - 健康检查：`GET /api/health`（无需鉴权）
+- 存活探针：`GET /api/livez`（无需鉴权），恒返回 `{"status":"ok"}`，**不访问数据库**。用途只有一个：判断进程是否还活着，值得被重启
+- 就绪探针：`GET /api/readyz`（无需鉴权），返回 200 表示可以接流量，503 表示应当摘流：
+  - `checks.database`：`ok` / `unreachable` / `unconfigured`（数据库 ping 失败即 503）
+  - `checks.outbox`：`{state,pending,oldestSeconds}`，`state=lagging` 表示最早一条待分发事件已逾期超过 5 分钟（worker 停摆或事件持续失败），此时 503；未启用 outbox 的降级环境不输出该检查项，也不会因此判失败
+  - 探针单次检查有 2 秒超时，数据库卡死时快速返回 503 而不是把探针一起拖到超时
+  - 典型配置：systemd 用 `ExecStartPost`/`systemd-notify` 之外的 HTTP 探针交由上层（Caddy/Nginx/K8s）调用；K8s 用 `livenessProbe: /api/livez`、`readinessProbe: /api/readyz`；docker-compose 的健康检查可继续用 `/api/health`
+  ```bash
+  curl -fsS http://127.0.0.1:8080/api/readyz || echo "未就绪，先看 outbox 与数据库"
+  ```
+  注意 `/api/readyz` 返回 503 时**不要**配成重启条件——数据库短暂不可用时重启只会让恢复更慢；重启条件应只看 `/api/livez`
 - 版本信息：`GET /api/version`
 - agentd：`GET /metrics`（Bearer）导出 `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`；Agent SLO 见 `modernchat_agent_slo_*`（runs/duration/first_token/tool_calls/approvals）。
 - Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签

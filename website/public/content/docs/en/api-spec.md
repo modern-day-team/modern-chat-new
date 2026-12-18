@@ -21,7 +21,7 @@ Single-instance Go service, module list:
 | Realtime | WebSocket pipeline (heartbeat, reconnect tolerance, fan-out, presence) |
 | Plugins | Upload / URL install (SSRF protection), enable/disable / uninstall, code serving, global takedown |
 | Admin | User pagination, ban / unban / reset password |
-| Ops | Health check `/api/health`, version `/api/version`, structured logs, three rate-limit tiers, one-command upgrade script |
+| Ops | Health check `/api/health`, liveness/readiness probes `/api/livez` `/api/readyz`, version `/api/version`, structured logs, three rate-limit tiers, one-command upgrade script |
 
 **Interface types**: REST (JSON, prefix `/api`) + WebSocket (`/ws`). File storage is optional — local disk or S3-compatible object storage (images / audio / video / group files / avatars); avatars are cropped to 256px + 64px data URLs by the frontend, decoded and saved through the current Storage server-side with only URLs kept in the DB, falling back to an id-derived color when not uploaded. No third-party dependencies (SMTP / Redis optional).
 
@@ -221,7 +221,9 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/update/auto/disable` | — | `{enabled:false}`; site owner only, no password needed (lowering a privilege is not gated); writes the audit `web_update_auto` |
 | GET `/api/admin/outbox/failed?limit=20` | admin / owner | `MessageOutbox[]`: dead-letter events that exceeded the 10-attempt retry limit, newest first, `limit` defaults to 20 (max 200). Fields `{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`; excludes `recipients_json` / `plugin_payload` to avoid leaking member snapshots and plugin data |
 | POST `/api/admin/outbox/:id/replay` | admin / owner | `{ok:true,replayed:true}`; only `failed` rows can be replayed: zeroes attempts, clears last_error, sets `next_attempt_at=now` back to `pending` for the next worker pass (at-least-once; frontends dedupe by message id / clientMsgId). Non-failed or missing rows return `{ok:false,replayed:false}`; writes audit `outbox_replay` |
-| GET `/api/health` | no auth | `{"status":"ok"}` (Nginx/container probes) |
+| GET `/api/health` | no auth | `{"status":"ok"}` (Nginx/container probes; equivalent to `livez`, kept for compatibility) |
+| GET `/api/livez` | no auth | `{"status":"ok"}`; **liveness probe**, touches no external dependency. A database hiccup should shed traffic, not restart the process |
+| GET `/api/readyz` | no auth | Readiness probe. `200 {"status":"ok","checks":{...}}`; `503 {"status":"unavailable","checks":{...},"error":"服务未就绪"}` when the database ping fails, the oldest outbox backlog exceeds 5 minutes, or the backlog query fails. `checks.database` is `ok` / `unreachable` / `unconfigured`; `checks.outbox` is `{state,pending,oldestSeconds}` with `state` in `ok` / `lagging` / `unreadable`, and the whole check is omitted where outbox is disabled (synchronous dispatch). Maintenance mode does not affect this endpoint |
 | GET `/api/version` | no auth | `{version, commit, buildTime}` (injected at build via ldflags; `go run` yields `dev/unknown`) |
 | GET `/api/metrics` | `Authorization: Bearer` required when `METRICS_TOKEN` is non-empty | Prometheus text format |
 
@@ -451,7 +453,7 @@ HTTP status + `{"error": "<Chinese message>"}`. Messages are shown to users dire
 - Message persistence (debug): conv/msg/sender/type/length, **never the content**
 - Slow queries: GORM `SlowThreshold=200ms` logs a warning
 - panics: Recover middleware → 500 + error-level with stack
-- Health check `GET /api/health`, no auth
+- Health check `GET /api/health`, no auth; liveness `GET /api/livez` (no dependencies) and readiness `GET /api/readyz` (DB ping + 5-minute outbox backlog threshold) are also unauthenticated
 - Agent SLO: `modernchat_agent_slo_runs_total{status}` / `run_duration_seconds_sum|count` / `first_token_seconds_sum|count` / `tool_calls_total` / `approvals_total` — process-local atomic counters with no high-cardinality labels.
 - Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty
 
