@@ -6,6 +6,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import { exceedsAutoLoadLimit } from '@/config/videoPreference'
 import { usePrefsStore } from '@/stores/prefs'
 import { uploadApi } from '@/core/network/endpoints'
+import { acquireVideoMetaSlot } from '@/composables/videoMetaQueue'
 
 /**
  * 现代视频播放器。
@@ -33,11 +34,14 @@ const emit = defineEmits<{ (e: 'unsupported'): void }>()
 const autoLoadPending = ref(false)
 const autoLoading = ref(false)
 let activeCheck: AbortController | null = null
+let releaseMeta: (() => void) | null = null
 
 function cancelAutoPrepare() {
   autoLoadPending.value = false
   activeCheck?.abort()
   activeCheck = null
+  releaseMeta?.()
+  releaseMeta = null
   autoLoading.value = false
 }
 
@@ -68,7 +72,14 @@ watch([() => props.src, () => props.sourceUrl], ([src, source], [previousSrc, pr
     src.startsWith('blob:') &&
     src !== previousSrc
   ) {
-    if (!activated.value && !failed.value && prefs.videoAutoLoad.enabled) activate(false)
+    if (
+      !activated.value &&
+      !failed.value &&
+      prefs.videoAutoLoad.enabled &&
+      (props.autoLoadBytes == null || !exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes))
+    ) {
+      activate(false)
+    }
     return
   }
   activated.value = false
@@ -81,9 +92,9 @@ watch([() => props.src, () => props.sourceUrl], ([src, source], [previousSrc, pr
 })
 
 function isSameOriginMediaUrl(target: string): boolean {
-  if (target.startsWith('/')) return true
   try {
-    return new URL(target).origin === window.location.origin
+    const resolved = new URL(target, window.location.href)
+    return resolved.origin === window.location.origin && (resolved.protocol === 'http:' || resolved.protocol === 'https:')
   } catch {
     return false
   }
@@ -98,7 +109,7 @@ async function requestMediaSize(target: string, signal: AbortSignal): Promise<nu
       return null
     }
     // 对象存储的 CORS 常不暴露 Content-Length；由已鉴权的后端代查大小，不拉媒体正文。
-    const result = await uploadApi.meta(target)
+    const result = await uploadApi.meta(target, signal)
     return Number.isFinite(result.size) && result.size > 0 ? result.size : null
   } catch {
     return null
@@ -120,12 +131,19 @@ async function prepareAutomatically() {
   if (confirmedSize == null) {
     const controller = new AbortController()
     activeCheck = controller
-    autoLoading.value = true
-    const timeout = window.setTimeout(() => controller.abort(), 10_000)
+    const queued = acquireVideoMetaSlot(controller.signal)
+    releaseMeta = queued.cancel
+    let timeout: number | undefined
     try {
+      await queued.ready
+      autoLoading.value = true
+      if (controller.signal.aborted) return
+      timeout = window.setTimeout(() => controller.abort(), 10_000)
       measuredSize = await requestMediaSize(props.sourceUrl || props.src, controller.signal)
     } finally {
-      window.clearTimeout(timeout)
+      if (timeout !== undefined) window.clearTimeout(timeout)
+      queued.cancel()
+      if (releaseMeta === queued.cancel) releaseMeta = null
       if (activeCheck === controller) {
         activeCheck = null
         autoLoading.value = false
@@ -133,6 +151,7 @@ async function prepareAutomatically() {
     }
   }
   if (props.src !== token || failed.value) return
+  if (!prefs.videoAutoLoad.enabled || (measuredSize != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, measuredSize))) return
   if (
     measuredSize != null &&
     document.visibilityState === 'visible' &&
@@ -442,6 +461,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelAutoPrepare()
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('visibilitychange', onPageVisibility)
   if (hideTimer) clearTimeout(hideTimer)

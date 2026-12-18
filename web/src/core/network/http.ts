@@ -118,6 +118,8 @@ interface RequestOptions {
    * 不跳登录页——失败由调用方就地展示错误（票据失效 ≠ 会话失效）。
    */
   skipAuth?: boolean
+  /** 可取消的请求：仅取消本次调用，不伪造登录失效；调用方按 abort 区分放弃与网络错误。 */
+  signal?: AbortSignal
 }
 
 /**
@@ -176,8 +178,11 @@ function withTimeout<T>(
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   const token = opts.skipAuth ? '' : getToken()
   const ctrl = new AbortController()
+  const abortFromCaller = () => ctrl.abort()
+  opts.signal?.addEventListener('abort', abortFromCaller, { once: true })
   const run = async (): Promise<T> => {
     let res: Response
     try {
@@ -200,6 +205,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 
     // token 失效/被封禁：清登录态回登录页（skipAuth 的公开接口除外）
     if (res.status === 401 && !opts.skipAuth) {
+      if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       setToken('')
       unauthorizedHandler?.()
       redirectToLogin()
@@ -231,7 +237,9 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     }
     return data as T
   }
-  return withTimeout(run(), REQUEST_TIMEOUT, '请求超时，请稍后重试', ctrl)
+  return withTimeout(run(), REQUEST_TIMEOUT, '请求超时，请稍后重试', ctrl).finally(() =>
+    opts.signal?.removeEventListener('abort', abortFromCaller),
+  )
 }
 
 /**
@@ -314,6 +322,8 @@ export function keepalivePost(path: string): void {
 }
 
 export const http = {
+  getAbortable: <T>(path: string, query?: RequestOptions['query'], signal?: AbortSignal) =>
+    request<T>(path, { query, signal }),
   get: <T>(path: string, query?: RequestOptions['query']) => request<T>(path, { query }),
   upload,
   post: <T>(path: string, body?: unknown, opts?: { skipAuth?: boolean }) =>

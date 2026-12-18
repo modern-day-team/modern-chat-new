@@ -473,7 +473,7 @@ func New(d Deps) *gin.Engine {
 			// confirm 单独一个桶：它每次都会向对象存储发 HEAD 请求，跟普通上传共用一个桶时
 			// 既能被拿来打满上传配额，也会让 HEAD 风暴直接压在业务服务器上。
 			uploadConfirmLimit := middleware.RateLimit(newLimiter("upload-confirm", 30, 10), middleware.KeyByUID)
-			uploadMetaLimit := middleware.RateLimit(newLimiter("upload-meta", 120, 20), middleware.KeyByUID)
+			uploadMetaLimit := middleware.RateLimit(newLimiter("upload-meta", 120, 10), middleware.KeyByUID)
 			authed.POST("/upload", uploadLimit, uploadH.Upload)
 			// 服务端代查对象存储大小：给自动加载视频判断阈值用（外链直发 HEAD 常被 CORS 拦）。
 			authed.GET("/upload/meta", uploadMetaLimit, uploadH.Meta)

@@ -58,8 +58,10 @@ describe('视频延迟加载与自动加载', () => {
   })
 
   async function flushPromises() {
+    await Promise.resolve()
+    await nextTick()
     for (let n = 0; n < 6; n++) {
-      await Promise.resolve()
+      await new Promise((resolve) => setTimeout(resolve, 0))
       await nextTick()
     }
     await nextTick()
@@ -285,7 +287,7 @@ describe('视频延迟加载与自动加载', () => {
       autoLoadBytes: undefined,
     })
     await flushPromises()
-    expect(metaMedia).toHaveBeenCalledWith('https://cdn.example.com/2026/12/a.mp4')
+    expect(metaMedia).toHaveBeenCalledWith('https://cdn.example.com/2026/12/a.mp4', expect.any(AbortSignal))
     expect(w.src).toBe('/uploads/video.mp4')
     expect(play).not.toHaveBeenCalled()
     w.unmount()
@@ -310,5 +312,69 @@ describe('视频延迟加载与自动加载', () => {
     expect(offline.src).toBeNull()
     expect(offline.cover).not.toBeNull()
     offline.unmount()
+  })
+
+  it('协议相对 URL 与页面同源才直连 HEAD；外部域名走后端', async () => {
+    metaMedia.mockResolvedValueOnce({ size: 4 * MB_BYTES })
+    fetchMedia.mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '4096' } }))
+    const local = await mountVideo(undefined, { sourceUrl: '/uploads/local.mp4', autoLoadBytes: undefined })
+    await flushPromises()
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    expect(metaMedia).not.toHaveBeenCalled()
+    expect(local.src).toBe('/uploads/video.mp4')
+    local.unmount()
+
+    const http = await mountVideo(undefined, {
+      sourceUrl: '//cdn.example.com/2026/12/a.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(metaMedia).toHaveBeenCalledWith('//cdn.example.com/2026/12/a.mp4', expect.any(AbortSignal))
+    expect(http.src).toBe('/uploads/video.mp4')
+    http.unmount()
+  })
+
+  it('大视频从远端换成 Blob 别名仍必须遵守阈值，不能绕过', async () => {
+    const w = await mountVideo({ enabled: true, maxMB: 10 }, { autoLoadBytes: 12 * MB_BYTES })
+    await flushPromises()
+    expect(w.src).toBeNull()
+    w.props.src = URL.createObjectURL(new Blob(['large local video']))
+    await flushPromises()
+    expect(w.video.getAttribute('src')).toBeNull()
+    w.unmount()
+  })
+
+  it('卸载取消正在等待名额的检查，不留下网络请求或击中下一个组件', async () => {
+    const signals: AbortSignal[] = []
+    const targets: string[] = []
+    metaMedia.mockImplementation((_target: string, signal: AbortSignal) => new Promise((resolve) => {
+      targets.push(_target)
+      signals.push(signal)
+      signal?.addEventListener('abort', () => resolve({ size: 0 }), { once: true })
+    }))
+    const first = await mountVideo(undefined, { sourceUrl: 'https://cdn.example.com/0.mp4', autoLoadBytes: undefined })
+    const second = await mountVideo(undefined, { sourceUrl: 'https://cdn.example.com/1.mp4', autoLoadBytes: undefined })
+    await flushPromises()
+    expect(metaMedia).toHaveBeenCalledTimes(2)
+    const firstRequest = signals[0]
+    first.unmount()
+    expect(firstRequest?.aborted).toBe(true)
+    const rest = []
+    for (const n of [2, 3, 4]) {
+      rest.push(await mountVideo(undefined, { sourceUrl: `https://cdn.example.com/${n}.mp4`, autoLoadBytes: undefined }))
+    }
+    expect(targets.slice(0, 2)).toEqual(['https://cdn.example.com/0.mp4', 'https://cdn.example.com/1.mp4'])
+    second.unmount()
+    expect(signals[1]?.aborted).toBe(true)
+    for (let i = 0; i < 8; i++) await Promise.resolve()
+    await flushPromises()
+    await flushPromises()
+    expect(targets).toHaveLength(5)
+    expect(targets.slice(2)).toEqual(expect.arrayContaining(['https://cdn.example.com/2.mp4', 'https://cdn.example.com/3.mp4']))
+    expect(targets).toContain('https://cdn.example.com/4.mp4')
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(true)
+    expect(signals.length).toBeGreaterThanOrEqual(5)
+    for (const w of rest) w.unmount()
   })
 })
