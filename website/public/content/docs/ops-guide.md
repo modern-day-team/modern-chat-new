@@ -251,6 +251,7 @@ RELEASE_TAG=latest bash install.sh
 注意事项：
 
 - **云服务器安全组**：脚本会放行 ufw / firewalld，但云控制台的安全组需要手动放行站点端口（宝塔用户：安全 → 端口规则）。
+- **HTTP/2 与 HTTP/3**：脚本生成的是纯 HTTP 站点（TLS 由你自行配置），不带 h2 / h3。启用 HTTPS 后按 §3.4 加 `http2 on` 与 QUIC 监听，并额外放行 **UDP 443**。
 - **宝塔面板用户**：也可以不用脚本装 nginx —— 先在软件商店装好 MySQL 8.0 与 nginx，再跑脚本选「external」数据库；脚本生成的 nginx 配置（`/etc/nginx/conf.d/modernchat.conf`）可复制进宝塔的站点配置。
 - **Debian 12 注意**：apt 源只有 MariaDB（不支持 MySQL 8 的 ngram 全文索引，消息搜索迁移 0022 不可用），建议选「external」填宝塔装的 MySQL 8。
 - SMTP 找回密码 / Web Push / 对象存储 / Redis 都是可选能力，装完在「后台 → 系统设置」里补配即可。
@@ -326,6 +327,47 @@ gzip on;          # 没有预压缩文件时实时压缩兜底
 > **brotli 需要额外模块**：官方 nginx 未内置 `ngx_brotli`，启用前先 `nginx -V 2>&1 | grep -i brotli` 确认，否则配置会导致 nginx 启动失败。配置文件里相关行默认注释。即便不启用，`.br` 文件留着也无害（不占带宽，只在装了模块时被读取）。
 
 > 单独重压（不重新构建）：`cd web && npm run compress`。
+
+### 3.4 HTTP/2 与 HTTP/3（QUIC）
+
+TLS 在 nginx 终止，`deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 在 TCP 443 上默认开启 **HTTP/2**，并同时监听 **UDP 443 提供 HTTP/3**：
+
+```nginx
+listen 443 ssl;
+http2 on;
+listen 443 quic reuseport;                  # HTTP/3（QUIC）
+http3 on;
+add_header Alt-Svc 'h3=":443"; ma=86400' always;
+```
+
+**前置条件**
+
+| 条件 | 说明 |
+|---|---|
+| nginx 版本 | ≥ 1.25.0 才有 HTTP/3（`http2 on` 语法要求 ≥ 1.25.1）；官方 1.26+ 包默认编译 `http_v3_module`，用 `nginx -V 2>&1 \| grep -o with-http_v3_module` 确认。没有该模块时删掉 QUIC 三行即可退回 HTTP/2 |
+| TLS | 必须 HTTPS + TLS 1.3（配置里 `ssl_protocols` 已含）；HTTP/3 不在明文端口工作 |
+| 端口 | 放行 **UDP 443**：`ufw allow 443/udp` 或 `firewall-cmd --permanent --add-port=443/udp && firewall-cmd --reload`，云厂商安全组同样要放行。只开 TCP 时 HTTP/2 正常、HTTP/3 无法协商（浏览器静默回落） |
+| CDN / 负载均衡 | 前置 CDN 可能改写或剥离 `Alt-Svc`；HTTP/3 需要在 CDN 侧开启，本配置只覆盖直连 nginx 的链路 |
+| 对外端口 | `Alt-Svc` 里的 `:443` 是对外端口；容器 8443:443 之类映射要改成实际对外端口 |
+
+**Alt-Svc 与 add_header 的坑**：nginx 的 `add_header` 不跨层级继承——location 一旦自己声明了 `add_header`，server 级响应头全部失效。`/app/`、`/app/assets/`、`/app/sw.js` 这些自带 `add_header` 的 location 都重复写了 `Alt-Svc`；新增带 `add_header` 的 location 时要一并补，否则那条路径不下发 h3 通告。
+
+**验证**
+
+```bash
+curl -sI --http2 https://你的域名/ | head -n 3         # HTTP/2 200
+curl -sI --http3 https://你的域名/ | head -n 3         # 需 curl ≥ 7.88 且编译了 HTTP/3
+curl -sI --http2 https://你的域名/ | grep -i alt-svc   # h3=":443"; ma=86400
+```
+
+浏览器：DevTools → Network 打开 Protocol 列，刷新后静态资源显示 `h2` / `h3`。
+
+**边界**
+
+- 只作用于**浏览器 ↔ nginx**：nginx 回源 Go 进程始终是明文 HTTP/1.1，Go 侧不需要任何配置。
+- **WebSocket 不跑在 h2/h3 上**：`/ws` 固定 `proxy_http_version 1.1`，浏览器同样用 HTTP/1.1 完成升级；开 HTTP/3 不影响聊天长连接。
+- 上传仍走流式 multipart（`/api/upload`）；HTTP/2 多路复用不会改变服务端逐类型体积上限。
+- `ssl_early_data`（0-RTT）默认**不开**：0-RTT 请求可被重放，对 POST / 上传类接口风险大于收益。
 
 ---
 
@@ -674,6 +716,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
 - `e2e` job 跑前端 Playwright 冒烟（`web/e2e/`）：`/api` 全部打桩、不需要 MySQL 与后端进程，只验证「应用能在真浏览器启动 + 未登录访问控制 + 无未捕获异常」。失败时上传 `web/test-results` 的 trace，可本地 `npx playwright show-trace <zip>` 回放。**新增 job 默认不在必过规则集里**，要让它真正挡合并需在仓库 Ruleset 里加进 required checks
+- `nginx` job 用官方 `nginx:1.27-alpine` 镜像对 `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 跑 `nginx -t`（临时自签证书 + `--add-host server:127.0.0.1` 让 compose 里的 `server:8080` 可解析），真正校验 `listen ... quic`、`http3` 与 `Alt-Svc` 语法；它同样默认不在必过规则集里。
 
 ### 9.3 CodeQL 代码扫描
 

@@ -228,6 +228,7 @@ Day-to-day commits are gated by CI (`.github/workflows/ci.yml`, triggered on pus
 
 Notes:
 
+- **HTTP/2 and HTTP/3**: the installer generates a plain-HTTP site (TLS is yours to configure), with no h2 / h3. After enabling HTTPS, add `http2 on` and the QUIC listener per §3.4, and open **UDP 443** as well.
 - **Cloud security groups**: the script opens ufw / firewalld, but cloud console security groups must be opened manually for the site port (BT Panel users: Security → port rules).
 - **BT Panel users**: you can also skip nginx install in the script — install MySQL 8.0 and nginx from the app store first, then run the script and choose the "external" database; the generated nginx config (`/etc/nginx/conf.d/modernchat.conf`) can be copied into the BT Panel site config.
 - **Debian 12 caveat**: the apt repo only has MariaDB (no MySQL 8 ngram full-text index, so message-search migration 0022 is unusable); prefer "external" with a MySQL 8 installed by BT Panel.
@@ -305,6 +306,46 @@ Actual first-screen transfer drops from **161 KB to about 65 KB**.
 
 > Recompress only (without rebuilding): `cd web && npm run compress`.
 
+### 3.4 HTTP/2 and HTTP/3 (QUIC)
+
+TLS terminates at nginx. `deploy/nginx.conf.example` and `deploy/nginx.compose.conf` enable **HTTP/2** on TCP 443 by default and also listen on **UDP 443 for HTTP/3**:
+
+```nginx
+listen 443 ssl;
+http2 on;
+listen 443 quic reuseport;                  # HTTP/3 (QUIC)
+http3 on;
+add_header Alt-Svc 'h3=":443"; ma=86400' always;
+```
+
+**Prerequisites**
+
+| Requirement | Notes |
+|---|---|
+| nginx version | HTTP/3 needs ≥ 1.25.0 (`http2 on` syntax needs ≥ 1.25.1); official 1.26+ packages compile `http_v3_module` — check with `nginx -V 2>&1 \| grep -o with-http_v3_module`. Without the module, delete the three QUIC lines and you are back on HTTP/2 |
+| TLS | HTTPS + TLS 1.3 is required (`ssl_protocols` already includes it); HTTP/3 never runs on plaintext |
+| Ports | Open **UDP 443**: `ufw allow 443/udp` or `firewall-cmd --permanent --add-port=443/udp && firewall-cmd --reload`, plus the cloud security group. With TCP only, HTTP/2 still works and the browser silently stays on it |
+| CDN / LB | An upstream CDN may rewrite or strip `Alt-Svc`; HTTP/3 has to be enabled on the CDN as well. This config covers only the direct nginx link |
+| Public port | `:443` in `Alt-Svc` is the public port; adjust it when Docker maps e.g. 8443:443 |
+
+**The Alt-Svc / add_header pitfall**: nginx `add_header` does not inherit across levels — once a location declares any `add_header`, every server-level header is dropped. `/app/`, `/app/assets/` and `/app/sw.js` already declare their own headers, so each repeats `Alt-Svc`; add it to any new location that declares `add_header`, otherwise that path never advertises h3.
+
+**Verification**
+
+```bash
+curl -sI --http2 https://your-domain/ | head -n 3         # HTTP/2 200
+curl -sI --http3 https://your-domain/ | head -n 3         # requires curl ≥ 7.88 with HTTP/3
+curl -sI --http2 https://your-domain/ | grep -i alt-svc   # h3=":443"; ma=86400
+```
+
+Browser: open the Protocol column in DevTools → Network; static assets should show `h2` / `h3` after a reload.
+
+**Boundaries**
+
+- Applies only to **browser ↔ nginx**: the upstream to the Go process stays plaintext HTTP/1.1, so the Go side needs no changes.
+- **WebSocket does not run over h2/h3**: `/ws` pins `proxy_http_version 1.1` and browsers upgrade over HTTP/1.1; enabling HTTP/3 does not affect chat long connections.
+- Uploads still use streaming multipart (`/api/upload`); HTTP/2 multiplexing does not change the per-kind size limits.
+- `ssl_early_data` (0-RTT) is **off** by default: 0-RTT requests are replayable, which is a worse trade for POST / upload endpoints.
 ---
 
 ## 4. Upgrading Versions

@@ -721,6 +721,7 @@ type ServerFrame =
 ## 10. 部署
 
 - 前端 `npm run build` → 静态文件由 Nginx 托管；Nginx 反代 `/api` 到 `:8080`，`/ws` 加 `Upgrade`/`Connection` 头（示例：`deploy/nginx.conf.example` 裸机版 / `deploy/nginx.compose.conf` 容器版）。
+- **HTTP/2 / HTTP/3**：TLS 在 nginx 终止，浏览器侧支持 HTTP/2（`http2 on`）与 HTTP/3（`listen 443 quic` + `Alt-Svc: h3`）；回源与 `/ws` 固定 HTTP/1.1（WebSocket 不跑在 h2/h3 上）。QUIC 需要 nginx ≥ 1.26、TLS 1.3 与 UDP 443，见运维手册 §3.4。
 - 本地一键环境：`docker-compose.yml`（MySQL 8 + 后端，首次启动 `MIGRATE=true` 自动建表）。
 - 生产用 `migrations/` 版本化 SQL 建表，不用 AutoMigrate。
 - 生产必须设置 `JWT_SECRET`（release 模式缺省拒绝启动）与 `FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）。
