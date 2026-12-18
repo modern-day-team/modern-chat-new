@@ -18,6 +18,7 @@ export default {
   },
   upload: {
     directFailed: 'Direct upload to object storage failed and server relay is disabled',
+    directNetworkFailed: 'Direct upload failed: the upload URL is unreachable. Check the CDN domain and the object storage CORS configuration.',
     confirmFailed: 'Direct upload verification failed; the file may not have been stored',
   },
   announcement: {

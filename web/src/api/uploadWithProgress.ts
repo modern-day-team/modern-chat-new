@@ -249,12 +249,20 @@ export async function postToPresigned(
   for (const [key, value] of Object.entries(fields)) body.append(key, value)
   body.append('file', blob, name)
 
-  const response = await uploadWithProgress(postUrl, body, {
-    method: 'POST',
-    onProgress: options.onProgress,
-    signal: options.signal,
-    withCredentials: false,
-  })
+  let response: Response
+  try {
+    response = await uploadWithProgress(postUrl, body, {
+      method: 'POST',
+      onProgress: options.onProgress,
+      signal: options.signal,
+      withCredentials: false,
+    })
+  } catch (error) {
+    // 网络层失败（加速域名不可达 / DNS 或 TLS 出错 / 被 CORS 拦截）与「服务端返回 4xx/5xx」
+    // 是两类根因：前者翻 CDN 与桶的 CORS、回源配置，后者看 policy 与签名，故分开提示。
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new Error(i18n.global.t('upload.directNetworkFailed'))
+  }
   return response.ok
 }
 
@@ -469,9 +477,14 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
             directError = new Error(i18n.global.t('upload.directFailed'))
           }
         } catch (error) {
+          // 取消上传不算失败，直接冒泡，避免被当成直传错误再走中转或弹提示。
           if (error instanceof DOMException && error.name === 'AbortError') throw error
-          // 网络错误、签名错误、confirm 校验失败等都记录原因，交给下面按开关处理。
-          directError = error
+          // 网络错误、签名错误、confirm 校验失败等都记录原因，交给下面按开关处理；
+          // 保留原始 message（如直传网络失败的专用提示），不再统一覆盖成一句泛化文案。
+          directError =
+            error instanceof Error && error.message
+              ? error
+              : new Error(i18n.global.t('upload.directFailed'))
         }
       } else if (!presign) {
         // presign 请求本身失败（网络/500 等）：按直传失败处理，是否回退由开关决定。
