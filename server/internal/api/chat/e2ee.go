@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,18 +12,27 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
-// E2EEHandler 端到端加密元数据接口。服务端只搬运公钥与密文，无法解密。
+// E2EEHandler 端到端加密元数据接口。启用托管后服务端持有会话密钥托管副本，
+// 成员从 GetConvKey 直接取回明文会话密钥，管理后台可用同一密钥解密群消息。
 type E2EEHandler struct {
 	e2ee   *store.E2EEStore
 	convs  *store.ConversationStore
 	audits *store.AuditStore
+	escrow *service.E2EEEscrow
 }
 
 func NewE2EEHandler(e2ee *store.E2EEStore, convs *store.ConversationStore, audits *store.AuditStore) *E2EEHandler {
 	return &E2EEHandler{e2ee: e2ee, convs: convs, audits: audits}
+}
+
+// WithEscrow 注入会话密钥托管器（方案 A）。
+func (h *E2EEHandler) WithEscrow(escrow *service.E2EEEscrow) *E2EEHandler {
+	h.escrow = escrow
+	return h
 }
 
 // requireMemberE2EE 校验当前用户是会话成员，并返回成员记录（含角色）。
@@ -212,14 +222,27 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
+	// 有效开关 = 会话标记 && 管理端全局开关 e2ee.enabled
+	if h.escrow != nil && !h.escrow.GlobalEnabled() {
+		enabled = false
+	}
+	resp := gin.H{"enabled": enabled, "found": false}
+	// 方案 A：服务端托管会话密钥，成员登录后可直接取回（无需口令身份与成员间封装）。
+	if enabled && h.escrow != nil {
+		if ck, err := h.escrow.EnsureConvKey(convID); err == nil {
+			resp["key"] = base64.RawURLEncoding.EncodeToString(ck)
+		} else {
+			slog.Warn("e2ee escrow ensure key failed", "conv", convID, "err", err.Error())
+		}
+	}
 	if row == nil {
-		c.JSON(http.StatusOK, gin.H{"enabled": enabled, "found": false})
+		c.JSON(http.StatusOK, resp)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"enabled": enabled, "found": true,
-		"fromPublicKey": row.FromPublicKey, "wrappedKey": row.WrappedKey,
-	})
+	resp["found"] = true
+	resp["fromPublicKey"] = row.FromPublicKey
+	resp["wrappedKey"] = row.WrappedKey
+	c.JSON(http.StatusOK, resp)
 }
 
 // SetEnabled 开启/关闭会话 E2EE（开启限成员，关闭限群主/管理员；关闭不删除已存密钥）。

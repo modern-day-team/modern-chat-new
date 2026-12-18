@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"math"
 	"net/http"
 	"strconv"
@@ -9,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
+	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
@@ -25,13 +26,20 @@ const (
 
 // AdminGroupsHandler 站长后台「群聊管理」只读接口。
 type AdminGroupsHandler struct {
-	convs *store.ConversationStore
-	msgs  *store.MessageStore
+	convs  *store.ConversationStore
+	msgs   *store.MessageStore
+	escrow *service.E2EEEscrow
 }
 
 // NewAdminGroupsHandler 构造后台群聊 handler（由 router 接线）。
 func NewAdminGroupsHandler(convs *store.ConversationStore, msgs *store.MessageStore) *AdminGroupsHandler {
 	return &AdminGroupsHandler{convs: convs, msgs: msgs}
+}
+
+// WithEscrow 注入会话密钥托管器用于群消息解密。
+func (h *AdminGroupsHandler) WithEscrow(escrow *service.E2EEEscrow) *AdminGroupsHandler {
+	h.escrow = escrow
+	return h
 }
 
 // Groups 群列表：GET /api/admin/groups?q=&page=1&size=20
@@ -110,6 +118,13 @@ func (h *AdminGroupsHandler) GroupMessages(c *gin.Context) {
 	if err != nil {
 		httpx.Internal(c, err)
 		return
+	}
+	// 方案 A：管理后台凭服务端托管会话密钥解密群消息用于审查；
+	// 解密失败保留密文原文，不影响列表返回。
+	if h.escrow != nil {
+		for i := range items {
+			h.escrow.DecryptMessageIfNeeded(id, &items[i].Content)
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "hasMore": hasMore})
 }

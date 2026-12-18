@@ -111,6 +111,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.E2EEIdentity{},
 		&model.E2EEConvKey{},
 		&model.E2EEProtectedURL{},
+		// 服务端托管会话密钥（生产由迁移 0047 建表）
+		&model.E2EEConvSecret{},
 		// Agent 会话运行时 P0（生产由迁移 0043 建表）
 		&model.Agent{},
 		&model.ConversationAgent{},

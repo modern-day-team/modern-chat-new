@@ -198,7 +198,6 @@ export const useE2EEStore = defineStore('e2ee', () => {
    * 返回是否成功拿到可用的会话密钥。
    */
   async function loadKey(convId: number): Promise<boolean> {
-    if (!identity.value) return false
     const epoch = runtimeEpoch
 
     let info: Awaited<ReturnType<typeof e2eeApi.getConvKey>>
@@ -210,7 +209,17 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (epoch !== runtimeEpoch) return false
     enabled.value[convId] = info.enabled
 
-    if (info.found && info.fromPublicKey && info.wrappedKey) {
+    // 方案 A：服务端托管会话密钥，直接下发明文 CK。
+    // 任意已登录设备都能取回同一把密钥，退出重登 / 换新设备 / 多设备登录都不会丢密钥，
+    // 也不再要求本地身份与解锁口令。
+    if (info.key) {
+      convKeys.value[convId] = info.key
+      writeLocal(ckKey(convId), info.key)
+      return true
+    }
+
+    // 兼容旧路径：成员之间用身份公钥封装的会话密钥
+    if (info.found && info.fromPublicKey && info.wrappedKey && identity.value) {
       try {
         const myPriv = base64UrlToBytes(identity.value)
         const { unwrapConversationKey } = await loadConversationCrypto()

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -113,6 +114,31 @@ func (s *E2EEStore) IsEnabled(convID uint) (bool, error) {
 		return false, err
 	}
 	return conv.E2EEEnabled, nil
+}
+
+// PutConvSecret 写入（覆盖）会话托管密钥。
+func (s *E2EEStore) PutConvSecret(convID uint, wrapped string) error {
+	row := model.E2EEConvSecret{ConversationID: convID, WrappedKey: wrapped}
+	now := time.Now()
+	row.CreatedAt = now
+	row.UpdatedAt = now
+	return s.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "conversation_id"}},
+		DoUpdates: clause.Assignments(map[string]any{"wrapped_key": wrapped, "updated_at": now}),
+	}).Create(&row).Error
+}
+
+// GetConvSecret 读取会话托管密钥；无记录返回 ("", false, nil)。
+func (s *E2EEStore) GetConvSecret(convID uint) (string, bool, error) {
+	var row model.E2EEConvSecret
+	err := s.db.Where("conversation_id = ?", convID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return row.WrappedKey, true, nil
 }
 
 // AddProtectedURLs 记录加密会话引用的媒体 URL（GC 保护集）。

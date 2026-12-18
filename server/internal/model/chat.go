@@ -20,8 +20,10 @@ type Conversation struct {
 	Announcement   *string    `gorm:"size:500" json:"announcement,omitempty"`
 	AnnouncementAt *time.Time `gorm:"type:datetime(3)" json:"announcementAt,omitempty"`
 	AnnouncementBy *uint      `json:"announcementBy,omitempty"`
-	// E2EEEnabled 会话是否启用端到端加密（会话级 opt-in，默认关闭）
-	E2EEEnabled bool `gorm:"column:e2ee_enabled;default:false" json:"e2eeEnabled"`
+	// E2EEEnabled 会话是否启用端到端加密。默认开启：新会话一律加密，
+	// 迁移 0047 已把存量会话回填为开启；运行时的有效开关还要与
+	// 管理端全局设置 e2ee.enabled 取与。
+	E2EEEnabled bool `gorm:"column:e2ee_enabled;default:true" json:"e2eeEnabled"`
 }
 
 // ConversationMember 会话成员；单聊双方均 member。
@@ -318,3 +320,18 @@ type E2EEProtectedURL struct {
 
 // TableName 显式指定表名（迁移 0042 建的是 e2ee_protected_urls）。
 func (E2EEProtectedURL) TableName() string { return "e2ee_protected_urls" }
+
+// E2EEConvSecret 会话主密钥（CK）的服务端托管副本（方案 A）。
+// WrappedKey = base64(nonce12 || AES-256-GCM(master, CK))，AAD 绑定会话 id；
+// 主密钥来自 E2EE_MASTER_KEY，缺省由 JWT_SECRET 派生。
+// 托管后成员登录即可从服务端取回会话密钥，不再依赖口令身份与成员间封装；
+// 代价是服务端（管理员）具备解密能力，这正是管理后台可审查消息的前提。
+type E2EEConvSecret struct {
+	ConversationID uint      `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	WrappedKey     string    `gorm:"type:text;not null" json:"-"`
+	CreatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
+	UpdatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
+}
+
+// TableName 显式指定表名（迁移 0047 建的是 e2ee_conv_secrets）。
+func (E2EEConvSecret) TableName() string { return "e2ee_conv_secrets" }

@@ -8,7 +8,6 @@ import { ArrowLeftIcon, ChatIcon } from 'tdesign-icons-vue-next'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import MessageComposer from './MessageComposer.vue'
-import { useE2EEStore } from '@/stores/e2ee'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { pluginHost, whenPluginHost } from '@/composables/pluginHostLazy'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -40,13 +39,8 @@ const prefs = usePrefsStore()
 
 /** 图片灯箱只在点开预览时使用，按需加载，不让所有聊天首屏为它买单 */
 const ImageLightbox = defineAsyncComponent(() => import('@/components/common/ImageLightbox.vue'))
-/** E2EE 设置面板同样是低频路径：未打开时连面板代码都不下载 */
-const E2EEPanel = defineAsyncComponent(() => import('./E2EEPanel.vue'))
 const ws = useWsStore()
 const siteStore = useSiteStore()
-const e2eePanelVisible = ref(false)
-const e2eeStore = useE2EEStore()
-const e2eeEnabled = computed(() => convStore.currentConvId != null && e2eeStore.isEnabled(convStore.currentConvId!))
 const { t, te } = useAppI18n()
 
 const scrollerRef = ref<{ $el: HTMLElement } | null>(null)
@@ -1072,16 +1066,6 @@ provide(messageRowKey, {
           </span>
         </div>
       </div>
-      <UiButton
-        class="mc-msgpane__e2ee"
-        variant="text"
-        shape="square"
-        size="small"
-        :theme="e2eeEnabled ? 'primary' : 'default'"
-        :aria-label="t('e2ee.title')"
-        :title="t('e2ee.title')"
-        @click="e2eePanelVisible = true"
-      >{{ e2eeEnabled ? 'E2EE' : 'OFF' }}</UiButton>
     </header>
 
     <!-- 群公告：折叠时一行摘要，展开看全文与发布者 -->
@@ -1316,7 +1300,6 @@ provide(messageRowKey, {
         </div>
       </div>
     </Teleport>
-    <E2EEPanel v-if="e2eePanelVisible" v-model:visible="e2eePanelVisible" />
   </section>
 </template>
 

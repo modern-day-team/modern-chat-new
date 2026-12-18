@@ -865,6 +865,9 @@ export default {
     siteCallEnabled: '语音 / 视频通话',
     callEnabledOn: '允许单聊发起语音与视频通话',
     callEnabledOff: '已关闭通话（入口隐藏且信令被拒）',
+    siteE2EEEnabled: '端到端加密（E2EE）',
+    e2eeEnabledOn: '全部会话默认启用端到端加密',
+    e2eeEnabledOff: '已关闭端到端加密（全部会话按明文收发）',
     // 聊天规则
     chatTitle: '聊天规则',
     chatDesc: '这些规则由服务端每次请求现读，保存后立即生效，无需重启服务。',

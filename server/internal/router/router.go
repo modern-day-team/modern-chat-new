@@ -202,7 +202,8 @@ func New(d Deps) *gin.Engine {
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
 	convH := chatapi.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := chatapi.NewModerationHandler(users, convs, msgs, moderation)
-	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs, audits)
+	e2eeEscrow := service.NewE2EEEscrow(e2eeStore, settings, os.Getenv("E2EE_MASTER_KEY"), d.Cfg.JWTSecret)
+	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs, audits).WithEscrow(e2eeEscrow)
 	agentH := chatapi.NewAgentHandler(agentStore, convs, d.WS)
 	workflowH := chatapi.NewAgentWorkflowHandler(workflowStore, agentStore, convs)
 	stickerH := chatapi.NewStickerHandler(stickers, d.Storage)
@@ -220,7 +221,7 @@ func New(d Deps) *gin.Engine {
 	// 旧站迁移接口（PHP 侧服务端调用，靠 X-Migrate-Secret 鉴权，不走 JWT）
 	migrateH := migrateapi.NewMigrateHandler(d.Cfg, migrateSvc)
 	// 站长后台群聊管理（只读）
-	adminGroupsH := adminapi.NewAdminGroupsHandler(convs, msgs)
+	adminGroupsH := adminapi.NewAdminGroupsHandler(convs, msgs).WithEscrow(e2eeEscrow)
 
 	// 上传文件存储由 main 依据配置构造（本地或 S3 兼容），这里只挂接口与静态服务
 	storage := d.Storage
