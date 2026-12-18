@@ -55,6 +55,7 @@
 
 ### 性能
 
+- **路由级请求耗时直方图**：`/api/metrics` 新增 `modernchat_http_request_duration_seconds{method,path}`，按路由模板（不是真实 URL）与请求方法聚合，桶与其它耗时指标共用同一组上界。此前只有请求计数与全局动作耗时，「单消息 P99 < 100ms」这类验收指标无法按接口验证——热点接口会被其它接口的均值摊平。序列上限 512 条，超限的新路由丢弃并累加到 `modernchat_http_latency_dropped_series_total`（该计数上涨通常意味着有非模板路径漏进来，而不是容量告警）；0 时长样本照常计入，避免在同一时钟粒度较粗的平台上系统性抬高分位数
 - **耗时指标从 sum/count 升级为 Prometheus 直方图**：`modernchat_outbox_dispatch_duration_seconds`、`modernchat_agent_slo_run_duration_seconds`、`modernchat_agent_slo_first_token_seconds` 现在输出 `_bucket{le}` 累计桶。此前只有 sum/count，只能算均值，长尾被平均掉——「首 token P95」这类验收指标实际上无法验证。桶上界固定为 `0.01…300` 秒，`metrics.hist` 手写实现（每桶一个原子计数、读侧无锁），仍未引入 `client_golang`；`_sum` / `_count` 名字不变，既有看板与查询不需要改，`histogram_quantile(0.95, ...)` 可直接出分位数。累计口径由 `hist_test.go` 锁住：写成本段计数会让分位数算成偏低或负值
 - **会话侧栏虚拟化**：侧栏此前对全部会话 `v-for`，500 个会话会常驻 500 棵行 DOM 子树。现在改用 `RecycleScroller` 固定 64px 行高，只渲染可见的约 12–15 行，常驻行节点减少约 **97%**，列表更新只触及可见行；切会话时自动把当前项滚入视野，筛选、置顶顺序、右键菜单、草稿/在线/未读状态保持原语义。该比例只衡量常驻 DOM 节点数量，不代表端到端吞吐。
 - **E2EE 历史解密不再重复取钥**：打开含 30–100 条密文的会话时，逐条 `decrypt` 会并发发出同样数量的 `getConvKey`；现在按 `convId` 合并 in-flight 请求，30 条历史从 **30 次请求降为 1 次**。取钥失败不再抛未处理 rejection，解密层按占位处理；登出/擦除时递增 epoch，丢弃在途取钥结果，避免旧账号密钥回填到重新登录后的内存缓存。

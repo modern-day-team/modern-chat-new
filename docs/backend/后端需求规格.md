@@ -475,7 +475,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - panic：Recover 中间件 → 500 + error 级含堆栈
 - 健康检查 `GET /api/health` 免鉴权；存活 `GET /api/livez`（不碰依赖）、就绪 `GET /api/readyz`（DB ping + outbox 积压 5 分钟阈值）同样免鉴权
 - Agent SLO：`modernchat_agent_slo_runs_total{status}` / `run_duration_seconds`（直方图）/ `first_token_seconds`（直方图）/ `tool_calls_total` / `approvals_total`，进程内原子计数、无高基数标签。
-- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。耗时类指标（outbox 投递、Agent run、首 token）为带 `_bucket{le}` 的直方图，可用 `histogram_quantile` 取 P95/P99；`_sum` / `_count` 名字沿用旧约定。
+- Prometheus：`GET /api/metrics` 导出路由级请求计数与在线数；`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产（`GIN_MODE=release`）未设置 token 时端点直接 401，仅开发环境允许匿名抓取。耗时类指标（outbox 投递、Agent run、首 token）为带 `_bucket{le}` 的直方图，可用 `histogram_quantile` 取 P95/P99；`_sum` / `_count` 名字沿用旧约定。另有路由级耗时直方图 `modernchat_http_request_duration_seconds{method,path}`（`path` 为路由模板，序列上限 512，超限请求计入 `modernchat_http_latency_dropped_series_total`）。
 
 ## 9. 配置与部署
 

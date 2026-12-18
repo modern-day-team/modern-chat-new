@@ -126,6 +126,27 @@ func (h *hist) write(b *strings.Builder, name, help string) {
 	fmt.Fprintf(b, "%s_count %d\n", name, h.total.Load())
 }
 
+// writeSamples 只输出样本行（HELP/TYPE 由调用方写一次）：labels 是已经格式化好的
+// `method="GET",path="/api/x"`，为空时不加标签组。用于同一指标族下的多条 series。
+func (h *hist) writeSamples(b *strings.Builder, name, labels string) {
+	sep := ""
+	if labels != "" {
+		sep = ","
+	}
+	bucket := func(le string, v uint64) {
+		fmt.Fprintf(b, "%s_bucket{%s%sle=%q} %d\n", name, labels, sep, le, v)
+	}
+	var cum uint64
+	for i, ub := range durationBuckets {
+		cum += h.counts[i].Load()
+		bucket(strconv.FormatFloat(ub, 'g', -1, 64), cum)
+	}
+	cum += h.counts[len(durationBuckets)].Load()
+	bucket("+Inf", cum)
+	fmt.Fprintf(b, "%s_sum{%s} %.6f\n", name, labels, float64(h.sumNS.Load())/float64(time.Second))
+	fmt.Fprintf(b, "%s_count{%s} %d\n", name, labels, h.total.Load())
+}
+
 type outboxCounts struct {
 	Pending          int64
 	Processing       int64
@@ -237,13 +258,61 @@ func ObserveHTTP(method, path string, status int) {
 // 因此用 c.Next() 之后再记录。
 func Middleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		start := time.Now()
 		c.Next()
 		path := c.FullPath()
 		if path == "" {
 			path = "unmatched"
 		}
 		ObserveHTTP(c.Request.Method, path, c.Writer.Status())
+		ObserveHTTPLatency(c.Request.Method, path, time.Since(start))
 	}
+}
+
+// latencyKey 只带 method + 路由模板：把查询串或真实 id 拼进来会立刻产生
+// 无限多条 series，而 Prometheus 的 series 数是有限资源。
+type latencyKey struct {
+	Method string
+	Path   string
+}
+
+// maxLatencySeries 是路由级耗时直方图的 series 上限。正常路由表在百级，
+// 512 足够；超限说明有非模板路径漏进来了（例如把 unmatched 写成真实 URL），
+// 此时丢弃新序列并计数，而不是让 series 数随流量无限增长。
+const maxLatencySeries = 512
+
+var (
+	latencyMu      sync.RWMutex
+	latencies      = map[latencyKey]*hist{}
+	latencyDropped atomic.Uint64
+)
+
+// ObserveHTTPLatency 记录一次请求耗时（按路由模板与方法聚合）。
+//
+// 只记耗时分布、不带状态码：状态码已经在 modernchat_http_requests_total 里，
+// 再乘一个维度只会让 series 数量翻几倍，而排查延迟时几乎总是看 2xx 的成功路径。
+func ObserveHTTPLatency(method, path string, d time.Duration) {
+	// 不跳过 0 时长：Windows 等平台的时钟粒度可能让极快请求测出 0，
+	// 跳过会把「快请求」从分母里悄悄抹掉，让分位数系统性偏高。
+	// 负值由 hist.observe 内部归零。
+	k := latencyKey{Method: method, Path: path}
+	latencyMu.RLock()
+	h := latencies[k]
+	latencyMu.RUnlock()
+	if h == nil {
+		latencyMu.Lock()
+		if h = latencies[k]; h == nil {
+			if len(latencies) >= maxLatencySeries {
+				latencyMu.Unlock()
+				latencyDropped.Add(1)
+				return
+			}
+			h = newHist()
+			latencies[k] = h
+		}
+		latencyMu.Unlock()
+	}
+	h.observe(d)
 }
 
 // isLoopbackIP 判断来源是否本机回环（开发环境无 token 时的唯一放行条件）。
@@ -306,6 +375,36 @@ func render() string {
 		fmt.Fprintf(&b, "modernchat_http_requests_total{method=%q,path=%q,status=%q} %d\n",
 			k.Method, k.Path, k.Status, n)
 	}
+
+	// 路由级耗时分布：单消息 P99 < 100ms 这类验收指标必须有可按路由切分的分位数，
+	// 否则只能看全局均值，热点接口会被其它接口摊平。
+	latencyMu.RLock()
+	lkeys := make([]latencyKey, 0, len(latencies))
+	for k := range latencies {
+		lkeys = append(lkeys, k)
+	}
+	latencyMu.RUnlock()
+	sort.Slice(lkeys, func(i, j int) bool {
+		if lkeys[i].Path != lkeys[j].Path {
+			return lkeys[i].Path < lkeys[j].Path
+		}
+		return lkeys[i].Method < lkeys[j].Method
+	})
+	b.WriteString("# HELP modernchat_http_request_duration_seconds HTTP 请求耗时分布（秒，按路由模板与方法）\n")
+	b.WriteString("# TYPE modernchat_http_request_duration_seconds histogram\n")
+	for _, k := range lkeys {
+		latencyMu.RLock()
+		h := latencies[k]
+		latencyMu.RUnlock()
+		if h == nil {
+			continue
+		}
+		h.writeSamples(&b, "modernchat_http_request_duration_seconds",
+			fmt.Sprintf("method=%q,path=%q", k.Method, k.Path))
+	}
+	b.WriteString("# HELP modernchat_http_latency_dropped_series_total 因超过 series 上限而未记录耗时的请求数\n")
+	b.WriteString("# TYPE modernchat_http_latency_dropped_series_total counter\n")
+	fmt.Fprintf(&b, "modernchat_http_latency_dropped_series_total %d\n", latencyDropped.Load())
 
 	online := 0
 	if onlineFn != nil {
