@@ -1,0 +1,314 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { createApp, h, nextTick, reactive } from 'vue'
+import { MB_BYTES } from '@/config/videoPreference'
+
+vi.mock('@/composables/useAppI18n', () => ({ useAppI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/i18n', () => ({ currentLang: () => 'zh-CN', setLang: vi.fn() }))
+const metaMedia = vi.hoisted(() => vi.fn())
+vi.mock('@/core/network/endpoints', () => ({ uploadApi: { meta: metaMedia } }))
+
+import VideoPlayer from './VideoPlayer.vue'
+import { usePrefsStore } from '@/stores/prefs'
+
+describe('视频延迟加载与自动加载', () => {
+  const root = document.createElement('div')
+  document.body.appendChild(root)
+  let app: ReturnType<typeof createApp> | undefined
+  const play = vi.fn(async () => {})
+  const fetchMedia = vi.fn()
+  const blobUrls = new Set<string>()
+  let frames: FrameRequestCallback[] = []
+  let pinia: ReturnType<typeof createPinia>
+
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    localStorage.clear()
+    frames = []
+    fetchMedia.mockReset()
+    metaMedia.mockReset()
+    blobUrls.clear()
+    play.mockClear()
+    vi.stubGlobal('fetch', fetchMedia)
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:modernchat-${blobUrls.size}`
+      blobUrls.add(url)
+      return url
+    })
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+      blobUrls.delete(url)
+    })
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb)
+      return frames.length
+    })
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', { configurable: true, value: play })
+    Object.defineProperty(HTMLMediaElement.prototype, 'load', { configurable: true, value: vi.fn() })
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+  })
+
+  afterEach(() => {
+    app?.unmount()
+    app = undefined
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  async function flushPromises() {
+    for (let n = 0; n < 6; n++) {
+      await Promise.resolve()
+      await nextTick()
+    }
+    await nextTick()
+  }
+
+  async function mountVideo(settings = { enabled: true, maxMB: 15 }, extra = {}) {
+    usePrefsStore().setVideoAutoLoad(settings)
+    const props = reactive({ src: '/uploads/video.mp4', sourceUrl: '/uploads/video.mp4', autoLoadBytes: 4 * MB_BYTES, ...extra })
+    let nativeVideo: HTMLVideoElement | null = null
+    const instance = createApp({
+      render: () => h(VideoPlayer, { ...props, ref: (value: unknown) => {
+        nativeVideo = (value as { $?: { setupState?: { videoEl?: HTMLVideoElement } } } | null)?.$?.setupState?.videoEl ?? null
+      } }),
+    })
+    app = instance
+    instance.use(pinia)
+    instance.config.warnHandler = (message) => { throw new Error(message) }
+    instance.mount(root)
+    await nextTick()
+    return {
+      get video() {
+        return root.querySelector('video')!
+      },
+      get src() {
+        return this.video.getAttribute('src')
+      },
+      get preload() {
+        return this.video.getAttribute('preload')
+      },
+      get cover() {
+        return root.querySelector('.mc-video__cover')
+      },
+      get element() {
+        if (!nativeVideo) throw new Error(`missing mounted video element: ${root.innerHTML}`)
+        return nativeVideo!
+      },
+      props,
+      unmount: () => instance.unmount(),
+    }
+  }
+
+  it('关闭时不绑定 src，不请求或播放，点击才加载并播放', async () => {
+    const w = await mountVideo({ enabled: false, maxMB: 1024 })
+    expect(w.src).toBeNull()
+    expect(fetchMedia).not.toHaveBeenCalled()
+    w.cover!.dispatchEvent(new Event('click', { bubbles: true }))
+    await nextTick()
+    // 容器和封面各处理一次 click；手动开始播放，但不能重复激活或请求。
+    expect(w.src).toBe('/uploads/video.mp4')
+    for (const cb of frames) cb(1)
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(fetchMedia).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('开启后对已知大小合格的视频预加载，但不播放', async () => {
+    const w = await mountVideo()
+    await flushPromises()
+    expect(w.src).toBe('/uploads/video.mp4')
+    expect(w.preload).toBe('auto')
+    for (const cb of frames) cb(1)
+    expect(fetchMedia).not.toHaveBeenCalled()
+    expect(play).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it.each([
+    [15 * MB_BYTES, true],
+    [15 * MB_BYTES + 1, false],
+  ])('阈值边界 %d 字节', async (bytes, ok) => {
+    const w = await mountVideo(undefined, { autoLoadBytes: bytes })
+    await nextTick()
+    expect(w.src).toBe(ok ? '/uploads/video.mp4' : null)
+    w.unmount()
+  })
+
+  it('未知大小时仅用 HEAD 确认大小，符合后加载；不播放', async () => {
+    fetchMedia.mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '4096' } }))
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    expect(fetchMedia).toHaveBeenCalledWith('/uploads/video.mp4', expect.objectContaining({ method: 'HEAD' }))
+    expect(w.src).toBe('/uploads/video.mp4')
+    expect(play).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it.each([
+    ['超阈值', new Response(null, { status: 200, headers: { 'content-length': String(16 * MB_BYTES) } })],
+    ['未声明长度', new Response(null, { status: 200 })],
+    ['HEAD 不支持', new Response(null, { status: 405, headers: { 'content-length': '4096' } })],
+    ['大小不合法', new Response(null, { status: 200, headers: { 'content-length': '0' } })],
+  ])('HEAD 结果不可自动加载：%s；保留手动入口', async (_, response) => {
+    fetchMedia.mockResolvedValueOnce(response)
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    expect(w.src).toBeNull()
+    expect(w.cover).not.toBeNull()
+    w.unmount()
+  })
+
+  it('HEAD 失败/超时可以回退手动，之后成功检查可触发加载', async () => {
+    vi.useFakeTimers()
+    fetchMedia.mockImplementationOnce((_url: string, init: RequestInit) =>
+      new Promise((_, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      }),
+    )
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(w.src).toBeNull()
+    const prefs = usePrefsStore()
+    fetchMedia.mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '4096' } }))
+    prefs.setVideoAutoLoad({ enabled: false })
+    await nextTick()
+    prefs.setVideoAutoLoad({ enabled: true })
+    await vi.advanceTimersByTimeAsync(1)
+    await nextTick()
+    expect(w.src).toBe('/uploads/video.mp4')
+    w.unmount()
+  })
+
+  it('调整上限只加载尚未加载的合格视频，不卸载已加载视频，也不自动出声', async () => {
+    const w = await mountVideo({ enabled: true, maxMB: 8 }, { autoLoadBytes: 12 * MB_BYTES })
+    await nextTick()
+    expect(w.src).toBeNull()
+    const prefs = usePrefsStore()
+    prefs.setVideoAutoLoad({ maxMB: 20 })
+    await flushPromises()
+    expect(w.src).toBe('/uploads/video.mp4')
+    prefs.setVideoAutoLoad({ maxMB: 1 })
+    await nextTick()
+    expect(w.src).toBe('/uploads/video.mp4')
+    expect(play).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('关闭自动加载后保留手动播放器的已有激活状态；关闭期间不加载新视频', async () => {
+    const w = await mountVideo({ enabled: true, maxMB: 10 }, { autoLoadBytes: 12 * MB_BYTES })
+    await nextTick()
+    expect(w.src).toBeNull()
+    w.props.autoLoadBytes = 4 * MB_BYTES
+    await flushPromises()
+    expect(w.src).toBe('/uploads/video.mp4')
+    usePrefsStore().setVideoAutoLoad({ enabled: false })
+    await nextTick()
+    expect(w.src).toBe('/uploads/video.mp4')
+    w.unmount()
+  })
+
+  it('后台不触发 HEAD，恢复可见后继续加载', async () => {
+    let mode = 'hidden'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => mode })
+    fetchMedia.mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '4096' } }))
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    expect(fetchMedia).not.toHaveBeenCalled()
+    mode = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(w.src).toBe('/uploads/video.mp4')
+    w.unmount()
+  })
+
+  it('上传缓存从远端地址换成 Blob 时保留自动加载结果和播放状态，不重新发 HEAD', async () => {
+    fetchMedia.mockResolvedValueOnce(new Response(null, { status: 200, headers: { 'content-length': '4096' } }))
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    expect(w.src).toBe('/uploads/video.mp4')
+    w.props.src = URL.createObjectURL(new Blob(['local video']))
+    await flushPromises()
+    expect(w.element.getAttribute('src')).toBe('blob:modernchat-0')
+    expect(w.preload).toBe('auto')
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    w.props.autoLoadBytes = 12 * MB_BYTES
+    await flushPromises()
+    expect(w.element.getAttribute('src')).toBe('blob:modernchat-0')
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    w.unmount()
+    fetchMedia.mockClear()
+    play.mockClear()
+    frames = []
+
+    const remote = await mountVideo(undefined, { autoLoadBytes: 16 * MB_BYTES })
+    await flushPromises()
+    expect(remote.cover).not.toBeNull()
+    remote.cover!.dispatchEvent(new Event('click', { bubbles: true }))
+    for (const cb of frames) cb(1)
+    const beforeBlobSwitch = frames.length
+    remote.props.src = URL.createObjectURL(new Blob(['clicked video']))
+    await flushPromises()
+    expect(remote.video.getAttribute('src')).toBe('blob:modernchat-1')
+    expect(remote.preload).toBe('auto')
+    expect(fetchMedia).not.toHaveBeenCalled()
+    expect(play).toHaveBeenCalledTimes(1)
+    for (const cb of frames.slice(beforeBlobSwitch)) cb(1)
+    expect(play).toHaveBeenCalledTimes(1)
+    remote.unmount()
+  })
+
+  it('远端 HEAD 期间切换至本地 Blob，取消旧检查且不重复加载本地视频', async () => {
+    const pending: AbortSignal[] = []
+    fetchMedia.mockImplementationOnce((_url: string, init: RequestInit) => {
+      if (init.signal) pending.push(init.signal)
+      return new Promise(() => {})
+    })
+    const w = await mountVideo(undefined, { autoLoadBytes: undefined })
+    await flushPromises()
+    w.props.src = URL.createObjectURL(new Blob(['local video']))
+    await flushPromises()
+    expect(w.element.getAttribute('src')).toBe('blob:modernchat-0')
+    expect(pending[0]!.aborted).toBe(true)
+    expect(fetchMedia).toHaveBeenCalledTimes(1)
+    w.props.src = '/uploads/new-release.mp4'
+    await flushPromises()
+    expect(fetchMedia).toHaveBeenCalledTimes(2)
+    w.unmount()
+  })
+
+  it('跨域对象存储的 HEAD 被 CORS 挡住时，改用同源后端代查大小并自动加载', async () => {
+    metaMedia.mockResolvedValueOnce({ size: 4 * MB_BYTES })
+    const w = await mountVideo(undefined, {
+      sourceUrl: 'https://cdn.example.com/2026/12/a.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(metaMedia).toHaveBeenCalledWith('https://cdn.example.com/2026/12/a.mp4')
+    expect(w.src).toBe('/uploads/video.mp4')
+    expect(play).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('跨域对象存储经后端代查超过阈值时不加载，失败也保留手动入口', async () => {
+    metaMedia.mockResolvedValueOnce({ size: (15 * MB_BYTES) + 1 })
+    const tooBig = await mountVideo(undefined, {
+      sourceUrl: 'https://cdn.example.com/2026/12/big.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(tooBig.src).toBeNull()
+    tooBig.unmount()
+
+    metaMedia.mockRejectedValueOnce(new Error('network'))
+    const offline = await mountVideo(undefined, {
+      sourceUrl: 'https://cdn.example.com/2026/12/big.mp4',
+      autoLoadBytes: undefined,
+    })
+    await flushPromises()
+    expect(offline.src).toBeNull()
+    expect(offline.cover).not.toBeNull()
+    offline.unmount()
+  })
+})

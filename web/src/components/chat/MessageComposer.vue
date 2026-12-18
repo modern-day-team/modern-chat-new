@@ -13,6 +13,7 @@ import { useAgentsStore } from '@/stores/agents'
 import { useConversationsStore } from '@/stores/conversations'
 import { useE2EEStore } from '@/stores/e2ee'
 import { useSiteStore } from '@/stores/site'
+import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import type { AgentBrief, ConversationMember } from '@/types/proto'
 import UploadProgressStack from './UploadProgressStack.vue'
 
@@ -29,6 +30,7 @@ const convStore = useConversationsStore()
 const myConvId = convStore.currentConvId
 const auth = useAuthStore()
 const siteStore = useSiteStore()
+const videoAutoLoad = useVideoAutoLoadStore()
 const { t, te } = useAppI18n()
 
 /** 消息长度上限跟随后台配置；达到 90% 时计数变警示色 */
@@ -337,7 +339,8 @@ async function onVideoChange(e: Event) {
   activeUploads.value += 1
   try {
     const r = await mediaApi.upload('video', file, file.name || 'video.mp4')
-    sendMediaMsg(convId, 'video', r.url)
+    const sent = await sendMediaMsg(convId, 'video', r.url)
+    if (sent) videoAutoLoad.recordOwn(sent.clientMsgId, file.size)
   } catch (err) {
     void MessagePlugin.error(te(err))
   } finally {
@@ -407,18 +410,19 @@ async function onFileChange(e: Event) {
   }
 }
 
-function sendMediaMsg(
+async function sendMediaMsg(
   convId: number,
   msgType: 'image' | 'audio' | 'sticker' | 'video' | 'file',
   url: string,
 ) {
-  convStore.sendMedia(convId, msgType, url, {
+  const pending = convStore.sendMedia(convId, msgType, url, {
     replyToId: convStore.replyTarget?.id || undefined,
   })
   convStore.setReplyTarget(null)
   // 媒体消息没有 @ 语义，清掉避免残留到下一次文本发送
   mentionIds.value = []
   mentionQuery.value = null
+  return pending
 }
 
 function sendSticker(s: Sticker) {

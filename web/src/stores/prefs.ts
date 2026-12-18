@@ -1,7 +1,13 @@
-import { computed, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { currentLang, setLang as applyLang, type Lang } from '@/i18n'
+import {
+  normalizeVideoAutoLoad,
+  VIDEO_AUTOLOAD_DEFAULTS,
+  videoAutoLoadSizeTenths,
+  type VideoAutoLoadPreference,
+} from '@/config/videoPreference'
 
 export type Theme = 'auto' | 'light' | 'dark'
 
@@ -19,6 +25,7 @@ const SCENE_EFFECT_KEY = 'mc_scene_effect'
 const APP_BG_COLOR_KEY = 'mc_app_bg_color'
 const APP_BG_PATTERN_KEY = 'mc_app_bg_pattern'
 const APP_BG_IMAGE_KEY = 'mc_app_bg_image'
+export const VIDEO_AUTOLOAD_KEY = 'mc_video_autoload'
 
 export const DEFAULT_SCENE_COLOR = '#123a5c'
 
@@ -103,6 +110,14 @@ function hexToRgba(hex: string, alpha: number): string {
  * 背景偏好保存在本地，仅影响当前浏览器，不影响其他访客。
  */
 export const usePrefsStore = defineStore('prefs', () => {
+  function readVideoAutoLoad(): VideoAutoLoadPreference {
+    try {
+      return normalizeVideoAutoLoad(JSON.parse(localStorage.getItem(VIDEO_AUTOLOAD_KEY) ?? 'null'))
+    } catch {
+      return { ...VIDEO_AUTOLOAD_DEFAULTS }
+    }
+  }
+
   const lang = ref<Lang>(currentLang())
   const theme = ref<Theme>(detectTheme())
   const systemDark = ref(window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -111,6 +126,40 @@ export const usePrefsStore = defineStore('prefs', () => {
   const appBgColor = ref<string>(detectAppBgColor())
   const appBgPattern = ref<AppBgPattern>(detectAppBgPattern())
   const appBgImage = ref<string>(detectAppBgImage())
+  const videoAutoLoad = ref<VideoAutoLoadPreference>(readVideoAutoLoad())
+
+  function persistVideoAutoLoad(): boolean {
+    const previous = readVideoAutoLoad()
+    const next = normalizeVideoAutoLoad(videoAutoLoad.value)
+    try {
+      localStorage.setItem(VIDEO_AUTOLOAD_KEY, JSON.stringify(next))
+      videoAutoLoad.value = next
+      return true
+    } catch {
+      try {
+        localStorage.setItem(VIDEO_AUTOLOAD_KEY, JSON.stringify(previous))
+      } catch {
+        // 无法写回旧值就只能把内存回滚到之前已加载的设置。
+      }
+      videoAutoLoad.value = previous
+      return false
+    }
+  }
+
+  function setVideoAutoLoad(value: Partial<VideoAutoLoadPreference>): boolean {
+    if (value.maxMB !== undefined) {
+      const maxMB = value.maxMB
+      if (typeof maxMB !== 'number' || videoAutoLoadSizeTenths(maxMB) === null) {
+        return false
+      }
+    }
+    videoAutoLoad.value = normalizeVideoAutoLoad({ ...videoAutoLoad.value, ...value })
+    return persistVideoAutoLoad()
+  }
+
+  function resetVideoAutoLoad(): boolean {
+    return setVideoAutoLoad(VIDEO_AUTOLOAD_DEFAULTS)
+  }
 
   const resolvedTheme = computed<'light' | 'dark'>(() =>
     theme.value === 'auto' ? (systemDark.value ? 'dark' : 'light') : theme.value,
@@ -229,6 +278,16 @@ export const usePrefsStore = defineStore('prefs', () => {
     applyTheme()
   }
 
+  function onVideoAutoLoadStorage(event: StorageEvent) {
+    if (event.key === VIDEO_AUTOLOAD_KEY || event.key === null) {
+      const next = readVideoAutoLoad()
+      videoAutoLoad.value.enabled = next.enabled
+      videoAutoLoad.value.maxMB = next.maxMB
+    }
+  }
+  window.addEventListener('storage', onVideoAutoLoadStorage)
+  onScopeDispose(() => window.removeEventListener('storage', onVideoAutoLoadStorage))
+
   /** 三态循环：跟随系统 → 亮 → 暗 */
   function cycleTheme() {
     const order: Theme[] = ['auto', 'light', 'dark']
@@ -315,6 +374,9 @@ export const usePrefsStore = defineStore('prefs', () => {
     appBgColor,
     appBgPattern,
     appBgImage,
+    videoAutoLoad,
+    setVideoAutoLoad,
+    resetVideoAutoLoad,
     init,
     setLang,
     toggleLang,

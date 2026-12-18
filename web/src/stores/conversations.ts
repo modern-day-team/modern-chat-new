@@ -715,7 +715,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     } catch {
       optimistic.pending = false
       optimistic.failed = true
-      return
+      return optimistic
     }
     // E2EE 媒体消息：密文里的 /uploads/ 路径服务端抽不到，上报保护集防 GC 误删
     if (isCipher(wire) && (msgType === 'image' || msgType === 'audio' || msgType === 'sticker' || msgType === 'video' || msgType === 'file')) {
@@ -741,6 +741,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       return
     }
     armPendingTimer(optimistic)
+    return optimistic
   }
 
   /** 本地构造引用摘要（仅乐观消息用；服务端回来的帧自带完整版本） */
@@ -893,14 +894,14 @@ export const useConversationsStore = defineStore('conversations', () => {
    * 发送图片 / 语音 / 视频。content 是上传接口返回的相对地址，
    * 后端会再校验它必须落在本站存储下。
    */
-  function sendMedia(
+  async function sendMedia(
     convId: number,
     msgType: 'image' | 'audio' | 'sticker' | 'video' | 'file',
     url: string,
     extra?: SendExtra,
   ) {
     if (!url) return
-    void pushAndSend(convId, msgType, url, extra)
+    return pushAndSend(convId, msgType, url, extra)
   }
 
   /**

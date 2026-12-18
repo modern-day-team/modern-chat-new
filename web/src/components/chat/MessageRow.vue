@@ -22,6 +22,7 @@ import { formatHm } from '@/composables/format'
 import { downloadFile, fileNameFromUrl } from '@/composables/download'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
+import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import { useConversationsStore } from '@/stores/conversations'
 import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
@@ -52,6 +53,10 @@ if (!ctx) throw new Error('MessageRow 必须在 MessagePane 内使用（缺 mess
  * 直接读本地 Blob，不再回源下载；未命中或任何异常都原样使用远端 URL。
  */
 const mediaSrc = useUploadCacheUrl(() => props.msg.content)
+const videoAutoLoad = useVideoAutoLoadStore()
+function videoAutoLoadBytesFor(message: Message): number | undefined {
+  return videoAutoLoad.sizeFor(message, auth.user?.id)
+}
 
 /**
  * 视频播放器按需加载：视频消息占比低、组件含自定义进度条/音量/全屏逻辑，
@@ -429,7 +434,7 @@ onBeforeUnmount(clearPressTimer)
 
       <!-- 视频：自绘现代播放器（按需加载，固定 16:9 占位避免列表跳动） -->
       <div v-else-if="msg.msgType === 'video'" class="mc-msg__video" @contextmenu.prevent.stop="ctx!.openMenu($event, msg)">
-        <VideoPlayer :src="mediaSrc" />
+        <VideoPlayer :src="mediaSrc" :source-url="msg.content" :auto-load-bytes="videoAutoLoadBytesFor(msg)" />
       </div>
 
       <!-- 表情：透明底、无气泡（和图片区分：表情是"贴"在对话里的） -->
@@ -472,6 +477,8 @@ onBeforeUnmount(clearPressTimer)
           <VideoPlayer
             v-else-if="webmKind === 'video'"
             :src="mediaSrc"
+            :source-url="msg.content"
+            :auto-load-bytes="videoAutoLoadBytesFor(msg)"
             @unsupported="onFileVideoUnsupported"
           />
           <audio
@@ -488,6 +495,8 @@ onBeforeUnmount(clearPressTimer)
         <VideoPlayer
           v-else-if="filePreviewKind === 'video' && !filePreviewFailed"
           :src="mediaSrc"
+          :source-url="msg.content"
+          :auto-load-bytes="videoAutoLoadBytesFor(msg)"
           @unsupported="onFileVideoUnsupported"
         />
 
