@@ -41,6 +41,7 @@ import {
   setPushEnabled,
 } from '@/composables/notifications'
 import {
+  clearAllLocalData,
   clearStaticCache,
   formatBytes,
   measureLocalCache,
@@ -210,6 +211,29 @@ function confirmClearCache() {
         await clearStaticCache()
         await refreshCacheUsage()
         void MessagePlugin.success(t('settings.cacheCleared'))
+      } catch {
+        void MessagePlugin.error(t('settings.cacheClearFailed'))
+      } finally {
+        cacheBusy.value = false
+      }
+    },
+  })
+}
+
+function confirmClearAllCache() {
+  const dialog = DialogPlugin.confirm({
+    header: t('settings.clearAllCacheConfirmTitle'),
+    body: t('settings.clearAllCacheConfirmBody'),
+    theme: 'warning',
+    onConfirm: async () => {
+      dialog.destroy()
+      cacheBusy.value = true
+      try {
+        // 先登出：mc_auth 是 HttpOnly cookie，只能由后端下发过期 Set-Cookie
+        auth.logout()
+        await clearAllLocalData()
+        void MessagePlugin.success(t('settings.clearAllCacheDone'))
+        window.location.href = '/app/login'
       } catch {
         void MessagePlugin.error(t('settings.cacheClearFailed'))
       } finally {
@@ -1242,10 +1266,18 @@ function goBack() {
         <SettingsRow
           :title="t('settings.cacheClear')"
           :description="t('settings.cacheClearHint')"
-          last
         >
           <UiButton variant="outline" size="small" :loading="cacheBusy" @click="confirmClearCache">
             {{ t('settings.cacheClear') }}
+          </UiButton>
+        </SettingsRow>
+        <SettingsRow
+          :title="t('settings.clearAllCache')"
+          :description="t('settings.clearAllCacheHint')"
+          last
+        >
+          <UiButton variant="outline" size="small" :loading="cacheBusy" @click="confirmClearAllCache">
+            {{ t('settings.clearAllCacheBtn') }}
           </UiButton>
         </SettingsRow>
       </section>

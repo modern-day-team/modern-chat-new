@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // 群治理域哨兵错误（handler 映射 HTTP 状态码）。
@@ -32,6 +33,7 @@ var (
 	ErrGroupAvatarOnly       = errors.New("只有群聊可以设置头像")
 	ErrGroupAnnouncementOnly = errors.New("只有群聊可以设置公告")
 	ErrGroupAvatarURL        = errors.New("头像地址不合法")
+	ErrGroupPublicRoomRole   = errors.New("公共聊天室按系统权限划分，无需设置管理员")
 )
 
 // groupMemberRepo 消费方定义的窄接口（由 store.ConversationStore 实现）。
@@ -53,14 +55,51 @@ type groupInboxRepo interface {
 	RemoveInbox(userID, convID uint) error
 }
 
+// systemRoleRepo 窄接口：读系统角色原值（users.role：owner=站长 / admin / user）。
+// 公共聊天室没有真实群主，其管理权限按系统角色判定，故需要它。
+type systemRoleRepo interface {
+	RawRole(id uint) (string, error)
+}
+
 // GroupModerationService 群成员治理规则唯一归属。
 type GroupModerationService struct {
 	convs groupMemberRepo
 	inbox groupInboxRepo
+	users systemRoleRepo
 }
 
 func NewGroupModerationService(convs groupMemberRepo, inbox groupInboxRepo) *GroupModerationService {
 	return &GroupModerationService{convs: convs, inbox: inbox}
+}
+
+// WithSystemRoles 注入系统角色读取器；不注入时退化为纯会话成员角色判定。
+func (s *GroupModerationService) WithSystemRoles(users systemRoleRepo) *GroupModerationService {
+	s.users = users
+	return s
+}
+
+// effectiveRole 计算调用者在会话中的有效管理角色。
+// 普通群直接取 conversation_members.role；公共聊天室则按系统角色（站长 / 管理员）抬升。
+func (s *GroupModerationService) effectiveRole(convID uint, m *model.ConversationMember) string {
+	if m == nil {
+		return ""
+	}
+	if m.Role == "owner" || m.Role == "admin" {
+		return m.Role
+	}
+	if s.users == nil {
+		return m.Role
+	}
+	conv, err := s.convs.ByID(convID)
+	if err != nil || !store.IsPublicGroup(conv) {
+		return m.Role
+	}
+	if r, err := s.users.RawRole(m.UserID); err == nil {
+		if r == "owner" || r == "admin" {
+			return r
+		}
+	}
+	return m.Role
 }
 
 // memberOf 会话存在且调用者是成员；返回调用者成员行供角色判定。
@@ -94,7 +133,7 @@ func (s *GroupModerationService) requireOwner(convID, userID uint) (*model.Conve
 	if err != nil {
 		return nil, err
 	}
-	if m == nil || m.Role != "owner" {
+	if s.effectiveRole(convID, m) != "owner" {
 		return nil, ErrGroupOwnerOnly
 	}
 	return conv, nil
@@ -105,7 +144,7 @@ func (s *GroupModerationService) requireManager(convID, userID uint) (*model.Con
 	if err != nil {
 		return nil, err
 	}
-	if m.Role != "owner" && m.Role != "admin" {
+	if role := s.effectiveRole(convID, m); role != "owner" && role != "admin" {
 		return nil, ErrGroupManagerOnly
 	}
 	return m, nil
@@ -172,7 +211,7 @@ func (s *GroupModerationService) requireManagerConv(convID, userID uint) (*model
 	if m == nil {
 		return nil, ErrGroupNotMember
 	}
-	if m.Role != "owner" && m.Role != "admin" {
+	if role := s.effectiveRole(convID, m); role != "owner" && role != "admin" {
 		return nil, ErrGroupManagerOnly
 	}
 	return conv, nil
@@ -242,8 +281,12 @@ func (s *GroupModerationService) Kick(convID, callerID, targetID uint) ([]uint, 
 
 // SetAdmin 群主设置 / 取消管理员。
 func (s *GroupModerationService) SetAdmin(convID, callerID, targetID uint, admin bool) ([]uint, error) {
-	if _, err := s.requireOwner(convID, callerID); err != nil {
+	conv, err := s.requireOwner(convID, callerID)
+	if err != nil {
 		return nil, err
+	}
+	if store.IsPublicGroup(conv) {
+		return nil, ErrGroupPublicRoomRole
 	}
 	if targetID == callerID {
 		return nil, ErrGroupSelfRole

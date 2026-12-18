@@ -1328,6 +1328,13 @@ export default {
       '确定清空本站静态缓存吗？清空后离线访问需要重新下载资源，登录状态与偏好不受影响。',
     cacheCleared: '本地缓存已清空',
     cacheClearFailed: '清空缓存失败，请稍后重试',
+    clearAllCache: '一键清除缓存（含 Cookie）',
+    clearAllCacheHint: '清除本站全部本地缓存、本地偏好与 Cookie 并退出登录；端到端加密密钥会保留',
+    clearAllCacheBtn: '一键清除',
+    clearAllCacheConfirmTitle: '一键清除缓存',
+    clearAllCacheConfirmBody:
+      '确定清除本站全部本地缓存、本地偏好与 Cookie 吗？清除后需要重新登录，端到端加密密钥会保留。',
+    clearAllCacheDone: '已清除，正在返回登录页',
     uploadCacheUsage: '发送端本地文件缓存',
     uploadCacheUsageHint: '本客户端上传过的文件副本，再次查看时直接读本地，不再回源下载',
     uploadCacheClear: '清空上传文件缓存',

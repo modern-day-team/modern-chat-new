@@ -41,9 +41,12 @@ const { t, te } = useAppI18n()
 
 const conv = computed(() => convStore.currentConv)
 const isGroup = computed(() => conv.value?.type === 2)
-const isOwner = computed(() => conv.value?.ownerId === auth.user?.id)
+/** 公共聊天室没有真正的群主：权限按系统角色（站长 / 管理员）判定（识别标志是默认群名，与后端 IsPublicGroup 一致） */
+const isPublicRoom = computed(() => !!conv.value && conv.value.type === 2 && conv.value.name === '公共聊天室')
+const sysManager = computed(() => auth.user?.owner === true || auth.user?.role === 'admin')
+const isOwner = computed(() => (isPublicRoom.value ? sysManager.value : conv.value?.ownerId === auth.user?.id))
 const myMember = computed(() => members.value.find((m) => m.userId === auth.user?.id))
-const isAdmin = computed(() => myMember.value?.role === 'admin')
+const isAdmin = computed(() => (isPublicRoom.value ? false : myMember.value?.role === 'admin'))
 /** 群主与管理员都能踢人 / 禁言；具体边界在操作处再判断 */
 const canManage = computed(() => isOwner.value || isAdmin.value)
 
@@ -635,7 +638,7 @@ const memberMenuItems = computed<ContextMenuItem[]>(() => {
   if (!m) return []
   const mine = m.userId === auth.user?.id
   const items: ContextMenuItem[] = [{ key: 'copyName', label: t('chat.memberCopyName') }]
-  if (mine || !canManage.value || m.role === 'owner') return items
+  if (mine || !canManage.value || (!isPublicRoom.value && m.role === 'owner')) return items
 
   // 管理员不能管理其他管理员，只有群主可以
   const blockedByRole = isAdmin.value && m.role === 'admin'
@@ -647,7 +650,7 @@ const memberMenuItems = computed<ContextMenuItem[]>(() => {
     })
     items.push({ key: 'kick', label: t('group.kick'), danger: true })
   }
-  if (isOwner.value) {
+  if (isOwner.value && !isPublicRoom.value) {
     items.push({
       key: 'toggleAdmin',
       label: m.role === 'admin' ? t('group.removeAdmin') : t('group.makeAdmin'),
@@ -756,15 +759,16 @@ async function refreshMembers() {
 
 async function leave() {
   if (!conv.value) return
+  const ownerLeaving = isOwner.value && !isPublicRoom.value
   const dialog = DialogPlugin.confirm({
     header: t('group.leaveTitle'),
-    body: isOwner.value ? t('group.leaveOwnerBody') : t('group.leaveBody'),
+    body: ownerLeaving ? t('group.leaveOwnerBody') : t('group.leaveBody'),
     confirmBtn: {
-      content: isOwner.value ? t('group.gotIt') : t('group.leaveBtn'),
-      theme: isOwner.value ? 'default' : 'danger',
+      content: ownerLeaving ? t('group.gotIt') : t('group.leaveBtn'),
+      theme: ownerLeaving ? 'default' : 'danger',
     },
     onConfirm: async () => {
-      if (isOwner.value) {
+      if (ownerLeaving) {
         dialog.destroy()
         return
       }
@@ -995,7 +999,7 @@ async function leave() {
             <a @click="copyInviteLink">{{ t('group.inviteLink') }}</a>
             <template v-if="isOwner">
               <a @click="newName = conv.name ?? ''; renameVisible = true">{{ t('group.rename') }}</a>
-              <a @click="transferVisible = true">{{ t('group.transfer') }}</a>
+              <a v-if="!isPublicRoom" @click="transferVisible = true">{{ t('group.transfer') }}</a>
             </template>
             <a v-if="canManage" @click="toggleMuteAll">
               {{ conv.muteAll ? t('group.unmuteAll') : t('group.muteAll') }}

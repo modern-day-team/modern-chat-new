@@ -90,3 +90,103 @@ export async function clearStaticCache(): Promise<void> {
   const names = await caches.keys()
   await Promise.all(names.map((name) => caches.delete(name)))
 }
+
+/**
+ * 端到端加密相关的本地数据：清缓存时必须保留，否则历史消息将永久无法解密。
+ * - localStorage: `mc_e2ee_ik`（身份私钥备份指针）与 `mc_e2ee_ck_<convId>`（会话密钥）
+ * - IndexedDB: `modernchat-e2ee`（身份密钥库）
+ */
+const E2EE_LOCALSTORAGE_PREFIXES = ['mc_e2ee_ik', 'mc_e2ee_ck_'] as const
+const E2EE_IDB_NAMES = new Set(['modernchat-e2ee'])
+
+function isE2EEKey(key: string): boolean {
+  return E2EE_LOCALSTORAGE_PREFIXES.some((p) => key === p || key.startsWith(p))
+}
+
+/**
+ * 一键清除本机全部可再生的缓存与本地数据，用于「设置页 → 一键清除缓存（含 cookie）」。
+ *
+ * 清除范围：Cache Storage、localStorage（保留端到端加密密钥）、sessionStorage、
+ * IndexedDB（保留 `modernchat-e2ee` 密钥库）、Service Worker 注册、可读的 cookie。
+ * 登录 cookie `mc_auth` 是 HttpOnly、JS 删不掉，因此调用方必须先调用 `auth.logout()`
+ * 让后端下发过期 Set-Cookie。
+ */
+export async function clearAllLocalData(): Promise<void> {
+  // 1) Cache Storage
+  try {
+    if (cacheSupported()) {
+      const names = await caches.keys()
+      await Promise.all(names.map((name) => caches.delete(name)))
+    }
+  } catch {
+    /* 忽略单项失败，继续清理其余部分 */
+  }
+
+  // 2) localStorage（保留 E2EE 密钥）
+  try {
+    const keep: Array<[string, string]> = []
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i)
+      if (!key || !isE2EEKey(key)) continue
+      const value = localStorage.getItem(key)
+      if (value !== null) keep.push([key, value])
+    }
+    localStorage.clear()
+    for (const [key, value] of keep) localStorage.setItem(key, value)
+  } catch {
+    /* 隐私模式等不可写场景忽略 */
+  }
+
+  // 3) sessionStorage
+  try {
+    sessionStorage.clear()
+  } catch {
+    /* 忽略 */
+  }
+
+  // 4) IndexedDB（保留 E2EE 密钥库）
+  try {
+    const idb = typeof indexedDB !== 'undefined' ? indexedDB : undefined
+    const anyIdb = idb as unknown as { databases?: () => Promise<Array<{ name?: string }>> }
+    if (anyIdb?.databases) {
+      const dbs = await anyIdb.databases()
+      await Promise.all(
+        dbs
+          .map((d) => d?.name)
+          .filter((name): name is string => !!name && !E2EE_IDB_NAMES.has(name))
+          .map(
+            (name) =>
+              new Promise<void>((resolve) => {
+                const req = indexedDB.deleteDatabase(name)
+                req.onsuccess = () => resolve()
+                req.onerror = () => resolve()
+                req.onblocked = () => resolve()
+              }),
+          ),
+      )
+    }
+  } catch {
+    /* 不支持或不可枚举时忽略 */
+  }
+
+  // 5) Service Worker
+  try {
+    if (navigator.serviceWorker?.getRegistrations) {
+      const regs = await navigator.serviceWorker.getRegistrations()
+      await Promise.all(regs.map((r) => r.unregister()))
+    }
+  } catch {
+    /* 忽略 */
+  }
+
+  // 6) 非 HttpOnly 的 cookie（HttpOnly 的 mc_auth 需后端过期）
+  try {
+    for (const part of document.cookie.split(';')) {
+      const name = part.split('=')[0]?.trim()
+      if (!name) continue
+      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+    }
+  } catch {
+    /* 忽略 */
+  }
+}

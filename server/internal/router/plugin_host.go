@@ -119,7 +119,7 @@ func WireServerPluginHost(
 					}
 				}
 			}
-			if conv.MuteAll && member.Role != "owner" && member.Role != "admin" {
+			if conv.MuteAll && !convs.CanBypassMuteAll(conv, member) {
 				return fmt.Errorf("群已开启全员禁言，只有群主和管理员可以发言")
 			}
 			// 敏感词规则与聊天主链路同源（后台可配）。
