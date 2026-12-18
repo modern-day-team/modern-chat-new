@@ -151,6 +151,32 @@ jobs:
           path: web/test-results
           retention-days: 7
 
+  nginx:
+    name: nginx 配置语法（含 HTTP/3）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # 用官方 1.27 镜像做 nginx -t：它带 http_v3_module，能真正校验 listen ... quic /
+      # http3 / Alt-Svc 的语法；宿主机 apt 的 nginx 版本太旧会误报 unknown directive。
+      - name: 生成临时自签证书
+        run: |
+          mkdir -p /tmp/ngx/ssl
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout /tmp/ngx/ssl/modernchat.key -out /tmp/ngx/ssl/modernchat.crt
+      - name: nginx -t（裸机 + compose 两份示例）
+        run: |
+          set -eu
+          for conf in nginx.conf.example nginx.compose.conf; do
+            printf 'events {}\nhttp {\n    include /deploy/%s;\n}\n' "$conf" > /tmp/ngx/nginx.conf
+            echo "== $conf =="
+            docker run --rm \
+              -v "$PWD/deploy:/deploy:ro" \
+              -v /tmp/ngx/nginx.conf:/etc/nginx/nginx.conf:ro \
+              -v /tmp/ngx/ssl:/etc/nginx/ssl:ro \
+              --add-host server:127.0.0.1 \
+              nginx:1.27-alpine nginx -t
+          done
+
   website:
     name: 官网（website）
     runs-on: ubuntu-latest
