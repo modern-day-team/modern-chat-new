@@ -102,3 +102,5 @@ web/dist.old/
 # ===== 本地压缩包 / 导出快照（勿入库）=====
 *.zip
 server-examples/**/*.wasm
+server/internal/webui/site/*
+!server/internal/webui/site/.gitkeep
