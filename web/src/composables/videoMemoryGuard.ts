@@ -10,7 +10,6 @@ export interface PageMemoryReading {
 }
 
 const MEMORY_SAMPLE_MS = 5_000
-const MEMORY_MIN_DELAY_MS = 1_000
 // 本页最后保存在标签页级，后台标签页刷新后仍可提示；不写入跨标签页的偏好或登录态。
 export const VIDEO_MEMORY_WARNING_KEY = 'mc_video_memory_warning'
 const TAB_ID_KEY = 'mc_video_memory_tab'
