@@ -304,6 +304,7 @@ type S3Storage struct {
 	client     *minio.Client
 	bucket     string
 	publicBase string
+	provider   string // 服务商 id（小写），决定浏览器直传方式
 }
 
 func newS3Storage(cfg StorageConfig) (*S3Storage, error) {
@@ -350,7 +351,12 @@ func newS3Storage(cfg StorageConfig) (*S3Storage, error) {
 		base = "https://" + base
 	}
 
-	return &S3Storage{client: client, bucket: cfg.Bucket, publicBase: base}, nil
+	return &S3Storage{
+		client:     client,
+		bucket:     cfg.Bucket,
+		publicBase: base,
+		provider:   strings.ToLower(strings.TrimSpace(cfg.Provider)),
+	}, nil
 }
 
 func (s *S3Storage) Kind() string { return "s3" }

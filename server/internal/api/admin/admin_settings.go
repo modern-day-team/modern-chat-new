@@ -179,6 +179,8 @@ type settingsPayload struct {
 	Chat     *chatSetting     `json:"chat"`
 	Upload   *uploadSetting   `json:"upload"`
 	Security *securitySetting `json:"security"`
+	// UploadRelayFallback 已配置对象存储时，允许直传失败后回落到服务器中转（指针：缺省不改动）
+	UploadRelayFallback *bool `json:"uploadRelayFallback"`
 }
 
 type settingsView struct {
@@ -189,6 +191,8 @@ type settingsView struct {
 	Chat     chatSetting     `json:"chat"`
 	Upload   uploadSetting   `json:"upload"`
 	Security securitySetting `json:"security"`
+	// UploadRelayFallback 已配置对象存储时，允许直传失败后回落到服务器中转（默认关）
+	UploadRelayFallback bool `json:"uploadRelayFallback"`
 	// 生效状态
 	SMTPEnabled    bool `json:"smtpEnabled"`
 	RedisEnabled   bool `json:"redisEnabled"`
@@ -276,6 +280,8 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		MaxVideoMB:   ops.MaxVideoMB,
 		MaxStorageMB: ops.MaxStorageMB,
 	}
+	// 直传失败是否允许回落到服务器中转：后台开关，默认关（配了对象存储就必须直传）
+	view.UploadRelayFallback = ops.AllowRelayFallback
 	c.JSON(http.StatusOK, view)
 }
 
@@ -559,6 +565,10 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 	if s := req.Security; s != nil {
 		updates[store.KeySecurityLoginMaxAttempts] = strconv.Itoa(s.LoginMaxAttempts)
 		updates[store.KeySecurityLoginLockMinutes] = strconv.Itoa(s.LoginLockMinutes)
+	}
+	// uploadRelayFallback 用指针接收：未传时保持原值，避免老前端整体 PUT 时误开中转。
+	if req.UploadRelayFallback != nil {
+		updates[store.KeyStorageAllowRelayFallback] = strconv.FormatBool(*req.UploadRelayFallback)
 	}
 	if s := req.Chat; s != nil {
 		updates[store.KeyChatMaxMessageLen] = strconv.Itoa(s.MaxMessageLength)

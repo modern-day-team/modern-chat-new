@@ -72,9 +72,13 @@ func validatePresignType(kind, mime string) string {
 	return ""
 }
 
-// Presign 为浏览器直传签发预签名 PUT 地址。
+// Presign 为浏览器直传签发预签名凭据，响应里的 method 指定浏览器用哪种方式上传：
+//   - POST：返回 postUrl + postFields（multipart/form-data 表单直传，大小由 content-length-range 约束）；
+//   - PUT：返回 uploadUrl（浏览器直接 PUT 原文件，需带 Content-Type；大小无法在签名里约束，
+//     上传完必须再调 POST /api/upload/confirm 由服务端核验并清理非法对象）。
 //
-// 本地磁盘存储无法直传，返回 200 {supported:false}，前端回退到 multipart 上传。
+// 本地磁盘存储没有直传能力，返回 200 {supported:false}；配置了对象存储时则一定直传，
+// 是否允许失败后回落服务器中转由后台开关 storage.allowRelayFallback 决定。
 func (h *UploadHandler) Presign(c *gin.Context) {
 	var req presignRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -111,7 +115,39 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 		publicURL = p.PublicURL(key)
 	}
 
-	// 只签发带 content-length-range 的 POST policy；不再返回无长度约束的 PUT URL。
+	method := service.DirectMethodPOST
+	if mp, ok := h.storage.(service.DirectMethodProvider); ok {
+		if m := mp.DirectUploadMethod(); m == service.DirectMethodPUT {
+			method = service.DirectMethodPUT
+		}
+	}
+
+	expiresIn := int(service.DefaultPresignTTL.Seconds())
+	if method == service.DirectMethodPUT {
+		// PUT 预签名无法签入 content-length-range：大小靠上传后的 confirm 阶段核验。
+		uploadURL, putErr := presigner.PresignPut(
+			c.Request.Context(), key, contentType, service.DefaultPresignTTL)
+		if putErr != nil || uploadURL == "" {
+			if putErr != nil && !errors.Is(putErr, service.ErrPresignNotSupported) {
+				slog.Warn("presign put failed", "err", putErr.Error(), "kind", kind)
+			}
+			c.JSON(200, gin.H{"supported": false, "kind": kind})
+			return
+		}
+		h.issued.register(key, kind, maxSize, req.Size)
+		c.JSON(200, gin.H{
+			"supported":   true,
+			"kind":        kind,
+			"key":         key,
+			"publicUrl":   publicURL,
+			"contentType": contentType,
+			"expiresIn":   expiresIn,
+			"method":      string(service.DirectMethodPUT),
+			"uploadUrl":   uploadURL,
+		})
+		return
+	}
+
 	postURL, postFields, postErr := presigner.PresignPost(
 		c.Request.Context(), key, contentType, 1, maxSize, service.DefaultPresignTTL)
 	if postErr != nil || postURL == "" || len(postFields) == 0 {
@@ -121,13 +157,15 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 		c.JSON(200, gin.H{"supported": false, "kind": kind})
 		return
 	}
+	h.issued.register(key, kind, maxSize, req.Size)
 	c.JSON(200, gin.H{
 		"supported":       true,
 		"kind":            kind,
 		"key":             key,
 		"publicUrl":       publicURL,
 		"contentType":     contentType,
-		"expiresIn":       int(service.DefaultPresignTTL.Seconds()),
+		"expiresIn":       expiresIn,
+		"method":          string(service.DirectMethodPOST),
 		"postUrl":         postURL,
 		"postFields":      postFields,
 		"preferredMethod": "POST",

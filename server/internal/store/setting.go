@@ -61,6 +61,10 @@ const (
 	KeyStorageSecretKey = "storage.secretKey" // 加密
 	// PublicBase 对象存储的对外访问前缀（CDN 域名）。留空则按 endpoint/bucket 拼。
 	KeyStoragePublicBase = "storage.publicBase"
+	// AllowRelayFallback 已配置对象存储时，浏览器直传失败是否允许回落到
+	// 业务服务器中转（POST /upload multipart）。默认关闭：只有显式写 "true" 才开，
+	// 避免直传失败被静默吞掉，让全部流量偷偷压回业务服务器。
+	KeyStorageAllowRelayFallback = "storage.allowRelayFallback"
 
 	// 站点
 	KeySiteName              = "site.name"
@@ -105,6 +109,7 @@ var knownKeys = map[string]bool{
 	KeyRedisAddr: true, KeyRedisPass: true, KeyRedisDB: true,
 	KeyStorageProvider: true, KeyStorageEndpoint: true, KeyStorageRegion: true, KeyStorageBucket: true,
 	KeyStorageAccessKey: true, KeyStorageSecretKey: true, KeyStoragePublicBase: true,
+	KeyStorageAllowRelayFallback: true,
 
 	KeySiteName: true, KeySiteAllowRegister: true,
 	KeySiteMaintenanceMode: true, KeySiteMaintenanceMsg: true, KeySiteRequireInviteCode: true,
@@ -289,9 +294,11 @@ type Ops struct {
 	MaxFileMB    int
 	MaxVideoMB   int
 	// MaxStorageMB 本地上传目录总配额（0=不限制）
-	MaxStorageMB     int
-	LoginMaxAttempts int
-	LoginLockMinutes int
+	MaxStorageMB int
+	// AllowRelayFallback 已配置对象存储时，直传失败是否允许服务器中转（默认关）
+	AllowRelayFallback bool
+	LoginMaxAttempts   int
+	LoginLockMinutes   int
 	// MailNoticeDedupMin 同一账号登录类通知的去重窗口（分钟，0=每次都发）
 	MailNoticeDedupMin int
 	// MailDailyLimit 单一邮箱 24 小时内发信上限（0=不限制）
@@ -363,6 +370,8 @@ func DefaultOps() Ops {
 		MaxAudioMB:         5,
 		MaxFileMB:          20,
 		MaxVideoMB:         30,
+		// 默认禁止中转：配置了对象存储就必须直传，直传失败不能被静默回退。
+		AllowRelayFallback: false,
 		LoginMaxAttempts:   5,
 		LoginLockMinutes:   15,
 		// 发信风控默认值：登录类通知 5 分钟内只发一封、单邮箱每天 50 封、
@@ -461,6 +470,9 @@ func OpsFrom(all map[string]string) Ops {
 	out.MailNoticeDedupMin = clampZeroInt(all[KeyMailNoticeDedupMin], 1, 1440, def.MailNoticeDedupMin)
 	out.MailDailyLimit = clampZeroInt(all[KeyMailDailyLimit], 1, 1000, def.MailDailyLimit)
 	out.MailIntervalSec = clampZeroInt(all[KeyMailIntervalSec], 1, 3600, def.MailIntervalSec)
+
+	// 默认关：只有显式写 "true" 才允许中转，没配过 / 脏值一律禁止。
+	out.AllowRelayFallback = strings.EqualFold(strings.TrimSpace(all[KeyStorageAllowRelayFallback]), "true")
 	return out
 }
 

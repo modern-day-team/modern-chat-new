@@ -20,10 +20,14 @@ import (
 type UploadHandler struct {
 	storage  service.Storage
 	settings *store.SettingStore
+	// issued 本次运行已签发的直传凭据（key → kind/上限/过期），供 confirm 核验
+	issued *issuedKeys
+	// opsOverride 仅测试使用：非 nil 时 ops() 直接用它，免去搭数据库
+	opsOverride *store.Ops
 }
 
 func NewUploadHandler(storage service.Storage, settings *store.SettingStore) *UploadHandler {
-	return &UploadHandler{storage: storage, settings: settings}
+	return &UploadHandler{storage: storage, settings: settings, issued: newIssuedKeys()}
 }
 
 // limits 各类型的体积上限（字节）。后台配了就用配的，否则用默认值。
@@ -31,6 +35,9 @@ func NewUploadHandler(storage service.Storage, settings *store.SettingStore) *Up
 // 注意：请求体上限必须跟着配置走——写死 9 MB 的话，站长把图片调到 16 MB
 // 后仍然会被 MaxBytesReader 卡在 9 MB，报错还是「缺少文件字段」。
 func (h *UploadHandler) ops() store.Ops {
+	if h.opsOverride != nil {
+		return *h.opsOverride
+	}
 	if h.settings == nil {
 		return store.DefaultOps()
 	}
@@ -62,6 +69,14 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	kind := strings.TrimSpace(c.Query("kind"))
 	if kind != "image" && kind != "audio" && kind != "sticker" && kind != "file" && kind != "video" {
 		httpx.Fail(c, http.StatusBadRequest, "kind 只能是 image / audio / sticker / file / video")
+		return
+	}
+
+	// 已配置对象存储：默认必须浏览器直传，不许静默回落到业务服务器中转
+	// （中转会把整份文件再走一遍本机带宽与磁盘/内存）。后台显式打开开关才放行。
+	if h.storage.Kind() != "local" && !h.ops().AllowRelayFallback {
+		httpx.Fail(c, http.StatusForbidden,
+			"已配置对象存储，上传需直传；如需服务器中转请在后台开启「上传失败时允许服务器中转」开关")
 		return
 	}
 

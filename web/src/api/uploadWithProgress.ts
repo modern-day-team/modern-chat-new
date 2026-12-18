@@ -1,12 +1,17 @@
 import { reactive } from 'vue'
 import { cacheUploadedBlob } from '@/composables/uploadCache'
+import { i18n } from '@/i18n'
+import { useSiteStore } from '@/stores/site'
 
 /**
- * 带真实进度的上传底座。
+ * 上传底座。
  *
- * fetch 无法读取上传进度，所以所有上传都走 XMLHttpRequest；图片/普通文件优先尝试
- * 服务端预签名直传（浏览器 → 对象存储，不经过业务服务器），存储不支持时自动回退到
- * 原来的 multipart 接口。
+ * 所有可直传类型（图片/音频/贴纸/文件/视频）优先由浏览器直传对象存储，不经过业务服务器：
+ * - POST：服务端签发带 content-length-range 的表单策略，XHR 表单直传，带真实进度。
+ * - PUT：服务端签发裸预签名 URL，fetch 直传（无进度，卡片直接置满），随后调 confirm 由
+ *   服务端校验大小/类型并清理超限对象。
+ * 直传失败时是否回退服务器 multipart 中转由站点开关 uploadRelayFallback 控制：开启才回退，
+ * 关闭则抛出可读错误（绝不静默中转）。本地磁盘存储（supported=false）仍按现状走 multipart。
  */
 
 export interface UploadTask {
@@ -190,6 +195,10 @@ export interface PresignResponse {
   postUrl?: string
   postFields?: Record<string, string>
   preferredMethod?: 'POST'
+  /** 直传方式：POST=表单策略直传；PUT=裸预签名 URL 直传（需 confirm 校验）。 */
+  method?: 'POST' | 'PUT'
+  /** PUT 直传的裸上传地址（method === 'PUT' 时提供）。 */
+  uploadUrl?: string
 }
 
 /** 与后端 presignKindMax 对齐：所有上传类型都应优先直传对象存储。 */
@@ -241,6 +250,78 @@ export async function postToPresigned(
     withCredentials: false,
   })
   return response.ok
+}
+
+/**
+ * 裸 PUT 直传对象存储：必须带 Content-Type，2xx 即成功。
+ * 走 fetch 而非 XHR，所以没有上传进度；调用方应在调用前把进度置满。
+ */
+export async function putToPresigned(
+  uploadUrl: string,
+  contentType: string,
+  blob: Blob,
+  options: { signal?: AbortSignal } = {},
+): Promise<boolean> {
+  const response = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': contentType },
+    body: blob,
+    signal: options.signal,
+  })
+  return response.ok
+}
+
+/**
+ * 直传确认：PUT 预签名不绑定文件大小，必须由服务端在 confirm 阶段 HEAD 校验大小/类型，
+ * 并清理超限对象；返回最终可访问的 url。仅 method === 'PUT' 时调用。
+ */
+export async function confirmUpload(
+  kind: string,
+  key: string,
+  size: number,
+): Promise<{ url: string; size: number; contentType: string }> {
+  const token = authTokenProvider()
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  const response = await fetch('/api/upload/confirm', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind, key, size }),
+    signal: AbortSignal.timeout(15000),
+  })
+  const text = await response.text().catch(() => '')
+  let payload: unknown = null
+  try {
+    payload = text ? JSON.parse(text) : null
+  } catch {
+    payload = null
+  }
+  if (!response.ok) {
+    const data = payload as { error?: string; message?: string } | null
+    throw new Error(data?.error || data?.message || errorMessageOf(text, response.status))
+  }
+  const data = ((payload as { data?: unknown } | null)?.data ?? payload) as
+    | { url?: string; size?: number; contentType?: string }
+    | null
+  if (!data || typeof data.url !== 'string' || !data.url) {
+    throw new Error(i18n.global.t('upload.confirmFailed'))
+  }
+  return {
+    url: data.url,
+    size: typeof data.size === 'number' ? data.size : size,
+    contentType: data.contentType ?? '',
+  }
+}
+
+/** 读取站点「直传失败是否允许服务器中转」开关；读不到时按保守默认 false（不回退）。 */
+function relayFallbackEnabled(): boolean {
+  try {
+    return useSiteStore().config.uploadRelayFallback === true
+  } catch {
+    // 无激活 pinia（如个别独立调用方）时保守回退为 false。
+    return false
+  }
 }
 
 interface Envelope<T> {
@@ -341,24 +422,64 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
       } catch {
         presign = null
       }
-      if (presign?.supported && presign.publicUrl && presign.postUrl && presign.postFields) {
-        // 没有 postFields（旧服务端或 POST policy 签名失败）时绝不退回无长度约束的 PUT，
-        // 直接落到下面的 multipart 上传。
+
+      // 直传失败原因；非空表示本次直传失败，是否回退由站点开关决定。
+      let directError: unknown = null
+
+      if (presign?.supported) {
+        const method = presign.method ?? (presign.postUrl && presign.postFields ? 'POST' : undefined)
         try {
-          const ok = await postToPresigned(presign.postUrl, presign.postFields, input.blob, input.name, {
-            onProgress: applyProgress,
-            signal: controller.signal,
-          })
-          if (ok) {
+          if (method === 'POST' && presign.postUrl && presign.postFields && presign.publicUrl) {
+            // 表单直传：策略已签入 content-length-range，长度已受约束，无需再 confirm。
+            const ok = await postToPresigned(presign.postUrl, presign.postFields, input.blob, input.name, {
+              onProgress: applyProgress,
+              signal: controller.signal,
+            })
+            if (ok) {
+              applyProgress(input.blob.size, input.blob.size)
+              // 发送端本地缓存：记住"这份 Blob 对应这个 URL"，之后再渲染就不用回源。
+              void cacheUploadedBlob(presign.publicUrl, input.blob)
+              return { url: presign.publicUrl, size: input.blob.size, kind: input.kind } as unknown as T
+            }
+            directError = new Error(i18n.global.t('upload.directFailed'))
+          } else if (method === 'PUT' && presign.uploadUrl && presign.key) {
+            // fetch 直传没有上传进度回调：调用前置满，避免进度卡片停在 0%。
             applyProgress(input.blob.size, input.blob.size)
-            // 发送端本地缓存：记住"这份 Blob 对应这个 URL"，之后再渲染就不用回源。
-            void cacheUploadedBlob(presign.publicUrl, input.blob)
-            return { url: presign.publicUrl, size: input.blob.size, kind: input.kind } as unknown as T
+            const ok = await putToPresigned(
+              presign.uploadUrl,
+              presign.contentType ?? input.blob.type,
+              input.blob,
+              { signal: controller.signal },
+            )
+            if (ok) {
+              // PUT 预签名不绑定长度：必须由服务端 confirm 校验大小/类型并清理超限对象。
+              const confirmed = await confirmUpload(input.kind, presign.key, input.blob.size)
+              void cacheUploadedBlob(confirmed.url, input.blob)
+              return { url: confirmed.url, size: confirmed.size, kind: input.kind } as unknown as T
+            }
+            directError = new Error(i18n.global.t('upload.directFailed'))
+          } else {
+            // supported=true 但缺少必要字段（旧服务端/签名异常）：视为一次直传失败。
+            directError = new Error(i18n.global.t('upload.directFailed'))
           }
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') throw error
-          // 直传失败（签名过期、跨域等）继续走 multipart
+          // 网络错误、签名错误、confirm 校验失败等都记录原因，交给下面按开关处理。
+          directError = error
         }
+      } else if (!presign) {
+        // presign 请求本身失败（网络/500 等）：按直传失败处理，是否回退由开关决定。
+        directError = new Error(i18n.global.t('upload.directFailed'))
+      }
+      // presign.supported === false：本地磁盘存储，保持现状继续走 multipart 中转，不算失败。
+
+      if (directError && !relayFallbackEnabled()) {
+        // 契约要求：直传失败且未开启中转时不得静默中转，必须抛出可读错误。
+        const message =
+          directError instanceof Error && directError.message
+            ? directError.message
+            : i18n.global.t('upload.directFailed')
+        throw new Error(message)
       }
     }
 

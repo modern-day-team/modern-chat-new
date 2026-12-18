@@ -155,6 +155,8 @@ func (h *SiteHandler) build() ([]byte, string, error) {
 		"maxAudioMB":         ops.MaxAudioMB,
 		"maxFileMB":          ops.MaxFileMB,
 		"maxVideoMB":         ops.MaxVideoMB,
+		// 已配置对象存储时，直传失败是否允许回落到服务器中转（后台开关，默认关）
+		"uploadRelayFallback": ops.AllowRelayFallback,
 		// 只暴露开关，TURN 凭据绝不进公开接口（需登录的 /api/call/config 才下发）
 		"call": gin.H{"enabled": ops.CallEnabled},
 	})

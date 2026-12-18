@@ -471,8 +471,10 @@ func New(d Deps) *gin.Engine {
 			uploadLimit := middleware.RateLimit(newLimiter("upload", 10, 10), middleware.KeyByUID)
 			authed.POST("/upload", uploadLimit, uploadH.Upload)
 
-			// 浏览器直传：签发预签名 PUT 地址（本地存储返回 supported=false，前端回退 multipart）。
+			// 浏览器直传：签发预签名凭据（POST policy 或 PUT；本地存储返回 supported=false，前端回退 multipart）。
 			authed.POST("/upload/presign", uploadLimit, uploadH.Presign)
+			// 浏览器直传（PUT 方式）完成后的服务端核验：校验对象大小/类型并清理非法对象。
+			authed.POST("/upload/confirm", uploadLimit, uploadH.Confirm)
 		}
 		authed.POST("/plugins/from-url", pluginLimit, pluginH.FromURL)
 		authed.PATCH("/plugins/:id", pluginH.SetEnabled)
