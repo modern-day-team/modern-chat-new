@@ -650,6 +650,21 @@ The repo uses `.github/workflows/codeql.yml` (advanced setup) for `go`, `javascr
 - If `GATEKEEPER_ACCESS_KEY` is missing, the workflow fails and refuses auto-merge (fail-closed).
 - Execution errors (network / schema-invalid model output) degrade to pass under `--ci`, but are marked for manual review.
 
+### 9.4 Dependency and standard-library vulnerability scanning (govulncheck)
+
+The `server` job runs `govulncheck@v1.11.0 ./...` right after `go vet`; any finding fails the job, so it is part of the merge gate.
+
+- **Why the scanner version is pinned**: a scanner upgrade must not silently change the gate policy. Bump `govulncheck` in its own PR and state which new detections it adds.
+- **Why the default source mode**: it only reports vulnerabilities reachable from code that is actually called. Dozens of transitive modules exist; `-scan=module` would flood the gate with CVEs that are never invoked, and people would quickly start ignoring it.
+- **How to fix**: a `Standard library` finding means bumping the `go` directive in `server/go.mod` (CI's `setup-go` reads `go-version-file`, so that also upgrades the pipeline toolchain); a module finding means `go get <module>@<fixed>` followed by `go mod tidy`.
+- **Reproduce locally**:
+  ```bash
+  cd server
+  go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  ```
+- **First run (2026-12-18)**: five standard-library vulnerabilities were found (GO-2026-7037 / 7039 / 7049 / 7051 / 7052, reachable through `net/http`, `mime/multipart` and `golang.org/x/net`'s HTTP/2 code), all fixed in `go 1.26.12` and `golang.org/x/net@v0.64.0`; both are now bumped and a re-scan reports `No vulnerabilities found`.
+- **Caveat**: `govulncheck` needs the online `vuln.go.dev` database, so air-gapped build machines will fail it outright. Run it in CI (which has egress) rather than inside offline release scripts.
+
 ## 10. Agent WASM tool sandbox (agentd)
 
 `agentd` is a standalone tool-execution process for Agent WASM tools (currently the `echo` allowlist), keeping model tool execution away from Hub CPU/memory. The main service calls it via `AGENTD_ADDR` + `AGENTD_TOKEN`; without them, `sandbox_echo` returns "agentd not configured" while the built-in `conv_search` / `conv_send` are unaffected.

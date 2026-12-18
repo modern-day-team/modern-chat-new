@@ -1,6 +1,6 @@
 module github.com/modern-day-team/modern-chat-new/server
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
@@ -18,7 +18,7 @@ require (
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/ses v1.3.136
 	github.com/tencentyun/cos-go-sdk-v5 v0.7.77
 	github.com/tetratelabs/wazero v1.12.0
-	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.47.0
 	golang.org/x/time v0.5.0
 	gorm.io/driver/mysql v1.5.7
@@ -74,9 +74,9 @@ require (
 	go.uber.org/atomic v1.7.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/arch v0.29.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
 )
