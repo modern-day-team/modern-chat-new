@@ -519,7 +519,20 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
   Note that `/api/readyz` returning 503 must **not** be wired to restarts — restarting on a brief database outage only slows recovery. Restart conditions belong to `/api/livez` only
 - Version info: `GET /api/version`
 - agentd: `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`; Agent SLO lives under `modernchat_agent_slo_*` (runs/duration/first_token/tool_calls/approvals).
-- Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
+- Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds` (histogram). For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Counter metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
+- Duration metrics are **Prometheus histograms**, not sum/count pairs: `modernchat_outbox_dispatch_duration_seconds`, `modernchat_agent_slo_run_duration_seconds` and `modernchat_agent_slo_first_token_seconds` and `modernchat_http_request_duration_seconds{method,path}` all expose `_bucket{le}`. For a mean use `rate(..._sum)/rate(..._count)`; for the tail you must use quantiles, because the mean is flattened by the tail:
+  ```promql
+  # Agent first-token P95 (5-minute window)
+  histogram_quantile(0.95, sum(rate(modernchat_agent_slo_first_token_seconds_bucket[5m])) by (le))
+  # Outbox dispatch P99
+  histogram_quantile(0.99, sum(rate(modernchat_outbox_dispatch_duration_seconds_bucket[5m])) by (le))
+  # P99 for one endpoint (hot-path acceptance; path is the route template, not a real URL)
+  histogram_quantile(0.99, sum(rate(modernchat_http_request_duration_seconds_bucket{path="/api/conversations"}[5m])) by (le))
+  # Site-wide P95 (all routes merged)
+  histogram_quantile(0.95, sum(rate(modernchat_http_request_duration_seconds_bucket[5m])) by (le))
+  ```
+  Route-level latency is aggregated by `method + path` only, without status codes: status already lives in `modernchat_http_requests_total`, and multiplying another dimension would multiply the series count. Route templates are bounded (low hundreds in practice); past 512 series new routes are dropped and counted in `modernchat_http_latency_dropped_series_total` — **a rising count there means a non-template path leaked in** (for instance `unmatched` recorded with a real URL), not a capacity warning
+  Bucket bounds are fixed at `0.01/0.025/0.05/0.1/0.25/0.5/1/2.5/5/10/30/60/120/300` seconds: when a large share of observations lands in `+Inf`, the real latency has outgrown these bounds — revisit the buckets instead of trusting the quantile
 - Runtime baselines: `modernchat_goroutines`, `modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`, and DB pool `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`. A steadily rising `wait_count_total` means requests are queuing for a connection (pool saturation); correlate with slow-query logs. All are O(1) reads (`Stats()` / `ReadMemStats`) with no extra queries
 
 ### 6.1 Performance & failure baselines (falsifiable acceptance)
