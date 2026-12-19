@@ -24,8 +24,10 @@ const props = withDefaults(
     /** 原消息地址：区别于发送端本地 blob: 缓存地址，供自动加载确认远端大小。 */
     sourceUrl?: string
     autoLoadBytes?: number
+    /** 打开即激活播放（弹层播放器用），跳过封面态。 */
+    startActivated?: boolean
   }>(),
-  { sourceUrl: '', autoLoadBytes: undefined },
+  { sourceUrl: '', autoLoadBytes: undefined, startActivated: false },
 )
 const { t } = useAppI18n()
 const prefs = usePrefsStore()
@@ -458,7 +460,8 @@ function onEnded() {
 onMounted(() => {
   document.addEventListener('fullscreenchange', onFullscreenChange)
   document.addEventListener('visibilitychange', onPageVisibility)
-  loadAutomatically()
+  if (props.startActivated) activate(true)
+  else loadAutomatically()
 })
 
 onBeforeUnmount(() => {

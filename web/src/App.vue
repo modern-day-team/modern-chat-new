@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 
 import MaintenanceView from '@/views/auth/MaintenanceView.vue'
 import UiDialogHost from '@/components/ui/UiDialogHost.vue'
+import VideoLightbox from '@/components/common/VideoLightbox.vue'
 import UiMessageHost from '@/components/ui/UiMessageHost.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useBadgeStore } from '@/stores/badge'
@@ -126,6 +127,7 @@ watch(docTitle, (v) => (document.title = v), { immediate: true })
   </div>
   <UiMessageHost />
   <UiDialogHost />
+  <VideoLightbox />
 </template>
 
 <style scoped>

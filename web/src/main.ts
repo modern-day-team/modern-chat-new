@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
+import { installSingleVideoPlayback } from './composables/singleVideoPlayback'
 import { usePrefsStore } from './stores/prefs'
 
 // 设计令牌（--td-* 现为项目自有，见 assets/tokens.css）+ 全局样式。
@@ -25,6 +26,8 @@ app.use(router)
 // 外观偏好：先应用主题与 <html lang>，避免首屏闪烁
 const prefs = usePrefsStore(pinia)
 prefs.init()
+
+installSingleVideoPlayback()
 
 app.mount('#app')
 

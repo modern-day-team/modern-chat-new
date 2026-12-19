@@ -64,6 +64,7 @@ function videoAutoLoadBytesFor(message: Message): number | undefined {
  * 其余消息（文本/图片/语音）首屏不再下载。
  */
 const VideoPlayer = defineAsyncComponent(() => import('./VideoPlayer.vue'))
+const VideoThumb = defineAsyncComponent(() => import('./VideoThumb.vue'))
 
 /** 合并转发卡片同样低频：只有 chatcard 消息才需要，按需加载。 */
 const MergeForwardCard = defineAsyncComponent(() => import('./MergeForwardCard.vue'))
@@ -432,9 +433,9 @@ onBeforeUnmount(clearPressTimer)
         :mine="mine"
       />
 
-      <!-- 视频：自绘现代播放器（按需加载，固定 16:9 占位避免列表跳动） -->
+      <!-- 视频：只显示首帧缩略图，点击在弹层里播放（固定 16:9 避免列表跳动） -->
       <div v-else-if="msg.msgType === 'video'" class="mc-msg__video" @contextmenu.prevent.stop="ctx!.openMenu($event, msg)">
-        <VideoPlayer :src="mediaSrc" :source-url="msg.content" :auto-load-bytes="videoAutoLoadBytesFor(msg)" />
+        <VideoThumb :src="mediaSrc" :source-url="msg.content" :auto-load-bytes="videoAutoLoadBytesFor(msg)" />
       </div>
 
       <!-- 表情：透明底、无气泡（和图片区分：表情是"贴"在对话里的） -->

@@ -13,8 +13,23 @@ function webcrypto(): Crypto {
   return globalThis.crypto
 }
 
-async function importCk(ck: Uint8Array, usages: KeyUsage[]): Promise<CryptoKey> {
-  return webcrypto().subtle.importKey('raw', buf(ck), { name: 'AES-GCM' }, false, usages)
+const ckCache = new Map<string, Promise<CryptoKey>>()
+const CK_CACHE_MAX = 8
+
+function importCk(ck: Uint8Array, usages: KeyUsage[]): Promise<CryptoKey> {
+  const cacheKey = usages.join(',') + '|' + bytesToBase64Url(ck)
+  const cached = ckCache.get(cacheKey)
+  if (cached) return cached
+  const pending = webcrypto().subtle.importKey('raw', buf(ck), { name: 'AES-GCM' }, false, usages)
+  ckCache.set(cacheKey, pending)
+  if (ckCache.size > CK_CACHE_MAX) {
+    const oldest = ckCache.keys().next().value
+    if (oldest !== undefined && oldest !== cacheKey) ckCache.delete(oldest)
+  }
+  pending.catch(() => {
+    if (ckCache.get(cacheKey) === pending) ckCache.delete(cacheKey)
+  })
+  return pending
 }
 
 function aadFor(convId: number, purpose: E2eePurpose): Uint8Array {
