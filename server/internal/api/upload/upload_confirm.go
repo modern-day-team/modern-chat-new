@@ -160,16 +160,6 @@ func (r *issuedKeys) consume(key string) (issuedKey, issuedLookup) {
 	return v, issuedFound
 }
 
-// forget 消费掉凭据（confirm 成功后一次性作废）。
-func (r *issuedKeys) forget(key string) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.keys, key)
-}
-
 // confirmRequest 浏览器 PUT 直传完成后上报的对象信息。
 type confirmRequest struct {
 	Kind string `json:"kind"`

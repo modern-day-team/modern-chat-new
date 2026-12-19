@@ -17,11 +17,14 @@ import (
 	"time"
 )
 
-// TwofaStep / TwofaDigits / TwofaWindow：TOTP 参数（30s 步长 ±1 窗口容忍时钟偏差）。
+// TwofaStep：TOTP 步长（秒）。
+const TwofaStep int64 = 30
+
+// TwofaDigits / TwofaWindow：验证码位数与前后各容忍的步长数。
+// 刻意保持无类型：它们要和 len(code)（int）比较，显式 int64 会逼出转换。
 const (
-	TwofaStep   int64 = 30
-	TwofaDigits       = 6
-	TwofaWindow       = 1 // 前后各容忍 1 个步长
+	TwofaDigits = 6
+	TwofaWindow = 1
 )
 
 // TwofaIssuer otpauth URL 里的 issuer（验证器 App 显示的站点名）。
