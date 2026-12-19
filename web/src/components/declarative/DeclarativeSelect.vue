@@ -22,7 +22,7 @@ const loadFailed = ref(false)
 
 onMounted(async () => {
   try {
-    const { NSelect } = await import('naive-ui')
+    const { NSelect } = await import('naive-ui/es/select')
     SelectComp.value = NSelect
   } catch {
     loadFailed.value = true

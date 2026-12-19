@@ -467,7 +467,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - 2026-12-16 消息流 item 继续收敛：`DisplayItemBuilder` 复用日期与消息项对象，单条新消息不再新建 800+ 个 `DisplayItem`；稳定引用让 `DynamicScroller` 只处理真正变化的末条消息，避免全量 item 失效。
 - 2026-12-16 会话侧栏拆热路径：排序缓存移入 `stores/conversations`，WS 消息只把当前会话移动到正确位置；`ConversationRow` 隔离行内草稿、presence、预览与未读更新。侧栏不再在每次消息到达时对整表 `sort` + 重渲所有行。
 - 2026-12-16 断线补齐收敛写入：`collectBackfillMessages` 先收集最多 10 页，`catchUp` 最后只合并一次；网络仍串行，但本地排序、索引与渲染从 10 次降为 1 次。
-- 插件声明式渲染器的 `Select` 原先经 `MessageRow` 静态引入被拉进聊天首屏，现由 `DeclarativeSelect.vue` 挂载时动态 `import('naive-ui')` 取 `NSelect`，仅插件渲染 `select` 节点时加载，加载失败回退原生 `select`；首屏不再为罕见插件控件买单。
+- 插件声明式渲染器的 `Select` 原先经 `MessageRow` 静态引入被拉进聊天首屏，现由 `DeclarativeSelect.vue` 挂载时动态 `import('naive-ui/es/select')` 取 `NSelect`，仅插件渲染 `select` 节点时加载，加载失败回退原生 `select`；首屏不再为罕见插件控件买单。
 - 2026-12-19 UI 组件库迁移：TDesign 全量移除（`tdesign-vue-next` / `tdesign-icons-vue-next`），改用 Naive UI（2.45.3）；`--td-*` 令牌由 `assets/tokens.css` 项目自有维护；图标改本地内联 SVG。生产构建实测：入口 `index` 5.35 KB gzip、`AuthView` 4.47 KB、`AdminView` 59.96 KB、声明式渲染器 8.06 KB、Naive 主题/配置共享 chunk 21.04 KB gzip（仅认证/后台/声明式加载），聊天入口不下载组件库；Vitest 33 文件 309 用例、`vue-tsc`、`oxlint`、`eslint`、`build` 全部通过。
 - 官网：三个页面改路由懒加载；`marked` 动态 import 并模块级缓存；页面 CSS（home/docs/market）由各自 View import，首屏 CSS 只留令牌/基础/外壳。取消被抬高的 `chunkSizeWarningLimit: 900`，让大包重新暴露。
 - 实测：官网首屏 JS 244KB 单包 → `index 34KB + vue-vendor 151KB`（vendor 可长期缓存），`marked 37KB` 仅文档页加载；首屏 CSS 37.6KB → 22.2KB。

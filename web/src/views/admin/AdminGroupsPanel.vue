@@ -76,8 +76,8 @@ function onPageChange(info: { current: number; pageSize: number }) {
   void fetchGroups()
 }
 
-// NaiveTable 的 row-click 回调统一为 { row }（保持原表格语义）
-// 的 TableRowData，这里只取 row，再窄化为群列表行类型
+// NaiveTable 的 row-click 回调为 { row, event, index }（保持原 TDesign 语义），
+// 这里只取 row，再窄化为群列表行类型
 function onRowClick(ctx: { row: unknown }) {
   openGroup(ctx.row as AdminGroupRow)
 }

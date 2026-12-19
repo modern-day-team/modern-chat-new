@@ -44,7 +44,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'page-change', info: { current: number; pageSize: number }): void
-  (e: 'row-click', ctx: { row: unknown }): void
+  (e: 'row-click', ctx: { row: unknown; event: MouseEvent; index: number }): void
 }>()
 
 const slots = useSlots()
@@ -70,14 +70,22 @@ const naiveColumns = computed<DataTableColumns>(() =>
   }),
 )
 
+let missingKeyWarned = false
+
 function rowKeyFn(row: Record<string, unknown>): DataTableRowKey {
   const value = row[props.rowKey]
-  return typeof value === 'string' || typeof value === 'number' ? value : ''
+  if (typeof value === 'string' || typeof value === 'number') return value
+  if (!missingKeyWarned) {
+    missingKeyWarned = true
+    console.warn(`[NaiveTable] 行数据缺少唯一键 "${props.rowKey}"，已回退为行索引作为 rowKey`)
+  }
+  const index = tableData.value.indexOf(row)
+  return `__mc_row_${index >= 0 ? index : 0}`
 }
 
-function rowProps(row: Record<string, unknown>) {
+function rowProps(row: Record<string, unknown>, index: number) {
   return {
-    onClick: () => emit('row-click', { row }),
+    onClick: (event: MouseEvent) => emit('row-click', { row, event, index }),
   }
 }
 
