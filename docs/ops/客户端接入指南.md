@@ -24,7 +24,7 @@
   - **状态机**：`pending`（待确认）/ `confirmed`（带 `token` 与 `user`；开启 2FA 时改为带 `twofa:true,ticket,method`）/ `expired`（5 分钟过期、已消费或绑定校验失败）；过期后桌面端应重新 `start`。`confirm` 需手机端有效 JWT，票据无效返回 400。
   - **已落地实现**：`Modernchat-desktop` 的 `src/hooks/useQrLogin.ts` / `src/components/QrLogin.tsx`（生成 + 轮询 + `bind` 回传 + 2FA 第二因子）；`Modernchat-mobile` 的 `shared/src/commonMain/kotlin/com/modernchat/mobile/pages/QrLoginPage.kt`（我的 → 扫码确认：相机扫描 或 粘贴二维码链接/票据，仅调用 `confirm`、不轮询 `status`）。新端接入可照此口径。
   - **E2EE 兼容**：核心默认对所有会话开启 E2EE（`enc1.` 信封）。客户端应通过 `GET /api/e2ee/conversations/:id/key` 取托管会话密钥（响应 `key` 为 base64url 32B），按 `AES-256-GCM`、AAD `mc-e2ee|<convId>|<purpose>` 加解密；加密失败不得降级明文。「加密会话 + 非加密能力客户端」组合下，Web/已适配端发出的是密文，未适配端只能展示占位而不能当明文渲染。
-    - **解密重试与 pending（2026-12-19 核心 #181–#184）**：密钥拉取 / 账号解锁可能比消息到达晚几毫秒，客户端不要首次失败就闪「无法解密」。应在开始解密时先显示 `正在解密…` 占位，再对「取钥 + 解密」做最多 6 次短退避重试（建议 `80/160/240/400/650ms`），全部失败才落到「无法解密的加密消息」占位；编辑帧同样按此口径。三端（web / desktop / mobile）行为需一致。
+    - **解密重试与 pending（2026-12-19 核心 #181–#184）**：密钥拉取 / 账号解锁可能比消息到达晚几毫秒，客户端不要首次失败就闪「无法解密」。应在开始解密时先显示 `正在解密…` 占位，再对「取钥 + 解密」做短退避重试（核心当前 `DECRYPT_RETRY_DELAYS=[100,250,450,650]`，即最多 5 次尝试），全部失败才落到「无法解密的加密消息」占位；编辑帧同样按此口径。三端（web / desktop / mobile）行为需一致。
 - SSO 场景：`GET /api/auth/sso/start?redirect=` 跳聚合中心 → `callback` 回跳 → `POST /api/auth/sso/exchange {ticket}` 换 token；若账号开启 2FA，exchange 返回 `{twofa:true,ticket,method}`，必须继续 `POST /api/auth/2fa/verify {ticket,code}` 才能拿到 token。
 - **Hub 作为 OAuth Provider（2026-11-23 已落地）**：项目组的统一登录中心是 Hub（`Modernchat-Hub`），不是 SSO 服务本身。本站作为 OAuth 客户端零代码改动，只需配置：
   - `SSO_HUB_URL` = Hub 对外基址（如 `https://hub.example.com`）
