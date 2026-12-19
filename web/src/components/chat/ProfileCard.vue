@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { EditIcon } from 'tdesign-icons-vue-next'
+import { EditIcon } from '@/components/ui/icons'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { useAppI18n } from '@/composables/useAppI18n'

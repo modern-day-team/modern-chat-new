@@ -7,14 +7,14 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { safeRedirect } from '@/core/network/safeRedirect'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { Form as TForm, FormItem as TFormItem } from 'tdesign-vue-next'
-import type { FormInstanceFunctions, FormProps } from 'tdesign-vue-next'
-import { LockOnIcon, MailIcon, UserIcon } from 'tdesign-icons-vue-next'
+import { NForm, NFormItem } from 'naive-ui'
+import type { FormInst, FormRules } from 'naive-ui'
+import { LockOnIcon, MailIcon, UserIcon } from '@/components/ui/icons'
 
 import { authApi } from '@/core/network/endpoints'
 import AuthScene from '@/components/common/AuthScene.vue'
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
-import TdConfig from '@/components/common/TdConfig.vue'
+import NaiveConfig from '@/components/common/NaiveConfig.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
@@ -33,7 +33,7 @@ const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
 
 const mode = ref<'login' | 'register'>('login')
 const loading = ref(false)
-const form = ref<FormInstanceFunctions>()
+const form = ref<FormInst | null>(null)
 
 const loginForm = reactive({ username: '', password: '' })
 const registerForm = reactive({
@@ -116,7 +116,7 @@ watch(mode, (m) => {
 /** 当前模式的表单数据（模板与校验共用） */
 const data = computed(() => (mode.value === 'login' ? loginForm : registerForm))
 
-const rules = computed<FormProps['rules']>(() => ({
+const rules = computed<FormRules>(() => ({
   username: [{ required: true, message: t('auth.validation.usernameRequired'), trigger: 'blur' }],
   password: [
     { required: true, message: t('auth.validation.passwordRequired'), trigger: 'blur' },
@@ -125,8 +125,8 @@ const rules = computed<FormProps['rules']>(() => ({
   nickname: [{ required: true, message: t('auth.validation.nicknameRequired'), trigger: 'blur' }],
   confirm: [
     {
-      validator: (val: string) => val === registerForm.password,
-      message: t('auth.validation.confirmMismatch'),
+      validator: (_rule, value: string) =>
+        value === registerForm.password ? true : new Error(t('auth.validation.confirmMismatch')),
       trigger: 'blur',
     },
   ],
@@ -175,9 +175,15 @@ async function doSubmit() {
   }
 }
 
-/** TForm 的 submit：Enter 与按钮统一走校验→提交 */
-function onSubmit({ validateResult }: { validateResult: boolean | Record<string, unknown> }) {
-  if (validateResult === true) void doSubmit()
+/** NForm 的 submit：Enter 与按钮统一走校验→提交 */
+async function onSubmit() {
+  if (!form.value) return
+  try {
+    await form.value.validate()
+  } catch {
+    return
+  }
+  void doSubmit()
 }
 
 function switchMode(m: 'login' | 'register') {
@@ -422,7 +428,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="auth-page">
-    <TdConfig>
+    <NaiveConfig>
     <!-- 背景层：两段纯色（天 / 水）+ 地平线；放置 web/public/login-bg.jpg 可覆盖为自定义图片 -->
     <AuthScene />
 
@@ -559,62 +565,62 @@ onBeforeUnmount(() => {
           </UiButton>
         </div>
 
-        <TForm
+        <NForm
           v-if="mode === 'register' || !ssoEnabled || showPasswordForm"
           ref="form"
           :key="mode"
           class="auth-card__form"
-          :data="data"
+          :model="data"
           :rules="rules"
-          label-width="0"
-          @submit="onSubmit"
+          :show-label="false"
+          @submit.prevent="onSubmit"
         >
-          <TFormItem name="username">
+          <NFormItem path="username">
             <UiInput
               v-model="data.username"
               size="large"
               :placeholder="t('auth.username')"
               clearable
-              @enter="form?.submit()"
+              @enter="onSubmit"
             >
               <template #prefix-icon><UserIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
-          <TFormItem v-if="mode === 'register'" name="nickname">
+          <NFormItem v-if="mode === 'register'" path="nickname">
             <UiInput
               v-model="registerForm.nickname"
               size="large"
               :placeholder="t('auth.nickname')"
               clearable
-              @enter="form?.submit()"
+              @enter="onSubmit"
             >
               <template #prefix-icon><UserIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
           <!-- 站点开启「注册需邮箱验证」时才出现：邮箱 + 验证码 -->
-          <TFormItem v-if="mode === 'register' && needEmail" name="email">
+          <NFormItem v-if="mode === 'register' && needEmail" path="email">
             <UiInput
               v-model="registerForm.email"
               size="large"
               type="email"
               :placeholder="t('auth.email')"
               clearable
-              @enter="needCode ? sendEmailCode() : form?.submit()"
+              @enter="needCode ? sendEmailCode() : onSubmit()"
             >
               <template #prefix-icon><MailIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
-          <TFormItem v-if="mode === 'register' && needCode" name="emailCode">
+          <NFormItem v-if="mode === 'register' && needCode" path="emailCode">
             <div class="auth-card__code-row">
               <UiInput
                 v-model="registerForm.emailCode"
                 size="large"
                 :maxlength="6"
                 :placeholder="t('auth.emailCode')"
-                @enter="form?.submit()"
+                @enter="onSubmit"
               />
               <UiButton
                 variant="outline"
@@ -626,10 +632,10 @@ onBeforeUnmount(() => {
                 {{ codeCooldown > 0 ? t('auth.resendIn', { n: codeCooldown }) : t('auth.sendCode') }}
               </UiButton>
             </div>
-          </TFormItem>
+          </NFormItem>
 
           <!-- 站点开启邀请码注册时才出现 -->
-          <TFormItem v-if="mode === 'register' && site.config.requireInviteCode" name="inviteCode">
+          <NFormItem v-if="mode === 'register' && site.config.requireInviteCode" path="inviteCode">
             <UiInput
               v-model="registerForm.inviteCode"
               size="large"
@@ -638,31 +644,32 @@ onBeforeUnmount(() => {
             >
               <template #prefix-icon><LockOnIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
-          <TFormItem name="password" :help="mode === 'register' ? t('auth.passwordHelp') : undefined">
+          <NFormItem path="password">
             <UiInput
               v-model="data.password"
               size="large"
               type="password"
               :placeholder="t('auth.password')"
-              @enter="form?.submit()"
+              @enter="onSubmit"
             >
               <template #prefix-icon><LockOnIcon /></template>
             </UiInput>
-          </TFormItem>
+            <p v-if="mode === 'register'" class="auth-card__help">{{ t('auth.passwordHelp') }}</p>
+          </NFormItem>
 
-          <TFormItem v-if="mode === 'register'" name="confirm">
+          <NFormItem v-if="mode === 'register'" path="confirm">
             <UiInput
               v-model="registerForm.confirm"
               size="large"
               type="password"
               :placeholder="t('auth.confirmPassword')"
-              @enter="form?.submit()"
+              @enter="onSubmit"
             >
               <template #prefix-icon><LockOnIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
           <!-- 协议同意：紧邻密码与提交按钮之间 -->
           <div class="auth-card__agree">
@@ -688,7 +695,7 @@ onBeforeUnmount(() => {
           >
             {{ mode === 'login' ? t('auth.actionLogin') : t('auth.actionRegister') }}
           </UiButton>
-        </TForm>
+        </NForm>
 
         <!-- 聚合登录：配置后作为主入口（账号密码表单折叠进下方「使用账号密码登录」），
              状态异步探测，先占住按钮位置（visibility 切换而非插入），避免推低下方链接 -->
@@ -754,7 +761,7 @@ onBeforeUnmount(() => {
         </template>
     </div>
     </main>
-    </TdConfig>
+    </NaiveConfig>
   </div>
 </template>
 
@@ -892,7 +899,7 @@ onBeforeUnmount(() => {
 }
 
 /* 表单字段间距用 flex gap 统一控制
- * （TDesign 的 FormItem margin 在此布局下不生效，会导致字段贴死） */
+ * （并收紧 NFormItem 的默认反馈区高度，避免字段贴死或凭空多出空隙） */
 .auth-card__form {
   display: flex;
   flex-direction: column;
@@ -900,8 +907,26 @@ onBeforeUnmount(() => {
   animation: auth-form-in var(--mc-dur-base) var(--mc-ease-out);
 }
 
-.auth-card__form :deep(.t-form__item) {
+.auth-card__form :deep(.n-form-item) {
   margin-bottom: 0;
+}
+
+/* Naive FormItem 默认给反馈区预留 24px；这里收紧到按需占位，避免每项凭空多出一条空隙 */
+.auth-card__form :deep(.n-form-item-feedback-wrapper) {
+  min-height: 0;
+  font-size: var(--mc-fs-sm);
+  line-height: 1.4;
+}
+
+.auth-card__form :deep(.n-form-item-feedback-wrapper:not(:empty)) {
+  padding-top: 4px;
+}
+
+.auth-card__help {
+  margin: 4px 0 0;
+  font-size: var(--mc-fs-sm);
+  line-height: 1.4;
+  color: var(--mc-text-faint);
 }
 
 @keyframes auth-form-in {

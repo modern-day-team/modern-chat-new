@@ -64,7 +64,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     rollupOptions: {
       output: {
-        // 框架核心独立；TDesign 与虚拟列表拆到低频 chunk，避免聊天首屏被后台表格依赖拖大。
+        // 框架核心独立；虚拟列表拆到低频 chunk；Naive UI 随引用它的路由/异步 chunk 分包（认证、后台、声明式），避免聊天首屏被后台表格依赖拖大。
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return
           if (/node_modules\/(vue|vue-router|pinia|vue-i18n|@vue)\//.test(id)) return 'vendor'

@@ -18,8 +18,8 @@ The frontend is a Vue 3 SPA that **does not depend on any server rendering**: al
 | Router | Vue Router | ^5.3.1 |
 | i18n | vue-i18n | ^11.4.16 |
 | Styles | **UnoCSS** | ^66 (atomic classes; colors map to the `--td-*` / `--mc-*` variables) |
-| Components | **`components/ui/Ui*` (in-house)** | primary; `tdesign-vue-next` keeps only `TForm/TFormItem/TTable/TTabs/TList/TConfigProvider` (admin & auth pages) |
-| Icons | tdesign-icons-vue-next | ^0.4.11 |
+| Components | **`components/ui/Ui*` (in-house) + Naive UI** | primary is in-house `Ui*`; remaining auth/forgot forms (`NForm`/`NFormItem`), admin tables (`NDataTable`/`NPagination`, wrapped as `NaiveTable`) and declarative nodes use `naive-ui` (^2.45.3); TDesign removed |
+| Icons | local `components/ui/icons.ts` | in-project inline SVG icon set (39 icons, no external dependency) |
 | Long lists | vue-virtual-scroller | ^3.0.5 |
 
 
@@ -31,7 +31,7 @@ Design principle: **keep the kernel thin**. Accounts / friends / conversations /
 
 ```
 web/src/
-├── main.ts                 # App assembly: pinia / i18n / router; no global TDesign registration (see §7)
+├── main.ts                 # App assembly: pinia / i18n / router; no global Naive UI registration (see §7)
 ├── App.vue                 # Root: RouterView + global styles + unread badge
 ├── core/
 │   ├── network/            # single outbound network layer (business only goes through it)
@@ -63,10 +63,10 @@ web/src/
 │   │                       # AnnouncementDialog / VoiceMessage / VideoPlayer / MergeForwardCard / ProfileCard /
 │   │                       # AddFriendDialog / UploadProgressStack / E2EEPanel / AgentManagerDialog / AgentApprovalDialog
 │   ├── common/             # AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer /
-│   │                       # ContextMenu / ImageLightbox / TdConfig
+│   │                       # ContextMenu / ImageLightbox / NaiveConfig + naiveTheme
 │   ├── call/               # CallOverlay + logic.ts (WebRTC one-to-one calls)
 │   ├── admin/              # OwnerTransferPanel
-│   ├── ui/                 # 15 in-house Ui* controls + SettingsRow / SettingsSegmented
+│   ├── ui/                 # 15 in-house Ui* controls + SettingsRow / SettingsSegmented + NaiveTable / icons
 │   └── declarative/        # declarative UI renderer (22 whitelist components incl. markdown parser) + plugin panels
 ├── views/                  # auth (Auth/Forgot/QrConfirm/SsoCallback/Maintenance) / chat (ChatLayout/Join/
 │                           # PluginPage/ServerPluginPage) / settings / legal / admin
@@ -74,7 +74,7 @@ web/src/
 ├── i18n/                   # zh-CN.ts / en-US.ts / errors.ts (Chinese server errors → English)
 ├── content/legal.ts        # Terms / Privacy texts
 ├── types/proto.ts          # WS frame & entity type contracts (shared with backend)
-└── assets/main.css         # auxiliary tokens --mc-* + utility classes + motion keyframes
+└── assets/                 # tokens.css (project-owned --td-* tokens) + main.css (--mc-* tokens/utilities/motion) + grid.css
 ```
 
 ### 2.1 Layering & module boundaries (high cohesion, low coupling)
@@ -89,7 +89,7 @@ components/declarative    plugin declarative-UI renderer (kernel)
 
 - **Single network outlet**: REST goes through `http()` in `core/network/http` (Bearer injection, error normalization, 401 clears token); every endpoint is registered in the typed use-case registry `core/network/endpoints`; the WS transport (connect / heartbeat / exponential-backoff reconnect / handshake-failure stats) lives in `WsChannel` in `core/network/ws`, business-free. The business WS state machine (online set, offline banner, kicked sign-out, session probe) stays in `stores/ws.ts` and drives the channel through callbacks — dependencies always point `business → core`.
 - **Business modules don't invade each other**: `features/{chat,contacts,settings}` each carry a README (ownership list + boundary rules + known coupling). Modules may reach each other only through shared layers (stores / core/ / components/ui / endpoint use cases); navigation between modules uses the router and events, never direct mutation of another module's component state. New files land directly in `features/<module>/`; existing files migrate per the README lists. Known coupling (ConvSidebar carries both conversations and contacts; DetailPanel inlines friend actions) is listed in each README — isolation requires designing the inter-module interfaces before moving files.
-- **Design tokens centralized**: the source of truth for colors / radii / motion is `assets/main.css` (`--td-*` / `--mc-*`); pages must not scatter hardcoded colors. Gate: `web/scripts/audit-tokens.mjs` (reports only, never rewrites), exempting `var(--token, fallback)` and domain-data colors in JS (avatar palette / color picker). Current baseline is 32 findings: the AuthScene decorative art (a fixed visual) and dark scrims (always-black by design) are intentional; the rest (e.g. AvatarBadge `#e4efff`) map to tokens during visual refactoring.
+- **Design tokens centralized**: the source of truth is `assets/tokens.css` (project-owned `--td-*`) + `assets/main.css` (`--mc-*`); pages must not scatter hardcoded colors. Gate: `web/scripts/audit-tokens.mjs` (reports only, never rewrites), exempting `var(--token, fallback)` and domain-data colors in JS (avatar palette / color picker). Current baseline is 32 findings: the AuthScene decorative art (a fixed visual) and dark scrims (always-black by design) are intentional; the rest (e.g. AvatarBadge `#e4efff`) map to tokens during visual refactoring.
 
 ---
 
@@ -170,11 +170,11 @@ Guards live in `router/index.ts`: on refresh, `auth.fetchMe()` runs first to lea
 
 **i18n**: `i18n/index.ts` defaults to the browser language (`zh*` → Chinese, otherwise English), persisted at `localStorage.mc_lang`. New copy must add keys to **both** `zh-CN.ts` and `en-US.ts`. Chinese server errors are mapped to English by `i18n/errors.ts`; unmapped ones pass through unchanged.
 
-**Theme**: `stores/prefs.ts` drives TDesign tokens via `:root[theme-mode="dark"|"light"]`, tri-state: system / light / dark. An inline script in `index.html` presets theme & background before styles apply, **avoiding first-paint white/blue flashes**.
+**Theme**: `stores/prefs.ts` drives project-owned `--td-*` tokens (`assets/tokens.css`) via `:root[theme-mode="dark"|"light"]`; Naive UI components switch `darkTheme` and `themeOverrides` through `NaiveConfig.vue`; tri-state: system / light / dark. An inline script in `index.html` presets theme & background before styles apply, **avoiding first-paint white/blue flashes**.
 
 **Color rules**: always tokens, never hardcoded colors.
 
-- `--td-*`: native TDesign tokens
+- `--td-*`: project-owned design tokens (`assets/tokens.css`; prefix kept for existing styles and the plugin `ui:theme` contract that only allows `--td-*`)
 - `--mc-text-faint` / `--mc-link` / `--mc-selection` / `--mc-hairline` / `--mc-dur-*` / `--mc-ease-*` / `--mc-scene-color` / `--mc-app-bg` / `--mc-app-pattern`: project auxiliary tokens (see `assets/main.css`)
 
 ---
@@ -183,12 +183,12 @@ Guards live in `router/index.ts`: on refresh, `auth.fetchMe()` runs first to lea
 
 | Topic | Practice | Status |
 |---|---|---|
-| Component weight | after the migration to in-house `Ui*`, TDesign only remains for admin tables/tabs and auth-page forms; **no `app.use(TDesign)`**, still-used components are imported on demand. The plugin declarative renderer (`components/declarative`) `Select` is large (≈140 KB) and uncommon in plugin messages, so being statically imported via `MessageRow` it would be pulled into the chat first screen — it is now lazy-loaded on mount via `DeclarativeSelect.vue`, loading only when a plugin actually renders a `select` node; sidebar search results no longer use TDesign `List` (native `<button type="button">` rows); `VideoPlayer` (video messages), `MergeForwardCard` (merge-forward), `ImageLightbox` (open image) moved to `defineAsyncComponent`; the login page's `qrcode` is dynamically imported when the scan dialog opens; the plugin host (`usePluginHost`) loads through `pluginHostLazy` (active list first; no enabled plugins means the host chunk is never downloaded; plugin messages await `whenPluginHost()` instead of failing permanently) | TDesign core, `Select`, video, merge-forward, lightbox, QR encoder and the plugin host are all on demand |
+| Component weight | in-house `Ui*` is primary; remaining forms/tables/declarative nodes use Naive UI; **no `app.use(naive)`**, components are imported by name on demand inside SFCs. `NConfigProvider`/locale/theme live only in auth/admin `NaiveConfig` and the declarative renderer async chunk; `DeclarativeSelect.vue` dynamically imports `NSelect` on mount and falls back to a native `select` on failure; `VideoPlayer`, `MergeForwardCard` and `ImageLightbox` use `defineAsyncComponent`; the login `qrcode` is dynamically imported when scanning; `usePluginHost` loads through `pluginHostLazy` (no enabled plugins means the host chunk is never downloaded; plugin messages await `whenPluginHost()`); declarative `DeclarativeNodes` is also `defineAsyncComponent` (Naive controls + markdown parser) | component library stays off the chat entry; `Select`, video, merge-forward, lightbox, QR encoder, plugin host and declarative renderer are all on demand |
 | E2EE crypto | `stores/e2ee.ts` statically imports only encoding and message-envelope helpers; the X25519 identity and conversation-key wrapping modules are dynamically `import()`ed on first create/unlock/encrypt/decrypt, so users without E2EE do not download the crypto library | `conversations` chunk gzip **20.86 → 10.46 KB**; the `ed25519` chunk (**9.77 KB gzip**) loads only for E2EE operations |
 | Low-frequency chat dialogs | `E2EEPanel`, `AgentManagerDialog`, `AgentApprovalDialog` and `AddFriendDialog` use `defineAsyncComponent` and mount through `v-if` only when visible/opened, so their chunks stay off the chat first screen | chat-route JS gzip **33.14 → 29.25 KB**, CSS gzip **7.96 → 7.23 KB**; E2EE 1.45 KB, Agent manager 2.92 KB, Agent approval 0.97 KB and add-friend 1.65 KB become independent chunks |
-| Entry dependencies | `App.vue` no longer statically imports the conversations store: the tab unread badge is fed by `stores/badge`, and the conversations store syncs the total once loaded. The TDesign `ConfigProvider` also moved into an in-view `TdConfig` used only by auth/admin, so chat/landing entries no longer preload TDesign core | login/landing pages skip the `conversations` chunk (gzip **-17.9 KB**) and TDesign core (gzip **-23.6 KB**) on the first screen; the login route also skips the QR encoder (gzip **-8.6 KB**) |
-| Plugin host | chat bootstrap only requests the active-plugin list (a small endpoint) and **never downloads** `usePluginHost` (gzip 11.3 KB) when no plugin is enabled; the module is imported on demand when plugins exist, the plugin drawer opens or a plugin page is visited, and plugin messages await `whenPluginHost()`. The "no active plugins" result is cached for 30 seconds so switching conversations or rendering plugin messages does not re-request the list; the drawer force path bypasses it. The plugin message `DeclarativeNodes` is also a `defineAsyncComponent`, loaded only when a plugin message actually renders (TDesign form controls + markdown parser, 6.8 KB gzip) | no-plugin/no-plugin-message chats save **11.3 KB + 6.8 KB gzip** on the first chat open; the active list is not re-requested per message; plugin behavior is preserved |
-| TDesign messages | TDesign core already ships a built-in `zh_CN` default, so Chinese packs nothing extra; only English dynamically imports `tdesign-vue-next/es/locale/en_US` (2.3 KB gzip) and hot-swaps on language change. The locale is loaded by `components/common/TdConfig.vue` inside the auth/admin routes | both static locale packs removed from the entry; `en_US` is a separate chunk |
+| Entry dependencies | `App.vue` no longer statically imports the conversations store: the tab unread badge is fed by `stores/badge`, and the conversations store syncs the total once loaded. `NaiveConfig` lives only in auth/admin routes, and the chat/landing entry never preloads Naive UI | login/landing pages skip the `conversations` chunk (gzip **-17.9 KB**); chat entry carries zero component-library code (entry `index` 5.35 KB gzip); the login route also skips the QR encoder (gzip **-8.6 KB**) |
+| Plugin host | chat bootstrap only requests the active-plugin list (a small endpoint) and **never downloads** `usePluginHost` (gzip 11.3 KB) when no plugin is enabled; the module is imported on demand when plugins exist, the plugin drawer opens or a plugin page is visited, and plugin messages await `whenPluginHost()`. The "no active plugins" result is cached for 30 seconds so switching conversations or rendering plugin messages does not re-request the list; the drawer force path bypasses it. The plugin message `DeclarativeNodes` is also a `defineAsyncComponent`, loaded only when a plugin message actually renders (Naive UI controls + markdown parser, 6.8 KB gzip) | no-plugin/no-plugin-message chats save **11.3 KB + 6.8 KB gzip** on the first chat open; the active list is not re-requested per message; plugin behavior is preserved |
+| Component library theme/locale | `naiveTheme.ts` picks `zhCN`/`enUS` for the current language and maps light/dark `themeOverrides`/`darkTheme`; provided by `NaiveConfig.vue` (auth/admin routes) and the declarative async chunk, never by the entry | zero component-library locale/theme cost in the entry; theme colors come from the same `--td-*` tokens |
 | Polling & boot requests | `/api/site` polls every 30s with `If-None-Match`; a 304 keeps the in-memory config object and its identity. Login/register responses already carry the user, so entering chat no longer re-requests `/api/me`. Plugin-host startup runs in parallel with the list loads, and frame listeners still bind only after the host is ready | chat boot saves 1 RTT; unchanged config costs zero body bytes and no subscriber re-computation |
 | Chunking | `manualChunks` pins only the framework core to `vendor`; admin pages are split per route and stay off the first screen | first screen **14 requests / 269.0 KB** (gzip **90.7 KB**, measured 2026-12-14; initial baseline was 133.0 KB gzip); chat route chunk **29.25 KB gzip** (33.14 KB before the E2EE/Agent/add-friend split); login QR encoder **8.6 KB gzip**, plugin host **11.3 KB gzip** and `DeclarativeNodes` **6.8 KB gzip** on demand |
 | Transport compression | the build emits `.gz` / `.br`; nginx `gzip_static on` serves the pre-compressed files first | first screen **268.8 KB → 90.4 KB gzip** (-66.3%) |
@@ -210,17 +210,18 @@ Guards live in `router/index.ts`: on refresh, `auth.fetchMe()` runs first to lea
 - Adding `content-visibility: auto` to the conversation list makes `scrollHeight` jump from the estimate to the measured value (the scrollbar "jumps once") — **already reverted**;
 - The 112 MB heap / 55 MB transfer measured in dev is an artefact of DevTools + uncompressed modules; the production first screen is 269.0 KB (90.7 KB gzip) — **conclusions must be based on `vite preview`**.
 
-> **Pitfall**: not all TDesign components support bare `v-model`.
-> `Drawer` / `Dialog` / `Popup` only have a `visible` prop — write `v-model:visible="xxx"`;
-> with `v-model="xxx"` the value lands on the DOM as an **undeclared attribute** (like `modelvalue="true"`), the component never sees it, and overlays "won't open / stay off-screen".
-> `Input` / `Checkbox` / `Tabs` / `Select` / `InputNumber` do have `modelValue` and accept plain `v-model`.
+> **Naive UI conventions**:
+> - Forms use `NForm` (`:model` + `:rules`) + `NFormItem` (`path`); validation runs via `validate()` (rejects on failure); cross-field rules such as confirm-password return an `Error` from `validator`;
+> - Admin tables go through `components/ui/NaiveTable.vue` (`NDataTable` + `NPagination`), keeping the `colKey` column shape and named slots — do not hand-write `NDataTable` in business views;
+> - Naive components appear only in routes/async chunks that need them, with locale/theme from `NaiveConfig.vue` or `NConfigProvider`;
+> - In-house `UiDrawer` / `UiDialog` / `UiPopup` still use the `visible` prop — write `v-model:visible="xxx"`; a bare `v-model` will not work.
 
 ---
 
 ## 8. Component & Code Conventions
 
 - Component filenames PascalCase, events kebab-case, props declared explicitly with defaults
-- Icons imported **by name** from `tdesign-icons-vue-next` (`import { ChatIcon } from 'tdesign-icons-vue-next'`), never `import * as`
+- Icons imported **by name** from `@/components/ui/icons` (`import { ChatIcon } from '@/components/ui/icons'`); local inline SVGs with no external icon package. Add new icons in `components/ui/icons.ts` with the same 24×24 stroke style
 - **Layout classes belong on the parent container, never passed through a component**: layout properties such as a drawer's `position/z-index/width` must be carried by the **parent component's own element** (e.g. the `div.mc-pane--right` wrapper around `DetailPanel` in `ChatLayout`). Reason: the parent's scoped styles must reach the child's root node, but multi-root children (`DetailPanel` = `.mc-detail` + `ContextMenu` + several `UiDialog`s) **do not receive** the parent's `class` and **fail silently** — once `is-drawer` is lost the drawer has no `z-index` and the full-screen mask covers the whole panel (the symptom is "details are visible but buttons can't be clicked")
 - If a multi-root component must receive attrs, use `defineOptions({ inheritAttrs: false })` + `v-bind="$attrs"` on the root container; even then, keep layout classes off it
 - Styles use `<style scoped>`; the only global stylesheet is `assets/main.css`
@@ -230,13 +231,13 @@ Guards live in `router/index.ts`: on refresh, `auth.fetchMe()` runs first to lea
 
 ### 8.1 UI Component Layer (UnoCSS + Ui*)
 
-**Background**: early versions depended entirely on TDesign — heavy and unstylable. Now it is **in-house controls + UnoCSS atomic classes**; `tdesign-vue-next` keeps only the few where migration wouldn't pay off (admin `TTable`/`TTabs`, auth-page `TForm`).
+**Background**: early versions depended entirely on TDesign — heavy and unstylable. Now it is **in-house controls + UnoCSS atomic classes as the main force, with Naive UI taking the remaining form/table/declarative nodes**; TDesign has been fully removed (2026-12-19); `--td-*` tokens are owned by `assets/tokens.css`, and icons live in `components/ui/icons.ts`.
 
 | Layer | Location | Notes |
 |---|---|---|
-| Design tokens | `assets/main.css` | 7 font-size steps / 4 radius steps / 3 duration steps / 3 easing curves (incl. spring) / 3 shadow steps / overlay material |
+| Design tokens | `assets/tokens.css` + `assets/main.css` | complete light/dark `--td-*` palette owned by the project; `--mc-*` holds 7 font-size steps / 4 radius steps / 3 duration steps / 3 easing curves (incl. spring) / 3 shadow steps / overlay material |
 | Atomic classes | `uno.config.ts` | colors **all map to `--td-*` / `--mc-*`**, light/dark follows automatically; radius maps `--mc-radius-*` (avoiding a clash with uno's built-in 8px) |
-| Controls | `components/ui/` | 15 in-house `Ui*` components + 2 settings helpers, see the list below |
+| Controls | `components/ui/` + `naive-ui` | 15 in-house `Ui*` components + 2 settings helpers + `NaiveTable` + `icons`; remaining forms/tables/declarative nodes use Naive UI with theme overrides in `components/common/naiveTheme.ts` |
 
 ```
 UiButton  UiInput  UiTag  UiBadge  UiSelect  UiSlider  UiSwitch
@@ -412,13 +413,14 @@ The three zones of the chat page (group pane / conversation list / detail panel)
 
 **Images**: avatars go through `AvatarBadge` (thumbnail first, `loading="lazy"` + `decoding="async"`, initials fallback). Message images intentionally skip lazy loading because DynamicScroller needs item heights; they only use `decoding="async"`. Message images are compressed to WebP before upload (max edge 1600, q0.82; small images and GIFs skipped), and the server applies the same WebP conversion as a fallback so mobile / third-party clients get the benefit too — either side failing just keeps the original. Custom backgrounds are compressed to WebP (JPEG fallback) with a 600 KB data-URL cap (was 1.5 MB) — localStorage writes are synchronous, so a large string is a main-thread long task. The empty-state mark declares `width/height=32` to prevent CLS; the auth scene no longer probes a nonexistent `login-bg.jpg` and reuses the configured `appBgImage` instead.
 
-**Chunking / Tree Shaking**: all 10 main-app routes use `() => import()`; framework core is pinned to `vendor`, `tdesign-icons-vue-next` icons are imported by name and merged into the route chunks that use them, and TDesign components still follow the route that imports them (the login screen doesn't download admin Table/Drawer).
+**Chunking / Tree Shaking**: all 10 main-app routes use `() => import()`; framework core is pinned to `vendor`; local icons in `components/ui/icons.ts` follow the route/async chunk that imports them; Naive UI components follow the auth/admin routes and the declarative async chunk (the chat entry loads no component library).
 
-2026-12-14 first-screen pass: `App.vue` no longer statically imports the conversations store (the tab badge moves to a lightweight `stores/badge`, saving 17.9 KB gzip), TDesign Chinese text reuses the built-in `zh_CN` while English is loaded on demand (2.3 KB gzip), the sidebar search results drop TDesign `List`, and the TDesign `ConfigProvider` moved into the auth/admin views' `TdConfig`, so chat/landing entries no longer load TDesign core (23.6 KB gzip). `VideoPlayer` / `MergeForwardCard` / `ImageLightbox` also moved to `defineAsyncComponent`, and the login page's `qrcode` is imported only when the scan dialog opens, shrinking the chat route chunk from 33.6 to 29.1 KB gzip and removing 8.6 KB gzip from the login route. The plugin host now loads through `pluginHostLazy`: chat bootstrap only fetches the active-plugin list, and a site with no enabled plugins never downloads `usePluginHost` (11.3 KB gzip); plugin messages wait for `whenPluginHost()` instead of failing permanently. Plugin message rendering (`DeclarativeNodes`) is async too, so the TDesign form controls and markdown parser (6.8 KB gzip) load only when a plugin message actually renders. The first screen is 14 requests and drops from 133.0 to 90.7 KB gzip (-31.8%). The plugin declarative renderer's `Select` (≈140 KB), previously statically imported via `MessageRow` and pulled into the chat first screen, is now loaded on demand via `DeclarativeSelect.vue` using `import('tdesign-vue-next/es/select')`, loading only when a plugin renders a `select` node; the `select` chunk is off the critical path (lazy chunk 104 KB / gzip 32 KB), so the first screen no longer pays for a rare plugin control. The marketing site's three pages are route-level lazy, `marked` is dynamically imported with a module-level cache, and page CSS (home/docs/market) is imported by each view. The inflated `chunkSizeWarningLimit: 900` was removed. Measured: first-load JS 244 KB single bundle → `index 34 KB + vue-vendor 151 KB` (vendor is long-cached), parser 37 KB only on docs; first-load CSS 37.6 KB → 22.2 KB.
+2026-12-14 first-screen pass: `App.vue` no longer statically imports the conversations store (the tab badge moves to a lightweight `stores/badge`, saving 17.9 KB gzip), component-library copy/theme stay out of the entry (now `NaiveConfig` provides `zhCN`/`enUS` and light/dark overrides inside auth/admin routes); sidebar search results use semantic `button` rows; `VideoPlayer` / `MergeForwardCard` / `ImageLightbox` also moved to `defineAsyncComponent`, and the login page's `qrcode` is imported only when the scan dialog opens, shrinking the chat route chunk from 33.6 to 29.1 KB gzip and removing 8.6 KB gzip from the login route. The plugin host now loads through `pluginHostLazy`: chat bootstrap only fetches the active-plugin list, and a site with no enabled plugins never downloads `usePluginHost` (11.3 KB gzip); plugin messages wait for `whenPluginHost()` instead of failing permanently. Plugin message rendering (`DeclarativeNodes`) is async too, so the Naive UI controls and markdown parser (6.8 KB gzip) load only when a plugin message actually renders. The first screen is 14 requests and drops from 133.0 to 90.7 KB gzip (-31.8%). The plugin declarative renderer's `Select`, previously statically imported via `MessageRow` and pulled into the chat first screen, is now loaded on demand by `DeclarativeSelect.vue` via dynamic `import('naive-ui/es/select')` for `NSelect` (falling back to a native `select` on failure), loading only when a plugin renders a `select` node. The marketing site's three pages are route-level lazy, `marked` is dynamically imported with a module-level cache, and page CSS (home/docs/market) is imported by each view. The inflated `chunkSizeWarningLimit: 900` was removed. Measured: first-load JS 244 KB single bundle → `index 34 KB + vue-vendor 151 KB` (vendor is long-cached), parser 37 KB only on docs; first-load CSS 37.6 KB → 22.2 KB.
 2026-12-16 chat dialog split: `E2EEPanel`, `AgentManagerDialog`, `AgentApprovalDialog` and `AddFriendDialog` moved to async components and now mount only when opened. Chat-route JS gzip drops from 33.14 to 29.25 KB and CSS from 7.96 to 7.23 KB; the E2EE settings and Agent workflows no longer make every chat user download their code.
 2026-12-16 message-stream item pass: `DisplayItemBuilder` reuses date/message item objects, so a single new message no longer allocates 800+ `DisplayItem`s. Stable references let DynamicScroller handle only the changed tail instead of invalidating the whole measured list.
 2026-12-16 conversation sidebar hot-path split: the ordering cache moved into `stores/conversations`, and a WS message only moves the current conversation to its correct position; `ConversationRow` isolates per-row draft, presence, preview and unread work. The sidebar no longer sorts the whole list and re-renders every row for each message.
 2026-12-16 reconnect backfill write consolidation: `collectBackfillMessages` gathers up to 10 pages first and `catchUp` merges once at the end; networking remains serial, but local sorting, indexing and rendering drop from 10 rounds to 1.
+2026-12-19 UI component library migration: TDesign removed completely (`tdesign-vue-next` / `tdesign-icons-vue-next`) and replaced with Naive UI (2.45.3); `--td-*` tokens are project-owned in `assets/tokens.css`; icons became local inline SVGs. Production build: entry `index` 5.35 KB gzip, `AuthView` 4.47 KB, `AdminView` 59.96 KB, declarative renderer 8.06 KB, Naive theme/config shared chunk 21.04 KB gzip (loaded only by auth/admin/declarative), chat entry loads no component library; Vitest 33 files / 309 tests, `vue-tsc`, `oxlint`, `eslint` and `build` all pass.
 
 **Critical render path**: both `index.html` files inline the anti-flash theme script in `<head>` (module scripts are deferred), with no font blocking (system font stack). Vite automatically injects `modulepreload` and CSS `<link>` tags — no manual preload needed.
 

@@ -1,7 +1,7 @@
 # UI 与动效优化设计方案（Apple 设计语言）
 
 > 状态：**P1–P4 已实施完成**（见下方进度表），本文档同时作为实施记录。
-> 目标：在现有技术栈（Vue 3 + UnoCSS + TDesign 变量）上，把界面从"能用"推进到"顺手、耐看、有质感"。
+> 目标：在现有技术栈（Vue 3 + UnoCSS + 项目自有 `--td-*` 设计令牌 + Naive UI 残余组件）上，把界面从"能用"推进到"顺手、耐看、有质感"。
 > 范围：视觉令牌、组件手感、过渡动效。**不改信息架构、不改功能**。
 
 ## 实施进度
@@ -28,7 +28,7 @@
 | 2 | 动效强度 | **克制**（iOS 原生级，150-260ms） | 明显（更大位移、更多回弹） | 决定是否引入 spring 回弹 |
 | 3 | 是否引入背景模糊（毛玻璃） | **只用在浮层**（弹窗/抽屉/菜单） | 侧栏也用 | 模糊对低端机 GPU 有开销 |
 | 4 | 字号阶梯 | **收敛到 7 档**（去掉 11.5/12.5/13.5 半像素档） | 保持现有 14 档 | 收敛会改动较多文本样式 |
-| 5 | TDesign 组件是否一起改 | **先只改自研 Ui\* 与手写 CSS** | 连 TTable/TTabs 一起 | B 需要先做完 D 批迁移 |
+| 5 | 组件库组件是否一起改 | **先只改自研 Ui\* 与手写 CSS** | 连后台表格/表单一起 | B 需要先做完 D 批迁移（D 批已改用 Naive UI） |
 
 //审查员批准，全部A项通过
 
@@ -235,7 +235,7 @@ Apple 的圆角不是纯圆弧，而是 superellipse（连续曲率），视觉�
 
 §3.4 只解决了「间距值是不是 4 的倍数」，没有回答**页面级布局**的问题：内容多宽、分几栏、留多少边、什么宽度断开。落地前四个 Web 前端各写各的——容器宽度 20 多种写法（1160 / 1120 / 1000 / 980 … / 360）、断点从 480 到 1199 散落、Hub 没有任何响应式断点。本节把这一层统一成一套栅格。
 
-**唯一真源是代码**：`web/src/assets/grid.css`。`website/src/styles/grid.css`、`Modernchat-Hub/web/src/assets/grid.css`、`Modernchat-sso/web/src/assets/grid.css` 是它的逐字节副本（改完同步，`sha256sum` 四份应一致）。文件里的令牌对官网带兜底值（`var(--td-text-color-secondary, var(--ink-2))`），所以同一份文件能在有 / 无 TDesign 的两端直接用。
+**唯一真源是代码**：`web/src/assets/grid.css`。`website/src/styles/grid.css`、`Modernchat-Hub/web/src/assets/grid.css`、`Modernchat-sso/web/src/assets/grid.css` 是它的逐字节副本（改完同步，`sha256sum` 四份应一致）。文件里的令牌对官网带兜底值（`var(--td-text-color-secondary, var(--ink-2))`），所以同一份文件能在有 / 无 `--td-*` 令牌的两端直接用（主站等消费项目自有 `assets/tokens.css`，官网用自身 `--ink-*` 兜底）。
 
 #### 3.6.1 间距刻度与纵向节奏
 
@@ -529,7 +529,7 @@ P1–P4 是主仓库 `web/` 的单端改造；P5 把 §3.6 的栅格落到了**�
 **落地方式**
 
 - 真源 `web/src/assets/grid.css`；官网、Hub、sso 各有一份逐字节副本（`sha256sum` 四份一致，改真源后必须同步）。
-- 语义色在 grid.css 里写成 `var(--td-*, var(--ink-*))` 带兜底的形式，官网（无 TDesign）与三端（有 TDesign）共用同一文件。
+- 语义色在 grid.css 里写成 `var(--td-*, var(--ink-*))` 带兜底的形式，官网（无 `--td-*` 令牌）与三端（令牌由各自项目维护）共用同一文件。
 
 **各端改动**
 

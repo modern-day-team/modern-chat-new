@@ -36,7 +36,7 @@ const findings = []
 for (const rawPath of walk(root)) {
   const file = rawPath.replace(/\\/g, '/') // Windows 分隔符归一，便于路径匹配与展示
   if (!file.endsWith('.vue') && !file.endsWith('.css')) continue
-  if (file.includes('assets/main.css')) continue // 令牌真源，豁免
+  if (file.includes('assets/main.css') || file.includes('assets/tokens.css')) continue // 令牌真源，豁免
   if (DECORATIVE_FILES.some((p) => file.endsWith(p))) continue // 装饰性背景白名单
   const text = readFileSync(file, 'utf8')
   // .vue 只看 <style> 块（JS 里的颜色多半是域数据，人工甄别）

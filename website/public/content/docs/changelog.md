@@ -32,6 +32,10 @@
 - **腾讯云 COS 接入官方 SDK**：对象存储 provider 选择 `cos` 时改用 `github.com/tencentyun/cos-go-sdk-v5` 直连（其它 S3 兼容厂商仍走 minio-go），桶域名按地域推导，公开地址统一由 `publicBase`（如 CDN 域名）生成；上传失败显式报错，不再静默落回本地磁盘。
 - **文件消息支持内联预览**：从「文件」入口上传的图片、音频、视频现在直接显示在聊天流里，无需先下载再打开。图片按扩展名（png / jpg / jpeg / webp / gif / bmp / avif）直接渲染；音频用播放器展示；视频沿用站内播放器。`.webm` 既可能是音频也可能是视频，消息体又不带 MIME，因此先用 `preload="metadata"` 探测轨道：有画面轨按视频加载，无画面轨按音频加载。加载失败一律回退为原有的下载卡片，行为与之前一致。
 
+### 变更
+
+- **Web 前端 UI 组件库由 TDesign 切换为 Naive UI**：移除 `tdesign-vue-next` / `tdesign-icons-vue-next`，引入 `naive-ui`（2.45.3）。认证/找回页 `TForm/TFormItem` 改为 `NForm/NFormItem`（规则改为 Naive `FormRules`、确认密码用 `validator` 返回 `Error`，收紧反馈区默认 24px 预留高度）；后台五张表格改用 `NDataTable` + `NPagination`，经 `components/ui/NaiveTable.vue` 保留原 `colKey` 列定义、具名插槽、`pagination` 与 `row-click` 语义；插件声明式节点 `button/input/textarea/checkbox/switch/divider/select` 改用 Naive 控件（文本域走 `NInput type="textarea"`，`DeclarativeSelect` 懒加载 `NSelect` 并保留原生降级）；`TdConfig`/`i18n/tdesign.ts` 替换为 `NaiveConfig.vue` + `components/common/naiveTheme.ts`；39 个图标改为 `components/ui/icons.ts` 本地内联 SVG；设计令牌 `--td-*` 由新增的 `web/src/assets/tokens.css` 项目自有维护（保留同名以兼容存量样式与插件 `ui:theme` 只放行 `--td-*` 的约定），Naive UI 通过 `themeOverrides` 对齐同一色板；聊天入口不预加载组件库，Naive 仅随认证/后台/声明式异步 chunk 分包。文档（设计文档 §2.1/§13.47、前端技术方案、UI 设计方案、README、AGENTS）与官网中英文镜像同步更新；`vue-tsc`、oxlint、eslint、Vitest（33 文件 309 用例）与生产构建全部通过
+
 ### 修复
 
 - **跨端认证与文档口径对齐（扫码 `bind` 令牌 / 2FA 邮箱发码 / E2EE 托管说明）**：`POST /api/auth/qr/start` 响应新增 `bind`，`POST /api/auth/qr/status` 改为 Cookie 或 body `bind` 任一与签发值一致即放行——解决 Tauri 桌面端与原生端跨站无法保存/携带 `mc_qr_bind` Cookie、确认后轮询恒返回 `expired` 导致扫码登录不可用的问题（浏览器 Cookie 路径保持不变，缺失或不匹配仍作废票据）；`POST /api/auth/2fa/email-code` 改用只读校验票据（`twofaPeekTicket`），不再消耗 verify 的 5 次校验额度，避免重复发码把正确验证码也作废。同步补齐《后端需求规格》《API文档》《客户端接入指南》《设计文档》《项目组架构与集成》中 2FA 响应字段、E2EE 默认开启与服务端托管会话密钥（方案 A）的过时/矛盾描述，并更新移动端形态与跨端能力矩阵

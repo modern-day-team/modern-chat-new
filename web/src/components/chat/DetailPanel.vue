@@ -6,7 +6,7 @@ import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
-import { SearchIcon } from 'tdesign-icons-vue-next'
+import { SearchIcon } from '@/components/ui/icons'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'

@@ -2,7 +2,7 @@
 import UiPopup from '@/components/ui/UiPopup.vue'
 import { computed, ref } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { PaletteIcon } from 'tdesign-icons-vue-next'
+import { PaletteIcon } from '@/components/ui/icons'
 
 import { useAppI18n } from '@/composables/useAppI18n'
 import {
