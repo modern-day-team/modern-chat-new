@@ -1143,7 +1143,7 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   function cancelPendingDecrypts(convId?: number): void {
     const prefix = convId === undefined ? undefined : `${convId}\u0000`
-    for (const [key, task] of [...pendingDecrypts]) {
+    for (const [key, task] of pendingDecrypts) {
       if (prefix !== undefined && !key.startsWith(prefix)) continue
       pendingDecrypts.delete(key)
       task.controller.abort()
