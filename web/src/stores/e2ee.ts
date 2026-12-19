@@ -373,8 +373,8 @@ const MAX_DECRYPT_QUEUE = 64
     }
   }
 
-  async function takeDecryptSlot(signal: AbortSignal): Promise<(() => void) | null> {
-  if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return null
+  async function takeDecryptSlot(signal: AbortSignal): Promise<(() => void) | null | 'busy'> {
+  if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return 'busy'
     if (signal.aborted) return null
     if (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
       activeDecrypts += 1
@@ -413,18 +413,18 @@ const MAX_DECRYPT_QUEUE = 64
     })
   }
 
-  function withDecryptAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
-  if (signal.aborted) {
-    void promise.catch(() => undefined)
-    return Promise.resolve(null)
-  }
-  return new Promise<T | null>((resolve, reject) => {
-    const onAbort = () => resolve(null)
+  function withDecryptAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<{ aborted: true; settled: Promise<T> } | { aborted: false; value: T }> {
+  if (signal.aborted) return Promise.resolve({ aborted: true, settled: promise })
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener('abort', onAbort)
+      resolve({ aborted: true, settled: promise })
+    }
     signal.addEventListener('abort', onAbort, { once: true })
     promise.then(
       (value) => {
         signal.removeEventListener('abort', onAbort)
-        resolve(value)
+        resolve({ aborted: false, value })
       },
       (error) => {
         signal.removeEventListener('abort', onAbort)
@@ -449,29 +449,48 @@ async function decrypt(
     try {
       for (let attempt = 0; attempt <= DECRYPT_RETRY_DELAYS.length; attempt += 1) {
         if (epoch !== runtimeEpoch || signal.aborted) return null
-        const release = await takeDecryptSlot(signal)
-        if (!release) return null
+        const releaseResult = await takeDecryptSlot(signal)
+      if (releaseResult === 'busy') {
+        await waitForDecryptRetry(50, epoch, signal)
+        attempt--
+        continue
+      }
+      if (!releaseResult) return null
+      const release = releaseResult
+      let releaseDeferred = false
         try {
           if (epoch !== runtimeEpoch || signal.aborted) return null
-          const ok = await withDecryptAbort(ensureKey(convId), signal)
+          const keyResult = await withDecryptAbort(ensureKey(convId), signal)
+        if (keyResult.aborted) {
+          releaseDeferred = true
+          void keyResult.settled.then(() => release(), () => release())
+          return null
+        }
+        const ok = keyResult.value
           if (epoch !== runtimeEpoch || signal.aborted) return null
           if (ok && convKeys.value[convId]) {
-            const plain = await withDecryptAbort(
-              decryptContent(
-                content,
-                base64UrlToBytes(convKeys.value[convId]),
-                convId,
-                purpose,
-              ),
-              signal,
-            )
+            const plainResult = await withDecryptAbort(
+            decryptContent(
+              content,
+              base64UrlToBytes(convKeys.value[convId]),
+              convId,
+              purpose,
+            ),
+            signal,
+          )
+          if (plainResult.aborted) {
+            releaseDeferred = true
+            void plainResult.settled.then(() => release(), () => release())
+            return null
+          }
+          const plain = plainResult.value
             return epoch === runtimeEpoch && !signal.aborted ? plain : null
           }
         } catch {
           // Transient fetch or storage failure: wait and retry the same key.
         } finally {
-          release()
-        }
+        if (!releaseDeferred) release()
+      }
     const retryDelay = DECRYPT_RETRY_DELAYS[attempt]
     if (retryDelay !== undefined) {
       await waitForDecryptRetry(retryDelay, epoch, signal)

@@ -60,7 +60,7 @@ func (u *Updater) runBootstrap() {
 	u.log("==> 准备源码更新工作区")
 	work, err := u.newSourceWorkspace()
 	if err != nil {
-		if !localSourceUsable(srcDir) {
+		if !u.localSourceUsable(srcDir) {
 			u.fail("%v", err)
 			return
 		}
@@ -179,6 +179,26 @@ func (u *Updater) aptRun(ctx context.Context, args ...string) error {
 	return nil
 }
 
-func localSourceUsable(srcDir string) bool {
-	return fileExists(filepath.Join(srcDir, "server", "go.mod")) && fileExists(filepath.Join(srcDir, "web", "package.json"))
+func (u *Updater) localSourceUsable(srcDir string) bool {
+	if strings.TrimSpace(srcDir) == "" || !dirExists(filepath.Join(srcDir, ".git")) {
+		return false
+	}
+	if !fileExists(filepath.Join(srcDir, "server", "go.mod")) || !fileExists(filepath.Join(srcDir, "web", "package.json")) {
+		return false
+	}
+	if info, err := os.Stat(srcDir); err != nil || info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	if out, err := exec.Command("git", "-C", srcDir, "status", "--porcelain").Output(); err != nil || strings.TrimSpace(string(out)) != "" {
+		return false
+	}
+	if err := exec.Command("git", "-C", srcDir, "fsck", "--no-dangling", "--no-progress").Run(); err != nil {
+		return false
+	}
+	head, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return false
+	}
+	expected := strings.TrimSpace(u.BuiltSHA())
+	return expected != "" && strings.EqualFold(strings.TrimSpace(string(head)), expected)
 }

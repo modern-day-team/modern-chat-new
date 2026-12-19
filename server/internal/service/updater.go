@@ -558,7 +558,7 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 		}
 		local = head
 	}
-	tag, msg := short(remote), sw.remoteMessage
+	tag, msg := short(remote), sw.RemoteMessage()
 	if dirExists(filepath.Join(srcDir, ".git")) {
 		if tagOut, err := u.gitOutput(srcDir, "describe", "--tags", "--always", remote); err == nil {
 			tag = strings.TrimSpace(tagOut)
