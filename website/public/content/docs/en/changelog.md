@@ -6,7 +6,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
-## [Unreleased]
+## [0.15.0] - 2026-12-19
 
 ### Added
 

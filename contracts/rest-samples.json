@@ -13,7 +13,7 @@
   },
   "endpoints": {
     "GET /api/client/version": {
-      "version": "0.14.0",
+      "version": "0.15.0",
       "minVersion": "0.10.0",
       "upgradeRequired": false
     },
@@ -86,14 +86,14 @@
       "upToDate": false,
       "local": "e5fb7e0a42b4bfcf74c64a61f7f427b1ea0fd54e",
       "remote": "9c1d2ab77f0a4f0e8f1b2c3d4e5f60718293a4b5",
-      "remoteTag": "v0.14.0",
+      "remoteTag": "v0.15.0",
       "remoteMsg": "fix(update): 源码更新改用一次性工作区",
       "remoteNotes": "编译完成后删除临时工作区，安装目录不再产生构建产物。",
       "assets": [
         {
-          "name": "modernchat-v0.14.0-linux-amd64.tar.gz",
+          "name": "modernchat-v0.15.0-linux-amd64.tar.gz",
           "size": 43893012,
-          "url": "https://github.com/modern-day-team/modern-chat-new/releases/download/v0.14.0/modernchat-v0.14.0-linux-amd64.tar.gz",
+          "url": "https://github.com/modern-day-team/modern-chat-new/releases/download/v0.15.0/modernchat-v0.15.0-linux-amd64.tar.gz",
           "sha256": "b1e2d3c4a5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
         }
       ]
@@ -118,7 +118,7 @@
         "more": false,
         "lines": []
       },
-      "version": "V0.14.0",
+      "version": "V0.15.0",
       "commit": "e5fb7e0",
       "mode": "source",
       "progress": {
