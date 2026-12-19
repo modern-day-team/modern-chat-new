@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 描述式 UI 的 select 节点懒加载包装。
- * TDesign 的 Select 组件体积较大（约 140KB），而插件消息里的 select 节点并不常见。
+ * Naive UI 的 NSelect 体积较大，而插件消息里的 select 节点并不常见。
  * 若在 DeclarativeNodes 里静态引入，会被聊天主屏关键路径（MessageRow）一并拉入首屏。
  * 这里改为挂载时按需动态加载，仅在插件确实渲染 select 节点时才加载该 chunk，
  * 加载完成前显示轻量占位，避免阻塞首屏。
@@ -22,12 +22,17 @@ const loadFailed = ref(false)
 
 onMounted(async () => {
   try {
-    const { Select } = await import('tdesign-vue-next/es/select')
-    SelectComp.value = Select
+    const { NSelect } = await import('naive-ui/es/select')
+    SelectComp.value = NSelect
   } catch {
     loadFailed.value = true
   }
 })
+
+/** Naive NSelect 的 update:value 透传 */
+function onSelect(v: unknown) {
+  emit('change', v)
+}
 
 /** 原生 select 降级的 change 透传（模板表达式不做 TS 断言，收进脚本）。 */
 function onNativeChange(ev: Event) {
@@ -44,7 +49,7 @@ function onNativeChange(ev: Event) {
     :placeholder="placeholder"
     :value="value"
     :options="options"
-    @change="emit('change', $event)"
+    @update:value="onSelect"
   />
   <select v-else-if="loadFailed" class="mc-dselect" :value="value" @change="onNativeChange">
     <option v-if="!value" value="" disabled>{{ placeholder }}</option>

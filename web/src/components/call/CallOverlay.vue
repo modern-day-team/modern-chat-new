@@ -9,7 +9,7 @@ import { uuid } from '@/core/network/uuid'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import {
   CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon,
-} from 'tdesign-icons-vue-next'
+} from '@/components/ui/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { http } from '@/core/network/http'

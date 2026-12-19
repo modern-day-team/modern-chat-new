@@ -55,16 +55,19 @@ func (u *Updater) runBootstrap() {
 		return
 	}
 
-	// 1) 源码：目录里没有源码时克隆；有源码但缺 .git 时初始化为上游跟踪仓库。
-	u.log("==> 准备源码目录：%s", srcDir)
-	if _, err := u.prepareSourceRepo(); err != nil {
-		u.fail("%v", err)
-		return
-	}
-	if dirExists(filepath.Join(srcDir, ".git")) && u.GitURL() != "" {
-		if _, err := u.refreshSourceRepo(srcDir); err != nil {
-			u.log("!! 同步远端失败，按本地源码继续：%v", err)
+	// 1) 源码：优先使用一次性工作区克隆 main。远端克隆失败时，
+	// 若本地源码目录仍可用则继续（离线/受限网络的一键部署）。
+	u.log("==> 准备源码更新工作区")
+	work, err := u.newSourceWorkspace()
+	if err != nil {
+		if !u.localSourceUsable(srcDir) {
+			u.fail("%v", err)
+			return
 		}
+		u.log("!! 拉取最新源码失败，改用本地源码继续：%v", err)
+	} else {
+		defer u.cleanupSourceWorkspace(work)
+		srcDir = filepath.Join(work, "src")
 	}
 
 	// 2) 工具链：缺 Go / Node.js 时通过 apt 安装。
@@ -174,4 +177,28 @@ func (u *Updater) aptRun(ctx context.Context, args ...string) error {
 		return errTool("apt-get " + strings.Join(args, " ") + " 失败：" + err.Error())
 	}
 	return nil
+}
+
+func (u *Updater) localSourceUsable(srcDir string) bool {
+	if strings.TrimSpace(srcDir) == "" || !dirExists(filepath.Join(srcDir, ".git")) {
+		return false
+	}
+	if !fileExists(filepath.Join(srcDir, "server", "go.mod")) || !fileExists(filepath.Join(srcDir, "web", "package.json")) {
+		return false
+	}
+	if info, err := os.Stat(srcDir); err != nil || info.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	if out, err := exec.Command("git", "-C", srcDir, "status", "--porcelain").Output(); err != nil || strings.TrimSpace(string(out)) != "" {
+		return false
+	}
+	if err := exec.Command("git", "-C", srcDir, "fsck", "--no-dangling", "--no-progress").Run(); err != nil {
+		return false
+	}
+	head, err := exec.Command("git", "-C", srcDir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return false
+	}
+	expected := strings.TrimSpace(u.BuiltSHA())
+	return expected != "" && strings.EqualFold(strings.TrimSpace(string(head)), expected)
 }

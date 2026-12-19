@@ -42,7 +42,7 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 - Plugin sandbox + declarative UI + permission whitelist + upload/URL install + same-name upgrade + server-side TypeScript transpilation
 - UI: Chinese/English switch, light/dark/system theme, drag-resizable regions and drawer form, PWA, desktop notifications / Web Push
 - Ops: maintenance mode, login lockout, registration invite codes, sensitive words, Prometheus metrics, database backup, orphan file cleanup
-- **End-to-end encryption (E2EE, opt-in per conversation)**: X25519 identity keys + per-conversation AES-256-GCM keys, server stores ciphertext only; design and degradation matrix in §13.28
+- **End-to-end encryption (E2EE, enabled by default)**: per-conversation AES-256-GCM keys (escrowed server-side by default, globally switchable via `e2ee.enabled`), ciphertext sent as an `enc1.` envelope; legacy X25519 identity wrapping remains as a compatibility path; design and degradation matrix in §13.28
 - **Login enhancements**: 2FA (TOTP / email / recovery codes on every login path), QR login, login session management, SSO and site-owner transfer
 - **Agent runtime**: streaming conversation Agents, hash-chain audit, built-in tools with human approval, WASM sandbox `agentd`, MCP external tool sources, on-device Agent in E2EE conversations, Agent market deep links and cross-conversation workflows (§13.31–§13.40)
 - **Reliable message delivery**: `message_outbox` written in the same transaction + at-least-once background worker, dead-letter list & replay, bounded async queue; single-instance decision in ADR-0001
@@ -59,8 +59,8 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 | Layer | Choice | Notes |
 |---|---|---|
 | Frontend | Vue 3 + Vite + TS + Pinia + Vue Router | Fully separated from the backend |
-| UI | **UnoCSS + in-house `components/ui/Ui*`** | 15 `Ui*` controls are the main force (plus 2 settings helpers); `tdesign-vue-next` remains only for admin tables/tabs and auth-page forms (see §2.1) |
-| Icons | `tdesign-icons-vue-next` | Same origin as TDesign, no conflict when mixed with in-house controls |
+| UI | **UnoCSS + in-house `components/ui/Ui*` + Naive UI** | 15 `Ui*` controls are the main force (plus 2 settings helpers); the remaining forms, tables and declarative nodes use `naive-ui` (see §2.1); TDesign has been removed |
+| Icons | local `components/ui/icons.ts` | 24×24 inline SVG icon set (39 icons), no external icon package |
 | Long lists | `vue-virtual-scroller` | Virtual scrolling for message streams |
 | Realtime | Native WebSocket wrapper | Heartbeat + reconnect |
 | Backend | Go 1.26+ / Gin | `go 1.26.0` in `go.mod`; the dependency chain does not allow a lower version |
@@ -75,27 +75,26 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 
 ### 2.1 UI choice notes
 
-**Current state: UnoCSS atomic classes + an in-house control layer as the main force, TDesign shrunk to a residue.**
+**Current state: UnoCSS atomic classes + an in-house `Ui*` control layer as the main force, with Naive UI taking the remaining form/table/declarative nodes; TDesign has been fully removed (2026-12-19).**
 
 Early on the whole site used `tdesign-vue-next`, but two real problems led to a gradual migration:
 
 1. **Uncontrollable styles**: changing a button's height/radius required overriding multiple layers of TDesign internal selectors, and broke easily on upgrades.
 2. **Bundle size**: with TDesign imported in full the chunk reached 1,371 kB.
 
-The migration strategy was **batched by risk**, with per-page screenshot regression after each batch, rather than a one-shot rewrite:
+The migration landed in two stages:
 
-| Batch | Replaced | Result |
+| Stage | Replaced | Result |
 |---|---|---|
 | A | Button / Input / Tag / Badge | 12 files |
 | B | Dialog / Popup / Drawer | 11 overlays |
 | C | Select / Slider / Switch / Checkbox / InputNumber / Tooltip | 14 files |
-| — | **Keep TDesign** | admin `TTable`/`TTabs`, auth page `TForm`/`TFormItem`, `TConfigProvider` |
+| D | Remaining components moved to Naive UI: auth/forgot `NForm`/`NFormItem`, admin `NDataTable`/`NPagination` (wrapped as `NaiveTable`), declarative `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` | `tdesign-vue-next` and `tdesign-icons-vue-next` removed; icons replaced by local `components/ui/icons.ts` |
 
-**Why the remainder stays**: `Table` (sort/filter/pagination/row slots) and `Tabs` are costly to build in-house with low payoff, and only appear on low-frequency admin pages; rewriting `TForm`'s validation semantics (rules/trigger timing) is riskier than the perceived gain.
+**Key constraints**:
 
-**Key constraints** (must hold both during and after the migration):
-
-- **Colors/radii/font sizes/motion always go through tokens**: `--td-*` (variables provided by TDesign, still the color palette base) and `--mc-*` (project-owned font sizes, radii, durations, easing, shadows, materials). Both control sets consume the same variables, so the visuals don't clash.
+- **Colors/radii/font sizes/motion always go through tokens**: `--td-*` is now owned by the project in `assets/tokens.css` (same prefix kept for 600+ existing styles and the plugin `api.theme.apply` contract that only allows `--td-*`), and `--mc-*` holds project-owned font sizes, radii, durations, easing, shadows and materials. Naive UI is aligned to the same palette via `components/common/naiveTheme.ts` (`themeOverrides` + `darkTheme`).
+- **Naive UI is on demand**: no `app.use`; `components/common/NaiveConfig.vue` provides locale/theme only inside auth/admin routes, and the declarative renderer wraps its own asynchronous chunk in `NConfigProvider`, so the chat entry never preloads the component library.
 - **UnoCSS's `/alpha` modifier does not work on CSS variables**: when a tint is needed, use the `*-soft` / `*-line` steps predefined in `uno.config.ts` with `color-mix`; do not write `bg-success/12`.
 - **In-house buttons must use `border-none`**: `<button>` carries browser default borders and a gray background, which become a "white ring/white block" in dark mode.
 - **Plugin whitelist renderers** (§8.2) live in `components/declarative/`, decoupled from host controls; plugins depend on no concrete component library.
@@ -155,7 +154,7 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + backend one-command environment
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 versioned SQL (0001…0046, production, ExpectedVersion=46)
+│   ├── migrations/                 versioned SQL (0001…0048, production, ExpectedVersion=48)
 │   ├── tests/integration/          integration tests (//go:build integration)
 │   ├── data/uploads/               uploaded media (local storage; gitignored)
 │   ├── cmd/server/main.go / cmd/agentd/ / cmd/wsbench/
@@ -352,7 +351,7 @@ modernchat-new/
 > with the key derived from `JWT_SECRET` (`store/secretbox.go`) — **changing `JWT_SECRET` makes these values undecryptable**.
 > Public APIs never echo secret plaintext and only return `hasPass` / `hasSecretKey`; an empty value on submit means "do not modify".
 
-### New tables and fields in migrations 0033–0046
+### New tables and fields in migrations 0033–0048
 
 | Migration | Table / field | Purpose |
 |---|---|---|
@@ -367,6 +366,8 @@ modernchat-new/
 | 0044 | `agent_audits.prev_hash/hash` + `agent_audit_heads` | Agent audit hash chain |
 | 0045 | `agent_approvals` | Agent write/external tool approvals |
 | 0046 | `agent_workflows` | Agent cross-conversation scheduled workflows |
+| 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` default | server-managed conversation keys (E2EE on by default) |
+| 0048 | `users.password_hash` widened to `VARCHAR(255)` | holds ~97-char Argon2id PHC strings; a width of 60 truncates them into values that never verify |
 
 Full definitions follow `server/migrations/` and `server/internal/model/`.
 
@@ -669,6 +670,7 @@ saving in the admin console validates ranges explicitly (out of range 400) witho
 ## 10. Deployment
 
 - Frontend `npm run build` → static files served by Nginx; Nginx reverse-proxies `/api` to `:8080`, `/ws` with `Upgrade`/`Connection` headers (examples: `deploy/nginx.conf.example` bare-metal / `deploy/nginx.compose.conf` containers).
+- **HTTP/2 / HTTP/3**: TLS terminates at nginx; browsers get HTTP/2 (`http2 on`) and HTTP/3 (`listen 443 quic` + `Alt-Svc: h3`), while the upstream hop and `/ws` stay on HTTP/1.1 (WebSocket does not run over h2/h3). QUIC requires nginx ≥ 1.26, TLS 1.3 and UDP 443 — see ops guide §3.4.
 - Local one-command environment: `docker-compose.yml` (MySQL 8 + backend, first start runs `MIGRATE=true` to create tables).
 - Production creates tables with versioned SQL from `migrations/`, not AutoMigrate.
 - Production must set `JWT_SECRET` (release mode refuses to start without it) and `FRONTEND_URL` (WS Origin whitelist + password-recovery links).
@@ -728,7 +730,7 @@ Group search/leave/delete-friend APIs (§6), `client_msg_id` unique-key scope (�
 - **Fix: `FRONTEND_URL` parsing to empty caused a panic in password recovery**: with `FRONTEND_URL=","` or all-blank entries `FrontendURLs` was empty and `Forgot` indexed `[0]` out of range; `config.Load` now returns an error directly and prompts that at least one source must be configured.
 
 ### 13.5 Multi-client integration (2026-11-23)
-- **Positioning**: Modernchat-new is the core project of the group; Modernchat-desktop (Tauri 2), Modernchat-mobile (Flutter), SSO and Hub run independently but are components of it. New `docs/Client Integration Guide` is the cross-platform entry point.
+- **Positioning**: Modernchat-new is the core project of the group; Modernchat-desktop (Tauri 2), Modernchat-mobile (Kuikly/KMP), SSO and Hub run independently but are components of it. New `docs/Client Integration Guide` is the cross-platform entry point.
 - **CORS**: new `middleware/cors.go` echoes `Access-Control-Allow-Origin` only for `FRONTEND_URL` whitelist entries (never `*`, because credentials are used); preflight `OPTIONS` returns 204. Installed before rate limiting so preflight isn't counted against the 10/min auth limit. Shares the whitelist with WS Origin checks.
 - **Sessions**: JWT claims gain `sid` (128-bit random); the `user_sessions` table (migration 0033) stores only sid, never the token. Rows are recorded lazily on first Auth / WS handshake, so the 7 token-issuing paths need no changes, and QR-login clients are attributed correctly by their first request. Old tokens without sid skip session validation (backward compatible).
 - **Single-device sign-out**: `GET /api/me/sessions` lists sessions; `DELETE /api/me/sessions/:id` revokes the sid and kicks its WS (`Hub.KickSession`) without affecting other devices. Settings → Account gains the session list (L3, low-frequency, owner-only).
@@ -801,7 +803,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - Presigned upload now covers `audio` / `sticker` / `video` in addition to `image` / `file`, with per-kind limits and mp4/webm/mov/mp3/m4a/aac/ogg/opus/wav extensions.
 - Presigned PUT no longer sends site cookies (`withCredentials=false`), avoiding object-storage CORS credential preflight failures; multipart keeps auth cookies.
 - `storage.publicBase` is used for public file URLs (CDN domain); a missing scheme gets `https://`, and Endpoint/Bucket is only the fallback. Presigned PUT still targets the storage endpoint because CDNs normally do not accept uploads.
-- Upload progress card uses TDesign theme tokens with a dark-mode fallback instead of a fixed dark surface.
+- Upload progress card uses design tokens with a dark-mode fallback instead of a fixed dark surface.
 - The admin role action is shown only to the owner; admins can edit ordinary users' nickname/email via `PUT /api/admin/users/:id`, but cannot edit admins/owner or change roles.
 
 ### 13.14 All login paths enforce 2FA and recovery-code fixes (2026-12-05)
@@ -895,17 +897,18 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Presigned upload length**: `Presigner` gained `PresignPost`, which signs a MinIO `PostPolicy` with `SetContentLengthRange(1, kind limit)`. The handler keeps the legacy PUT `uploadUrl` and additionally returns `postUrl` / `postFields`; the frontend prefers POST multipart and falls back to multipart (not unbounded PUT) if signing fails. Legacy clients still use PUT, but new frontend + server close the issue.
 - Invariant: REST response shapes, error copy and published contracts are unchanged; only permissions and boundary checks were tightened.
 
-### 13.28 End-to-end encryption E2EE (opt-in per conversation, 2026-12-13)
-**Threat model**: keeps message bodies away from the server / database leaks / operator snooping; it does **not** defend a compromised client (XSS can still read the in-memory key while unlocked). The local private key is no longer persisted in plaintext: it is stored as a passphrase-encrypted blob in IndexedDB, reducing at-rest theft and legacy `localStorage` exposure. E2EE is opt-in per conversation: off by default, only new messages after activation are encrypted, and past plaintext is never retroactively encrypted.
+### 13.28 End-to-end encryption E2EE (per conversation, 2026-12-13; enabled by default + server-escrowed keys since 2026-12-16)
+**Threat model**: originally designed to keep message bodies away from the server / database leaks / operator snooping; it does **not** defend a compromised client (XSS can still read the in-memory key while unlocked). The local private key is no longer persisted in plaintext: it is stored as a passphrase-encrypted blob in IndexedDB, reducing at-rest theft and legacy `localStorage` exposure. Since 2026-12-16 E2EE is **enabled by default**: new conversations default to `e2ee_enabled=1`, migration `0047_e2ee_escrow` backfills existing conversations, and the admin switch `e2ee.enabled` defaults to on. Alongside the original X25519 identity + per-member wrapping (legacy compatibility path below), the server provides **plan A escrowed conversation keys**: `GET /api/e2ee/conversations/:id/key` returns the plaintext CK (`key`) to verified members, so new devices and members need no passphrase identity or re-wrapping; in exchange, the server (admin) can decrypt with the escrowed key, which admin review relies on.
 
 **Key hierarchy (practical, not Signal double-ratchet)**
-- **Identity key IK**: one long-lived X25519 pair per user. `ik_priv` (32 bytes) lives only in memory after unlock; the persistent copy is `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` in IndexedDB (`modernchat-e2ee/identity`). The server keeps another encrypted copy for cross-device restore and cannot decrypt it without the passphrase. `ik_pub` (base64url) is uploaded for others to wrap keys; restore must compare the decrypted public key with the registered one.
-- **Conversation key CK**: one random 32-byte AES-256 key per E2EE conversation, stored locally as `mc_e2ee_ck_<convId>`. Distribution: `ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)` per member; the recipient derives the same wrapKey with the sender's public key and unwraps CK.
-- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelope is `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`). The `enc1.` prefix is a self-describing content flag, so message fields are unchanged; the toggle adds a downstream `e2ee_state` frame, which is covered by golden contracts.
+- **Plan A escrowed CK**: one random 32-byte AES-256 key per conversation, sealed with `AES-256-GCM(master key, nonce12, aad="mc-escrow-ck|<convId>")` in `e2ee_conv_secrets`; the master key comes from `E2EE_MASTER_KEY` or a `JWT_SECRET` derivation. Members receive `key` (base64url, no padding) on demand; the server generates and seals it on first access.
+- **Identity key IK (legacy path)**: one long-lived X25519 pair per user. `ik_priv` (32 bytes) lives only in memory after unlock; the persistent copy is `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` in IndexedDB (`modernchat-e2ee/identity`). The server keeps another encrypted copy for cross-device restore and cannot decrypt it without the passphrase. `ik_pub` (base64url) is uploaded for others to wrap keys; restore must compare the decrypted public key with the registered one.
+- **Conversation key CK (legacy path)**: one random 32-byte AES-256 key per E2EE conversation, stored locally as `mc_e2ee_ck_<convId>`. Distribution: `ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)` per member; the recipient derives the same wrapKey with the sender's public key and unwraps CK.
+- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelope is `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`). The `enc1.` prefix is a self-describing content flag, so message fields are unchanged; the toggle adds a downstream `e2ee_state` frame, which is covered by golden contracts. Third-party clients (desktop/mobile) can send/receive with standard AES-GCM using the escrowed `key`, without X25519/PBKDF2.
 
 **Server downgrade matrix** (when `content` starts with `enc1.`): skip profanity / chatcard deep checks / media URL ownership; length checked on ciphertext under the 64KB frame cap; `mentions` cleared; preview fixed to `[Encrypted message]`; search excludes ciphertext; orphan GC skips media URLs reported by the client as protected.
 
-**Limits**: no forward secrecy (a leaked CK exposes the whole conversation); new members need a re-wrap from an existing member; metadata (peers, time, `msgType`, ciphertext length) stays visible; the unlocked key remains in memory and is XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
+**Limits**: no forward secrecy (a leaked CK exposes the whole conversation); under escrow new members fetch the escrowed CK directly without re-wrapping (legacy wrapped-key mode needs an existing member to re-wrap); metadata (peers, time, `msgType`, ciphertext length) stays visible; the unlocked key remains in memory and is XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
 
 ### 13.29 E2EE full-stack rollout (2026-12-13)
 - **Principle**: zero protocol-field changes. Ciphertext is self-described by the `enc1.` content prefix; golden contracts and desktop/mobile copies need no sync.
@@ -1082,3 +1085,23 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Failure mode**: empty strings, malformed PHC and incompatible versions all return `ErrInvalidHash` and are treated as a mismatch — no panic, no fallback to plaintext comparison. Parameters like `m=0` / `p=0`, which would make `argon2.IDKey` panic, are rejected during parsing.
 - **Invariant (do not regress)**: legacy migration still copies `$2y$` bcrypt hashes verbatim (only the verification entry point changed); it must not "re-hash during migration" because the migration process never sees the legacy plaintext.
 - **Verification**: `passhash` unit tests cover round-trip, salt randomness, bcrypt compatibility and upgrade flag, parameter-change detection, ten malformed hashes and Dummy stability; the `service` migration test now asserts "bcrypt copied verbatim and verifiable, plaintext converted to Argon2id, placeholder rejects an empty password"; `go build ./...`, `go vet ./...` and `go test ./...` all pass.
+
+### 13.47 Web UI component library fully switched from TDesign to Naive UI (2026-12-19)
+
+- **Motivation**: after batches A–C moved buttons, inputs, overlays, selectors and similar controls to in-house `Ui*`, TDesign still remained for the auth `TForm`, admin `TTable`, locale/theme `ConfigProvider`, declarative nodes and icon package; that kept two theme systems and an extra icon dependency. Naive UI is the designated target library.
+- **Dependencies**: removed `tdesign-vue-next` and `tdesign-icons-vue-next`; added `naive-ui` (2.45.3). No TDesign stylesheet is imported.
+- **Project-owned design tokens**: new `web/src/assets/tokens.css` carries the complete light/dark `--td-*` variable sets (palette, font sizes, radii, sizes). The old prefix is kept so 600+ existing styles, `uno.config.ts` mappings and the plugin theme API (`ui:theme` / `api.theme.apply` allows only `--td-*`) need zero changes; `components/common/naiveTheme.ts` maps Naive UI common colors onto the same palette via `themeOverrides` + `darkTheme`.
+- **Auth/forgot forms**: `TForm/TFormItem` → `NForm/NFormItem`, rules moved to Naive `FormRules` (confirm-password uses a `validator` returning `Error`), submit validates first then sends; the default 24px feedback-area min-height is tightened for the compact layout, and the register password hint becomes inline helper text.
+- **Admin tables**: new `components/ui/NaiveTable.vue` (`NDataTable` + `NPagination`) keeps the existing `colKey`/`title`/`width` column shape, named cell slots, `pagination` + `page-change` and `row-click` semantics, so all five admin/group tables need no template rewrite; dark/light header and hover styles target `.n-data-table` selectors.
+- **Declarative UI nodes**: `button/input/textarea/checkbox/switch/divider` use Naive controls (textarea via `NInput type="textarea"`, switch text wrapped in a label), `DeclarativeSelect.vue` lazily loads `NSelect` and falls back to a native `select` on failure; the renderer wraps its async chunk in `NConfigProvider` so locale/theme follow `prefs` without entering the chat entry bundle.
+- **Config and icons**: `TdConfig.vue` / `i18n/tdesign.ts` replaced by `NaiveConfig.vue` (wraps auth and admin routes only); 39 icons moved to `components/ui/icons.ts` as inline SVGs (same export names, supports `size` and attribute fallthrough), removing the external icon dependency.
+- **Docs synced**: README / AGENTS / frontend guide / UI design / plugin token contract (only `--td-*` may be changed by plugins) updated, including Chinese and English site mirrors.
+- **Verification**: `vue-tsc --build` passes; oxlint 0 warnings, eslint 0 issues; Vitest 33 files / 309 tests pass; production build passes with the entry `index` chunk at 5.35 KB gzip and Naive UI split into auth/admin/declarative async chunks only (chat entry loads no component library).
+
+### 13.48 Three-client sync: gate alignment, contract parity and E2EE behavior convergence (2026-12-19)
+
+- **Background**: core `main` advanced to `0.14.x` (QR `bind`, 2FA, default E2EE, Agent streaming and tool approval) while desktop and mobile stayed on older baselines. This round aligned the three in the order "gates → docs/contracts → feature parity".
+- **Gate alignment**: desktop gained the core's `AI PR Review` (Gatekeeper 0.9.2 / sensenova-6.9-flash, critical-only blocking), `Merge Authorization`, `Delete Merged Branch` workflows plus `.gatekeeper.yml` and `docs/collaboration/代码审查技能.md`; mobile's review workflow moved from Gatekeeper 0.9.1 / 6.8-flash-lite to 0.9.2 / 6.9-flash. Both client repos require admins to configure the `DEVELOPERS` variable and `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` secrets (values match core, never stored in files); fail-closed without them is expected and documented in both READMEs.
+- **Contract parity**: all three WS golden samples hash to `726df610…` (2026-12-15 version); desktop `contracts/ws-frames.json` and mobile `test/fixtures/contracts/ws_frames.json` are byte-identical to core.
+- **Capability matrix**: desktop is now Tauri 2 + React 19 + shadcn/ui (Vue 3 fully migrated) with Agent streaming and tool approval; mobile merged the big branch (group admin / favorites / merge-forward / notifications), H5 E2EE uses real WebCrypto (placeholder removed), and QR confirmation supports camera scanning; all three clients converge on the core #181–#184 E2EE retry and pending semantics (see the Client Integration Guide).
+- **Auto merge**: all three repos use "branch + PR → CI/AI review green → native auto-merge squash"; AI never approves or merges manually.

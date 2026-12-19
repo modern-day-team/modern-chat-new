@@ -4,13 +4,13 @@ import UiInput from '@/components/ui/UiInput.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { Form as TForm, FormItem as TFormItem } from 'tdesign-vue-next'
-import type { FormInstanceFunctions, FormProps } from 'tdesign-vue-next'
-import { KeyIcon, LockOnIcon, MailIcon } from 'tdesign-icons-vue-next'
+import { NForm, NFormItem } from 'naive-ui'
+import type { FormInst, FormRules } from 'naive-ui'
+import { KeyIcon, LockOnIcon, MailIcon } from '@/components/ui/icons'
 
 import AuthScene from '@/components/common/AuthScene.vue'
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
-import TdConfig from '@/components/common/TdConfig.vue'
+import NaiveConfig from '@/components/common/NaiveConfig.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { authApi } from '@/core/network/endpoints'
 
@@ -24,7 +24,7 @@ const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
 /** 1 = 填写邮箱获取链接；2 = 用邮件中的令牌设置新密码 */
 const step = ref<1 | 2>(1)
 const loading = ref(false)
-const form = ref<FormInstanceFunctions>()
+const form = ref<FormInst | null>(null)
 
 const emailForm = reactive({ email: '' })
 const resetForm = reactive({ token: '', newPassword: '', confirm: '' })
@@ -32,11 +32,11 @@ const resetForm = reactive({ token: '', newPassword: '', confirm: '' })
 const title = computed(() => (step.value === 1 ? t('forgot.title') : t('forgot.titleStep2')))
 const sub = computed(() => (step.value === 1 ? t('forgot.sub') : t('forgot.subStep2')))
 
-const emailRules = computed<FormProps['rules']>(() => ({
+const emailRules = computed<FormRules>(() => ({
   email: [{ required: true, message: t('forgot.emailRequired'), trigger: 'blur' }],
 }))
 
-const resetRules = computed<FormProps['rules']>(() => ({
+const resetRules = computed<FormRules>(() => ({
   token: [{ required: true, message: t('forgot.tokenRequired'), trigger: 'blur' }],
   newPassword: [
     { required: true, message: t('forgot.newPasswordRequired'), trigger: 'blur' },
@@ -44,16 +44,26 @@ const resetRules = computed<FormProps['rules']>(() => ({
   ],
   confirm: [
     {
-      validator: (val: string) => val === resetForm.newPassword,
-      message: t('auth.validation.confirmMismatch'),
+      validator: (_rule, value: string) =>
+        value === resetForm.newPassword ? true : new Error(t('auth.validation.confirmMismatch')),
       trigger: 'blur',
     },
   ],
 }))
 
+/** NForm 校验：通过返回 true，有错误返回 false（validate 失败会 reject） */
+async function validateForm(): Promise<boolean> {
+  if (!form.value) return false
+  try {
+    await form.value.validate()
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function submitEmail() {
-  const valid = await form.value?.validate()
-  if (valid !== true) return
+  if (!(await validateForm())) return
   loading.value = true
   try {
     await authApi.forgot({ email: emailForm.email.trim() })
@@ -67,8 +77,7 @@ async function submitEmail() {
 }
 
 async function submitReset() {
-  const valid = await form.value?.validate()
-  if (valid !== true) return
+  if (!(await validateForm())) return
   loading.value = true
   try {
     await authApi.reset({ token: resetForm.token.trim(), newPassword: resetForm.newPassword })
@@ -108,7 +117,7 @@ onMounted(() => {
 
 <template>
   <div class="auth-page">
-    <TdConfig>
+    <NaiveConfig>
     <AuthScene />
 
     <div class="auth-top">
@@ -138,58 +147,58 @@ onMounted(() => {
         </ol>
 
         <!-- 第一步：邮箱 -->
-        <TForm
+        <NForm
           v-if="step === 1"
           ref="form"
           class="auth-card__form"
-          :data="emailForm"
+          :model="emailForm"
           :rules="emailRules"
-          label-width="0"
-          @submit.prevent
+          :show-label="false"
+          @submit.prevent="submitEmail"
         >
-          <TFormItem name="email">
+          <NFormItem path="email">
             <UiInput v-model="emailForm.email" size="large" :placeholder="t('forgot.email')" clearable @enter="submitEmail">
               <template #prefix-icon><MailIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
           <UiButton class="auth-card__submit" theme="primary" block size="large" :loading="loading" @click="submitEmail">
             {{ t('forgot.sendLink') }}
           </UiButton>
-        </TForm>
+        </NForm>
 
         <!-- 第二步：令牌 + 新密码 -->
-        <TForm
+        <NForm
           v-else
           ref="form"
           class="auth-card__form"
-          :data="resetForm"
+          :model="resetForm"
           :rules="resetRules"
-          label-width="0"
-          @submit.prevent
+          :show-label="false"
+          @submit.prevent="submitReset"
         >
-          <TFormItem name="token">
+          <NFormItem path="token">
             <UiInput v-model="resetForm.token" size="large" :placeholder="t('forgot.token')" clearable>
               <template #prefix-icon><KeyIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
-          <TFormItem name="newPassword">
+          <NFormItem path="newPassword">
             <UiInput v-model="resetForm.newPassword" size="large" type="password" :placeholder="t('forgot.newPassword')">
               <template #prefix-icon><LockOnIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
-          <TFormItem name="confirm">
+          <NFormItem path="confirm">
             <UiInput v-model="resetForm.confirm" size="large" type="password" :placeholder="t('forgot.confirm')">
               <template #prefix-icon><LockOnIcon /></template>
             </UiInput>
-          </TFormItem>
+          </NFormItem>
 
           <UiButton class="auth-card__submit" theme="primary" block size="large" :loading="loading" @click="submitReset">
             {{ t('forgot.reset') }}
           </UiButton>
-        </TForm>
+        </NForm>
 
         <div class="auth-card__links">
           <button v-if="step === 2" type="button" class="auth-card__link-btn" @click="backToStep1">
@@ -199,7 +208,7 @@ onMounted(() => {
         </div>
     </div>
     </main>
-    </TdConfig>
+    </NaiveConfig>
   </div>
 </template>
 
@@ -369,8 +378,8 @@ onMounted(() => {
 }
 
 /* ===== 表单 =====
- * 字段间距用 flex gap 统一控制：TDesign 的 FormItem margin 在本布局下不生效，
- * 会导致「最后一个字段紧贴按钮」。gap 对 FormItem 与按钮同样有效。 */
+ * 字段间距用 flex gap 统一控制：NFormItem 的 margin 与反馈区高度都收紧为 0，
+ * 避免「最后一个字段紧贴按钮」或每项凭空多出空隙。gap 对 FormItem 与按钮同样有效。 */
 .auth-card__form {
   display: flex;
   flex-direction: column;
@@ -379,8 +388,19 @@ onMounted(() => {
   animation: auth-form-in var(--mc-dur-base) var(--mc-ease-out);
 }
 
-.auth-card__form :deep(.t-form__item) {
+.auth-card__form :deep(.n-form-item) {
   margin-bottom: 0;
+}
+
+/* 收紧 Naive FormItem 的反馈区预留高度（默认 24px），错误文案按需出现 */
+.auth-card__form :deep(.n-form-item-feedback-wrapper) {
+  min-height: 0;
+  font-size: var(--mc-fs-sm);
+  line-height: 1.4;
+}
+
+.auth-card__form :deep(.n-form-item-feedback-wrapper:not(:empty)) {
+  padding-top: 4px;
 }
 
 @keyframes auth-form-in {

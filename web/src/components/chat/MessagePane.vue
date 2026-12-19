@@ -4,7 +4,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, p
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { DynamicScroller, DynamicScrollerItem } from 'vue-virtual-scroller'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
-import { ArrowLeftIcon, ChatIcon } from 'tdesign-icons-vue-next'
+import { ArrowLeftIcon, ChatIcon } from '@/components/ui/icons'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import MessageComposer from './MessageComposer.vue'

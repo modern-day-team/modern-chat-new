@@ -28,7 +28,7 @@ import {
   SettingIcon,
   TabletIcon,
   UserIcon,
-} from 'tdesign-icons-vue-next'
+} from '@/components/ui/icons'
 
 import AppBackgroundPicker from '@/components/common/AppBackgroundPicker.vue'
 import { useAppI18n } from '@/composables/useAppI18n'

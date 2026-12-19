@@ -11,8 +11,8 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 | **Modernchat-new（核心）** | modern-chat-new | Go 1.26 + Vue 3 monorepo | 聊天平台本体：REST / WS / 插件 / E2EE / Agent / 官网 / 站长后台 | 5173、官网 5174 / 8080 / 3306 | 0.14.0 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | 项目组统一管理面板：服务实例注册与探测、更新编排、统一管理后台、**OAuth Provider（统一登录中心）** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | 独立 SSO 身份服务：注册登录 / 邮箱验证码 / 站长账号管理，可脱离 Hub 单独给主仓库做身份源 | 5175 / 8090 / 3307 | 0.1.0 |
-| Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | 桌面客户端（扫码登录 + 最小聊天闭环，token 存系统钥匙串） | 1420 / — / — | 0.1.0 |
-| Modernchat-mobile | Modernchat-mobile | Flutter | 移动客户端（Android / iOS，auth / chat / contacts / settings 四特性闭环） | — / — / — | 1.0.0+1 |
+| Modernchat-desktop | Modernchat-desktop | Tauri 2 + React 19 + shadcn/ui | 桌面客户端（扫码登录 + 聊天闭环 + 媒体/通话/插件宿主/Agent 流式与审批，token 存系统钥匙串） | 1420 / — / — | 0.1.0 |
+| Modernchat-mobile | Modernchat-mobile | Kuikly/KMP（Android / H5） | 移动客户端（登录/会话/聊天/联系人等闭环，Android 为主） | — / — / — | 1.0.0+1 |
 
 > 端口是开发默认值，仅用于本地联调对齐；生产部署端口随机化更安全（见《运维手册》），生产环境以部署配置为准。
 
@@ -56,7 +56,7 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 
 1. 修改契约只改主仓库金样本（先改《后端需求规格》，再改金样本与 proto.ts），然后复制到两端副本；
 2. 两端副本旁有 `*.sha256` 指纹文件，CI 校验「副本未被本地手改」——直接改副本不改指纹会挂 CI，防止契约悄悄漂移；
-3. 客户端测试消费副本金样本：desktop `src/core/network/ws.test.ts`、mobile `test/contract_frames_test.dart` 直接读取 JSON 断言字段口径；
+3. 客户端测试消费副本金样本：desktop `src/core/network/ws.test.ts`、mobile `shared/src/androidUnitTest/kotlin/com/modernchat/mobile/ContractFramesTest.kt` 直接读取 JSON 断言字段口径（mobile 副本为 `test/fixtures/contracts/ws_frames.json` + `ws_frames.sha256`）；
 4. 金样本只增不改语义：变更已有字段属于破坏性变更，须走版本协商（§6）并在两端 CHANGELOG 同步记录。
 
 ## §4 客户端能力矩阵
@@ -66,10 +66,13 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 | 能力 | web | desktop | mobile |
 |---|---|---|---|
 | 基础消息闭环（chat / typing / read / recall / edit） | ✅ | ✅ | ✅ |
-| reaction / delivered / 群管理 / 搜索收藏 | ✅ | — | — |
-| call.* 语音 / 视频通话 | ✅ | — | — |
-| 版本协商 `GET /api/client/version` | ✅ | ✅ | ✅ |
-| 扫码登录 | 确认端 | 发起端 | 确认端 |
+| reaction / delivered / 群管理 / 搜索收藏 | ✅ | ✅ | ✅（大分支已合入 main 开发线：群管理/收藏/合并转发/文件发送/通知） |
+| call.* 语音 / 视频通话 | ✅ | ✅ | — |
+| E2EE 收发（`enc1.` 信封 + 托管取钥，主仓库默认开启） | ✅ | ✅ | ✅（Android `javax.crypto` AES-GCM / H5 WebCrypto，与主仓库同口径） |
+| Agent 消息 / 帧（`message_agent` / `agent.*` / `e2ee_state`） | ✅ 完整流式 + 工具审批 | ✅ 流式气泡 + 工具审批卡片 | 兼容展示最终消息与端侧信封（无触发/审批 UI） |
+| 登录 2FA 第二因子 | 密码/扫码/SSO 全路径 | 扫码后补第二因子（TOTP/邮箱/恢复码） | 密码登录第二因子（TOTP/邮箱/恢复码） |
+| 版本协商 `GET /api/client/version` | ✅ | ✅ | ✅（登录页/首页提示升级，不阻断） |
+| 扫码登录 | 确认端 | 发起端（回传 `bind` + 2FA） | 确认端（我的 → 扫码确认：相机扫描 或 粘贴链接/票据，仅调用 `confirm`） |
 | 客户端标识 `X-Client-*` | ✅ | ✅ | ✅ |
 
 新帧落地流程：主仓库金样本 → 需要接入的端复制副本并实现 → 更新本表。

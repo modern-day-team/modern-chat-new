@@ -3,7 +3,7 @@ import UiPopup from '@/components/ui/UiPopup.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogPlugin } from '@/components/ui/feedback'
-import { ChatIcon, NotificationIcon, SettingIcon, StarIcon, UserCircleIcon } from 'tdesign-icons-vue-next'
+import { ChatIcon, NotificationIcon, SettingIcon, StarIcon, UserCircleIcon } from '@/components/ui/icons'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ProfileCard from './ProfileCard.vue'

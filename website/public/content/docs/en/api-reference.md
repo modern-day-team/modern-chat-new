@@ -59,7 +59,7 @@ curl https://site/api/conversations -H 'Authorization: Bearer <token>'
 | Method & path | Request | Response / notes |
 |---|---|---|
 | POST `/api/auth/register` | `{username, password, nickname, inviteCode?, email?, emailCode?}` | `{token, user}`; the first registered account becomes the owner. Register switch off→403; invite required→400; email verification required → `email`+`emailCode` mandatory, wrong code→422; verification required but SMTP unset→503 (first account exempt) |
-| POST `/api/auth/login` | `{username, password}` | `{token, user}`, plus the `mc_auth` cookie. Threshold lockout returns 429; error copy is constant and never reveals whether the account exists |
+| POST `/api/auth/login` | `{username, password}` | `{token, user}`, plus the `mc_auth` cookie; when 2FA is enabled returns only `{twofa:true, ticket, method}` and requires `/api/auth/2fa/verify`. Threshold lockout returns 429; error copy is constant and never reveals whether the account exists |
 | POST `/api/auth/logout` | — | `{ok:true}`; **no auth**, clears the cookie only — does not revoke the JWT or kick WS |
 | POST `/api/auth/forgot` | `{email}` | `{ok:true}` (succeeds even for unknown emails, anti-enumeration) |
 | POST `/api/auth/reset` | `{token, newPassword}` | `{ok:true}`; `token_version+1` invalidates every device |
@@ -68,12 +68,12 @@ curl https://site/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/auth/sso/start` | `?redirect=` (site-relative) | 302 → the aggregated login center's authorize page |
 | GET `/api/auth/sso/callback` | center redirect `?code&state` | verifies → links/creates the account → 302 to `/sso/callback?ticket&redirect` |
 | POST `/api/auth/sso/exchange` | `{ticket}` | `{token, user}`; if 2FA is enabled returns `{twofa:true,ticket,method}` and requires `/api/auth/2fa/verify`. **No auth**, single-use ticket valid 5 minutes |
-| POST `/api/auth/qr/start` | — | `{token, expiresAt}`; **no auth**. The desktop creates a QR session (5 minutes) and renders a QR pointing at `/app/qr/<token>` |
-| POST `/api/auth/qr/status` | `{token}` | `{status, token?, user?}`; **no auth**, desktop polls every 2.5s (rate limit 60/min). `confirmed` hands out the desktop JWT once |
+| POST `/api/auth/qr/start` | — | `{token, expiresAt, bind}`; **no auth**. Creates a QR session (5 minutes) and renders a QR pointing at `/app/qr/<token>`; also sets the `mc_qr_bind` cookie and returns `bind` for native clients |
+| POST `/api/auth/qr/status` | `{token, bind?}` | `{status, token?, user?, twofa?, ticket?, method?}`; **no auth**, polls every 2.5s (rate limit 60/min). Cookie or body `bind` must match the value issued by `start`, otherwise a confirmed ticket is invalidated and returns expired. `confirmed` hands out the desktop JWT once; with 2FA enabled returns `twofa:true,ticket,method` and requires `/api/auth/2fa/verify` |
 | POST `/api/auth/qr/confirm` | `{token}` | `{ok:true}`; **requires the phone's JWT**. Authorizes the desktop sign-in; invalid/expired QR→400 |
 | POST `/api/auth/migrate-login` | `{token, key}` | `{token, user}`; **no auth**, one-time legacy-site migration ticket (10 minutes); on failure use the original password |
-| POST `/api/auth/2fa/verify` | `{ticket, code}` | `{token, user}`; **no auth**. Two-factor second step: 6 digits = TOTP / email code (per the enabled method), 8 hex chars (dashes optional) = one-time recovery code; max 5 tries per ticket |
-| POST `/api/auth/2fa/email-code` | `{ticket}` | `{ok:true, cooldownSeconds}`; **no auth**, sends the second-factor email code during login (60s cooldown) |
+| POST `/api/auth/2fa/verify` | `{ticket, code}` | `{token, user}`; **no auth**. Two-factor second step: 6 digits = TOTP / email code (per the enabled method), 8 hex chars (dashes optional) = one-time recovery code; max 5 verification attempts per ticket |
+| POST `/api/auth/2fa/email-code` | `{ticket}` | `{ok:true, cooldownSeconds}`; **no auth**, sends the second-factor email code during login (60s cooldown); does not consume the verify attempts |
 | GET `/api/me` | — | `User` (own record includes email / emailVerified) |
 | PATCH `/api/me` | `{nickname?, email?, avatar?, avatarThumb?, emailCode?}` | updated `User`. Changing email requires `emailCode` (sent to the new address); empty-string `email` unbinds; avatar/avatarThumb accept a dataURL (stored via current Storage, DB keeps URL) or an on-site URL, empty string clears. Nickname/avatar changes broadcast `user_change` |
 | POST `/api/me/email-code` | `{email}` (new email) | `{ok:true, cooldownSeconds}`; taken by someone else→409 |
@@ -222,19 +222,19 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 
 ### 8.2 End-to-end encryption (E2EE)
 
-Ciphertext is self-described by the `content` prefix `enc1.` — **message field names are unchanged**. The server only relays public keys, encrypted backups and wrapped conversation keys; it never sees private keys or plaintext. Toggle changes broadcast the `e2ee_state` downlink frame. Threat model and degradation matrix: design doc §13.28–§13.30.
+E2EE is enabled for all conversations by default (`conversations.e2ee_enabled` defaults to 1; the admin global switch `e2ee.enabled` defaults to on and makes everything plaintext when explicitly `false`). Ciphertext is self-described by the `content` prefix `enc1.` — **message field names are unchanged**. The server uses **plan A escrowed conversation keys**: members fetch `key` and can send/receive immediately across devices; the server/admin can therefore decrypt (used for admin review). Toggle changes broadcast the `e2ee_state` downlink frame. Threat model and degradation matrix: design doc §13.28–§13.30.
 
 | Method & path | Access | Request / response |
 |---|---|---|
 | PUT `/api/e2ee/identity` | signed in | `{publicKey, backup}`: base64url X25519 key (exactly 32 bytes), passphrase-encrypted private-key blob (≤8KB) |
 | GET `/api/e2ee/identity` | signed in | `{backup, publicKey, registered}` |
 | GET `/api/e2ee/identities?userIds=1,2` | signed in | `{identities:{userId:publicKey}}` (≤500 ids) |
-| GET `/api/e2ee/conversations/:id/key` | member | `{enabled, found, fromPublicKey?, wrappedKey?}` |
+| GET `/api/e2ee/conversations/:id/key` | member | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`; when enabled returns the escrowed conversation key `key` (base64url 32 bytes, generated and sealed if missing) |
 | PUT `/api/e2ee/conversations/:id/keys` | member | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`; `fromPublicKey` must match the caller's registered key, targets must be conversation members |
 | PUT `/api/e2ee/conversations/:id` | enable=member; disable=owner/admin | `{enabled}`; disabling keeps keys; writes `admin_audits` and broadcasts `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | member | `{urls:[]}`: `/uploads/` URLs referenced by E2EE conversations join the orphan-GC protected set (≤100) |
 
-Degradation: moderation / chatcard deep validation / media ownership checks are skipped for ciphertext; mentions cleared; conversation preview fixed to an encrypted placeholder; message search excludes `enc1.%`. All endpoints share the per-UID `e2ee` rate limit (30/min).
+Degradation: moderation / chatcard deep validation / media ownership checks are skipped for ciphertext; mentions cleared; conversation lists return `lastMessageType:"encrypted"` with empty preview for encrypted last messages; message search excludes `enc1.%`. Clients encrypt with the CK before sending (`AES-256-GCM`, AAD `mc-e2ee|<convId>|<purpose>`, envelope `enc1.` + base64url(`[1][nonce12][ct]`)), decrypt `enc1.` on receive, never fall back to plaintext on encryption failure, and report decrypted media URLs via `protected-urls`. All endpoints share the per-UID `e2ee` rate limit (30/min).
 
 ### 8.3 Agent runtime & scheduled workflows
 

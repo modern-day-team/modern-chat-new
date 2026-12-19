@@ -228,6 +228,7 @@ Day-to-day commits are gated by CI (`.github/workflows/ci.yml`, triggered on pus
 
 Notes:
 
+- **HTTP/2 and HTTP/3**: the installer generates a plain-HTTP site (TLS is yours to configure), with no h2 / h3. After enabling HTTPS, add `http2 on` and the QUIC listener per §3.4, and open **UDP 443** as well.
 - **Cloud security groups**: the script opens ufw / firewalld, but cloud console security groups must be opened manually for the site port (BT Panel users: Security → port rules).
 - **BT Panel users**: you can also skip nginx install in the script — install MySQL 8.0 and nginx from the app store first, then run the script and choose the "external" database; the generated nginx config (`/etc/nginx/conf.d/modernchat.conf`) can be copied into the BT Panel site config.
 - **Debian 12 caveat**: the apt repo only has MariaDB (no MySQL 8 ngram full-text index, so message-search migration 0022 is unusable); prefer "external" with a MySQL 8 installed by BT Panel.
@@ -305,6 +306,46 @@ Actual first-screen transfer drops from **161 KB to about 65 KB**.
 
 > Recompress only (without rebuilding): `cd web && npm run compress`.
 
+### 3.4 HTTP/2 and HTTP/3 (QUIC)
+
+TLS terminates at nginx. `deploy/nginx.conf.example` and `deploy/nginx.compose.conf` enable **HTTP/2** on TCP 443 by default and also listen on **UDP 443 for HTTP/3**:
+
+```nginx
+listen 443 ssl;
+http2 on;
+listen 443 quic reuseport;                  # HTTP/3 (QUIC)
+http3 on;
+add_header Alt-Svc 'h3=":443"; ma=86400' always;
+```
+
+**Prerequisites**
+
+| Requirement | Notes |
+|---|---|
+| nginx version | HTTP/3 needs ≥ 1.25.0 (`http2 on` syntax needs ≥ 1.25.1); official 1.26+ packages compile `http_v3_module` — check with `nginx -V 2>&1 \| grep -o with-http_v3_module`. Without the module, delete the three QUIC lines and you are back on HTTP/2 |
+| TLS | HTTPS + TLS 1.3 is required (`ssl_protocols` already includes it); HTTP/3 never runs on plaintext |
+| Ports | Open **UDP 443**: `ufw allow 443/udp` or `firewall-cmd --permanent --add-port=443/udp && firewall-cmd --reload`, plus the cloud security group. With TCP only, HTTP/2 still works and the browser silently stays on it |
+| CDN / LB | An upstream CDN may rewrite or strip `Alt-Svc`; HTTP/3 has to be enabled on the CDN as well. This config covers only the direct nginx link |
+| Public port | `:443` in `Alt-Svc` is the public port; adjust it when Docker maps e.g. 8443:443 |
+
+**The Alt-Svc / add_header pitfall**: nginx `add_header` does not inherit across levels — once a location declares any `add_header`, every server-level header is dropped. `/app/`, `/app/assets/` and `/app/sw.js` already declare their own headers, so each repeats `Alt-Svc`; add it to any new location that declares `add_header`, otherwise that path never advertises h3.
+
+**Verification**
+
+```bash
+curl -sI --http2 https://your-domain/ | head -n 3         # HTTP/2 200
+curl -sI --http3 https://your-domain/ | head -n 3         # requires curl ≥ 7.88 with HTTP/3
+curl -sI --http2 https://your-domain/ | grep -i alt-svc   # h3=":443"; ma=86400
+```
+
+Browser: open the Protocol column in DevTools → Network; static assets should show `h2` / `h3` after a reload.
+
+**Boundaries**
+
+- Applies only to **browser ↔ nginx**: the upstream to the Go process stays plaintext HTTP/1.1, so the Go side needs no changes.
+- **WebSocket does not run over h2/h3**: `/ws` pins `proxy_http_version 1.1` and browsers upgrade over HTTP/1.1; enabling HTTP/3 does not affect chat long connections.
+- Uploads still use streaming multipart (`/api/upload`); HTTP/2 multiplexing does not change the per-kind size limits.
+- `ssl_early_data` (0-RTT) is **off** by default: 0-RTT requests are replayable, which is a worse trade for POST / upload endpoints.
 ---
 
 ## 4. Upgrading Versions
@@ -417,15 +458,15 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | composite index `friends (friend_id, status)` | index only, no data changes; safe off-peak (Online DDL in MySQL 8 does not lock the table) | drop the index; friend reverse lookups fall back to a full scan (performance regression only, no data risk) |
 | `0032_user_avatar_thumb` | nullable `users.avatar_thumb` TEXT column | adds a column only, no data changes; legacy users have an empty thumb and the frontend falls back to the full image | drop the column; thumbs are not restored, regenerated on the user's next avatar change |
 
-> Numbering note: the repo contains migrations 0001–0046 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
+> Numbering note: the repo contains migrations 0001–0048 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
 >
-> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=46`) instead of appearing to succeed on an old schema.
+> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=48`) instead of appearing to succeed on an old schema.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).
 Full rationale and verification items: [Security & Migration Guide.md](安全与迁移指南.md) §6.
 
-### 5.2 Migrations 0033–0046 Overview
+### 5.2 Migrations 0033–0048 Overview
 
 | Migration | Content | Impact |
 |---|---|---|
@@ -437,8 +478,10 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 | `0042_e2ee` | `e2ee_*` tables + `conversations.e2ee_enabled` | additive, opt-in; **must use the migrations to match explicit model table/column names** |
 | `0043_agent_runtime`–`0045_agent_approvals` | agents, bindings, run events, audit chain, approvals and `messages.sender_kind/sender_agent_*` | new tables and nullable columns; existing messages default to `sender_kind='user'` |
 | `0046_agent_workflows` | cross-conversation scheduled Agent workflows | new table; scheduler claims due rows every 30s |
+| `0047_e2ee_escrow` | conversation-key escrow table; `conversations.e2ee_enabled` defaults to 1 and existing rows are backfilled | existing conversations switch to E2EE; the escrow lets the server decrypt, so confirm no escrowed conversations before rolling back |
+| `0048_password_hash_length` | widens `users.password_hash` to `VARCHAR(255)` | width-only change, no data touched; rolling back to `VARCHAR(60)` makes upgraded hashes fail on the next write under strict mode |
 
-> All of 0033–0046 ship in 0.14.0 and run automatically with `MIGRATE=true`; back up before upgrading. A schema behind `ExpectedVersion=46` or dirty refuses to start.
+> All of 0033–0048 run automatically with `MIGRATE=true` (0047 / 0048 belong to the `[Unreleased]` batch and ship with the next release package); back up before upgrading. A schema behind `ExpectedVersion=48` or dirty refuses to start.
 
 > Never run `go test -tags integration ./tests/integration/` against a production database: the integration tests DELETE all business tables first.
 
@@ -448,6 +491,10 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 
 - Structured logs (JSON lines), default to `server/logs/` (`LOG_DIR`) plus stdout
 - Rotation & retention: `LOG_RETAIN_DAYS` (default 15 days)
+- Request correlation ID: every request line carries `request_id`, and the same value is returned in the `X-Request-Id` response header.
+  - With nginx in front, forward its built-in variable (the sample configs set `proxy_set_header X-Request-Id $request_id;` in every proxying location), so nginx access logs and the application's `http` lines share one value;
+  - the server only accepts upstream values matching `^[A-Za-z0-9._-]{8,64}$`; everything else (newlines, quotes, over-length) is replaced with a freshly generated value — the header is written verbatim into logs, so skipping validation would enable log injection;
+  - when a user reports a problem, ask for the `X-Request-Id` first and then `grep '<id>' logs/app-*.log` (business log lines inside one request do not carry the field yet; timeout/slow-request triage relies on the `http` lines)
 - Key events:
 
 | Log keyword | Meaning |
@@ -483,7 +530,7 @@ Every performance change must be compared against a baseline under the **same lo
 2. **WS load test**: `scripts/baseline-ws.k6.js` (k6 ≥ 0.50, run on a separate load machine, **never against the sole production instance**):
 
    ```bash
-   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.14.0' \
+   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.15.0' \
    K6_TOKEN='<logged-in user JWT>' \
    k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
    ```
@@ -645,6 +692,7 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.9.2` f
 - Head-branch cleanup runs in `delete-merged-branch.yml` after `AI PR Review` via `workflow_run`, with a 6-hour scheduled fallback. Do not make the Auto Merge job poll for the merge, or its own in-progress check keeps the PR UNSTABLE.
 - `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper, Merge Authorization plus the four CI jobs, so project-member PRs merge automatically. Native required approvals are 0; admins keep a break-glass bypass.
 - The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
+- The `e2e` job runs the frontend Playwright smoke (`web/e2e/`): all `/api` calls are stubbed and no MySQL or backend process is needed; it only checks "the app boots in a real browser + unauthenticated access control + no uncaught errors". On failure it uploads the trace from `web/test-results`, replay locally with `npx playwright show-trace <zip>`. **New jobs are not in the required ruleset by default**; add it to the repository Ruleset's required checks for it to actually block merges
 
 ### 9.3 CodeQL code scanning
 

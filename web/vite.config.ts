@@ -2,7 +2,7 @@ import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import UnoCSS from 'unocss/vite'
@@ -64,7 +64,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     rollupOptions: {
       output: {
-        // 框架核心独立；TDesign 与虚拟列表拆到低频 chunk，避免聊天首屏被后台表格依赖拖大。
+        // 框架核心独立；虚拟列表拆到低频 chunk；Naive UI 随引用它的路由/异步 chunk 分包（认证、后台、声明式），避免聊天首屏被后台表格依赖拖大。
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return
           if (/node_modules\/(vue|vue-router|pinia|vue-i18n|@vue)\//.test(id)) return 'vendor'
@@ -72,5 +72,11 @@ export default defineConfig(({ mode }) => ({
         },
       },
     },
+  },
+  test: {
+    // 只跑 src 下的 Vitest 单测；e2e/ 是 Playwright 浏览器冒烟（npm run test:e2e），
+    // 默认的 include 会匹配到 *.spec.ts，导致两个 runner 互相抢同一批用例。
+    include: ['src/**/*.test.ts'],
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
   },
 }))

@@ -81,7 +81,7 @@ function formatSize(bytes: number): string {
   pointer-events: auto;
   padding: 10px 12px;
   border-radius: 12px;
-  /* 深浅主题都跟随 TDesign 容器色；fallback 只在令牌缺失时兜底，避免出现固定深色小窗。 */
+  /* 深浅主题都跟随设计令牌容器色；fallback 只在令牌缺失时兜底，避免出现固定深色小窗。 */
   background: var(--td-bg-color-container, #fff);
   border: 1px solid var(--td-border-level-1-color, rgba(0, 0, 0, 0.08));
   box-shadow: var(--mc-shadow-2);

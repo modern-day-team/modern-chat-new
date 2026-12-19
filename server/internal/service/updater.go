@@ -536,14 +536,18 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 		return res, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	// 检查远端更新不能依赖在线源码安装目录里的 .git：源码更新已改用临时工作区，
+	// 安装目录可能没有仓库、.git 不完整或没有写权限。
+	sw := &SourceWatcher{updater: u, repo: DefaultSourceRepo, token: u.token, client: &http.Client{Timeout: 20 * time.Second}}
+	remote, err := sw.fetchRemoteSHA(ctx)
+	if err != nil {
+		return res, fmt.Errorf("查询远程源码提交失败：%w", err)
+	}
 	srcDir := u.SourceDir()
 	if srcDir == "" {
 		srcDir = u.rootDir
-	}
-	if out, err := u.run(ctx, srcDir, "git", "fetch", "origin", "main"); err != nil {
-		return res, fmt.Errorf("git fetch 失败：%s", tail(out, err))
 	}
 	local := u.BuiltSHA()
 	if strings.TrimSpace(local) == "" {
@@ -554,17 +558,20 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 		}
 		local = head
 	}
-	remote, err := u.gitOutput(srcDir, "rev-parse", "origin/main")
-	if err != nil {
-		return res, err
+	tag, msg := short(remote), sw.RemoteMessage()
+	if dirExists(filepath.Join(srcDir, ".git")) {
+		if tagOut, err := u.gitOutput(srcDir, "describe", "--tags", "--always", remote); err == nil {
+			tag = strings.TrimSpace(tagOut)
+		}
+		if msgOut, err := u.gitOutput(srcDir, "log", "-1", "--format=%s", remote); err == nil {
+			msg = strings.TrimSpace(msgOut)
+		}
 	}
-	tag, _ := u.gitOutput(srcDir, "describe", "--tags", "--always", "origin/main")
-	msg, _ := u.gitOutput(srcDir, "log", "-1", "--format=%s", "origin/main")
 
 	res.Local = short(local)
 	res.Remote = short(remote)
 	res.RemoteTag = strings.TrimSpace(tag)
-	res.RemoteMsg = strings.TrimSpace(msg)
+	res.RemoteMsg = msg
 	res.UpToDate = strings.TrimSpace(local) == strings.TrimSpace(remote)
 	return res, nil
 }
@@ -1802,20 +1809,21 @@ func (u *Updater) runSourceUpdate() {
 		return
 	}
 
-	// 1) 源码目录：首次部署可能还没有仓库，先克隆/初始化，再做增量同步。
-	if _, err := u.prepareSourceRepo(); err != nil {
-		u.fail("%v", err)
-		return
-	}
+	// 1) 源码更新：每次在一次性工作区重新克隆 main，避免在安装目录的源码仓库里
+	//    git fetch/reset 受到目录权限、遗留 .git 或脏工作区影响。
+	u.log("%s", "==> 拉取源码更新（git clone main 到临时工作区）")
 	u.mu.Lock()
 	u.phase = "checking"
 	u.mu.Unlock()
-	if _, err := u.refreshSourceRepo(srcDir); err != nil {
+	work, err := u.newSourceWorkspace()
+	if err != nil {
 		u.fail("%v", err)
 		return
 	}
+	defer u.cleanupSourceWorkspace(work)
+	srcDir = filepath.Join(work, "src")
 
-	// 2) 构建 + 安装产物（只在变更范围内构建）。
+	// 2) 安装产物（只在变更范围内构建）。
 	backendChanged, err := u.buildSource(srcDir, false)
 	if err != nil {
 		u.fail("%v", err)

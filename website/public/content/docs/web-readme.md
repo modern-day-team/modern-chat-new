@@ -104,7 +104,7 @@ src/
 **语言**：`src/i18n/`，默认跟随浏览器语言（`zh` 开头为中文，其余英文），切换后写入 `localStorage.mc_lang`。
 新增文案时在 `zh-CN.ts` / `en-US.ts` 同步加键；服务端返回的中文错误由 `errors.ts` 按消息映射为英文（未收录的透传）。
 
-**主题**：`src/stores/prefs.ts` 以 `:root[theme-mode="dark"|"light"]` 驱动 TDesign 令牌，支持「跟随系统 / 亮 / 暗」三态，持久化在 `localStorage.mc_theme`。
+**主题**：`src/stores/prefs.ts` 以 `:root[theme-mode="dark"|"light"]` 驱动项目自有 `--td-*` 令牌（`src/assets/tokens.css`），Naive UI 由 `components/common/NaiveConfig.vue` 同步切换语言与明暗主题；支持「跟随系统 / 亮 / 暗」三态，持久化在 `localStorage.mc_theme`。
 `index.html` 内联脚本在样式生效前预置主题，避免暗色首屏闪白。
 
 自定义颜色一律走令牌：`--td-*` 或 `assets/main.css` 的 `--mc-*`（字号 / 圆角 / 时长 / 缓动 / 阴影 / 材质），不要写死色值。
@@ -135,7 +135,7 @@ src/
 
 ## 设计约定
 
-- **UI 以 UnoCSS + 自研 `Ui*` 为主**；`tdesign-vue-next` 仅保留后台表格/页签、认证页表单与少量全局配置。插件 UI 一律走描述式白名单组件。
+- **UI 以 UnoCSS + 自研 `Ui*` 为主**；残余的认证/找回表单、后台表格与插件声明式节点使用 Naive UI（`NaiveConfig.vue` 提供主题与语言），图标为本地 SVG 集 `components/ui/icons.ts`。插件 UI 一律走描述式白名单组件。
 - 消息正文用 `{{ }}` 文本插值（Vue 自动转义），全项目不使用 `v-html`。
 - 数字（时间、未读数、计数）使用 `tabular-nums`。
 - 动效只做反馈（hover / focus / 切换），统一使用 `--mc-dur-*` / `--mc-ease-*`，只动 `transform` / `opacity`，并尊重 `prefers-reduced-motion`。
@@ -147,6 +147,6 @@ src/
 
 ## 测试现状
 
-前端已接入 **Vitest**（`npm test` → `vitest run --pool=forks`；本机 Node 26 下必须用 forks 池）。当前 26 个 spec 文件覆盖：E2EE 密码学与端侧 Agent 信封、会话排序与断线补拉、消息规则 / 虚拟列表 item 复用 / 合并转发 / 插件市场、插件沙箱 / 权限 / UI 描述校验、网络层 / 重连 / 安全跳转、格式化 / 下载 / 本地缓存 / 浮层控件 / 通话逻辑 / 深链解析。
+前端已接入 **Vitest**（`npm test` → `vitest run --pool=forks`；本机 Node 26 下必须用 forks 池）。当前 33 个 spec 文件覆盖：E2EE 密码学与端侧 Agent 信封、会话排序与断线补拉、消息规则 / 虚拟列表 item 复用 / 合并转发 / 插件市场、插件沙箱 / 权限 / UI 描述校验、网络层 / 重连 / 安全跳转、格式化 / 下载 / 本地缓存 / 浮层控件 / 通话逻辑 / 深链解析。
 
 质量门禁：`npm run type-check` + `npx oxlint . && npx eslint .` + `npm test` + `npm run build`。新增功能或修 bug 时补对应 spec；并同步检查 `zh-CN.ts` / `en-US.ts` 键一致（`node website/scripts/check-i18n.mjs` 思路同样适用于主站文案）。
