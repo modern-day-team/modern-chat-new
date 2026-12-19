@@ -108,6 +108,14 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // 登出/擦除时递增，丢弃仍在途的取钥结果，避免旧账号的会话密钥在
   // 重新登录后回填到同一 convId 的内存缓存。
   let runtimeEpoch = 0
+  // 当前账号运行时；resetRuntime 会中止在途解密及排队重试。
+  let runtimeAbort = new AbortController()
+  // 有界重试：保留约 1.45 秒的密钥就绪窗口，但最多 5 次尝试且可随时取消。
+  const DECRYPT_RETRY_DELAYS = [100, 250, 450, 650]
+  // 限制同时进行的密钥读取/解密，避免大量消息或重复事件堆积任务。
+  const MAX_ACTIVE_DECRYPTS = 4
+  let activeDecrypts = 0
+  const decryptQueue: Array<() => void> = []
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
   const enabled = ref<Record<number, boolean>>({})
 
@@ -333,24 +341,120 @@ export const useE2EEStore = defineStore('e2ee', () => {
   }
 
   /** 解密：失败返回 null（调用方显示「无法解密的加密消息」占位）。 */
-  async function decrypt(convId: number, content: string, purpose: 'msg' | 'edit'): Promise<string | null> {
-    if (!isEncrypted(content)) return null
-    // Key fetch / account unlock can finish a few milliseconds after a message
-    // arrives. Retry briefly instead of flashing "无法解密" onto the message.
-    for (let attempt = 0; attempt < 6; attempt++) {
-      try {
-        const ok = await ensureKey(convId)
-        if (ok && convKeys.value[convId]) {
-          return await decryptContent(content, base64UrlToBytes(convKeys.value[convId]), convId, purpose)
-        }
-      } catch {
-        // Transient fetch or storage failure: wait and retry the same key.
-      }
-      if (attempt < 5) {
-        await new Promise<void>((resolve) => setTimeout(resolve, [80, 160, 240, 400, 650][attempt]))
+  function linkDecryptSignal(signal?: AbortSignal): { signal: AbortSignal; dispose: () => void } {
+    const controller = new AbortController()
+    const runtimeSignal = runtimeAbort.signal
+    const abort = () => controller.abort()
+    if (runtimeSignal.aborted || signal?.aborted) {
+      controller.abort()
+      return { signal: controller.signal, dispose: () => {} }
+    }
+    runtimeSignal.addEventListener('abort', abort, { once: true })
+    signal?.addEventListener('abort', abort, { once: true })
+    return {
+      signal: controller.signal,
+      dispose: () => {
+        runtimeSignal.removeEventListener('abort', abort)
+        signal?.removeEventListener('abort', abort)
+      },
+    }
+  }
+
+  function releaseDecryptSlot(): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeDecrypts = Math.max(0, activeDecrypts - 1)
+      while (activeDecrypts < MAX_ACTIVE_DECRYPTS && decryptQueue.length > 0) {
+        decryptQueue.shift()!()
       }
     }
-    return null
+  }
+
+  async function takeDecryptSlot(signal: AbortSignal): Promise<(() => void) | null> {
+    if (signal.aborted) return null
+    if (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
+      activeDecrypts += 1
+      return releaseDecryptSlot()
+    }
+    return await new Promise<(() => void) | null>((resolve) => {
+      const onAbort = () => {
+        const index = decryptQueue.indexOf(grant)
+        if (index >= 0) decryptQueue.splice(index, 1)
+        resolve(null)
+      }
+      const grant = () => {
+        signal.removeEventListener('abort', onAbort)
+        if (signal.aborted) {
+          resolve(null)
+          return
+        }
+        activeDecrypts += 1
+        resolve(releaseDecryptSlot())
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      decryptQueue.push(grant)
+    })
+  }
+
+  function waitForDecryptRetry(ms: number, epoch: number, signal: AbortSignal): Promise<void> {
+    if (epoch !== runtimeEpoch || signal.aborted) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = () => {
+        if (timer !== undefined) clearTimeout(timer)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      timer = setTimeout(finish, ms)
+      signal.addEventListener('abort', finish, { once: true })
+    })
+  }
+
+  async function decrypt(
+    convId: number,
+    content: string,
+    purpose: 'msg' | 'edit',
+    options?: { signal?: AbortSignal },
+  ): Promise<string | null> {
+    if (!isEncrypted(content)) return null
+    // Key fetch / account unlock can finish a little after a message arrives.
+    // arrives. Retry briefly instead of flashing "无法解密" onto the message.
+    const epoch = runtimeEpoch
+    const linked = linkDecryptSignal(options?.signal)
+    const signal = linked.signal
+    try {
+      for (let attempt = 0; attempt <= DECRYPT_RETRY_DELAYS.length; attempt += 1) {
+        if (epoch !== runtimeEpoch || signal.aborted) return null
+        const release = await takeDecryptSlot(signal)
+        if (!release) return null
+        try {
+          if (epoch !== runtimeEpoch) return null
+          const ok = await ensureKey(convId)
+          if (epoch !== runtimeEpoch || signal.aborted) return null
+          if (ok && convKeys.value[convId]) {
+            const plain = await decryptContent(
+              content,
+              base64UrlToBytes(convKeys.value[convId]),
+              convId,
+              purpose,
+            )
+            return epoch === runtimeEpoch && !signal.aborted ? plain : null
+          }
+        } catch {
+          // Transient fetch or storage failure: wait and retry the same key.
+        } finally {
+          release()
+        }
+        if (attempt < DECRYPT_RETRY_DELAYS.length) {
+          await waitForDecryptRetry(DECRYPT_RETRY_DELAYS[attempt], epoch, signal)
+        }
+      }
+      return null
+    } finally {
+      linked.dispose()
+    }
   }
 
   /** 上报加密会话媒体引用，防 GC 误删。 */
