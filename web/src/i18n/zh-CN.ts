@@ -1299,7 +1299,6 @@ export default {
     videoAutoLoadWarningTitle: '自动加载视频大小风险提示',
     videoAutoLoadWarningBody: '您设置的自动加载视频大小过大，可能会占用大量内存，您要继续吗？',
     videoAutoLoadContinue: '忽略提示继续设置',
-    videoMemoryRecovered: '警告：内存占用达到网页允许上限，已恢复自动加载视频大小为：{size} 且为您关闭了自动加载视频，为了您的体验，请谅解',
     appBackgroundHint: '全站页面通用，仅影响当前浏览器',
     appBgColor: '背景颜色',
     appBgPattern: '背景纹理',

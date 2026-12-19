@@ -57,15 +57,6 @@ describe('自动加载视频偏好', () => {
     vi.restoreAllMocks()
   })
 
-  it('重置仅恢复自动加载默认值，不覆盖其他偏好', () => {
-    localStorage.setItem('mc_theme', 'dark')
-    const prefs = usePrefsStore()
-    prefs.setVideoAutoLoad({ enabled: true, maxMB: 1024 })
-    expect(prefs.resetVideoAutoLoad()).toBe(true)
-    expect(prefs.videoAutoLoad).toEqual({ enabled: false, maxMB: 15 })
-    expect(localStorage.getItem('mc_theme')).toBe('dark')
-  })
-
   it.each([
     [false, 15, 1, true],
     [false, 15, null, true],

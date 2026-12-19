@@ -3,10 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { captureVideoPoster } from '@/composables/videoPoster'
 import { exceedsAutoLoadLimit } from '@/config/videoPreference'
 import { usePrefsStore } from '@/stores/prefs'
-import { uploadApi } from '@/core/network/endpoints'
-import { acquireVideoMetaSlot } from '@/composables/videoMetaQueue'
 
 /**
  * 现代视频播放器。
@@ -31,23 +30,28 @@ const { t } = useAppI18n()
 const prefs = usePrefsStore()
 const emit = defineEmits<{ (e: 'unsupported'): void }>()
 
+const posterUrl = ref('')
+const posterFailed = ref(false)
 const autoLoadPending = ref(false)
 const autoLoading = ref(false)
-let activeCheck: AbortController | null = null
-let releaseMeta: (() => void) | null = null
+let posterController: AbortController | null = null
+let posterGeneration = 0
 
 function cancelAutoPrepare() {
   autoLoadPending.value = false
-  activeCheck?.abort()
-  activeCheck = null
-  releaseMeta?.()
-  releaseMeta = null
+  posterController?.abort()
+  posterController = null
   autoLoading.value = false
+  posterGeneration += 1
 }
 
-/** 未自动加载时重新开放手动加载；手动播放、已加载/失败及主动关闭不因偏好变化而中断。 */
+function clearPoster() {
+  if (posterUrl.value) URL.revokeObjectURL(posterUrl.value)
+  posterUrl.value = ''
+}
+
 function loadAutomatically() {
-  if (document.visibilityState !== 'visible' || autoLoadPending.value || autoLoading.value) return
+  if (document.visibilityState !== 'visible' || activated.value || failed.value || autoLoadPending.value || autoLoading.value || posterUrl.value || posterFailed.value) return
   if (!prefs.videoAutoLoad.enabled) return
   if (props.autoLoadBytes != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)) return
   autoLoadPending.value = true
@@ -55,33 +59,21 @@ function loadAutomatically() {
 
 function reevaluateAutoLoad() {
   cancelAutoPrepare()
+  posterFailed.value = false
   loadAutomatically()
 }
 watch(() => prefs.videoAutoLoad.maxMB, reevaluateAutoLoad)
 watch(() => prefs.videoAutoLoad.enabled, reevaluateAutoLoad)
 watch(() => props.autoLoadBytes, reevaluateAutoLoad)
+
 watch([() => props.src, () => props.sourceUrl], ([src, source], [previousSrc, previousSource]) => {
   cancelAutoPrepare()
   playGeneration += 1
   // 发送端本地缓存命中时，src 会从同一消息的远端地址换成 blob: 别名。
-  // 这是同一媒体换了更近的读源，不是换了一个视频：保留已加载/播放状态。
-  if (
-    source &&
-    source === previousSource &&
-    src !== source &&
-    src.startsWith('blob:') &&
-    src !== previousSrc
-  ) {
-    if (
-      !activated.value &&
-      !failed.value &&
-      prefs.videoAutoLoad.enabled &&
-      (props.autoLoadBytes == null || !exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes))
-    ) {
-      activate(false)
-    }
-    return
-  }
+  // 这是同一媒体换了更近的读源，不是换了一个视频：保留已生成的图片和播放状态。
+  if (source === previousSource && src !== source && src.startsWith('blob:') && src !== previousSrc) return
+  clearPoster()
+  posterFailed.value = false
   activated.value = false
   failed.value = false
   current.value = 0
@@ -91,94 +83,46 @@ watch([() => props.src, () => props.sourceUrl], ([src, source], [previousSrc, pr
   loadAutomatically()
 })
 
-function isSameOriginMediaUrl(target: string): boolean {
-  try {
-    const resolved = new URL(target, window.location.href)
-    return resolved.origin === window.location.origin && (resolved.protocol === 'http:' || resolved.protocol === 'https:')
-  } catch {
-    return false
-  }
-}
-
-async function requestMediaSize(target: string, signal: AbortSignal): Promise<number | null> {
-  try {
-    if (isSameOriginMediaUrl(target)) {
-      const response = await fetch(target, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal })
-      const length = Number(response.headers.get('content-length'))
-      if (response.ok && response.headers.get('content-length') !== null && Number.isFinite(length) && length > 0) return length
-      return null
-    }
-    // 对象存储的 CORS 常不暴露 Content-Length；由已鉴权的后端代查大小，不拉媒体正文。
-    const result = await uploadApi.meta(target, signal)
-    return Number.isFinite(result.size) && result.size > 0 ? result.size : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * 无尺寸时先证明大小再加载，任一失败都保留手动播放。
- * 若有上传前已确认的大小，则以该字节数直接决定，不因切换阈值重新下载大视频。
- */
 async function prepareAutomatically() {
   const token = props.src
-  if (activeCheck || autoLoading.value || activated.value || failed.value) return
+  if (autoLoading.value || activated.value || failed.value || posterUrl.value || posterFailed.value) return
   autoLoadPending.value = false
   if (document.visibilityState !== 'visible' || !prefs.videoAutoLoad.enabled) return
   if (props.autoLoadBytes != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)) return
-  const confirmedSize = props.autoLoadBytes
-  let measuredSize = confirmedSize != null && confirmedSize > 0 ? confirmedSize : null
-  if (confirmedSize == null) {
-    const controller = new AbortController()
-    activeCheck = controller
-    const queued = acquireVideoMetaSlot(controller.signal)
-    releaseMeta = queued.cancel
-    let timeout: number | undefined
-    try {
-      await queued.ready
-      autoLoading.value = true
-      if (controller.signal.aborted) return
-      timeout = window.setTimeout(() => controller.abort(), 10_000)
-      measuredSize = await requestMediaSize(props.sourceUrl || props.src, controller.signal)
-    } finally {
-      if (timeout !== undefined) window.clearTimeout(timeout)
-      queued.cancel()
-      if (releaseMeta === queued.cancel) releaseMeta = null
-      if (activeCheck === controller) {
-        activeCheck = null
-        autoLoading.value = false
-      }
+  const generation = ++posterGeneration
+  const controller = new AbortController()
+  posterController = controller
+  autoLoading.value = true
+  try {
+    const blob = await captureVideoPoster(token, { signal: controller.signal, maxWidth: 640, maxHeight: 360, quality: 0.72 })
+    if (controller.signal.aborted || generation !== posterGeneration || token !== props.src) return
+    if (posterUrl.value) URL.revokeObjectURL(posterUrl.value)
+    posterUrl.value = URL.createObjectURL(blob)
+  } catch {
+    if (!controller.signal.aborted && generation === posterGeneration) posterFailed.value = true
+  } finally {
+    if (generation === posterGeneration) {
+      autoLoading.value = false
+      posterController = null
     }
-  }
-  if (props.src !== token || failed.value) return
-  if (!prefs.videoAutoLoad.enabled || (measuredSize != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, measuredSize))) return
-  if (
-    measuredSize != null &&
-    document.visibilityState === 'visible' &&
-    !activated.value &&
-    !exceedsAutoLoadLimit(prefs.videoAutoLoad, measuredSize)
-  ) {
-    activate(false)
   }
 }
 
-const onPageVisibility = () => {
+function onPageVisibility() {
   if (document.visibilityState === 'visible') loadAutomatically()
   else cancelAutoPrepare()
 }
 
-onBeforeUnmount(cancelAutoPrepare)
-
-/**
- * 解码失败（code 3）或容器/编码不被支持（code 4）时通知上层：
- * 例如设备/浏览器没有 HEVC 解码能力，上层据此降级为文件展示。
- * code 1/2 是中止或网络错误，保留原有的重试界面，不误报为编码不支持。
- */
 function onVideoError() {
   failed.value = true
   const code = videoEl.value?.error?.code
   if (code === 3 || code === 4) emit('unsupported')
 }
+
+onBeforeUnmount(() => {
+  cancelAutoPrepare()
+  clearPoster()
+})
 
 const wrapEl = ref<HTMLElement | null>(null)
 const videoEl = ref<HTMLVideoElement | null>(null)
@@ -237,6 +181,8 @@ function hideControlsNow() {
 /** 首次交互或自动加载：绑定 src；仅点击时自动播放。 */
 function activate(withSound = true) {
   if (activated.value || failed.value) return
+  cancelAutoPrepare()
+  clearPoster()
   activated.value = true
   const pendingPlay = ++playGeneration
   autoLoadPending.value = false
@@ -486,6 +432,7 @@ watch(autoLoadPending, (pending) => {
     @dblclick.stop="toggleFullscreen"
   >
     <video
+      v-if="activated"
       ref="videoEl"
       class="mc-video__media"
       :src="activated ? props.src : undefined"
@@ -504,10 +451,13 @@ watch(autoLoadPending, (pending) => {
     />
 
     <!-- 未激活：封面 + 播放按钮（点击后才发请求） -->
-    <button
+    <!-- 自动加载的首帧：只留下图片，视频播放器等点击后才创建 -->
+  <img v-if="posterUrl && !activated && !failed" class="mc-video__poster" :src="posterUrl" alt="" aria-hidden="true" />
+  <button
       v-if="!activated && !failed"
       type="button"
       class="mc-video__cover"
+    :class="{ 'mc-video__cover--poster': !!posterUrl }"
       :aria-label="t('message.videoPlay')"
       @click.stop="activate(true)"
     >
@@ -921,5 +871,18 @@ watch(autoLoadPending, (pending) => {
   .mc-video__center {
     transition: none;
   }
+}
+
+.mc-video__poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 0;
+}
+.mc-video__cover--poster {
+  background: transparent !important;
 }
 </style>
