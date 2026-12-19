@@ -10,6 +10,8 @@
 
 ### 新增
 
+- **三端同步开发（门禁 / 契约 / E2EE 行为）**：桌面端补入与核心一致的 AI PR Review（Gatekeeper 0.9.2 / sensenova-6.9-flash）、Merge Authorization、Delete Merged Branch 工作流与 `.gatekeeper.yml` / 代码审查规则；移动端审查工作流由 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash，两端 README 记录需管理员配置的 `DEVELOPERS` 变量与 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` 密钥。三仓 WS 金样本指纹统一为 `726df610…`。《项目组架构与集成》能力矩阵更新：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui、Agent 流式与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入、H5 E2EE 改为 WebCrypto 真加解密、扫码确认支持相机扫描。《客户端接入指南》补充 E2EE 解密重试与 pending 口径（最多 6 次短退避 + 正在解密占位，三端一致），桌面端与移动端据此补齐实现；设计文档新增 §13.48 实施记录。
+
 - **HTTP/2 与 HTTP/3（QUIC）部署支持**：示例 nginx 配置在原有 HTTP/2（`http2 on`）基础上新增 UDP 443 的 QUIC 监听与 `Alt-Svc: h3`，浏览器可直接以 h3 访问；`/app/`、`/app/assets/` 与 `sw.js` 这些自带 `add_header` 的 location 同步重复声明 Alt-Svc（nginx 的 `add_header` 不跨层级继承）。`docker-compose.yml` 的 web 示例改用 `nginx:1.27-alpine` 并映射 `443/tcp` 与 `443/udp`；一键安装脚本注明它生成的是纯 HTTP 站点，启用 TLS 后如何补 h2/h3、还要放行 UDP 443。前置条件（nginx ≥ 1.26 且带 `http_v3_module`、TLS 1.3、前置 CDN 需自行开启）、验证命令与边界（回源与 WebSocket 仍是 HTTP/1.1，Go 侧无需配置）写入运维手册 §3.4；CI 新增 `nginx` job，用官方 1.27 镜像对两份示例跑 `nginx -t`，避免 QUIC / Alt-Svc 语法回归
 
 - **前端 Playwright 浏览器冒烟并接入 CI**：新增 `web/playwright.config.ts` 与 `web/e2e/smoke.spec.ts`，`npm run test:e2e` 在真 Chromium 里验证三件事——登录页能否渲染、启动过程有没有未捕获异常、未登录访问受保护深链（如 `/join/:token`）是否被守卫重定向到登录页并带上 `redirect`。覆盖的是 happy-dom 完全测不到的白屏级失败（模块加载顺序、样式入口、顶层 `await`、`index.html` 内联脚本）。Vitest 的 include 收窄到 `src/**/*.test.ts`，避免默认规则把 `e2e/*.spec.ts` 也跑进单测。`/api/**` 全部用 `page.route` 打桩、`/ws` 用 `page.routeWebSocket` 关闭，因此 CI 不需要 MySQL 与后端进程；CI 新增独立 `e2e` job（浏览器安装与 web job 分开），失败时上传 trace。踩到两个环境坑并写进文档：`vite` 的 base 是 `/app/`，`baseURL` 必须带上；本机 Node 解析 `localhost` 优先 `::1`，`webServer.url` 写 `127.0.0.1` 会一直等不到就绪

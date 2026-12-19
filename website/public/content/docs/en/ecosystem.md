@@ -11,7 +11,7 @@ Modernchat-new is the project group's core (web chat platform); the other four r
 | **Modernchat-new (core)** | modern-chat-new | Go 1.26 + Vue 3 monorepo | The chat platform itself: REST / WS / plugins / E2EE / Agent / website / admin console | 5173, website 5174 / 8080 / 3306 | 0.14.0 |
 | Modernchat-Hub | Modernchat-Hub | Go 1.26 + Vue 3 | Unified management panel: service registry & probing, update orchestration, unified admin backend, **OAuth Provider (unified login center)** | 5176 / 8091 / 3308 | 0.5.0 |
 | Modernchat-sso | Modernchat-sso | Go 1.26 + Vue 3 | Standalone SSO identity service: register/login, email codes, admin user management; can serve as the main repo's identity source without Hub | 5175 / 8090 / 3307 | 0.1.0 |
-| Modernchat-desktop | Modernchat-desktop | Tauri 2 + Vue 3 | Desktop client (QR login + chat loop + media/calls/plugin host, tokens in OS keychain) | 1420 / — / — | 0.1.0 |
+| Modernchat-desktop | Modernchat-desktop | Tauri 2 + React 19 + shadcn/ui | Desktop client (QR login + chat loop + media/calls/plugin host + Agent streaming/approval, tokens in OS keychain) | 1420 / — / — | 0.1.0 |
 | Modernchat-mobile | Modernchat-mobile | Kuikly/KMP (Android / H5) | Mobile client (login / conversations / chat / contacts, Android-first) | — / — / — | 1.0.0+1 |
 
 > Ports are development defaults for local alignment only. Randomized ports are safer in production (see the Ops manual); production values follow the deployment config.
@@ -66,13 +66,13 @@ Current implementation status per client (golden samples are the full contract; 
 | Capability | web | desktop | mobile |
 |---|---|---|---|
 | Core messaging loop (chat / typing / read / recall / edit) | ✅ | ✅ | ✅ |
-| reactions / delivery receipts / group admin / search & favorites | ✅ | ✅ | partial (reactions / search / forward; group admin & favorites pending `docs/sync-main-collaboration` branch merge) |
+| reactions / delivery receipts / group admin / search & favorites | ✅ | ✅ | ✅ (big branch merged into the development line: group admin / favorites / merge-forward / file sending / notifications) |
 | call.* voice / video signaling | ✅ | ✅ | — |
-| E2EE send/receive (`enc1.` envelope + escrowed key, enabled by default in core) | ✅ | ✅ | ✅ (Android AES-GCM; H5 placeholder) |
-| Agent messages / frames (`message_agent` / `agent.*` / `e2ee_state`) | ✅ full streaming | final message & on-device envelope display; streaming frames ignored | final message & on-device envelope display; streaming frames ignored |
+| E2EE send/receive (`enc1.` envelope + escrowed key, enabled by default in core) | ✅ | ✅ | ✅ (Android `javax.crypto` AES-GCM / H5 WebCrypto, same as core) |
+| Agent messages / frames (`message_agent` / `agent.*` / `e2ee_state`) | ✅ full streaming + tool approval | ✅ streaming bubbles + tool approval cards | final message & on-device envelope display (no trigger/approval UI) |
 | Login 2FA second factor | password / QR / SSO paths | QR followed by second factor (TOTP/email/recovery) | password login second factor (TOTP/email/recovery) |
 | Version negotiation `GET /api/client/version` | ✅ | ✅ | ✅ (login/home upgrade notice, non-blocking) |
-| QR login | confirm side | initiator (echoes `bind` + 2FA) | confirm side (Discover → Scan: paste link/ticket, calls `confirm` only) |
+| QR login | confirm side | initiator (echoes `bind` + 2FA) | confirm side (Me → Scan to confirm: camera scan or paste link/ticket, calls `confirm` only) |
 | Client identity `X-Client-*` | ✅ | ✅ | ✅ |
 
 Flow for a new frame: main-repo golden sample → copy to client repos that need it and implement → update this table.

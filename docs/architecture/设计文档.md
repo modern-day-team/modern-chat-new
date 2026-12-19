@@ -1172,3 +1172,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **配置与图标**：`TdConfig.vue` / `i18n/tdesign.ts` 改为 `NaiveConfig.vue`（仅包裹认证、后台路由）；39 个图标改为 `components/ui/icons.ts` 的本地内联 SVG（导出名不变，支持 `size` 与透传属性），零外部图标依赖。
 - **文档同步**：README / AGENTS / 前端技术方案 / UI 设计方案 / 插件令牌口径（`--td-*` 仍为唯一允许插件改写的令牌前缀）一并更新，官网中文与英文镜像同步。
 - **验证**：`vue-tsc --build` 通过；`oxlint` 0 警告、`eslint` 0 问题；Vitest 33 文件 309 用例全过；生产构建通过，入口 `index` chunk 5.35 KB gzip，Naive UI 仅随认证/后台/声明式异步 chunk 分包，聊天首屏入口不加载组件库。
+
+### 13.48 三端同步开发：门禁对齐、契约一致与 E2EE 行为收敛（2026-12-19）
+
+- **背景**：核心 `main` 推进到 `0.14.x`（扫码 `bind`、2FA、默认 E2EE、Agent 流式与工具审批），桌面端与移动端此前停留在各自旧基线；本轮按「门禁 → 文档/契约 → 功能 parity」顺序对齐三端。
+- **门禁对齐**：桌面端补入与核心一致的 `AI PR Review`（Gatekeeper 0.9.2 / sensenova-6.9-flash，仅 critical 阻断）、`Merge Authorization`、`Delete Merged Branch` 工作流与 `.gatekeeper.yml` / `docs/collaboration/代码审查技能.md`；移动端审查工作流由 Gatekeeper 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash。两端仓库需管理员配置变量 `DEVELOPERS` 与密钥 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY`（值与核心一致，不进仓库文件），否则门禁 fail-closed 属预期行为，已在各自 README 记录。
+- **契约一致**：三仓 WS 金样本指纹均为 `726df610…`（2026-12-15 版），desktop `contracts/ws-frames.json` 与 mobile `test/fixtures/contracts/ws_frames.json` 与核心逐字节一致。
+- **能力矩阵更新**：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui（原 Vue 3 已全量迁移），Agent 流式气泡与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入，H5 E2EE 改为 WebCrypto 真加解密（原占位），扫码确认支持相机扫描；两端 E2EE 解密重试与 pending 态按核心 #181–#184 口径收敛（见《客户端接入指南》）。
+- **自动合并**：三仓统一走「分支 + PR → CI/AI 审查全绿 → 原生 auto-merge squash」，AI 不手动 approve / merge。
