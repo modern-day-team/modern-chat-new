@@ -335,13 +335,22 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 解密：失败返回 null（调用方显示「无法解密的加密消息」占位）。 */
   async function decrypt(convId: number, content: string, purpose: 'msg' | 'edit'): Promise<string | null> {
     if (!isEncrypted(content)) return null
-    const ok = await ensureKey(convId)
-    if (!ok || !convKeys.value[convId]) return null
-    try {
-      return await decryptContent(content, base64UrlToBytes(convKeys.value[convId]), convId, purpose)
-    } catch {
-      return null
+    // Key fetch / account unlock can finish a few milliseconds after a message
+    // arrives. Retry briefly instead of flashing "无法解密" onto the message.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        const ok = await ensureKey(convId)
+        if (ok && convKeys.value[convId]) {
+          return await decryptContent(content, base64UrlToBytes(convKeys.value[convId]), convId, purpose)
+        }
+      } catch {
+        // Transient fetch or storage failure: wait and retry the same key.
+      }
+      if (attempt < 5) {
+        await new Promise<void>((resolve) => setTimeout(resolve, [80, 160, 240, 400, 650][attempt]))
+      }
     }
+    return null
   }
 
   /** 上报加密会话媒体引用，防 GC 误删。 */
