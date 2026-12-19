@@ -543,7 +543,20 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
   注意 `/api/readyz` 返回 503 时**不要**配成重启条件——数据库短暂不可用时重启只会让恢复更慢；重启条件应只看 `/api/livez`
 - 版本信息：`GET /api/version`
 - agentd：`GET /metrics`（Bearer）导出 `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`；Agent SLO 见 `modernchat_agent_slo_*`（runs/duration/first_token/tool_calls/approvals）。
-- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
+- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds`（直方图）。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；计数类指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
+- 耗时指标是 **Prometheus 直方图**，不是 sum/count 对：`modernchat_outbox_dispatch_duration_seconds`、`modernchat_agent_slo_run_duration_seconds`、`modernchat_agent_slo_first_token_seconds`、`modernchat_http_request_duration_seconds{method,path}` 都带 `_bucket{le}`。看均值用 `rate(..._sum)/rate(..._count)`，看长尾必须用分位数，均值会被长尾拉平：
+  ```promql
+  # Agent 首 token P95（5 分钟窗口）
+  histogram_quantile(0.95, sum(rate(modernchat_agent_slo_first_token_seconds_bucket[5m])) by (le))
+  # Outbox 投递 P99
+  histogram_quantile(0.99, sum(rate(modernchat_outbox_dispatch_duration_seconds_bucket[5m])) by (le))
+  # 某个接口的 P99（热路径验收用；path 是路由模板，不是真实 URL）
+  histogram_quantile(0.99, sum(rate(modernchat_http_request_duration_seconds_bucket{path="/api/conversations"}[5m])) by (le))
+  # 全站 P95（所有路由合并）
+  histogram_quantile(0.95, sum(rate(modernchat_http_request_duration_seconds_bucket[5m])) by (le))
+  ```
+  路由级耗时只按 `method + path` 聚合、不带状态码：状态码已在 `modernchat_http_requests_total` 里，再乘一维会让 series 翻几倍。路由模板数量本身有上限（正常百级），超过 512 条序列后新路由会被丢弃并累加到 `modernchat_http_latency_dropped_series_total`——**这个计数持续上涨说明有非模板路径漏进来**（例如 unmatched 用了真实 URL），不是正常的容量告警
+  桶上界固定为 `0.01/0.025/0.05/0.1/0.25/0.5/1/2.5/5/10/30/60/120/300` 秒：落在 +Inf 桶的比例偏高时，说明真实耗时已超出这组上界，需要重新评估桶配置而不是相信分位数
 - 运行时基线：`modernchat_goroutines`（goroutine 数）、`modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`（堆分配与系统申请量），以及 DB 池 `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`。`wait_count_total` 持续上涨说明请求在排队等连接（连接池饱和），配合慢查询日志定位；这些指标每次抓取直接读 `Stats()` / `ReadMemStats`，无额外查询
 
 ### 6.1 性能与故障基线（可证伪验收）
