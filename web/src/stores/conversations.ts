@@ -306,6 +306,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     rebuildConvIndex()
     rebuildConversationOrder()
     if (currentConvId.value === convId) currentConvId.value = null
+    cancelPendingDecrypts(convId)
     delete messagesByConv[convId]
     dropMsgIndex(convId)
     delete hasMoreByConv[convId]
@@ -1134,14 +1135,58 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /** 接收消息正文：E2EE 密文异步解密并回填；返回是否发生了异步回填。 */
-function decryptIncoming(convId: number, content: string, apply: (plain: string) => void, fallback: string): void {
-  if (!isCipher(content)) return
-  const e2ee = useE2EEStore()
-  // Keep encrypted messages in a short pending state while the key is being
-  // loaded (for example while another account session is unlocking).
-  apply('正在解密…')
-  void e2ee.decrypt(convId, content, 'msg').then((plain) => apply(plain ?? fallback))
-}
+  type PendingDecrypt = {
+    controller: AbortController
+    sinks: Array<{ apply: (plain: string) => void; fallback: string }>
+  }
+  const pendingDecrypts = new Map<string, PendingDecrypt>()
+
+  function cancelPendingDecrypts(convId?: number): void {
+    const prefix = convId === undefined ? undefined : `${convId}\u0000`
+    for (const [key, task] of pendingDecrypts) {
+      if (prefix !== undefined && !key.startsWith(prefix)) continue
+      pendingDecrypts.delete(key)
+      task.controller.abort()
+      for (const sink of task.sinks) sink.apply(sink.fallback)
+    }
+  }
+
+  function decryptIncoming(
+    convId: number,
+    content: string,
+    apply: (plain: string) => void,
+    fallback: string,
+  ): void {
+    if (!isCipher(content)) return
+    const key = `${convId}\u0000${content}`
+    const existing = pendingDecrypts.get(key)
+    if (existing) {
+      existing.sinks.push({ apply, fallback })
+      apply('正在解密…')
+      return
+    }
+    const e2ee = useE2EEStore()
+    const request: PendingDecrypt = {
+      controller: new AbortController(),
+      sinks: [{ apply, fallback }],
+    }
+    pendingDecrypts.set(key, request)
+    // Keep encrypted messages in a short pending state while the key is being
+    // loaded (for example while another account session is unlocking).
+    apply('正在解密…')
+    void e2ee
+      .decrypt(convId, content, 'msg', { signal: request.controller.signal })
+      .then((plain) => {
+        if (pendingDecrypts.get(key) !== request) return
+        pendingDecrypts.delete(key)
+        for (const sink of request.sinks) sink.apply(plain ?? sink.fallback)
+      })
+      .catch(() => {
+        if (pendingDecrypts.get(key) !== request) return
+        pendingDecrypts.delete(key)
+        for (const sink of request.sinks) sink.apply(sink.fallback)
+      })
+  }
 
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
   function applyPlainToMessage(msg: Message, plain: string): void {
@@ -1792,6 +1837,7 @@ function decryptIncoming(convId: number, content: string, apply: (plain: string)
   // ===== 清空（登出/被踢） =====
 
   function reset() {
+    cancelPendingDecrypts()
     useE2EEStore().resetRuntime()
     useAgentsStore().reset()
     conversations.value = []
