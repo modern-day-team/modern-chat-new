@@ -1134,11 +1134,14 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /** 接收消息正文：E2EE 密文异步解密并回填；返回是否发生了异步回填。 */
-  function decryptIncoming(convId: number, content: string, apply: (plain: string) => void, fallback: string): void {
-    if (!isCipher(content)) return
-    const e2ee = useE2EEStore()
-    void e2ee.decrypt(convId, content, 'msg').then((plain) => apply(plain ?? fallback))
-  }
+function decryptIncoming(convId: number, content: string, apply: (plain: string) => void, fallback: string): void {
+  if (!isCipher(content)) return
+  const e2ee = useE2EEStore()
+  // Keep encrypted messages in a short pending state while the key is being
+  // loaded (for example while another account session is unlocking).
+  apply('正在解密…')
+  void e2ee.decrypt(convId, content, 'msg').then((plain) => apply(plain ?? fallback))
+}
 
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
   function applyPlainToMessage(msg: Message, plain: string): void {
