@@ -536,14 +536,18 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 		return res, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	// 检查远端更新不能依赖在线源码安装目录里的 .git：源码更新已改用临时工作区，
+	// 安装目录可能没有仓库、.git 不完整或没有写权限。
+	sw := &SourceWatcher{updater: u, repo: DefaultSourceRepo, token: u.token, client: &http.Client{Timeout: 20 * time.Second}}
+	remote, err := sw.fetchRemoteSHA(ctx)
+	if err != nil {
+		return res, fmt.Errorf("查询远程源码提交失败：%w", err)
+	}
 	srcDir := u.SourceDir()
 	if srcDir == "" {
 		srcDir = u.rootDir
-	}
-	if out, err := u.run(ctx, srcDir, "git", "fetch", "origin", "main"); err != nil {
-		return res, fmt.Errorf("git fetch 失败：%s", tail(out, err))
 	}
 	local := u.BuiltSHA()
 	if strings.TrimSpace(local) == "" {
@@ -554,17 +558,20 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 		}
 		local = head
 	}
-	remote, err := u.gitOutput(srcDir, "rev-parse", "origin/main")
-	if err != nil {
-		return res, err
+	tag, msg := short(remote), sw.RemoteMessage()
+	if dirExists(filepath.Join(srcDir, ".git")) {
+		if tagOut, err := u.gitOutput(srcDir, "describe", "--tags", "--always", remote); err == nil {
+			tag = strings.TrimSpace(tagOut)
+		}
+		if msgOut, err := u.gitOutput(srcDir, "log", "-1", "--format=%s", remote); err == nil {
+			msg = strings.TrimSpace(msgOut)
+		}
 	}
-	tag, _ := u.gitOutput(srcDir, "describe", "--tags", "--always", "origin/main")
-	msg, _ := u.gitOutput(srcDir, "log", "-1", "--format=%s", "origin/main")
 
 	res.Local = short(local)
 	res.Remote = short(remote)
 	res.RemoteTag = strings.TrimSpace(tag)
-	res.RemoteMsg = strings.TrimSpace(msg)
+	res.RemoteMsg = msg
 	res.UpToDate = strings.TrimSpace(local) == strings.TrimSpace(remote)
 	return res, nil
 }
@@ -1469,128 +1476,6 @@ func (u *Updater) markBuiltSHA(sha string) {
 	}
 }
 
-// prepareSourceRepo 确保实时更新的源码目录是一个可拉取的 git 仓库：目录不是
-// 仓库时把源码仓库克隆到目录里（首次部署时目录可能还是空的或不存在）。
-//
-// 注意：源码目录本身可能是「安装目录 /data/modern-chat-new」这类混合布局（.env
-// 在 server/ 下），因此这里只在目录里**缺少 .git 且缺少 server/ 与 web/ 两个
-// 源码目录**时才克隆，绝不清空目录——已有的一半布局保持原样，等待栈上构建。
-func (u *Updater) prepareSourceRepo() (string, error) {
-	srcDir := u.SourceDir()
-	if srcDir == "" {
-		return "", fmt.Errorf("未配置源码目录")
-	}
-	if err := os.MkdirAll(srcDir, 0o755); err != nil {
-		return "", fmt.Errorf("创建源码目录失败：%v", err)
-	}
-	if dirExists(filepath.Join(srcDir, ".git")) {
-		return "", nil
-	}
-	if dirExists(filepath.Join(srcDir, "server")) && dirExists(filepath.Join(srcDir, "web")) {
-		// 源码已在目录里，只是没有 git 元数据（例如手工上传）。把它初始化为跟踪
-		// 上游 main 的仓库，之后即可正常 fetch/reset 做增量更新。
-		base := u.sourceWorkspaceBase()
-		if err := os.MkdirAll(base, 0o755); err != nil {
-			return "", fmt.Errorf("创建源码工作区根目录失败：%v", err)
-		}
-		if err := u.gitInitInto(srcDir); err != nil {
-			return "", err
-		}
-		return "", nil
-	}
-	// 目录里没有源码：克隆到临时目录再搬到源码目录（保持临时目录可丢弃）。
-	base := u.sourceWorkspaceBase()
-	if err := os.MkdirAll(base, 0o755); err != nil {
-		return "", fmt.Errorf("创建源码工作区根目录失败：%v", err)
-	}
-	work, err := os.MkdirTemp(base, "src-clone-")
-	if err != nil {
-		return "", fmt.Errorf("创建源码工作区失败：%v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	repoURL, err := u.sourceRepoURL()
-	if err != nil {
-		_ = os.RemoveAll(work)
-		return "", err
-	}
-	u.log("==> 克隆源码仓库到 %s", srcDir)
-	cloneInto := filepath.Join(work, "repo")
-	out, err := u.run(ctx, work, "env", "GIT_TERMINAL_PROMPT=0", "git", "clone", "--branch", "main", "--depth", "1", repoURL, cloneInto)
-	if err != nil {
-		_ = os.RemoveAll(work)
-		return "", fmt.Errorf("git clone 失败：%s", tail(out, err))
-	}
-	entries, err := os.ReadDir(srcDir)
-	if err != nil {
-		_ = os.RemoveAll(work)
-		return "", fmt.Errorf("读取源码目录失败：%v", err)
-	}
-	if len(entries) == 0 {
-		if err := os.Remove(srcDir); err != nil {
-			_ = os.RemoveAll(work)
-			return "", fmt.Errorf("清空源码目录失败：%v", err)
-		}
-		if err := os.Rename(cloneInto, srcDir); err != nil {
-			_ = os.RemoveAll(work)
-			return "", fmt.Errorf("放置源码目录失败：%v", err)
-		}
-	} else {
-		// 目录里已有其它文件（.env 等配置）：逐项搬进去，不覆盖已有文件。
-		if err := copyDirNoOverwrite(cloneInto, srcDir); err != nil {
-			_ = os.RemoveAll(work)
-			return "", err
-		}
-	}
-	_ = os.RemoveAll(work)
-	return cloneInto, nil
-}
-
-// gitInitInto 把已存在的源码目录初始化为跟踪上游的 git 仓库（无 .git 的手工
-// 上传布局）。
-func (u *Updater) gitInitInto(srcDir string) error {
-	u.log("==> 源码目录缺少 .git，初始化为上游仓库的跟踪仓库")
-	// git fetch 是网络操作，必须带超时，否则远端不可达时整个更新任务会永久挂起。
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	if out, err := u.run(ctx, srcDir, "git", "init", "-b", "main"); err != nil {
-		return fmt.Errorf("git init 失败：%s", tail(out, err))
-	}
-	repoURL, err := u.sourceRepoURL()
-	if err != nil {
-		return err
-	}
-	if out, err := u.run(ctx, srcDir, "git", "remote", "add", "origin", repoURL); err != nil {
-		return fmt.Errorf("git remote 失败：%s", tail(out, err))
-	}
-	if out, err := u.run(ctx, srcDir, "git", "fetch", "--depth", "1", "origin", "main"); err != nil {
-		return fmt.Errorf("git fetch 失败：%s", tail(out, err))
-	}
-	if out, err := u.run(ctx, srcDir, "git", "reset", "--mixed", "FETCH_HEAD"); err != nil {
-		return fmt.Errorf("git reset 失败：%s", tail(out, err))
-	}
-	return nil
-}
-
-// refreshSourceRepo 把源码目录同步到远端 main 的最新提交（增量拉取）。
-// 工作区文件被 reset --hard 覆盖回仓库内容（保留未跟踪文件与 build 产物目录）。
-func (u *Updater) refreshSourceRepo(srcDir string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	u.log("==> 拉取源码更新（git fetch origin main）")
-	out, err := u.run(ctx, srcDir, "env", "GIT_TERMINAL_PROMPT=0", "git", "fetch", "--depth", "1", "origin", "main")
-	if err != nil {
-		return "", fmt.Errorf("git fetch 失败：%s", tail(out, err))
-	}
-	if out, err := u.run(ctx, srcDir, "git", "reset", "--hard", "FETCH_HEAD"); err != nil {
-		return "", fmt.Errorf("git reset 失败：%s", tail(out, err))
-	}
-	_ = out
-	headRaw, _ := u.gitOutput(srcDir, "rev-parse", "FETCH_HEAD")
-	head := strings.TrimSpace(headRaw)
-	return head, nil
-}
-
 // copyDirNoOverwrite 递归复制目录，目标已存在的文件跳过（保留服务器上的 .env 等）。
 func copyDirNoOverwrite(src, dst string) error {
 	if err := os.MkdirAll(dst, 0o755); err != nil {
@@ -1812,20 +1697,21 @@ func (u *Updater) runSourceUpdate() {
 		return
 	}
 
-	// 1) 源码目录：首次部署可能还没有仓库，先克隆/初始化，再做增量同步。
-	if _, err := u.prepareSourceRepo(); err != nil {
-		u.fail("%v", err)
-		return
-	}
+	// 1) 源码更新：每次在一次性工作区重新克隆 main，避免在安装目录的源码仓库里
+	//    git fetch/reset 受到目录权限、遗留 .git 或脏工作区影响。
+	u.log("%s", "==> 拉取源码更新（git clone main 到临时工作区）")
 	u.mu.Lock()
 	u.phase = "checking"
 	u.mu.Unlock()
-	if _, err := u.refreshSourceRepo(srcDir); err != nil {
+	work, err := u.newSourceWorkspace()
+	if err != nil {
 		u.fail("%v", err)
 		return
 	}
+	defer u.cleanupSourceWorkspace(work)
+	srcDir = filepath.Join(work, "src")
 
-	// 2) 构建 + 安装产物（只在变更范围内构建）。
+	// 2) 安装产物（只在变更范围内构建）。
 	backendChanged, err := u.buildSource(srcDir, false)
 	if err != nil {
 		u.fail("%v", err)

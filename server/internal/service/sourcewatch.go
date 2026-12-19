@@ -52,12 +52,14 @@ type SourceWatchState struct {
 // SourceWatcher 定时检查远端 main 分支并触发源码更新。
 // fetch/localSHA/start 可注入，便于单测驱动核心判定（不依赖网络与 git）。
 type SourceWatcher struct {
-	updater  *Updater
-	interval time.Duration
-	repo     string
-	token    string
-	logDir   string
-	client   *http.Client
+	updater         *Updater
+	interval        time.Duration
+	repo            string
+	token           string
+	remoteMessage   string
+	remoteMessageMu sync.Mutex
+	logDir          string
+	client          *http.Client
 
 	fetch    func(ctx context.Context) (string, error)
 	localSHA func() (string, error)
@@ -335,6 +337,9 @@ func (s *SourceWatcher) tickContext(ctx context.Context) {
 
 // fetchRemoteSHA 查询 GitHub main 分支最新 commit（per_page=1）。
 func (s *SourceWatcher) fetchRemoteSHA(ctx context.Context) (string, error) {
+	s.remoteMessageMu.Lock()
+	s.remoteMessage = ""
+	s.remoteMessageMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	url := fmt.Sprintf("https://api.github.com/repos/%s/commits?sha=main&per_page=1", s.repo)
@@ -370,7 +375,10 @@ func (s *SourceWatcher) fetchRemoteSHA(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("查询 GitHub 失败：HTTP %d", resp.StatusCode)
 	}
 	var commits []struct {
-		SHA string `json:"sha"`
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&commits); err != nil {
 		return "", fmt.Errorf("解析 GitHub 响应失败：%w", err)
@@ -378,6 +386,9 @@ func (s *SourceWatcher) fetchRemoteSHA(ctx context.Context) (string, error) {
 	if len(commits) == 0 || strings.TrimSpace(commits[0].SHA) == "" {
 		return "", fmt.Errorf("GitHub 未返回 main 分支提交")
 	}
+	s.remoteMessageMu.Lock()
+	s.remoteMessage = strings.TrimSpace(commits[0].Commit.Message)
+	s.remoteMessageMu.Unlock()
 	return strings.TrimSpace(commits[0].SHA), nil
 }
 
@@ -435,4 +446,10 @@ func (s *SourceWatcher) writeEnabled(on bool) {
 		val = "1"
 	}
 	_ = os.WriteFile(p, []byte(val+"\n"), 0o644)
+}
+
+func (s *SourceWatcher) RemoteMessage() string {
+	s.remoteMessageMu.Lock()
+	defer s.remoteMessageMu.Unlock()
+	return s.remoteMessage
 }

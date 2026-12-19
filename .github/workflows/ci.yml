@@ -126,6 +126,65 @@ jobs:
         working-directory: web
         run: npm run build
 
+  e2e:
+    name: 前端 E2E（Playwright 冒烟）
+    # 固定 24.04 而不是 ubuntu-latest：latest 已滚动到 26.04，而 Playwright 1.56.1
+    # 的 install --with-deps 只支持到 24.04，直接报 "Playwright does not support
+    # chromium on ubuntu26.04-x64" 并 exit 1（2026-12-18 main 上同样复现）。
+    # 等 Playwright 支持 26.04 后再改回 ubuntu-latest。
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 安装依赖
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: 安装 Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      # 冒烟跑在 vite dev server 上（Playwright 自己拉起，见 playwright.config.ts），
+      # /api 全部用 page.route 打桩，因此不需要 MySQL 与后端进程。
+      - name: E2E 冒烟
+        working-directory: web
+        run: npm run test:e2e
+      - name: 失败时上传 trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-trace
+          path: web/test-results
+          retention-days: 7
+
+  nginx:
+    name: nginx 配置语法（含 HTTP/3）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # 用官方 1.27 镜像做 nginx -t：它带 http_v3_module，能真正校验 listen ... quic /
+      # http3 / Alt-Svc 的语法；宿主机 apt 的 nginx 版本太旧会误报 unknown directive。
+      - name: 生成临时自签证书
+        run: |
+          mkdir -p /tmp/ngx/ssl
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -keyout /tmp/ngx/ssl/modernchat.key -out /tmp/ngx/ssl/modernchat.crt
+      - name: nginx -t（裸机 + compose 两份示例）
+        run: |
+          set -eu
+          for conf in nginx.conf.example nginx.compose.conf; do
+            printf 'events {}\nhttp {\n    include /deploy/%s;\n}\n' "$conf" > /tmp/ngx/nginx.conf
+            echo "== $conf =="
+            docker run --rm \
+              -v "$PWD/deploy:/deploy:ro" \
+              -v /tmp/ngx/nginx.conf:/etc/nginx/nginx.conf:ro \
+              -v /tmp/ngx/ssl:/etc/nginx/ssl:ro \
+              --add-host server:127.0.0.1 \
+              nginx:1.27-alpine nginx -t
+          done
+
   website:
     name: 官网（website）
     runs-on: ubuntu-latest

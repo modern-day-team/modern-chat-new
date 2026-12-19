@@ -70,7 +70,7 @@ const MergeForwardCard = defineAsyncComponent(() => import('./MergeForwardCard.v
 
 /**
  * 插件消息的声明式 UI 渲染器：只有插件消息渲染成功后才需要。
- * 它携带 TDesign 表单控件与 markdown 解析器，静态引入会让所有聊天用户
+ * 它携带 Naive UI 控件与 markdown 解析器，静态引入会让所有聊天用户
  * 为「可能一条插件消息都没有」的运行时买单。
  */
 const DeclarativeNodes = defineAsyncComponent(() => import('@/components/declarative'))

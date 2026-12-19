@@ -22,9 +22,9 @@ import (
 //
 // 流程：
 //
-//	桌面（未登录）：POST /api/auth/qr/start → {token, expiresAt}
+//	桌面（未登录）：POST /api/auth/qr/start → {token, expiresAt, bind}
 //	               前端把 https://站点/app/qr/<token> 渲染成二维码轮播
-//	               POST /api/auth/qr/status（2.5s 轮询）→ pending / confirmed(token,user) / expired
+//	               POST /api/auth/qr/status {token, bind?}（2.5s 轮询）→ pending / confirmed(token,user / 2FA 票据) / expired
 //	手机（已登录）：扫码打开确认页 → POST /api/auth/qr/confirm（需手机端 JWT）→ 桌面下一次轮询拿到登录态
 //
 // 安全边界：
@@ -32,6 +32,9 @@ import (
 //   - 登录态一次性消费：confirmed 后首个成功轮询拿走 token，第二个轮询（或网络重试）拿不到
 //   - confirm 必须持有效手机端 JWT（走 authed 组中间件：Auth + Ban + Maintenance）
 //   - status 用 POST 传 body：token 不进 URL，不落访问日志
+//   - 发起方绑定：start 同时生成 bind（浏览器走 HttpOnly Cookie，桌面/native 走响应体
+//     并在 status body 回传）。status 只认与发起方一致的 bind，防止票据被他人轮询截走
+//     （QRLJacking）。bind 仅在 start 响应体返回给发起方，不进 URL、不落日志。
 //
 // 会话态存进程内（单实例部署；重启后未完成登录自然作废，与 ssoTickets 同口径）。
 
@@ -73,23 +76,39 @@ func (h *AuthHandler) QRStart(c *gin.Context) {
 	secure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(qrBindCookie, bind, int(qrsession.TTL.Seconds()), "/api/auth/qr", "", secure, true)
-	c.JSON(http.StatusOK, gin.H{"token": token, "expiresAt": expiresAt.UTC().Format(time.RFC3339)})
+	// 响应体同时返回 bind：桌面端（Tauri WebView）与其它原生端跨站访问时
+	// 无法依赖 Cookie，需在 /qr/status 的 body 里回传同一 bind。
+	c.JSON(http.StatusOK, gin.H{"token": token, "expiresAt": expiresAt.UTC().Format(time.RFC3339), "bind": bind})
+}
+
+// qrBindMatches 校验 status 请求携带的发起方绑定串：Cookie 或 body 任一命中即可。
+// 浏览器客户端继续走 HttpOnly Cookie；Tauri/原生客户端把 start 响应体里的 bind
+// 放进 POST body（不落 URL/日志）。两者都缺失或不匹配都视为无效。
+func qrBindMatches(sessionBind, cookieBind, bodyBind string) bool {
+	if sessionBind == "" {
+		return false
+	}
+	if cookieBind != "" && subtle.ConstantTimeCompare([]byte(sessionBind), []byte(cookieBind)) == 1 {
+		return true
+	}
+	bodyBind = strings.TrimSpace(bodyBind)
+	return bodyBind != "" && subtle.ConstantTimeCompare([]byte(sessionBind), []byte(bodyBind)) == 1
 }
 
 // QRStatus 桌面端轮询扫码结果（专用限流 60/min，POST 传 body 避免票据进访问日志）。
 func (h *AuthHandler) QRStatus(c *gin.Context) {
 	var req struct {
 		Token string `json:"token"`
+		Bind  string `json:"bind"`
 	}
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	// status 必须由发起扫码的同一浏览器发起：token 不再是唯一凭据。
+	// status 必须由发起扫码的同一客户端发起：token 不再是唯一凭据。
 	// 插件发起的票据没有浏览器 bind，按过期处理（避免无绑定票据被任意轮询）。
 	res := qrTakeResult(strings.TrimSpace(req.Token))
 	bindCookie, _ := c.Cookie(qrBindCookie)
-	if res.State == qrsession.Confirmed && (res.Bind == "" || bindCookie == "" ||
-		subtle.ConstantTimeCompare([]byte(res.Bind), []byte(bindCookie)) != 1) {
+	if res.State == qrsession.Confirmed && !qrBindMatches(res.Bind, bindCookie, req.Bind) {
 		qrInvalidateSession(strings.TrimSpace(req.Token))
 		c.JSON(http.StatusOK, gin.H{"status": "expired"})
 		return

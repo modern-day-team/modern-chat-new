@@ -3,7 +3,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { ArrowLeftIcon } from 'tdesign-icons-vue-next'
+import { ArrowLeftIcon } from '@/components/ui/icons'
 
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
 import { useAppI18n } from '@/composables/useAppI18n'

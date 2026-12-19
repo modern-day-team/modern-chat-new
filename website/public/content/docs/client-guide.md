@@ -1,6 +1,6 @@
 # 客户端接入指南
 
-> 适用：Web（`web/`）、桌面端（`Modernchat-desktop`，Tauri 2）、移动端（`Modernchat-mobile`，Flutter）、以及 SSO / Hub 等需要调用主站接口的组件。
+> 适用：Web（`web/`）、桌面端（`Modernchat-desktop`，Tauri 2）、移动端（`Modernchat-mobile`，Kuikly/KMP）、以及 SSO / Hub 等需要调用主站接口的组件。
 > 接口契约以 `docs/backend/后端需求规格.md` 为准，本文只讲**跨端接入的共同约定与踩坑**。
 
 ## 1. 服务端地址与来源登记
@@ -11,17 +11,20 @@
   - Web dev `http://localhost:5173`；Web 生产站点同源或 `https://chat.example.com`
   - Tauri 开发 `http://localhost:1420`（`tauri.conf.json` 的 `devUrl`）
   - Tauri 生产 `tauri://localhost` / `https://tauri.localhost`（Windows 用后者）
-  - Flutter Web 调试 `http://localhost:5173` 之类
-- 无 `Origin` 的原生客户端（Flutter Android/iOS 的 Dio、Go 程序）不受 Origin 白名单约束，但仍必须携带合法 JWT。
+  - Kuikly H5 调试 `http://localhost:5173` 之类
+- 无 `Origin` 的原生客户端（Android 端 Kuikly/KMP 网络栈、Go 程序）不受 Origin 白名单约束，但仍必须携带合法 JWT。
 - `FRONTEND_URL` 同时是找回密码链接前缀，**不要只填一个地址导致其他端邮件链接跳错站**。
 
 ## 2. 登录与令牌
 
-- 密码登录 `POST /api/auth/login {username,password}` → `{token,user}`；开两步验证时先返回 `{twofa:true,ticket,method}`，再 `POST /api/auth/2fa/verify {ticket,code}` 换 token。
-- 桌面端推荐扫码登录：`POST /api/auth/qr/start` 渲染二维码 → `POST /api/auth/qr/status` 轮询（2.5s 一次）→ confirmed 时拿到 token；手机端 `POST /api/auth/qr/confirm` 授权。票据一次性消费（首个成功轮询取走，重试拿不到），轮询请用 POST body 避免进访问日志。**账号开启 2FA 时 confirmed 响应带 `twofa:true,ticket,method` 而不带 token**，需继续 `POST /api/auth/2fa/verify {ticket,code}` 才能拿到登录态。
+- 密码登录 `POST /api/auth/login {username,password}` → `{token,user}`；账号开启 2FA 时先返回 `{twofa:true,ticket,method}`（`method` 为 `app`/`email`），再 `POST /api/auth/2fa/verify {ticket,code}` 换 token（每票据 5 次校验尝试；邮箱方式可先 `POST /api/auth/2fa/email-code {ticket}` 发码，发码不消耗校验次数）。
+- 桌面端推荐扫码登录：`POST /api/auth/qr/start` → `{token, expiresAt, bind}`，把 `https://<站点>/app/qr/<token>` 渲染成二维码 → `POST /api/auth/qr/status {token, bind?}` 轮询（2.5s 一次）→ confirmed 时拿到 token；手机端 `POST /api/auth/qr/confirm {token}` 授权。票据一次性消费（首个成功轮询取走，重试拿不到），轮询请用 POST body 避免进访问日志。**账号开启 2FA 时 confirmed 响应带 `{twofa:true,ticket,method}` 而不带 token**，需继续 `POST /api/auth/2fa/verify {ticket,code}` 才能拿到登录态。
   - **二维码载荷格式**：`https://<站点>/app/qr/<票据>`（票据是 `start` 返回的 `token`，256 位随机）。桌面端可用 `VITE_QR_BASE` 指定站点前端地址，默认取 API 根地址；**手机端扫描后只需取 URL 最后一段作为票据**，不必真的打开该 URL。
-  - **状态机**：`pending`（待确认）/ `confirmed`（带 `token` 与 `user`；开启 2FA 时改为带 `twofa:true,ticket,method`）/ `expired`（5 分钟过期或已消费）；过期后桌面端应重新 `start`。`confirm` 需手机端有效 JWT，票据无效返回 400。
-  - **已落地实现**：`Modernchat-desktop` 的 `src/components/QrLogin.vue`（生成 + 轮询 + 落 token）、`Modernchat-mobile` 的 `qr_confirm_page.dart`（`mobile_scanner` 扫描 + 解析票据 + 确认弹窗）。新端接入可照此口径。
+  - **发起方绑定（`bind`）**：`start` 同时生成随机 `bind`，浏览器路径写入 `mc_qr_bind` HttpOnly Cookie（作用域 `/api/auth/qr`、`SameSite=Lax`），响应体也返回 `bind`。`status` 校验 Cookie 或 body `bind` 任一命中，缺失/不匹配一律作废返回 `expired`。**Tauri 桌面端与原生端跨站访问无法依赖 Cookie，必须把 `start` 得到的 `bind` 在每次 `status` 请求 body 回传**（保存在内存，不落 URL/日志）。
+  - **状态机**：`pending`（待确认）/ `confirmed`（带 `token` 与 `user`；开启 2FA 时改为带 `twofa:true,ticket,method`）/ `expired`（5 分钟过期、已消费或绑定校验失败）；过期后桌面端应重新 `start`。`confirm` 需手机端有效 JWT，票据无效返回 400。
+  - **已落地实现**：`Modernchat-desktop` 的 `src/hooks/useQrLogin.ts` / `src/components/QrLogin.tsx`（生成 + 轮询 + `bind` 回传 + 2FA 第二因子）；`Modernchat-mobile` 的 `shared/src/commonMain/kotlin/com/modernchat/mobile/pages/QrLoginPage.kt`（我的 → 扫码确认：相机扫描 或 粘贴二维码链接/票据，仅调用 `confirm`、不轮询 `status`）。新端接入可照此口径。
+  - **E2EE 兼容**：核心默认对所有会话开启 E2EE（`enc1.` 信封）。客户端应通过 `GET /api/e2ee/conversations/:id/key` 取托管会话密钥（响应 `key` 为 base64url 32B），按 `AES-256-GCM`、AAD `mc-e2ee|<convId>|<purpose>` 加解密；加密失败不得降级明文。「加密会话 + 非加密能力客户端」组合下，Web/已适配端发出的是密文，未适配端只能展示占位而不能当明文渲染。
+    - **解密重试与 pending（2026-12-19 核心 #181–#184）**：密钥拉取 / 账号解锁可能比消息到达晚几毫秒，客户端不要首次失败就闪「无法解密」。应在开始解密时先显示 `正在解密…` 占位，再对「取钥 + 解密」做短退避重试（核心当前 `DECRYPT_RETRY_DELAYS=[100,250,450,650]`，即最多 5 次尝试），全部失败才落到「无法解密的加密消息」占位；编辑帧同样按此口径。三端（web / desktop / mobile）行为需一致。
 - SSO 场景：`GET /api/auth/sso/start?redirect=` 跳聚合中心 → `callback` 回跳 → `POST /api/auth/sso/exchange {ticket}` 换 token；若账号开启 2FA，exchange 返回 `{twofa:true,ticket,method}`，必须继续 `POST /api/auth/2fa/verify {ticket,code}` 才能拿到 token。
 - **Hub 作为 OAuth Provider（2026-11-23 已落地）**：项目组的统一登录中心是 Hub（`Modernchat-Hub`），不是 SSO 服务本身。本站作为 OAuth 客户端零代码改动，只需配置：
   - `SSO_HUB_URL` = Hub 对外基址（如 `https://hub.example.com`）
@@ -31,7 +34,7 @@
   - Hub 侧端点：`GET /oauth/authorize`（需 Hub 登录态）、`POST /api/oauth/token`（JSON body 无 `grant_type`）、`GET /api/oauth/userinfo`；回调地址须精确注册，授权码 5 分钟一次性、令牌 24 小时。本站按 `username`+`email` 关联或新建账号。
 - 令牌存储：
   - **必须用 `Authorization: Bearer <token>` 调 REST**。REST 中间件只认 Bearer，不认 cookie（避免 CSRF）；cookie `mc_auth` 仅用于浏览器加载 `/uploads` 图片/视频与 WS 握手回退。
-  - Web 端存 `localStorage`（键 `mc_token`）；桌面/移动端存平台安全存储（Tauri 用 keychain 插件或本地加密文件，Flutter 用 `flutter_secure_storage`），**不要写进日志、崩溃报告或 URL**。
+  - Web 端存 `localStorage`（键 `mc_token`）；桌面/移动端存平台安全存储（Tauri 用系统钥匙串，Android 端用平台安全存储），**不要写进日志、崩溃报告或 URL**。
   - JWT 有效期 7 天；改密 / 重置 / 封禁 / `logout-others` 会让 `token_version` 失效，401 时清本地 token 并回登录页。
 - 退出：`POST /api/auth/logout` 只清 cookie，不吊销 JWT；主动全端下线用 `POST /api/me/logout-others`（当前设备也需重新登录）。单设备下线用 `DELETE /api/me/sessions/:id`。
 
@@ -39,7 +42,7 @@
 
 - 已登录请求可带以下请求头（均可选、≤32 字符，非法值忽略）：
   - `X-Client-Platform`：`web` | `desktop` | `mobile` | `tablet` | `other`
-  - `X-Client-Type`：细分类型，如 `tauri` / `flutter-android` / `flutter-ios` / `browser`
+  - `X-Client-Type`：细分类型，如 `tauri` / `kuikly-android` / `kuikly-h5` / `browser`
   - `X-Client-Version`：应用版本，如 `0.1.0`
 - 每个 JWT 含 128 位会话 ID `sid`。首次请求时服务端按请求头落库，之后只刷新活跃时间。`GET /api/me/sessions` 列出全部会话，`DELETE /api/me/sessions/:id` 撤销单条（该 token 立即失效并踢掉其 WS）。
 - WS 握手也支持 `?platform=&clientType=&appVersion=`，用于扫码登录等"先拿 token 后报标识"的场景。

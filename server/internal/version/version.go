@@ -8,8 +8,8 @@ import "os"
 // Version 保留产品要求的 V 前缀（后台与 /api/version 展示口径），Commit 必须是合法十六进制
 // 短 SHA（暂用 main 上的真实提交占位），实际部署值一律由 ldflags 注入覆盖。
 var (
-	Version   = "V0.13.1"
-	Commit    = "e5fb7e0"
+	Version   = "V0.15.0"
+	Commit    = "261219"
 	BuildTime = "unknown"
 )
 

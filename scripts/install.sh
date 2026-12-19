@@ -655,6 +655,10 @@ server {
     listen $SITE_PORT;
     server_name $NGINX_SERVER_NAME;
 
+    # 本脚本默认只生成 HTTP 站点。启用 TLS 后按 deploy/nginx.conf.example 再加：
+    #   listen 443 ssl;  http2 on;             —— HTTP/2
+    #   listen 443 quic reuseport;  http3 on;   —— HTTP/3（QUIC，另需放行 UDP 443）
+
     root $NGINX_ROOT;
     index index.html;
 
@@ -785,6 +789,8 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
 elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
   firewall-cmd --permanent --add-port="${SITE_PORT}/tcp" >/dev/null 2>&1 && firewall-cmd --reload >/dev/null 2>&1 && info "firewalld 已放行 $SITE_PORT/tcp"
 fi
+# HTTP/3（QUIC）走 UDP 443，本脚本不启用 TLS 故不放行；启用 HTTPS + QUIC 时需另开：
+#   ufw allow 443/udp   或   firewall-cmd --permanent --add-port=443/udp && firewall-cmd --reload
 warn "云服务器还需在控制台安全组放行 ${SITE_PORT}/tcp（宝塔用户：安全 → 端口规则）"
 mark_stage firewall
 
