@@ -55,15 +55,20 @@ func (u *Updater) runBootstrap() {
 		return
 	}
 
-	// 1) 源码：一次性工作区克隆 main；不在安装目录的源码仓库里 git fetch/reset。
+	// 1) 源码：优先使用一次性工作区克隆 main。远端克隆失败时，
+	// 若本地源码目录仍可用则继续（离线/受限网络的一键部署）。
 	u.log("==> 准备源码更新工作区")
 	work, err := u.newSourceWorkspace()
 	if err != nil {
-		u.fail("%v", err)
-		return
+		if !localSourceUsable(srcDir) {
+			u.fail("%v", err)
+			return
+		}
+		u.log("!! 拉取最新源码失败，改用本地源码继续：%v", err)
+	} else {
+		defer u.cleanupSourceWorkspace(work)
+		srcDir = filepath.Join(work, "src")
 	}
-	defer u.cleanupSourceWorkspace(work)
-	srcDir = filepath.Join(work, "src")
 
 	// 2) 工具链：缺 Go / Node.js 时通过 apt 安装。
 	u.mu.Lock()
@@ -172,4 +177,8 @@ func (u *Updater) aptRun(ctx context.Context, args ...string) error {
 		return errTool("apt-get " + strings.Join(args, " ") + " 失败：" + err.Error())
 	}
 	return nil
+}
+
+func localSourceUsable(srcDir string) bool {
+	return fileExists(filepath.Join(srcDir, "server", "go.mod")) && fileExists(filepath.Join(srcDir, "web", "package.json"))
 }

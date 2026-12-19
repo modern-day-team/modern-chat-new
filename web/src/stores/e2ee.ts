@@ -114,6 +114,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const DECRYPT_RETRY_DELAYS = [100, 250, 450, 650]
   // 限制同时进行的密钥读取/解密，避免大量消息或重复事件堆积任务。
   const MAX_ACTIVE_DECRYPTS = 4
+const MAX_DECRYPT_QUEUE = 64
   let activeDecrypts = 0
   const decryptQueue: Array<() => void> = []
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
@@ -373,6 +374,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
   }
 
   async function takeDecryptSlot(signal: AbortSignal): Promise<(() => void) | null> {
+  if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return null
     if (signal.aborted) return null
     if (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
       activeDecrypts += 1
@@ -411,7 +413,28 @@ export const useE2EEStore = defineStore('e2ee', () => {
     })
   }
 
-  async function decrypt(
+  function withDecryptAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) {
+    void promise.catch(() => undefined)
+    return Promise.resolve(null)
+  }
+  return new Promise<T | null>((resolve, reject) => {
+    const onAbort = () => resolve(null)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
+async function decrypt(
     convId: number,
     content: string,
     purpose: 'msg' | 'edit',
@@ -430,14 +453,17 @@ export const useE2EEStore = defineStore('e2ee', () => {
         if (!release) return null
         try {
           if (epoch !== runtimeEpoch || signal.aborted) return null
-          const ok = await ensureKey(convId)
+          const ok = await withDecryptAbort(ensureKey(convId), signal)
           if (epoch !== runtimeEpoch || signal.aborted) return null
           if (ok && convKeys.value[convId]) {
-            const plain = await decryptContent(
-              content,
-              base64UrlToBytes(convKeys.value[convId]),
-              convId,
-              purpose,
+            const plain = await withDecryptAbort(
+              decryptContent(
+                content,
+                base64UrlToBytes(convKeys.value[convId]),
+                convId,
+                purpose,
+              ),
+              signal,
             )
             return epoch === runtimeEpoch && !signal.aborted ? plain : null
           }
