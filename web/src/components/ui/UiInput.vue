@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { CloseIcon } from 'tdesign-icons-vue-next'
+import { CloseIcon } from '@/components/ui/icons'
 
 /**
  * 基础输入框（UnoCSS 实现，替代 TDesign Input）。

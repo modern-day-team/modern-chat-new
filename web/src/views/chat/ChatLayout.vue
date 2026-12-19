@@ -3,7 +3,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { CallIcon, CameraIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
+import { CallIcon, CameraIcon, UsergroupIcon } from '@/components/ui/icons'
 
 import AppRail from '@/components/chat/AppRail.vue'
 import ConvSidebar from '@/components/chat/ConvSidebar.vue'

@@ -251,6 +251,7 @@ RELEASE_TAG=latest bash install.sh
 注意事项：
 
 - **云服务器安全组**：脚本会放行 ufw / firewalld，但云控制台的安全组需要手动放行站点端口（宝塔用户：安全 → 端口规则）。
+- **HTTP/2 与 HTTP/3**：脚本生成的是纯 HTTP 站点（TLS 由你自行配置），不带 h2 / h3。启用 HTTPS 后按 §3.4 加 `http2 on` 与 QUIC 监听，并额外放行 **UDP 443**。
 - **宝塔面板用户**：也可以不用脚本装 nginx —— 先在软件商店装好 MySQL 8.0 与 nginx，再跑脚本选「external」数据库；脚本生成的 nginx 配置（`/etc/nginx/conf.d/modernchat.conf`）可复制进宝塔的站点配置。
 - **Debian 12 注意**：apt 源只有 MariaDB（不支持 MySQL 8 的 ngram 全文索引，消息搜索迁移 0022 不可用），建议选「external」填宝塔装的 MySQL 8。
 - SMTP 找回密码 / Web Push / 对象存储 / Redis 都是可选能力，装完在「后台 → 系统设置」里补配即可。
@@ -326,6 +327,47 @@ gzip on;          # 没有预压缩文件时实时压缩兜底
 > **brotli 需要额外模块**：官方 nginx 未内置 `ngx_brotli`，启用前先 `nginx -V 2>&1 | grep -i brotli` 确认，否则配置会导致 nginx 启动失败。配置文件里相关行默认注释。即便不启用，`.br` 文件留着也无害（不占带宽，只在装了模块时被读取）。
 
 > 单独重压（不重新构建）：`cd web && npm run compress`。
+
+### 3.4 HTTP/2 与 HTTP/3（QUIC）
+
+TLS 在 nginx 终止，`deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 在 TCP 443 上默认开启 **HTTP/2**，并同时监听 **UDP 443 提供 HTTP/3**：
+
+```nginx
+listen 443 ssl;
+http2 on;
+listen 443 quic reuseport;                  # HTTP/3（QUIC）
+http3 on;
+add_header Alt-Svc 'h3=":443"; ma=86400' always;
+```
+
+**前置条件**
+
+| 条件 | 说明 |
+|---|---|
+| nginx 版本 | ≥ 1.25.0 才有 HTTP/3（`http2 on` 语法要求 ≥ 1.25.1）；官方 1.26+ 包默认编译 `http_v3_module`，用 `nginx -V 2>&1 \| grep -o with-http_v3_module` 确认。没有该模块时删掉 QUIC 三行即可退回 HTTP/2 |
+| TLS | 必须 HTTPS + TLS 1.3（配置里 `ssl_protocols` 已含）；HTTP/3 不在明文端口工作 |
+| 端口 | 放行 **UDP 443**：`ufw allow 443/udp` 或 `firewall-cmd --permanent --add-port=443/udp && firewall-cmd --reload`，云厂商安全组同样要放行。只开 TCP 时 HTTP/2 正常、HTTP/3 无法协商（浏览器静默回落） |
+| CDN / 负载均衡 | 前置 CDN 可能改写或剥离 `Alt-Svc`；HTTP/3 需要在 CDN 侧开启，本配置只覆盖直连 nginx 的链路 |
+| 对外端口 | `Alt-Svc` 里的 `:443` 是对外端口；容器 8443:443 之类映射要改成实际对外端口 |
+
+**Alt-Svc 与 add_header 的坑**：nginx 的 `add_header` 不跨层级继承——location 一旦自己声明了 `add_header`，server 级响应头全部失效。`/app/`、`/app/assets/`、`/app/sw.js` 这些自带 `add_header` 的 location 都重复写了 `Alt-Svc`；新增带 `add_header` 的 location 时要一并补，否则那条路径不下发 h3 通告。
+
+**验证**
+
+```bash
+curl -sI --http2 https://你的域名/ | head -n 3         # HTTP/2 200
+curl -sI --http3 https://你的域名/ | head -n 3         # 需 curl ≥ 7.88 且编译了 HTTP/3
+curl -sI --http2 https://你的域名/ | grep -i alt-svc   # h3=":443"; ma=86400
+```
+
+浏览器：DevTools → Network 打开 Protocol 列，刷新后静态资源显示 `h2` / `h3`。
+
+**边界**
+
+- 只作用于**浏览器 ↔ nginx**：nginx 回源 Go 进程始终是明文 HTTP/1.1，Go 侧不需要任何配置。
+- **WebSocket 不跑在 h2/h3 上**：`/ws` 固定 `proxy_http_version 1.1`，浏览器同样用 HTTP/1.1 完成升级；开 HTTP/3 不影响聊天长连接。
+- 上传仍走流式 multipart（`/api/upload`）；HTTP/2 多路复用不会改变服务端逐类型体积上限。
+- `ssl_early_data`（0-RTT）默认**不开**：0-RTT 请求可被重放，对 POST / 上传类接口风险大于收益。
 
 ---
 
@@ -439,15 +481,15 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | `friends (friend_id, status)` 复合索引 | 只建索引，无数据变更；低峰执行即可（MySQL 8 Online DDL 不锁表） | 删索引即可，好友反查退回全表扫描（性能退化，无数据风险） |
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
-> 编号说明：仓库现存迁移从 0001 到 0046（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
+> 编号说明：仓库现存迁移从 0001 到 0048（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
 >
-> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=46`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
+> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=48`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。
 完整动机与验证项见 [安全与迁移指南.md](安全与迁移指南.md) §6。
 
-### 5.2 0033–0046 增量迁移概览
+### 5.2 0033–0048 增量迁移概览
 
 | 迁移 | 内容 | 运行影响 |
 |---|---|---|
@@ -459,8 +501,10 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0042_e2ee` | E2EE 身份 / 会话密钥 / 保护 URL 三表 + `conversations.e2ee_enabled` | 只加新表与新列，默认关闭；**必须按迁移建库以匹配模型显式表名/列名** |
 | `0043_agent_runtime` – `0045_agent_approvals` | Agent 身份、绑定、运行事件、审计（含哈希链与链头）、审批，以及 `messages.sender_kind/sender_agent_*` | 新表与可空新列，历史消息默认 `sender_kind='user'` |
 | `0046_agent_workflows` | Agent 跨会话定时任务 | 新表；调度器每 30s 领取到期任务 |
+| `0047_e2ee_escrow` | 会话密钥托管表；`conversations.e2ee_enabled` 默认值改为 1 并回填 | 存量会话一并切到 E2EE；托管密钥可让服务端代解，回滚需先确认没有已托管的会话 |
+| `0048_password_hash_length` | `users.password_hash` 放宽为 `VARCHAR(255)` | 只放宽列宽、不改数据；回滚到 `VARCHAR(60)` 会让已升级的哈希在严格模式下写入失败 |
 
-> 0033–0046 均已在发布版本 0.14.0 中随 `MIGRATE=true` 自动执行；生产升级前请备份，若版本落后于 `ExpectedVersion=46` 或 dirty 会拒绝启动。
+> 0033–0048 均随 `MIGRATE=true` 自动执行（0047 / 0048 属于 `[未发布]` 批次，下一次发版后随发行包生效）；生产升级前请备份，若版本落后于 `ExpectedVersion=48` 或 dirty 会拒绝启动。
 
 > 禁止在生产库执行 `go test -tags integration ./tests/integration/`：集成测试会先 DELETE 全部业务表。
 
@@ -470,6 +514,10 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 - 结构化日志（JSON 行），默认写到 `server/logs/`（`LOG_DIR`），同时输出 stdout
 - 轮转与保留：`LOG_RETAIN_DAYS`（默认 15 天）
+- 请求关联 ID：每个请求行都带 `request_id`，同一个值同时出现在响应头 `X-Request-Id`。
+  - 上游是 nginx 时用内置变量透传（示例配置里每个回源 location 都有 `proxy_set_header X-Request-Id $request_id;`）。这样 nginx access log 与应用的 `http` 日志能用同一个值对上；
+  - 应用只接受 `^[A-Za-z0-9._-]{8,64}$` 的上游值，其余（含换行、引号、超长）一律替换为新生成的值——这个头会原样写进日志，不校验等于开放日志注入；
+  - 用户报障时先要 `X-Request-Id`，再 `grep '<id>' logs/app-*.log`，就能拿到该次请求的完整链路（同一次请求内的业务日志目前不自动带该字段，超时/慢请求排查以 `http` 行为主）
 - 关键事件：
 
 | 日志关键字 | 含义 |
@@ -518,7 +566,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 2. **WS 压测**：`scripts/baseline-ws.k6.js`（需 k6 ≥ 0.50，在独立压测机运行，**不要压生产的唯一实例**）：
 
    ```bash
-   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.14.0' \
+   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.15.0' \
    K6_TOKEN='<已登录用户 JWT>' \
    k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
    ```
@@ -680,6 +728,8 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
+- `e2e` job 跑前端 Playwright 冒烟（`web/e2e/`）：`/api` 全部打桩、不需要 MySQL 与后端进程，只验证「应用能在真浏览器启动 + 未登录访问控制 + 无未捕获异常」。失败时上传 `web/test-results` 的 trace，可本地 `npx playwright show-trace <zip>` 回放。**新增 job 默认不在必过规则集里**，要让它真正挡合并需在仓库 Ruleset 里加进 required checks
+- `nginx` job 用官方 `nginx:1.27-alpine` 镜像对 `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 跑 `nginx -t`（临时自签证书 + `--add-host server:127.0.0.1` 让 compose 里的 `server:8080` 可解析），真正校验 `listen ... quic`、`http3` 与 `Alt-Svc` 语法；它同样默认不在必过规则集里。
 
 ### 9.3 CodeQL 代码扫描
 

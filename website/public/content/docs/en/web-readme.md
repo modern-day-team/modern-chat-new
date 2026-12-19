@@ -99,7 +99,7 @@ src/
 **Language**: `src/i18n/`, following the browser by default (`zh` prefix → Chinese, otherwise English); the choice is written to `localStorage.mc_lang`.
 When adding copy, add the key to both `zh-CN.ts` and `en-US.ts`; Chinese errors returned by the server are mapped to English by message in `errors.ts` (unknown messages pass through).
 
-**Theme**: `src/stores/prefs.ts` drives TDesign tokens through `:root[theme-mode="dark"|"light"]`, with three states (follow system / light / dark) persisted in `localStorage.mc_theme`.
+**Theme**: `src/stores/prefs.ts` drives project-owned `--td-*` tokens (`src/assets/tokens.css`) through `:root[theme-mode="dark"|"light"]`; Naive UI switches language/theme in sync via `components/common/NaiveConfig.vue`, with three states (follow system / light / dark) persisted in `localStorage.mc_theme`.
 An inline script in `index.html` applies the theme before styles take effect, avoiding a white flash on dark first paint.
 
 Custom colors always go through tokens: `--td-*` or the `--mc-*` tokens in `assets/main.css` (font size / radius / duration / easing / shadow / material); never hard-code color values.
@@ -130,7 +130,7 @@ Login / forgot-password share `components/common/AuthScene.vue` (mounted by `Aut
 
 ## Design conventions
 
-- **UnoCSS + in-house `Ui*` first**; `tdesign-vue-next` remains only for admin tables/tabs, auth forms and a few global configs. Plugin UI must use declarative whitelisted components.
+- **UnoCSS + in-house `Ui*` first**; the remaining auth/forgot forms, admin tables and plugin declarative nodes use Naive UI (`NaiveConfig.vue` provides theme and locale), and icons come from the local SVG set `components/ui/icons.ts`. Plugin UI must use declarative whitelisted components.
 - Message content uses `{{ }}` text interpolation (auto-escaped by Vue); no `v-html` anywhere in the project.
 - Numbers (time, unread, counts) use `tabular-nums`.
 - Motion is feedback only (hover / focus / state change), uses `--mc-dur-*` / `--mc-ease-*`, animates `transform` / `opacity`, and respects `prefers-reduced-motion`.

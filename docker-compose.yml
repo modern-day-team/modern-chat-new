@@ -94,9 +94,13 @@ networks:
 # 挂到 html 根会导致 /app/assets/* 全部 404（详见 deploy/nginx.compose.conf 顶部注释）。
 #
 #  web:
-#    image: nginx:alpine
+#    # 用 ≥1.25 的镜像：官方 nginx 从 1.25.0 起自带 http_v3_module（HTTP/3 必需）。
+#    image: nginx:1.27-alpine
 #    volumes:
 #      - ./web/dist:/usr/share/nginx/html/app:ro
 #      - ./deploy/nginx.compose.conf:/etc/nginx/conf.d/default.conf:ro
-#    ports: ["80:80"]
+#      # 示例配置的 443 必须配证书，否则容器起不来；把证书目录挂进来：
+#      # - ./certs:/etc/nginx/ssl:ro
+#    # 443/udp 是 QUIC（HTTP/3）：只映射 TCP 时浏览器会静默回落到 HTTP/2。
+#    ports: ["80:80", "443:443/tcp", "443:443/udp"]
 #    depends_on: [server]

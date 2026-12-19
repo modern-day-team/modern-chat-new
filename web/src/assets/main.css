@@ -1,5 +1,5 @@
 /* ===== ModernChat 全局样式 =====
- * TDesign 设计令牌以 CSS 变量暴露（--td-*），
+ * 设计令牌（--td-*）由 assets/tokens.css 项目自有维护；
  * 插件通过 api.theme.apply(cssVars) 修改这里的令牌即全局换肤，不污染主站选择器。 */
 
 html,
@@ -32,7 +32,7 @@ a {
   text-decoration: none;
 }
 
-/* 主题相关的辅助令牌（跟随 TDesign 的 theme-mode 切换）。
+/* 主题相关的辅助令牌（跟随 theme-mode 切换）。
  * 两套取值都以「正文文字 ≥4.5:1」为准，包含链接与最浅层级文字。 */
 :root {
   --mc-text-faint: #6b6b6b;
@@ -159,12 +159,6 @@ a {
   background: var(--mc-selection);
 }
 
-/* TDesign 激活 tab 自带 text-shadow 描边：以字重替代 */
-.t-tabs__nav-item.t-is-active {
-  text-shadow: none;
-  font-weight: 600;
-}
-
 /* 布局工具 */
 .flex-1 {
   flex: 1;
@@ -286,6 +280,18 @@ a {
 
 .mc-declarative a:hover {
   text-decoration-thickness: 2px;
+}
+
+/* 开关 + 文案：声明式 UI 的 switch 节点 */
+.mc-dswitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mc-dswitch__label {
+  font-size: var(--mc-fs-body);
+  color: var(--td-text-color-primary);
 }
 
 /* 分段控件：插件面板里的轻量模式切换，选中态是唯一品牌重心 */

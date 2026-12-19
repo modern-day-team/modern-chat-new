@@ -6,14 +6,21 @@
 
 ---
 
-## [未发布]
+## [0.15.0] - 2026-12-19
 
 ### 新增
 
+- **视频首帧海报捕获工具**：新增 `web/src/composables/videoPoster.ts`——`captureVideoPoster` 用临时 `<video>` + `<canvas>` 解码并抽取一张小尺寸首帧（默认 640×360 / JPEG 0.72），带 `AbortSignal`、15s 超时与完整资源释放（暂停、移除 src、canvas 置 1×1、跨域自动设 `crossOrigin`），`getPosterFrameSize` 按比例缩放且不放大；配套 3 个单测。作为独立可复用工具提供，不改动现有 `VideoPlayer` 的自动加载/大小确认/内存保护逻辑
+- **三端同步开发（门禁 / 契约 / E2EE 行为）**：桌面端补入与核心一致的 AI PR Review（Gatekeeper 0.9.2 / sensenova-6.9-flash）、Merge Authorization、Delete Merged Branch 工作流与 `.gatekeeper.yml` / 代码审查规则；移动端审查工作流由 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash，两端 README 记录需管理员配置的 `DEVELOPERS` 变量与 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` 密钥。三仓 WS 金样本指纹统一为 `726df610…`。《项目组架构与集成》能力矩阵更新：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui、Agent 流式与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入、H5 E2EE 改为 WebCrypto 真加解密、扫码确认支持相机扫描。《客户端接入指南》补充 E2EE 解密重试与 pending 口径（最多 6 次短退避 + 正在解密占位，三端一致），桌面端与移动端据此补齐实现；设计文档新增 §13.48 实施记录。
+
+- **HTTP/2 与 HTTP/3（QUIC）部署支持**：示例 nginx 配置在原有 HTTP/2（`http2 on`）基础上新增 UDP 443 的 QUIC 监听与 `Alt-Svc: h3`，浏览器可直接以 h3 访问；`/app/`、`/app/assets/` 与 `sw.js` 这些自带 `add_header` 的 location 同步重复声明 Alt-Svc（nginx 的 `add_header` 不跨层级继承）。`docker-compose.yml` 的 web 示例改用 `nginx:1.27-alpine` 并映射 `443/tcp` 与 `443/udp`；一键安装脚本注明它生成的是纯 HTTP 站点，启用 TLS 后如何补 h2/h3、还要放行 UDP 443。前置条件（nginx ≥ 1.26 且带 `http_v3_module`、TLS 1.3、前置 CDN 需自行开启）、验证命令与边界（回源与 WebSocket 仍是 HTTP/1.1，Go 侧无需配置）写入运维手册 §3.4；CI 新增 `nginx` job，用官方 1.27 镜像对两份示例跑 `nginx -t`，避免 QUIC / Alt-Svc 语法回归
+
+- **前端 Playwright 浏览器冒烟并接入 CI**：新增 `web/playwright.config.ts` 与 `web/e2e/smoke.spec.ts`，`npm run test:e2e` 在真 Chromium 里验证三件事——登录页能否渲染、启动过程有没有未捕获异常、未登录访问受保护深链（如 `/join/:token`）是否被守卫重定向到登录页并带上 `redirect`。覆盖的是 happy-dom 完全测不到的白屏级失败（模块加载顺序、样式入口、顶层 `await`、`index.html` 内联脚本）。Vitest 的 include 收窄到 `src/**/*.test.ts`，避免默认规则把 `e2e/*.spec.ts` 也跑进单测。`/api/**` 全部用 `page.route` 打桩、`/ws` 用 `page.routeWebSocket` 关闭，因此 CI 不需要 MySQL 与后端进程；CI 新增独立 `e2e` job（浏览器安装与 web job 分开），失败时上传 trace。踩到两个环境坑并写进文档：`vite` 的 base 是 `/app/`，`baseURL` 必须带上；本机 Node 解析 `localhost` 优先 `::1`，`webServer.url` 写 `127.0.0.1` 会一直等不到就绪
 - **自动加载视频偏好与内存保护**：设置页新增「自动加载视频」开关（默认关闭）及自动加载大小上限（默认 15 MB，可设为 1–1024 MB，支持 0.1 MB 精度）。开启后仅自动预加载不超过上限的视频，点击仍由用户开始播放；大小未知的远端视频由已鉴权的后端确认对象大小（对象存储常因 CORS 拦截浏览器 HEAD），同页限制 2 路并发探测，切换视频或卸载会取消未完成的检查；取不到大小时保留手动加载。首帧加载后轻跳以绘制视频封面，不自动播放。阈值高于 512 MB 保存前需再次确认；页面 JS 堆占用达到 2 GB（或更低的实际堆上限的 85%）时自动恢复 15 MB 并关闭自动加载，再刷新页面提示用户。偏好保存在当前浏览器；此保护依赖 `performance.memory`（Chromium 系），不是整机或其它标签页的内存监控。
 - **存活 / 就绪探针拆分**：新增免鉴权 `GET /api/livez` 与 `GET /api/readyz`（`/api/health` 保留兼容）。存活探针不访问任何外部依赖；就绪探针检查数据库 ping 与 outbox 积压——最早一条待分发事件逾期超过 5 分钟、积压查询失败或数据库不可达时返回 503，未启用 outbox 的降级环境自动跳过积压检查。探针单次检查 2 秒超时，数据库卡死时快速返回而非把探针拖成超时；维护模式不影响这两个端点。据此可把「重启进程」与「摘流」分开配置（运维手册 §6）
 
 - **口令哈希升级为 Argon2id，历史 bcrypt 在登录时自动升级**：新增 `server/internal/passhash` 统一入口，新口令写成 PHC 字符串（19 MiB / 2 轮 / 1 线程）。bcrypt 无内存硬度、且 72 字节以上被静默截断，但它仍是存量账号与旧站导入账号的格式，因此校验侧两种都认，登录成功且参数落后时用新算法重算并写回。这条升级路径只改 `password_hash`、**不推进 `token_version`**，不会把用户其他设备踢下线。迁移 `0048` 把 `users.password_hash` 放宽到 `VARCHAR(255)`（保持 60 会让新哈希在严格模式下直接报错、非严格模式下被截断成永远验不过的值）；时序抹平用的 dummy 哈希改为每次进程启动随机生成，不再写死常量。口令长度规则仍保持 6–72 字节不变
+- **请求关联 ID（`X-Request-Id`）**：新增 `middleware.RequestID`，为每个请求确定一个关联 ID，写进响应头 `X-Request-Id` 与请求日志（`request_id` 字段，排在最前）。上游 nginx 用内置 `$request_id` 透传时沿用同值，access log 与应用日志因此可以对上；应用只接受 `^[A-Za-z0-9._-]{8,64}$` 的上游值，带换行/引号/超长的值一律替换为新生成的 32 位十六进制随机串——这个头会原样进日志，不校验等于开放日志注入。示例 nginx 配置的四个回源 location 都已加 `proxy_set_header X-Request-Id $request_id;`
 - **对象存储直传直连源站、加速域名仅用于读取**：浏览器直传（腾讯云 COS / AWS S3 / MinIO 的 POST 表单与预签名 PUT）始终指向对象存储源站域名，不再把 POST 表单发到 CDN 加速域名（CDN 通常只缓存 GET，转发表单 POST 会返回 400 MalformedPOSTRequest / 403 AccessDenied，大文件上传被提前拒绝时浏览器表现为 `net::ERR_HTTP2_PROTOCOL_ERROR`）；`storage.publicBase` 加速域名只用于生成消息里的读取地址。管理员面板「加速域名」输入框下保留未配置加速域名的风险提示。
 - **端到端加密默认开启并由服务端托管会话密钥**：新会话与存量会话默认启用 E2EE（迁移 `0047_e2ee_escrow` 回填 `e2ee_enabled`）。服务端新增 `e2ee_conv_secrets` 表，主密钥为环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），会话密钥以 AES-256-GCM 封存（AAD `mc-escrow-ck|<会话 id>`）；`GET /api/e2ee/conversations/:id/key` 对已验证成员直接下发可用的会话密钥，换设备或重新登录不再需要口令身份与成员间封装分发。后台群聊消息接口会用托管密钥解密 `enc1.` 密文供管理员审查，解密失败保留原文。聊天端不再暴露用户侧 E2EE 开关，改由系统设置「端到端加密（E2EE）」全局控制（默认开启，`e2ee.enabled`）；关闭后全部会话按明文收发。
 - **对象存储全厂商浏览器直传**：只要配置了任意厂商的对象存储，上传默认由浏览器直接上传到对象存储，不再经业务服务器中转。按服务商选择直传协议：腾讯云 COS、AWS S3、MinIO 与自建 S3（`custom`）使用带 `content-length-range` 的表单 POST policy；阿里云 OSS、华为 OBS、百度 BOS、火山 TOS、金山 KS3、UCloud 使用预签名 PUT（无法在签名里约束文件大小），由新增的 `POST /api/upload/confirm` 在服务端核验对象实际大小与类型，超限时自动删除该对象。
@@ -28,7 +35,14 @@
 - **腾讯云 COS 接入官方 SDK**：对象存储 provider 选择 `cos` 时改用 `github.com/tencentyun/cos-go-sdk-v5` 直连（其它 S3 兼容厂商仍走 minio-go），桶域名按地域推导，公开地址统一由 `publicBase`（如 CDN 域名）生成；上传失败显式报错，不再静默落回本地磁盘。
 - **文件消息支持内联预览**：从「文件」入口上传的图片、音频、视频现在直接显示在聊天流里，无需先下载再打开。图片按扩展名（png / jpg / jpeg / webp / gif / bmp / avif）直接渲染；音频用播放器展示；视频沿用站内播放器。`.webm` 既可能是音频也可能是视频，消息体又不带 MIME，因此先用 `preload="metadata"` 探测轨道：有画面轨按视频加载，无画面轨按音频加载。加载失败一律回退为原有的下载卡片，行为与之前一致。
 
+### 变更
+
+- **Web 前端 UI 组件库由 TDesign 切换为 Naive UI**：移除 `tdesign-vue-next` / `tdesign-icons-vue-next`，引入 `naive-ui`（2.45.3）。认证/找回页 `TForm/TFormItem` 改为 `NForm/NFormItem`（规则改为 Naive `FormRules`、确认密码用 `validator` 返回 `Error`，收紧反馈区默认 24px 预留高度）；后台五张表格改用 `NDataTable` + `NPagination`，经 `components/ui/NaiveTable.vue` 保留原 `colKey` 列定义、具名插槽、`pagination` 与 `row-click` 语义；插件声明式节点 `button/input/textarea/checkbox/switch/divider/select` 改用 Naive 控件（文本域走 `NInput type="textarea"`，`DeclarativeSelect` 懒加载 `NSelect` 并保留原生降级）；`TdConfig`/`i18n/tdesign.ts` 替换为 `NaiveConfig.vue` + `components/common/naiveTheme.ts`；39 个图标改为 `components/ui/icons.ts` 本地内联 SVG；设计令牌 `--td-*` 由新增的 `web/src/assets/tokens.css` 项目自有维护（保留同名以兼容存量样式与插件 `ui:theme` 只放行 `--td-*` 的约定），Naive UI 通过 `themeOverrides` 对齐同一色板；聊天入口不预加载组件库，Naive 仅随认证/后台/声明式异步 chunk 分包。文档（设计文档 §2.1/§13.47、前端技术方案、UI 设计方案、README、AGENTS）与官网中英文镜像同步更新；`vue-tsc`、oxlint、eslint、Vitest（33 文件 309 用例）与生产构建全部通过
+
 ### 修复
+
+- **跨端认证与文档口径对齐（扫码 `bind` 令牌 / 2FA 邮箱发码 / E2EE 托管说明）**：`POST /api/auth/qr/start` 响应新增 `bind`，`POST /api/auth/qr/status` 改为 Cookie 或 body `bind` 任一与签发值一致即放行——解决 Tauri 桌面端与原生端跨站无法保存/携带 `mc_qr_bind` Cookie、确认后轮询恒返回 `expired` 导致扫码登录不可用的问题（浏览器 Cookie 路径保持不变，缺失或不匹配仍作废票据）；`POST /api/auth/2fa/email-code` 改用只读校验票据（`twofaPeekTicket`），不再消耗 verify 的 5 次校验额度，避免重复发码把正确验证码也作废。同步补齐《后端需求规格》《API文档》《客户端接入指南》《设计文档》《项目组架构与集成》中 2FA 响应字段、E2EE 默认开启与服务端托管会话密钥（方案 A）的过时/矛盾描述，并更新移动端形态与跨端能力矩阵
+- **文档口径与代码对齐（迁移版本号 / 自动更新默认值）**：README、设计文档、后端需求规格、server/README 与运维手册仍写「0001…0046，ExpectedVersion=46」，而代码实际是 `ExpectedVersion=48`（`0047_e2ee_escrow`、`0048_password_hash_length` 已入库）；同时 `0033–0046` 的迁移概览表漏了这两条，运维按表核对会以为最新只到 0046。现统一为 0048，并补齐 0047 / 0048 的表结构、影响与回滚注意。另修正 `server/.env.example` 把 `AUTO_UPDATE` 写成「默认开」的错误事实——代码是 `getBool("AUTO_UPDATE", false)`、README 与运维手册均为默认关闭，照旧注释配置会与预期相反
 
 - **升级 Go 工具链与 x/net，修复 5 个已知漏洞并接入 govulncheck 门禁**：`govulncheck` 首次扫描发现 5 个标准库漏洞（GO-2026-7037 / 7039 / 7049 / 7051 / 7052，涉及 `net/http`、`mime/multipart` 与 `golang.org/x/net` 的 HTTP/2 实现），上传接口的 `MultipartReader` 与 `FormName` 都在受影响调用路径上。`server/go.mod` 的 `go` 指令升到 `1.26.12`（CI 的 `setup-go` 读 `go-version-file`，自动跟随），`golang.org/x/net` 升到 `v0.64.0`（连带 `x/crypto` / `x/sys` / `x/text`），复扫为 `No vulnerabilities found`。CI 的 `server` job 在 `go vet` 之后新增固定版本 `govulncheck@v1.11.0` 的扫描步骤，用默认 source 模式只拦「代码实际调用到」的漏洞，避免间接依赖的未触达 CVE 把门禁刷成噪音
 - **AI 审查升级到 Gatekeeper 0.9.2 并切换模型到 `sensenova-6.9-flash`**：工作流固定 `gatekeeper==0.9.2`，模型 `GATEKEEPER_LLM_MODEL` 由 `sensenova-6.8-flash-lite` 改为 `sensenova-6.9-flash`，沿用 SenseNova 单模型参数、第二遍专项审查与 critical 三票校验；0.9.2 修复本地无变更时 `--json` / SARIF 输出缺失、锁文件判定过宽（文件名含 `lock` 即跳过，现只跳过 npm/pnpm/yarn/bun 等真实锁文件）、依赖扫描误跳过以 `+++` 开头的行、BEFORE/AFTER 结构化 diff 行号偏移等问题；门禁口径不变（`--ci --fail-closed`）。
@@ -67,6 +81,8 @@
 - **消息流虚拟列表 item 稳定复用**：`DisplayItemBuilder` 按消息稳定 key 复用日期与消息 item，只更新真正变化的 `msg` 指针；新消息到达时不再为 800 条缓存重新创建 800+ 个对象，DynamicScroller 也不会把全量条目判成新数据。撤回提示过滤、日期分隔、历史裁剪与语言切换语义保持不变，新增对象引用复用与撤回到期回归测试。
 - **会话侧栏不再整表排序/重渲**：`lastMessageAt` 与置顶状态在 store 写入点直接做“移除旧位置 + 二分插入”，侧栏不再为每条消息对全部会话重新排序；行内容拆为 `ConversationRow`，草稿、在线状态和预览文案只在对应行更新。本机 500 行 happy-dom 基准由整表更新约 **5.17 ms** 降至 **0.083 ms**，500 会话增量重排较全量排序在 5000 次更新中耗时 **226.5 → 76.8 ms（-66.1%）**，两者叠加后侧栏单消息更新成本降幅超过 80%。
 - **断线补拉只合并一次**：重连补齐仍按游标串行取最多 10 页，但先收集全部页面，最后只执行一次去重、排序、裁剪与索引重建。此前每页都触发一轮 store 更新和 Vue 渲染；10 页 / 1000 条、300 轮纯合并微基准由 **1207.6 ms** 降至 **184.3 ms（-84.7%）**。顺序、去重、`hasMore` 和本地裁剪语义不变，并补 3 个翻页停止条件回归。
+
+- **Service Worker 缓存克隆时机修正**：离线缓存写入此前在 `caches.open()` 的异步回调里才调用 `res.clone()`，此时响应体已被页面消费，控制台报 `Failed to execute 'clone' on 'Response': Response body is already used`。改为拿到响应后立即同步克隆再交给 `cache.put`，并忽略缓存写入失败（配额 / 中断）；带指纹资源与其余静态资源两条分支同时修复。
 
 > 以上性能数字均为局部微基准、结构性计数或单机 A/B，不等价于全系统端到端吞吐提升 80%。端到端验收仍以 ACK goodput / P99 的同负载 A/B 为准。
 
