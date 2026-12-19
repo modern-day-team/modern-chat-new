@@ -14,6 +14,7 @@
 
 ### 新增
 
+- **可选单二进制部署（`-tags embedweb`）**：新增 `server/internal/webui`，用构建标签把 `web/dist` 嵌入二进制，自托管可以只分发一个可执行文件、不配 nginx 托管静态资源。默认不嵌入（仓库里没有构建产物，做成默认会让 `go build ./...` 直接失败），未加标签时 `Assets()` 返回 `nil`、不注册兜底路由，行为与改造前一致。静态服务语义收窄到「只服务静态站点」：`assets/` 前缀按内容哈希给一年 `immutable`，`index.html` 与其余文件 `no-cache` 保证发版立刻生效；无扩展名的路径回退 `index.html`（刷新 `/chat` 不 404），带扩展名却缺失的路径返回 404（缺失的 `.js` 绝不能以 200 返回 HTML）；只允许 GET/HEAD，路径穿越被 `path.Clean` + `fs.ValidPath` 双重挡掉；`dist/` 缺失或没有 `index.html` 时只记 error 日志并跳过挂载，不影响服务启动。`/api/`、`/ws`、`/uploads/` 下的未匹配路径仍返回 404，不回退成 HTML
 - **视频首帧海报捕获工具**：新增 `web/src/composables/videoPoster.ts`——`captureVideoPoster` 用临时 `<video>` + `<canvas>` 解码并抽取一张小尺寸首帧（默认 640×360 / JPEG 0.72），带 `AbortSignal`、15s 超时与完整资源释放（暂停、移除 src、canvas 置 1×1、跨域自动设 `crossOrigin`），`getPosterFrameSize` 按比例缩放且不放大；配套 3 个单测。作为独立可复用工具提供，不改动现有 `VideoPlayer` 的自动加载/大小确认/内存保护逻辑
 - **三端同步开发（门禁 / 契约 / E2EE 行为）**：桌面端补入与核心一致的 AI PR Review（Gatekeeper 0.9.2 / sensenova-6.9-flash）、Merge Authorization、Delete Merged Branch 工作流与 `.gatekeeper.yml` / 代码审查规则；移动端审查工作流由 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash，两端 README 记录需管理员配置的 `DEVELOPERS` 变量与 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` 密钥。三仓 WS 金样本指纹统一为 `726df610…`。《项目组架构与集成》能力矩阵更新：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui、Agent 流式与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入、H5 E2EE 改为 WebCrypto 真加解密、扫码确认支持相机扫描。《客户端接入指南》补充 E2EE 解密重试与 pending 口径（最多 6 次短退避 + 正在解密占位，三端一致），桌面端与移动端据此补齐实现；设计文档新增 §13.48 实施记录。
 

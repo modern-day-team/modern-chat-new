@@ -24,6 +24,24 @@ Config samples:
 
 **nginx must configure Upgrade headers for `/ws`**, otherwise the WebSocket handshake fails (see §7).
 
+### 1.0 Single-binary deployment (optional, `embedweb`)
+
+The default build does **not** embed the frontend; static assets stay with nginx. When you want "download one file and run it" (intranet trials, single-board machines, demos), the build tag can pack `web/dist` into the binary:
+
+```bash
+cd web && npm ci && npm run build        # produces web/dist (with precompressed .gz/.br)
+cp -r web/dist server/internal/webui/site   # this directory is gitignored
+cd ../server && go build -tags embedweb -o bin/modernchat-server ./cmd/server
+```
+
+- Without `-tags embedweb`, `webui.Assets()` returns `nil`, no fallback route is registered and behaviour is identical to before. With the tag, unmatched paths fall back to `index.html` following SPA rules.
+- An unfilled `site/` (only `.gitkeep`) or one without `index.html` never panics: `Assets()` logs one error and returns `nil`, so the service still starts (just without serving the frontend).
+- **Caching**: the `assets/` prefix is treated as content-hashed and immutable (`max-age=31536000, immutable`); `index.html` and everything else is `no-cache` so a release takes effect immediately.
+- **Unmatched paths under `/api/`, `/ws` and `/uploads/` still return 404** and never fall back to HTML — otherwise the client would parse HTML as JSON and report an error unrelated to the real cause.
+- **Compression**: in single-binary mode frontend responses go through the application's gzip middleware (BestSpeed, skipped below 1 KB) instead of nginx's `gzip_static`. For high-traffic public sites, nginx (brotli + CDN + long caching) is still the better choice; single binary suits intranets and low-traffic setups.
+- **Not a fit**: scenarios that need per-filename edge cache rules or shipping the frontend to a CDN — embedding ties the frontend to the binary's lifecycle, so any frontend change means re-releasing the binary.
+
+
 ---
 
 ## 2. Environment Variables (full table)
