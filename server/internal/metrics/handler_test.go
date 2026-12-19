@@ -34,7 +34,8 @@ func TestRenderHTTPSeriesSorted(t *testing.T) {
 
 	out := render()
 	start := strings.Index(out, "# HELP modernchat_http_requests_total")
-	end := strings.Index(out, "# HELP modernchat_ws_online_connections")
+	// 计数器族之后紧跟路由级耗时直方图，因此这一段以它作为结束边界
+	end := strings.Index(out, "# HELP modernchat_http_request_duration_seconds")
 	if start < 0 || end <= start {
 		t.Fatalf("HTTP metrics section not found:\n%s", out)
 	}
