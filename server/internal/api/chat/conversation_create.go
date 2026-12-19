@@ -86,9 +86,12 @@ func (h *ConversationHandler) joinCore(c *gin.Context, convID, userID uint) {
 		httpx.Internal(c, err)
 		return
 	} else if m != nil {
-		// 已在群中：顺手补齐缺失的收件箱行（历史失败可能留下有成员无收件箱），
-		// 然后按原口径返回冲突。
-		_ = h.initInboxes(convID, userID)
+		// 已在群中：顺手补齐缺失的收件箱行（历史失败可能留下有成员无收件箱）。
+		// 初始化失败说明数据不一致仍在，返回可重试的 500 而不是恒定 409 把用户锁在群外。
+		if err := h.initInboxes(convID, userID); err != nil {
+			httpx.Internal(c, err)
+			return
+		}
 		httpx.Fail(c, http.StatusConflict, "你已在群中")
 		return
 	}

@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
-	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"log/slog"
 	"net/http"
 	"strings"

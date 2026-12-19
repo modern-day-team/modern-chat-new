@@ -8,6 +8,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- **Code-review-fix PR gates (#162 rebase + regressions)**: rebased the branch onto latest main and resolved conflicts; `reauthPassword` now uses `passhash.Check` (aligned with the Argon2id migration, fixes the compile error). Owner-model regressions: the admin overview "admins" count and the `role=admin` filter now include owner+admin (`CountManagers`), so the overview no longer shows 0 after the first account is promoted to site owner; the integration-test expectation is restored. Fixed the migration SQL OR precedence (the friend `status` filter) and switched to GORM's query builder to remove the Gatekeeper SQL-concatenation critical. Addressed review warnings: `AdminDeleteMessage` returns `(false, nil)` for a missing message, `ClearHistory` counts unread with `max(cursor, cleared)`, `Leave` checks membership before conversation type to prevent enumeration, `initInboxes` failure returns a retryable 500, `MarkRead` fallback requires `upToID>0`, and the dangling `getBool` comment was moved to its definition.
+
 ### Added
 
 - **Three-client sync (gates / contracts / E2EE behavior)**: desktop gained the core governance workflows (AI PR Review with Gatekeeper 0.9.2 / sensenova-6.9-flash, Merge Authorization, Delete Merged Branch) plus `.gatekeeper.yml` and the review rules; mobile's review workflow moved from Gatekeeper 0.9.1 / 6.8-flash-lite to 0.9.2 / 6.9-flash, and both READMEs document the `DEVELOPERS` variable and `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` secrets admins must configure. All three WS golden samples now hash to `726df610…`. The ecosystem capability matrix records desktop as Tauri 2 + React 19 + shadcn/ui with Agent streaming/approval, and mobile with the merged big branch, real H5 WebCrypto E2EE and camera QR scanning. The Client Integration Guide documents the E2EE decrypt retry & pending contract (up to 6 short-backoff attempts plus a "Decrypting…" placeholder, consistent across web/desktop/mobile), and design doc §13.48 records the implementation.

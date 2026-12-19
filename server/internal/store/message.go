@@ -359,8 +359,8 @@ func (s *MessageStore) MarkRead(userID, convID uint, upToID uint64) (int64, erro
 	// last_read_message_id 时才更新；等于游标时仍允许兜底清掉历史遗留不一致的未读。
 	res := s.db.Model(&model.UserConversation{}).
 		Where(
-			"user_id = ? AND conversation_id = ? AND (COALESCE(last_read_message_id, 0) < ? OR (COALESCE(last_read_message_id, 0) = ? AND unread_count > 0))",
-			userID, convID, upToID, upToID,
+			"user_id = ? AND conversation_id = ? AND (COALESCE(last_read_message_id, 0) < ? OR (? > 0 AND COALESCE(last_read_message_id, 0) = ? AND unread_count > 0))",
+			userID, convID, upToID, upToID, upToID,
 		).
 		Updates(map[string]any{
 			"unread_count":         0,

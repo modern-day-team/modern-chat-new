@@ -154,17 +154,19 @@ func (s *ConversationService) Leave(convID, meID uint) ([]uint, error) {
 	if conv == nil {
 		return nil, ErrConvNotFound
 	}
-	if conv.Type != 2 {
-		// 单聊退出会留下唯一键被占用的残余会话，导致这对用户永久无法再发起单聊；
-		// 系统会话退出会收不到公告。两者都不允许主动退出。
-		return nil, ErrConvLeaveForbidden
-	}
+	// 先校验成员身份：非成员统一返回 ErrConvNotFound，避免用错误文案区分
+	// 「会话不存在」与「单聊/系统会话不能退」，从而枚举会话存在性与类型。
 	m, err := s.convs.MemberOf(convID, meID)
 	if err != nil {
 		return nil, err
 	}
 	if m == nil {
 		return nil, ErrConvNotFound
+	}
+	if conv.Type != 2 {
+		// 单聊退出会留下唯一键被占用的残余会话，导致这对用户永久无法再发起单聊；
+		// 系统会话退出会收不到公告。两者都不允许主动退出。
+		return nil, ErrConvLeaveForbidden
 	}
 	if m.Role == "owner" {
 		return nil, ErrConvOwnerCannotLeave

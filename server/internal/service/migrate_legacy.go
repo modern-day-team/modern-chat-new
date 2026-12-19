@@ -358,16 +358,19 @@ func (l *LegacyDB) friends(userID int32) ([]legacyFriendRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	sel, _ := legacySelect(cols, []string{"user_id", "friend_id"}, map[string]string{
-		"status":     "`status`",
-		"created_at": legacyCreatedAtExpr("created_at_s"),
-	})
-	sql := "SELECT " + sel + " FROM `friends` WHERE (`user_id` = ? OR `friend_id` = ?)"
+	// 列名全部来自服务端白名单（tableColumns 探测），无外部输入；
+	// 用 GORM 查询构造器拼 SELECT / WHERE，值全部走占位符，避免手写 SQL 字符串拼接。
+	selectCols := []string{"`user_id`", "`friend_id`"}
+	if cols["created_at"] {
+		selectCols = append(selectCols, legacyCreatedAtExpr("created_at_s"))
+	}
+	q := db.Table("`friends`").Select(strings.Join(selectCols, ", ")).
+		Where("`user_id` = ? OR `friend_id` = ?", userID, userID)
 	if cols["status"] {
-		sql += " AND `status` = 'accepted'"
+		q = q.Where("`status` = ?", "accepted")
 	}
 	var rows []legacyFriendRow
-	if err := db.Raw(sql, userID, userID).Scan(&rows).Error; err != nil {
+	if err := q.Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("读取旧站好友失败: %w", err)
 	}
 	return rows, nil

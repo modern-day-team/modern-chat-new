@@ -352,8 +352,12 @@ func (s *UserStore) ListFiltered(f AdminUserFilter, page, pageSize int) ([]model
 		pat := "%" + likeEscape(f.Keyword) + "%"
 		q = q.Where("username LIKE ? ESCAPE '!' OR nickname LIKE ? ESCAPE '!'", pat, pat)
 	}
-	if f.Role == "user" || f.Role == "admin" {
+	if f.Role == "user" {
 		q = q.Where("role = ?", f.Role)
+	} else if f.Role == "admin" {
+		// 站长在 DB 里是 role='owner'，但对外以 admin 身份呈现；
+		// 按 admin 筛选时必须把 owner 一并计入，否则概览列表看不到站长。
+		q = q.Where("role IN ?", []string{"owner", "admin"})
 	}
 	switch f.Status {
 	case "banned":
@@ -438,6 +442,15 @@ func (s *UserStore) SetRole(id uint, role string) (bool, error) {
 func (s *UserStore) CountByRole(role string) (int64, error) {
 	var n int64
 	err := s.db.Model(&model.User{}).Where("role = ?", role).Count(&n).Error
+	return n, err
+}
+
+// CountManagers 统计管理角色（站长 owner + 管理员 admin）。
+// 站点角色分三档，但对外（后台概览/用户筛选）站长仍以 admin 身份呈现，
+// 因此「站长数」必须把 owner 计入，否则首个注册账号被补任站长后概览会显示 0。
+func (s *UserStore) CountManagers() (int64, error) {
+	var n int64
+	err := s.db.Model(&model.User{}).Where("role IN ?", []string{"owner", "admin"}).Count(&n).Error
 	return n, err
 }
 

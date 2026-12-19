@@ -466,9 +466,6 @@ func getv(key, def string) string {
 	return def
 }
 
-// getBool 解析常见布尔写法（1/true/yes/on 与 0/false/no/off），避免只认小写 true。
-// 定义见文件末尾（供 MIGRATE 等配置复用）。
-
 func geti(key string, def int64) int64 {
 	if v := os.Getenv(key); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -500,6 +497,7 @@ func autoUpdateInterval() int {
 }
 
 // getBool 解析布尔环境变量；空值或无法识别时回退 def。
+// getBool 解析常见布尔写法（1/true/yes/on 与 0/false/no/off），避免只认小写 true。
 func getBool(key string, def bool) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
 	case "1", "true", "yes", "on":

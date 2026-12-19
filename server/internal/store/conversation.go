@@ -266,6 +266,11 @@ func (s *ConversationStore) ClearHistory(userID, convID uint, upTo uint64) error
 		if uc.LastReadMessageID > cursor {
 			cursor = uc.LastReadMessageID
 		}
+		// 清空水位可能高于已读游标：被清空区间 (cursor, cleared] 的消息已不可见，
+		// 不能继续计入未读或回填为预览；统计游标取两者较大值。
+		if cleared > cursor {
+			cursor = cleared
+		}
 		// 清空后仍有并发新消息（id > cursor）时保留其未读，不能被清零吞掉；
 		// 只统计对本人可见（未删除/未管理员删除）且非本人发送的消息。
 		var remaining int64

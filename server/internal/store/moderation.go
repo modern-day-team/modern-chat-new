@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
@@ -60,6 +61,11 @@ func (s *ModerationStore) AdminDeleteMessage(messageID, by uint) (bool, error) {
 		var msg model.Message
 		if err := tx.Select("id", "conversation_id", "sender_id", "admin_deleted_at").
 			First(&msg, messageID).Error; err != nil {
+			// 消息不存在/已被物理清理：保持原契约返回「未变更且无错误」，
+			// 不让调用方把正常的「消息已不存在」当成 500。
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
 			return err
 		}
 		if msg.AdminDeletedAt != nil {

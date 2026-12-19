@@ -8,6 +8,10 @@
 
 ## [未发布]
 
+### 修复
+
+- **代码审查缺陷修复 PR 门禁（#162 rebase + 回归修复）**：分支 rebase 到最新 main 并解决冲突；`reauthPassword` 改用 `passhash.Check`（对齐 Argon2id 迁移，修复编译错误）。站长模型回归：概览「站长数」与 `role=admin` 筛选改按 owner+admin 统计（`CountManagers`），避免首个账号被补任站长后概览显示 0 人；集成测试期望随之恢复。修复迁移 SQL 的 OR 优先级（好友 status 过滤），并改用 GORM 查询构造器消除 Gatekeeper 的 SQL 拼接 critical。处理审查 warning：`AdminDeleteMessage` 消息不存在返回 `(false,nil)`、`ClearHistory` 未读游标取 `max(cursor, cleared)`、`Leave` 先校验成员再判会话类型防枚举、`initInboxes` 失败改为可重试 500、`MarkRead` 兜底分支要求 `upToID>0`、`getBool` 悬空注释归位。
+
 ### 新增
 
 - **三端同步开发（门禁 / 契约 / E2EE 行为）**：桌面端补入与核心一致的 AI PR Review（Gatekeeper 0.9.2 / sensenova-6.9-flash）、Merge Authorization、Delete Merged Branch 工作流与 `.gatekeeper.yml` / 代码审查规则；移动端审查工作流由 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash，两端 README 记录需管理员配置的 `DEVELOPERS` 变量与 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` 密钥。三仓 WS 金样本指纹统一为 `726df610…`。《项目组架构与集成》能力矩阵更新：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui、Agent 流式与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入、H5 E2EE 改为 WebCrypto 真加解密、扫码确认支持相机扫描。《客户端接入指南》补充 E2EE 解密重试与 pending 口径（最多 6 次短退避 + 正在解密占位，三端一致），桌面端与移动端据此补齐实现；设计文档新增 §13.48 实施记录。

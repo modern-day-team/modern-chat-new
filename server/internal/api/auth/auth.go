@@ -13,6 +13,7 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/passhash"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
@@ -70,7 +71,7 @@ func (h *AuthHandler) reauthPassword(c *gin.Context, u *model.User, password, sc
 			return false
 		}
 	}
-	if password == "" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+	if password == "" || !passhash.Check(u.PasswordHash, password) {
 		if h.loginAttempts != nil && ops.LoginMaxAttempts > 0 {
 			_ = h.loginAttempts.Fail(key, ops.LoginMaxAttempts, ops.LoginLockMinutes)
 		}
