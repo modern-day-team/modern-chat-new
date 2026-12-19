@@ -351,20 +351,6 @@ func inContainer() bool {
 	return false
 }
 
-// sourceRepoURL 实时更新的源码仓库地址：显式配置优先，否则用官方仓库。
-// 返回值经过 gitURLAllowed 校验，拒绝把不支持的协议（如 http 外网、ext::）
-// 带进 git 参数，避免 SSRF 与命令注入。
-func (u *Updater) sourceRepoURL() (string, error) {
-	raw := strings.TrimSpace(u.GitURL())
-	if raw == "" {
-		raw = "https://github.com/" + u.repo + ".git"
-	}
-	if err := gitURLAllowed(raw); err != nil {
-		return "", err
-	}
-	return raw, nil
-}
-
 // gitURLAllowed 校验仓库地址可用：https / http（仅本机回环）/ ssh / 本地路径。
 func gitURLAllowed(raw string) error {
 	raw = strings.TrimSpace(raw)

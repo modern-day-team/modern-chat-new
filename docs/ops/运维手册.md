@@ -746,6 +746,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
+- `server` job 的静态检查链：`gofmt -l`（未格式化即失败）→ `go vet ./...` → `staticcheck ./...`（固定 `honnef.co/go/tools@v0.8.2`）→ `go test -race ./...` → 集成测试。`staticcheck` 补的是 `go vet` 不覆盖的一类问题：未使用的函数/字段（U1000）、赋值后再未读取（SA4006）、恒真比较（SA4000，典型是 `if x() == x()` 这种把纯函数调用写重复的断言）、错误文案以大写英文开头（ST1005）。版本固定是因为分析器升级会引入新检查，不能让它悄悄改变门禁口径；升级 `staticcheck` 要单独走 PR 并说明新增了哪类检测。
 - `e2e` job 跑前端 Playwright 冒烟（`web/e2e/`）：`/api` 全部打桩、不需要 MySQL 与后端进程，只验证「应用能在真浏览器启动 + 未登录访问控制 + 无未捕获异常」。失败时上传 `web/test-results` 的 trace，可本地 `npx playwright show-trace <zip>` 回放。**新增 job 默认不在必过规则集里**，要让它真正挡合并需在仓库 Ruleset 里加进 required checks
 - `nginx` job 用官方 `nginx:1.27-alpine` 镜像对 `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 跑 `nginx -t`（临时自签证书 + `--add-host server:127.0.0.1` 让 compose 里的 `server:8080` 可解析），真正校验 `listen ... quic`、`http3` 与 `Alt-Svc` 语法；它同样默认不在必过规则集里。
 
