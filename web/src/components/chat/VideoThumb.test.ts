@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createApp, nextTick } from 'vue'
+import { createApp, defineComponent, h, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,7 +9,6 @@ vi.mock('@/composables/useAppI18n', () => ({ useAppI18n: () => ({ t: (key: strin
 
 import VideoThumb from './VideoThumb.vue'
 import { useVideoPreview } from '@/composables/videoPreview'
-import { usePrefsStore } from '@/stores/prefs'
 
 describe('视频缩略图', () => {
   const root = document.createElement('div')
@@ -17,10 +16,10 @@ describe('视频缩略图', () => {
   let app: ReturnType<typeof createApp> | undefined
 
   beforeEach(() => {
-    root.innerHTML = ''
     app?.unmount()
+    app = undefined
+    root.replaceChildren()
     setActivePinia(createPinia())
-    usePrefsStore().videoAutoLoad = { enabled: true, maxMB: 20 }
     captureVideoPoster.mockReset()
     captureVideoPoster.mockResolvedValue(new Blob(['poster'], { type: 'image/jpeg' }))
     URL.createObjectURL = vi.fn(() => 'blob:poster-1')
@@ -53,5 +52,28 @@ describe('视频缩略图', () => {
       sourceUrl: '/uploads/video-1.mp4',
       autoLoadBytes: 1024,
     })
+  })
+
+  it('src 变化后重新抓取首帧', async () => {
+    const src = ref('blob:video-1')
+    app = createApp(
+      defineComponent({
+        setup() {
+          return () => h(VideoThumb, { src: src.value, sourceUrl: '/uploads/video-1.mp4' })
+        },
+      }),
+    )
+    app.mount(root)
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+    expect(captureVideoPoster).toHaveBeenCalledTimes(1)
+
+    src.value = 'blob:video-2'
+    await nextTick()
+    await Promise.resolve()
+    await nextTick()
+    expect(captureVideoPoster).toHaveBeenCalledTimes(2)
+    expect(captureVideoPoster).toHaveBeenLastCalledWith('blob:video-2', expect.any(Object))
   })
 })

@@ -28,6 +28,15 @@ const root = ref<HTMLButtonElement | null>(null)
 const poster = ref('')
 let observer: IntersectionObserver | null = null
 let controller: AbortController | null = null
+let visible = false
+// 未进缓存的 objectURL 由本组件持有，替换/卸载时回收，避免缓存满后泄漏。
+let ownedUrl = ''
+
+function releaseOwned() {
+  if (!ownedUrl) return
+  URL.revokeObjectURL(ownedUrl)
+  ownedUrl = ''
+}
 
 function startCapture() {
   if (poster.value || controller) return
@@ -42,8 +51,13 @@ function startCapture() {
     .then((blob) => {
       if (current.signal.aborted) return
       const url = URL.createObjectURL(blob)
+      if (posterCache.size < MAX_POSTER_CACHE) {
+        posterCache.set(props.src, url)
+      } else {
+        releaseOwned()
+        ownedUrl = url
+      }
       poster.value = url
-      if (posterCache.size < MAX_POSTER_CACHE) posterCache.set(props.src, url)
     })
     .catch(() => {})
     .finally(() => {
@@ -62,6 +76,7 @@ function open() {
 onMounted(() => {
   const el = root.value
   if (!el || typeof IntersectionObserver === 'undefined') {
+    visible = true
     startCapture()
     return
   }
@@ -70,6 +85,7 @@ onMounted(() => {
       if (!entries.some((entry) => entry.isIntersecting)) return
       observer?.disconnect()
       observer = null
+      visible = true
       startCapture()
     },
     { rootMargin: '200px' },
@@ -82,7 +98,9 @@ watch(
   () => {
     controller?.abort()
     controller = null
+    releaseOwned()
     poster.value = posterCache.get(props.src) ?? ''
+    if (visible) startCapture()
   },
 )
 
@@ -91,6 +109,7 @@ onBeforeUnmount(() => {
   observer = null
   controller?.abort()
   controller = null
+  releaseOwned()
 })
 </script>
 

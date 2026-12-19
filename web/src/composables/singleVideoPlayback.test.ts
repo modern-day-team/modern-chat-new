@@ -4,18 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installSingleVideoPlayback } from './singleVideoPlayback'
 
 describe('single video playback', () => {
+  let a: HTMLVideoElement
+  let b: HTMLVideoElement
+
   beforeEach(() => {
-    document.body.innerHTML = '<video id="a"></video><video id="b"></video>'
+    a = document.createElement('video')
+    b = document.createElement('video')
+    a.id = 'a'
+    b.id = 'b'
+    document.body.append(a, b)
     installSingleVideoPlayback()
   })
 
   afterEach(() => {
-    document.body.innerHTML = ''
+    document.body.replaceChildren()
   })
 
   it('pauses other playing videos when one starts', () => {
-    const a = document.getElementById('a') as HTMLVideoElement
-    const b = document.getElementById('b') as HTMLVideoElement
     const pauseA = vi.spyOn(a, 'pause').mockImplementation(() => {})
     const pauseB = vi.spyOn(b, 'pause').mockImplementation(() => {})
 
