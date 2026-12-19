@@ -457,8 +457,8 @@ HTTP status + `{"error": "<Chinese message>"}`. Messages are shown to users dire
 - Slow queries: GORM `SlowThreshold=200ms` logs a warning
 - panics: Recover middleware → 500 + error-level with stack
 - Health check `GET /api/health`, no auth; liveness `GET /api/livez` (no dependencies) and readiness `GET /api/readyz` (DB ping + 5-minute outbox backlog threshold) are also unauthenticated
-- Agent SLO: `modernchat_agent_slo_runs_total{status}` / `run_duration_seconds_sum|count` / `first_token_seconds_sum|count` / `tool_calls_total` / `approvals_total` — process-local atomic counters with no high-cardinality labels.
-- Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty
+- Agent SLO: `modernchat_agent_slo_runs_total{status}` / `run_duration_seconds` (histogram) / `first_token_seconds` (histogram) / `tool_calls_total` / `approvals_total` — process-local atomics with no high-cardinality labels.
+- Prometheus: `GET /api/metrics` exports per-route request counts, online count and Outbox backlog / dispatch metrics; `Authorization: Bearer <token>` is required when `METRICS_TOKEN` is non-empty. Duration metrics (outbox dispatch, Agent run, first token) are histograms with `_bucket{le}` series usable through `histogram_quantile` for P95/P99; the `_sum` / `_count` names keep the old convention. A route-level histogram `modernchat_http_request_duration_seconds{method,path}` is also exported (`path` is the route template; series are capped at 512 and over-limit requests are counted in `modernchat_http_latency_dropped_series_total`).
 
 ## 9. Config & Deployment
 
