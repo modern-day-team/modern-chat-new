@@ -4,7 +4,7 @@
 
 > 状态：前端（`web/`）与后端（`server/`）均已实现并通过测试，可直接运行。
 
-> 当前发行版：**v0.14.0** · [下载 linux-amd64 / linux-arm64 发行包](https://github.com/modern-day-team/modern-chat-new/releases/tag/v0.14.0) · [更新日志](CHANGELOG.md)
+> 当前发行版：**v0.15.0** · [下载 linux-amd64 / linux-arm64 发行包](https://github.com/modern-day-team/modern-chat-new/releases/tag/v0.15.0) · [更新日志](CHANGELOG.md)
 
 ---
 
@@ -77,7 +77,7 @@
 | 层 | 选型 |
 |---|---|
 | 前端 | Vue 3 + Vite + TypeScript + Pinia + Vue Router |
-| UI | **UnoCSS 原子类 + 自研控件层 `components/ui/Ui*`**（15 个组件）；`tdesign-vue-next` 仅剩后台表格、页签与认证页表单。颜色/圆角/字号/动效全部走 `--td-*` 与 `--mc-*` 令牌，插件可直接换肤 |
+| UI | **UnoCSS 原子类 + 自研控件层 `components/ui/Ui*`**（15 个组件）+ **Naive UI**（仅认证/找回表单、后台表格与插件声明式节点）；图标为本地内联 SVG。颜色/圆角/字号/动效全部走项目自有 `--td-*`（`assets/tokens.css`）与 `--mc-*` 令牌，插件可直接换肤 |
 | 大列表 | vue-virtual-scroller（消息流虚拟滚动） |
 | 存储 | 本地磁盘（`DATA_DIR/uploads`）或 **S3 兼容对象存储**（MinIO / AWS S3 / OSS / COS），后台可切 |
 | 实时 | 原生 WebSocket 封装（心跳 25s + 指数退避重连） |
@@ -119,7 +119,7 @@ modernchat-new/
 │   │   ├── service/ bounded/   # mailer / storage(本地+S3) / push / backup / updater / 有界异步队列
 │   │   ├── logx/ metrics/      # 日志轮转 / Prometheus 指标
 │   │   └── router/             # 全部路由与中间件装配
-│   ├── migrations/             # 0001_init … 0046_agent_workflows（版本化 SQL，ExpectedVersion=46）
+│   ├── migrations/             # 0001_init … 0048_password_hash_length（版本化 SQL，ExpectedVersion=48）
 │   ├── tests/integration/      # 集成测试（-tags integration；需 MySQL，详见 server/README）
 │   └── Dockerfile
 ├── web/                        # Vue 前端
@@ -379,6 +379,7 @@ Windows 本地开发不走升级脚本：拉取后直接重新构建运行即可
 - **一键安装**：`scripts/install.sh`（宝塔面板风格：环境自检补装 → 下载发行版（无需 Go / Node / git）→ 建库 → systemd + nginx → 输出站点地址，详见运维手册 §3.1）
 - **Docker**：`docker compose up -d --build` 起 MySQL + 后端；前端构建后可由 `deploy/nginx.compose.conf` 的 nginx 容器托管（用法见 `docker-compose.yml` 末尾注释）
 - **裸机**：`go build -o modernchat-server ./cmd/server`；前端 `npm run build` 产物交 Nginx，`/api` 反代 `:8080`，`/ws` 加 `Upgrade` / `Connection` 头（`deploy/nginx.conf.example`）
+- **HTTP/2 与 HTTP/3**：示例 nginx 配置默认开启 HTTP/2（`http2 on`），并给出 HTTP/3 的 QUIC 监听与 `Alt-Svc`；需要 nginx ≥ 1.26（带 `http_v3_module`）、TLS 1.3 与放行 UDP 443，浏览器 ↔ nginx 之间生效，回源与 WebSocket 仍是 HTTP/1.1（详见运维手册 §3.4）
 - 生产必须设置：`GIN_MODE=release`、`JWT_SECRET`（≥32 字节，缺省拒绝启动）、`FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）、`MIGRATE=true`
 - 配置（DB DSN、JWT_SECRET、SMTP）走环境变量，不进仓库
 - 本期为**单实例**架构（在线状态、Hub 路由与消息 outbox 消费都在本进程内存）；多副本部署会让连在其他实例上的用户收不到消息，水平扩展列入二期

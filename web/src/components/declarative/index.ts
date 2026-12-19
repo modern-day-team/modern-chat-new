@@ -6,17 +6,20 @@
  * props 仅接受原始值；链接/图片仅 http(s)（双保险，桥接层已校验过）。
  * upload 是唯一回传对象给插件的组件：对象由宿主 FileReader 产出，不是插件 DOM。
  */
-import { defineComponent, h, type PropType, type VNode } from 'vue'
+import { computed, defineComponent, h, type PropType, type VNode } from 'vue'
 import {
-  Button as TButton,
-  Checkbox as TCheckbox,
-  Divider as TDivider,
-  Input as TInput,
-  Switch as TSwitch,
-  Textarea as TTextarea,
-} from 'tdesign-vue-next'
+  NButton,
+  NCheckbox,
+  NConfigProvider,
+  NDivider,
+  NInput,
+  NSwitch,
+  darkTheme,
+} from 'naive-ui'
 
 import i18n from '@/i18n'
+import { naiveLocale, naiveThemeOverrides } from '@/components/common/naiveTheme'
+import { usePrefsStore } from '@/stores/prefs'
 import type { UIDescNode } from '@/types/proto'
 import DeclarativeSelect from './DeclarativeSelect.vue'
 import { parseInline, parseMarkdown, type MdBlock, type MdInline } from './markdown'
@@ -92,6 +95,13 @@ export const DeclarativeNodes = defineComponent({
     depth: { type: Number, default: 0 },
   },
   setup(props) {
+    // 声明式节点随消息/插件面板出现在聊天主屏，只在异步 chunk 内包一层 Naive 配置，
+    // 保证控件与当前语言、亮暗主题一致，又不会让 NConfigProvider 进入入口包。
+    const prefs = usePrefsStore()
+    const locale = computed(() => naiveLocale(prefs.lang))
+    const themed = computed(() => (prefs.resolvedTheme === 'dark' ? darkTheme : null))
+    const overrides = computed(() => naiveThemeOverrides(prefs.resolvedTheme))
+
     // 容器类节点的最大嵌套层数；合法 UI 远用不到，超限渲染占位
     const MAX_DEPTH = 8
 
@@ -113,22 +123,21 @@ export const DeclarativeNodes = defineComponent({
           })
         case 'button':
           return h(
-            TButton,
+            NButton,
             {
               size: 'small',
-              variant: 'outline',
-              theme: p.theme === 'primary' ? 'primary' : 'default',
+              type: p.theme === 'primary' ? 'primary' : 'default',
               onClick: () => props.onAction?.(String(node.action ?? '')),
             },
             { default: () => str('text', '按钮') },
           )
         case 'input':
-          return h(TInput, {
+          return h(NInput, {
             size: 'small',
             clearable: true,
             placeholder: str('placeholder'),
             value: str('value'),
-            onChange: (v: unknown) => props.onAction?.(String(node.action ?? 'input'), v),
+            'onUpdate:value': (v: string) => props.onAction?.(String(node.action ?? 'input'), v),
           })
         case 'select': {
           // 选项用字符串传（与 table 同款约定）：options='["甲","乙"]'，仅接受字符串数组，
@@ -151,35 +160,39 @@ export const DeclarativeNodes = defineComponent({
         }
         case 'textarea': {
           const rows = Math.max(2, Math.min(8, Number(p.rows ?? 3) || 3))
-          return h(TTextarea, {
+          return h(NInput, {
+            type: 'textarea',
             placeholder: str('placeholder'),
             value: str('value'),
             maxlength: Math.max(1, Math.min(4000, Number(p.maxlength ?? 1000) || 1000)),
             autosize: { minRows: rows, maxRows: rows },
-            onChange: (v: unknown) => props.onAction?.(String(node.action ?? 'textarea'), v),
+            'onUpdate:value': (v: string) => props.onAction?.(String(node.action ?? 'textarea'), v),
           })
         }
         case 'checkbox': {
           const checked = p.checked === true || p.checked === 'true'
           return h(
-            TCheckbox,
+            NCheckbox,
             {
               checked,
-              onChange: (v: unknown) => props.onAction?.(String(node.action ?? 'checkbox'), v === true),
+              'onUpdate:checked': (v: boolean) =>
+                props.onAction?.(String(node.action ?? 'checkbox'), v === true),
             },
             { default: () => str('text', '选项') },
           )
         }
         case 'switch': {
           const value = p.value === true || p.value === 'true'
-          return h(
-            TSwitch,
-            {
+          const label = str('text')
+          return h('label', { class: 'mc-dswitch' }, [
+            h(NSwitch, {
               value,
-              onChange: (v: unknown) => props.onAction?.(String(node.action ?? 'switch'), v === true),
-            },
-            str('text') ? { label: () => str('text') } : undefined,
-          )
+              size: 'small',
+              'onUpdate:value': (v: boolean) =>
+                props.onAction?.(String(node.action ?? 'switch'), v === true),
+            }),
+            label ? h('span', { class: 'mc-dswitch__label' }, label) : null,
+          ])
         }
         case 'segmented': {
           // options='["甲","乙"]'；最多 8 项，避免插件把面板挤爆
@@ -220,7 +233,7 @@ export const DeclarativeNodes = defineComponent({
             (node.children ?? []).map((c, i) => h('li', { key: i }, [renderNode(c, depth + 1)])),
           )
         case 'divider':
-          return h(TDivider, { style: { margin: '6px 0' } })
+          return h(NDivider, { style: { margin: '6px 0' } })
         case 'link':
           return h(
             'a',
@@ -405,7 +418,20 @@ export const DeclarativeNodes = defineComponent({
       }
     }
 
-    return () => h('div', { class: 'mc-declarative' }, props.nodes.map((n) => renderNode(n, props.depth)))
+    return () =>
+      h(
+        NConfigProvider,
+        {
+          locale: locale.value.locale,
+          dateLocale: locale.value.dateLocale,
+          theme: themed.value,
+          themeOverrides: overrides.value,
+        },
+        {
+          default: () =>
+            h('div', { class: 'mc-declarative' }, props.nodes.map((n) => renderNode(n, props.depth))),
+        },
+      )
   },
 })
 

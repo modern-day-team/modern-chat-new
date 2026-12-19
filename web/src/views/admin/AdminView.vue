@@ -11,7 +11,7 @@ import UiTag from '@/components/ui/UiTag.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
-import { Table as TTable } from 'tdesign-vue-next'
+import NaiveTable from '@/components/ui/NaiveTable.vue'
 import {
   ArrowLeftIcon,
   ChatIcon,
@@ -25,10 +25,10 @@ import {
   ServerIcon,
   SettingIcon,
   UserIcon,
-} from 'tdesign-icons-vue-next'
+} from '@/components/ui/icons'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
-import TdConfig from '@/components/common/TdConfig.vue'
+import NaiveConfig from '@/components/common/NaiveConfig.vue'
 import AdminGroupsPanel from '@/views/admin/AdminGroupsPanel.vue'
 import { ApiError } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -73,7 +73,7 @@ const tabIcons: Record<AdminTab, Component> = {
 
 /**
  * 页签切换。
- * 这里不用 TDesign Tabs：四个页签里各有一张表格，Tabs 会同时挂载全部面板，
+ * 这里不用组件库 Tabs：四个页签里各有一张表格，Tabs 会同时挂载全部面板，
  * 点击切换时所有表格都会重渲染（隐藏面板还要做宽度测量），在低配机器 / 大数据量下
  * 会造成明显的卡顿甚至页面无响应。改用轻量页签 + v-if 只挂载当前面板。
  */
@@ -1123,7 +1123,7 @@ const detailEditing = ref(false)
 const detailSaving = ref(false)
 const detailForm = reactive({ nickname: '', email: '' })
 
-// TDesign 的 TableProps['columns'] 递归类型过深（TS2589），此处放宽为宽松列定义
+// 列定义保持宽松结构（NaiveTable 封装按 colKey 渲染插槽），避免表格泛型递归过深
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const columns = ref<any[]>([])
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1486,7 +1486,7 @@ async function fetchPlugins() {
       pluginPagination.value.current,
       pluginPagination.value.pageSize,
     )
-    // 后端空列表历史上可能序列化成 null（Go nil slice），TDesign 表格拿到 null 会抛错
+    // 后端空列表历史上可能序列化成 null（Go nil slice），表格拿到 null 会抛错
     plugins.value = page.plugins ?? []
     pluginPagination.value.total = page.total
   } catch (e) {
@@ -1673,7 +1673,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
 <template>
   <div class="mc-admin">
-  <TdConfig>
+  <NaiveConfig>
   <OwnerTransferPanel />
     <header class="mc-admin__header">
       <div class="mc-admin__brand">
@@ -1817,7 +1817,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </UiButton>
         </div>
 
-        <TTable
+        <NaiveTable
           row-key="id"
           :data="users"
           :columns="columns"
@@ -1891,7 +1891,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </UiButton>
             </div>
           </template>
-        </TTable>
+        </NaiveTable>
       </div>
 
       <!-- 群聊管理：面板组件自加载群列表，switchTab 不需要额外拉取 -->
@@ -1901,7 +1901,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
       <div v-if="tab === 'plugins'" class="mc-admin__panel" role="tabpanel">
         <p class="mc-admin__hint">{{ t('admin.pluginHint') }}</p>
-        <TTable
+        <NaiveTable
           row-key="name"
           :data="plugins"
           :columns="pluginColumns"
@@ -1943,7 +1943,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </UiButton>
             </div>
           </template>
-        </TTable>
+        </NaiveTable>
       </div>
 
       <!-- 服务端插件：管理员安装 manifest，为全站提供页面与静态接口 -->
@@ -1982,7 +1982,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </UiButton>
         </div>
 
-        <TTable
+        <NaiveTable
           row-key="id"
           :data="serverPlugins"
           :columns="serverPluginColumns"
@@ -2017,12 +2017,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </UiButton>
             </div>
           </template>
-        </TTable>
+        </NaiveTable>
       </div>
 
       <div v-if="tab === 'audits'" class="mc-admin__panel" role="tabpanel">
         <p class="mc-admin__hint text-placeholder">{{ t('admin.auditHint') }}</p>
-        <TTable
+        <NaiveTable
           row-key="id"
           :data="audits"
           :columns="auditColumns"
@@ -2050,7 +2050,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           <template #ip="{ row }">
             <span class="text-placeholder num">{{ row.ip || '—' }}</span>
           </template>
-        </TTable>
+        </NaiveTable>
       </div>
 
       <div v-if="tab === 'invites'" class="mc-admin__panel" role="tabpanel">
@@ -2872,7 +2872,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
       </div>
       <p v-else class="text-placeholder">{{ t('admin.detailEmpty') }}</p>
     </UiDialog>
-  </TdConfig>
+  </NaiveConfig>
   </div>
 </template>
 
@@ -3266,7 +3266,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
 
 /* 表头回归数据本身：无色带、12px 常规灰字 */
-.mc-admin :deep(.t-table__header th) {
+.mc-admin :deep(.n-data-table th) {
   background: var(--td-bg-color-secondarycontainer);
   color: var(--td-text-color-secondary);
   font-weight: 500;
@@ -3276,28 +3276,28 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 }
 
 
-.mc-admin :deep(.t-table__header th:first-child) {
+.mc-admin :deep(.n-data-table th:first-child) {
   border-top-left-radius: var(--mc-radius-sm);
 }
 
 
-.mc-admin :deep(.t-table__header th:last-child) {
+.mc-admin :deep(.n-data-table th:last-child) {
   border-top-right-radius: var(--mc-radius-sm);
 }
 
 
-.mc-admin :deep(.t-table td) {
+.mc-admin :deep(.n-data-table td) {
   font-variant-numeric: tabular-nums;
   border-bottom-color: var(--mc-hairline);
 }
 
 
-.mc-admin :deep(.t-table__row--hover:hover > td) {
+.mc-admin :deep(.n-data-table-tr:hover td) {
   background: var(--td-bg-color-container-hover);
 }
 
 
-.mc-admin :deep(.t-pagination) {
+.mc-admin :deep(.n-pagination) {
   margin-top: 12px;
 }
 

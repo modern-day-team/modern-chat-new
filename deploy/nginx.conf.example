@@ -26,6 +26,19 @@ server {
     http2 on;
     server_name your-domain.com;
 
+    # ===== HTTP/3（QUIC）=====
+    # 与上面的 TCP 443 共存：同一 server 同时监听 TCP（HTTP/1.1 + HTTP/2）与 UDP（HTTP/3）。
+    # 前置条件：
+    #   1. nginx ≥ 1.25.0 且编译了 ngx_http_v3_module（官方 1.26+ 包默认包含）：
+    #      nginx -V 2>&1 | grep -o with-http_v3_module
+    #      旧版 / 未编译该模块时 nginx 会报 unknown directive "http3"，删掉下面三行即可退回 h2。
+    #   2. 放行 UDP 443（ufw / firewalld / 云安全组），只放 TCP 时浏览器会静默回落 h2。
+    #   3. HTTP/3 只在 HTTPS 下协商，且依赖 TLS 1.3（下方 ssl_protocols 已包含）。
+    listen 443 quic reuseport;
+    # IPv6 服务器可再开一条；没有 IPv6 时打开会 bind 失败，故默认注释：
+    # listen [::]:443 quic reuseport;
+    http3 on;
+
     # ===== TLS 配置 =====
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
@@ -74,6 +87,11 @@ server {
     # 强制后续访问走 HTTPS：后端只有在看到 X-Forwarded-Proto=https 时才会给
     # 会话 cookie 加 Secure，浏览器先被 HSTS 拽回 HTTPS 才能避免 cookie 明文外泄。
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    # 告知浏览器本站在 443/UDP 上提供 HTTP/3（QUIC），浏览器缓存 1 天后自动改用 h3。
+    # 对外端口不是 443 时（如容器 8443:443）把 :443 改成实际的对外端口。
+    # nginx 的 add_header 不跨层级继承：凡是自己声明了 add_header 的 location，
+    # 都要重复这一行，否则那些响应不会通告 h3。
+    add_header Alt-Svc 'h3=":443"; ma=86400' always;
 
     # CSP 模板：**默认注释掉**。插件沙箱用 iframe srcdoc + 内联脚本运行插件代码，
     # srcdoc 会继承父页面 CSP，若 script-src 不含 'unsafe-inline' 插件系统会整体失效。
@@ -97,6 +115,7 @@ server {
         add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
         # 同上：location 内声明了 add_header 就不再继承 server 级头部
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
     }
 
     # 带指纹的静态资源长缓存（正则同时命中官网 /assets/ 和聊天 /app/assets/）
@@ -110,6 +129,7 @@ server {
         add_header Referrer-Policy "no-referrer" always;
         add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
     }
 
     # Service Worker 必须禁用缓存，否则升级后旧 SW 继续生效（web/public/sw.js）
@@ -117,6 +137,7 @@ server {
         add_header Cache-Control "no-cache, no-store, must-revalidate" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
     }
 
     # ===== 对象存储私有空间反代（可选，如启用七牛私有空间）=====
@@ -134,6 +155,9 @@ server {
         # TLS 在 nginx 终止、回源是明文；不传这个头后端会以为请求是 HTTP，
         # 于是登录 cookie 不带 Secure，可被同域 http:// 请求带出。
         proxy_set_header X-Forwarded-Proto $scheme;
+        # 请求关联 ID：用 nginx 内置 $request_id，后端沿用同值写日志与响应头，
+        # 用户报障时给的正是这个值。应用侧会校验格式，带换行/引号的伪造值会被替换。
+        proxy_set_header X-Request-Id $request_id;
         client_max_body_size 2m;   # 插件上传 1MB + 余量
     }
 
@@ -144,6 +168,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
         client_max_body_size 210m;
         proxy_request_buffering off;
     }
@@ -157,6 +182,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
     }
 
     # WebSocket（/ws 握手 + 升级）
@@ -175,6 +201,7 @@ server {
         # 覆盖客户端自带的 XFF：边缘 nginx 只信真实对端地址，避免伪造 IP。
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Request-Id $request_id;
         proxy_read_timeout 300s;   # 心跳 25s，留足余量
         proxy_send_timeout 300s;
     }

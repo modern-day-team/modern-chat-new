@@ -104,3 +104,8 @@ web/dist.old/
 server-examples/**/*.wasm
 server/internal/webui/site/*
 !server/internal/webui/site/.gitkeep
+
+# ===== Playwright（前端 E2E 产物）=====
+web/test-results/
+web/playwright-report/
+web/blob-report/

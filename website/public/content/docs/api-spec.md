@@ -102,18 +102,18 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 |---|---|---|
 | POST `/api/auth/register` | `{username, password, nickname, inviteCode?, email?, emailCode?}` | `{token, user}`（首个注册者 role=admin）。受维护模式（503）、注册开关（403）、邀请码（400）、邮箱验证（400/409/422）约束；邀请码核销失败自动退还名额。开启邮箱验证时 `email`+`emailCode` 必填，验证码核销失败返回 422「验证码错误或已过期」 |
 | POST `/api/auth/email-code` | `{email}` | `{ok:true, cooldownSeconds}`；未开启邮箱验证→400，邮箱已绑定→409，SMTP 不可用→503；同邮箱 60 秒冷却（冷却期内仍 200，返回剩余秒数） |
-| POST `/api/auth/login` | `{username, password}` | `{token, user}`，并下发 `mc_auth` cookie |
+| POST `/api/auth/login` | `{username, password}` | `{token, user}` 并下发 `mc_auth` cookie；账号开启 2FA 时只返回 `{twofa:true, ticket, method}`（`method` 为 `app`/`email`），需继续 `POST /api/auth/2fa/verify` 换登录态 |
 | POST `/api/auth/logout` | — | `{ok:true}`；**免鉴权**（维护模式可用），只清 `mc_auth` cookie；不吊销 JWT、不踢 WS |
 | POST `/api/auth/forgot` | `{email}` | `{ok:true}`（无此邮箱也返回成功；开发期打印重置链接到日志） |
 | POST `/api/auth/reset` | `{token, newPassword}` | `{ok:true}`；`token_version+1` 全端失效 |
 | GET `/api/auth/sso/status` | — | `{enabled}`；**免鉴权**。统一登录（聚合登录中心）是否启用：`SSO_SITE_URL`/`SSO_HUB_URL`/`SSO_CLIENT_ID`/`SSO_CLIENT_SECRET` 都非空才为 `true`；未启用时下列 sso 接口一律 404 |
 | GET `/api/auth/sso/start` | `?redirect=`（站内相对路径） | 302 → 聚合中心授权页；state 由 HMAC 签名 + 一次性 nonce（Cookie 双绑定）防登录 CSRF |
 | GET `/api/auth/sso/callback` | 中心回跳 `?code&state` 或 `?error` | 校验 state → code 换 token → 取资料 → **优先按聚合中心 `sub` 绑定已有账号**（`users.sso_sub`；未绑定时回落用户名（需邮箱一致）/邮箱关联，并把 `sub` 回写绑定）→ 仍无匹配则建号 → 签一次性票据 → 302 回 `SSO_SITE_URL + SSO_APP_BASE + /sso/callback?ticket&redirect` |
-| POST `/api/auth/sso/exchange` | `{ticket}` | `{token, user}`；**免鉴权**，票据一次性、5 分钟有效，用后即废 |
-| POST `/api/auth/2fa/verify` | `{ticket, code}` | `{token, user}`；**免鉴权**。两步验证第二因子：6 位 = TOTP / 邮箱码（按开启方式），8 位十六进制 = 恢复码（单次有效）；每票据最多 5 次；成功签发 JWT + mc_auth cookie |
-| POST `/api/auth/2fa/email-code` | `{ticket}` | `{ok:true, cooldownSeconds}`；**免鉴权**，登录期向本人邮箱发码（60s 冷却） |
-| POST `/api/auth/qr/start` | — | `{token, expiresAt}`；**免鉴权**。桌面端生成扫码会话（5 分钟有效），前端渲染成指向 `/app/qr/<token>` 的二维码 |
-| POST `/api/auth/qr/status` | `{token}` | `{status:"pending"\|"confirmed"\|"expired", token?, user?}`；**免鉴权**，桌面 2.5s 轮询（专用限流 60/min；POST 传 body 防票据进访问日志）。confirmed 时下发桌面端 JWT 一次性消费——首个成功轮询取走，重试拿 expired；确认人被封禁则作废返回 expired |
+| POST `/api/auth/sso/exchange` | `{ticket}` | `{token, user}`；账号开启 2FA 时返回 `{twofa:true, ticket, method}`，需继续 `/api/auth/2fa/verify`；**免鉴权**，票据一次性、5 分钟有效，用后即废 |
+| POST `/api/auth/2fa/verify` | `{ticket, code}` | `{token, user}`；**免鉴权**。两步验证第二因子：6 位 = TOTP / 邮箱码（按开启方式），8 位十六进制 = 恢复码（单次有效）；每票据最多 5 次校验尝试；成功签发 JWT + mc_auth cookie |
+| POST `/api/auth/2fa/email-code` | `{ticket}` | `{ok:true, cooldownSeconds}`；**免鉴权**，登录期向本人邮箱发码（60s 冷却）。只校验票据有效性，不消耗 verify 的 5 次尝试额度 |
+| POST `/api/auth/qr/start` | — | `{token, expiresAt, bind}`；**免鉴权**。桌面端生成扫码会话（5 分钟有效），前端渲染成指向 `/app/qr/<token>` 的二维码；同时向发起方下发 `mc_qr_bind` cookie（浏览器路径），响应体的 `bind` 供 Tauri/原生端在 `status` body 回传 |
+| POST `/api/auth/qr/status` | `{token, bind?}` | `{status:"pending"\|"confirmed"\|"expired", token?, user?, twofa?, ticket?, method?}`；**免鉴权**，桌面 2.5s 轮询（专用限流 60/min；POST 传 body 防票据进访问日志）。发起方绑定校验：`mc_qr_bind` cookie 或 body `bind` 至少一个与 `start` 签发的一致，否则 confirmed 也作废返回 expired。confirmed 时一次性下发桌面端 JWT（首个成功轮询取走，重试拿 expired）；账号开启 2FA 时不带 `token/user`，改回 `{status:"confirmed", twofa:true, ticket, method}`，需继续 `POST /api/auth/2fa/verify {ticket, code}`；确认人被封禁则作废返回 expired |
 | POST `/api/auth/qr/confirm` | `{token}` | `{ok:true}`；**需手机端 JWT**（authed 组）。授权桌面登录；二维码无效/过期→400 |
 | GET `/api/me` | — | `User`（含 email） |
 | GET `/api/me/2fa` | — | `{enabled, method, email}`；本人两步验证状态 |
@@ -251,23 +251,26 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
-#### 3.2.1 端到端加密（E2EE，会话级 opt-in）
-服务端只搬运公钥、口令加密的私钥备份与会话密钥封装，不接触私钥明文与消息正文。消息密文以 content 前缀 `enc1.` 自描述，**消息字段名零变更**；会话 E2EE 开关变化新增下行帧 `e2ee_state`，已同步金样本与两端副本。
+#### 3.2.1 端到端加密（E2EE，默认开启 + 服务端托管会话密钥）
+默认所有会话启用 E2EE（迁移 `0047_e2ee_escrow` 回填既有会话，新会话默认 `e2ee_enabled=1`；管理端全局开关 `e2ee.enabled` 默认开，显式设为 `false` 时全部会话按明文收发）。消息密文以 content 前缀 `enc1.` 自描述，**消息字段名零变更**；会话 E2EE 开关变化广播下行帧 `e2ee_state`，已同步金样本与两端副本。
+
+服务端采用**方案 A 托管会话密钥**：已验证的会话成员调用 `GET /api/e2ee/conversations/:id/key` 直接拿回明文会话密钥 `key`（base64url 32B），换设备/重新登录/群成员变更均无需口令身份或成员间逐人封装；代价是服务端（管理员）凭托管密钥具备解密能力。旧的 X25519 身份密钥与逐成员封装接口继续保留作兼容路径。
 
 | 接口 | 鉴权 | 说明 |
 |---|---|---|
 | PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：公钥为 base64url X25519（解码恰 32 字节），backup 为口令加密的私钥 blob（≤8KB） |
 | GET `/api/e2ee/identity` | 登录 | `{backup, publicKey, registered}`：取自己的私钥备份与已注册公钥（跨设备恢复时校验备份解出的身份） |
 | GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`：批量取公钥（≤500），未注册的缺席 |
-| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, found, fromPublicKey?, wrappedKey?}`：取当前用户的会话密钥封装 |
+| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发托管会话密钥 `key`（base64url 32B，缺失则由服务端生成并封存），同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
 | PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；`fromPublicKey` 必须等于调用者已注册公钥，逐个校验目标是本会话成员（≤500） |
 | PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
 
-- **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话预览固定为 `{content:"", msgType:"encrypted"}`；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
-- **密钥体系**：X25519 身份密钥（私钥仅本地）；口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 加密备份；会话密钥 32B，`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装；消息 `AES-256-GCM(CK,nonce12,aad=mc-e2ee|convId|purpose)`。详见设计文档 §13.28。
+- **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
+- **密钥体系**：会话密钥 32B。方案 A 托管：`AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`，主密钥取 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生）；兼容旧路径：X25519 身份密钥（口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 备份）、`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装。消息加密统一为 `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit`；信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。详见设计文档 §13.28。
+- **客户端接入**：会话收发前先确认开关并取 `key`；发送用 CK 加密后把 `enc1.` 信封放进 `content`（图片/语音/视频/文件消息同样整体加密），加密失败不得降级发明文；接收遇 `enc1.` 解密后再按 `msgType` 渲染，解密失败显示占位；发/收加密媒体消息后把解密出的 `/uploads/` 地址上报 `protected-urls` 防 GC；`e2ee_state` 帧到达时就地更新开关并清理本地会话密钥缓存。
 - **端侧 Agent（P4）**：E2EE 会话拒绝服务端 Agent；客户端本地解密/生成后，把 `{v:1,kind:"agent",agent,text}` 信封用同一 `enc1.` 格式加密，作为普通 `chat` 消息发送。服务端零明文字节，WS/REST 字段不变；代价是服务端无法审计/审批端侧 Agent，旧客户端会看到 JSON。
-- **限制**：无前向保密；群成员变更需持有 CK 的成员重新分发；元数据（成员/时间/msgType/密文长度）对服务端可见；口令丢失不可恢复。
+- **限制**：无前向保密；托管模式下服务端/管理员具备解密能力（后台审查依赖此能力）；元数据（成员/时间/msgType/密文长度）对服务端可见。
 
 #### 3.2.2 Agent 会话运行时（P0）
 
@@ -467,7 +470,7 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 
 - `slog` JSON **双通道**：stdout + `LOG_DIR/app-YYYYMMDD.log`（默认 `logs/`，按天轮转、追加写入）；级别 `LOG_LEVEL`（默认 info）；禁止 fmt.Println
 - **日志保留**：`LOG_RETAIN_DAYS`（默认 15 天）；启动清理一次、之后每小时检查；仅删除 `app-*.log` 且文件名日期超期的文件，不误删其他内容
-- 请求日志（中间件）：`method, path, status, duration_ms, uid, ip`；按结果分级（5xx→error，4xx→warn，慢请求 >500ms→warn 并标 `slow`）
+- 请求日志（中间件）：`request_id, method, path, status, duration_ms, uid, ip`；按结果分级（5xx→error，4xx→warn，慢请求 >500ms→warn 并标 `slow`）。`request_id` 同时通过 `X-Request-Id` 响应头返回；上游已带合法值（`^[A-Za-z0-9._-]{8,64}$`）时沿用，否则生成 32 位十六进制随机值——带换行/引号等字符的上游值会被替换，避免日志注入
 - 安全事件日志（warn）：登录失败（用户名+IP，不记密码）、封禁登录拒绝、限流命中（key/path/ip）、WS Origin 拒绝、WS 握手失败（坏令牌/过期令牌/封禁）、站长封禁/重置密码/插件全局下架
 - 关键业务日志（info）：注册、登录成功、好友申请/同意/拒绝/删除、会话创建/加入/退出/改名/踢人/转让、插件安装/升级/启停/卸载、消息撤回、WS connect/disconnect
 - 消息落库（debug）：conv/msg/sender/类型/字数，**不记录正文**
@@ -566,7 +569,7 @@ server/
 │   ├── service/ bounded/  # mailer / storage / push / backup / updater / 有界异步队列
 │   ├── logx/ metrics/     # 日志轮转 / Prometheus
 │   └── router/            # 全部路由与中间件装配
-├── migrations/            # 0001_init … 0046_agent_workflows（up/down SQL，ExpectedVersion=46）
+├── migrations/            # 0001_init … 0048_password_hash_length（up/down SQL，ExpectedVersion=48）
 ├── tests/integration/     # 集成测试（//go:build integration）
 ├── Dockerfile             # 多阶段构建（含 migrations）
 ├── .env.example

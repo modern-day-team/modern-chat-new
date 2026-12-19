@@ -90,7 +90,9 @@ func New(d Deps) *gin.Engine {
 			"value", d.Cfg.TrustedProxies, "err", err.Error())
 		_ = r.SetTrustedProxies(nil)
 	}
-	r.Use(gin.Recovery(), middleware.Logger())
+	// RequestID 必须在 Logger 之前：日志行要带上同一个关联 ID，
+	// 否则「用户报障 → 捞日志」这一步只能靠时间窗口猜。
+	r.Use(gin.Recovery(), middleware.RequestID(), middleware.Logger())
 	// 跨源（CORS）：按 FRONTEND_URL 白名单放行 Web / 桌面 WebView / 移动 WebView 的
 	// 浏览器来源，预检 OPTIONS 直接 204。必须在路由与限流之前——否则预检会被
 	// 认证接口的 10/min 限流误伤。原生客户端无 Origin，不受影响。

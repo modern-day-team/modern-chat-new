@@ -41,7 +41,7 @@
 - 插件沙箱 + 描述式 UI + 权限白名单 + 上传/URL 安装 + 同名升级 + TypeScript 服务端转译
 - 界面：中 / 英文切换、亮 / 暗 / 跟随系统主题、区域可拖拽调宽与抽屉形态、PWA、桌面通知 / Web Push
 - 运维：维护模式、登录失败锁定、注册邀请码、敏感词、Prometheus 指标、数据库备份、孤儿文件清理
-- **端到端加密（E2EE，会话级可选）**：X25519 身份密钥 + 每会话 AES-256-GCM 对称密钥，服务端只存密文；设计与降级矩阵见 §13.28
+- **端到端加密（E2EE，默认开启）**：每会话 AES-256-GCM 对称密钥（默认启用并由服务端托管，全局开关 `e2ee.enabled` 可关闭），密文以 `enc1.` 信封随消息传输；旧 X25519 身份包装为兼容路径；设计与降级矩阵见 §13.28
 - **登录增强**：两步验证 2FA（TOTP / 邮箱码 / 恢复码，全部登录路径统一接入）、扫码登录、登录会话管理、SSO 聚合登录与站长转让
 - **Agent 运行时**：流式会话 Agent、审计哈希链、内置工具与人类审批、WASM 沙箱 `agentd`、MCP 外部工具源、端侧 Agent（E2EE 会话）、Agent 市场深链与跨会话定时任务（§13.31–§13.40）
 - **消息可靠分发**：`message_outbox` 同事务写入 + 后台 worker 至少一次投递、死信查询与重放、有界异步队列；单实例拓扑决策见 ADR-0001
@@ -61,8 +61,8 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 前端 | Vue 3 + Vite + TS + Pinia + Vue Router | 前后端完全分离 |
-| UI | **UnoCSS + 自研 `components/ui/Ui*`** | 15 个自研 `Ui*` 控件为主力（另有 2 个设置类辅助组件）；`tdesign-vue-next` 仅剩后台表格/页签与认证页表单（见 §2.1） |
-| 图标 | `tdesign-icons-vue-next` | 与 TDesign 同源，与自研控件混用无冲突 |
+| UI | **UnoCSS + 自研 `components/ui/Ui*` + Naive UI** | 15 个自研 `Ui*` 控件为主力（另有 2 个设置类辅助组件）；残余的表单/表格/声明式节点用 `naive-ui`（见 §2.1），TDesign 已移除 |
+| 图标 | 本地 `components/ui/icons.ts` | 24×24 内联 SVG 图标集（39 个），不再依赖外部图标包 |
 | 大列表 | `vue-virtual-scroller` | 消息流虚拟滚动 |
 | 实时 | 原生 WebSocket 封装 | 心跳 + 重连 |
 | 后端 | Go 1.26+ / Gin | `go.mod` 的 `go 1.26.0`；依赖链不允许更低版本 |
@@ -77,27 +77,26 @@
 
 ### 2.1 UI 方案说明
 
-**现状：UnoCSS 原子类 + 自研控件层为主，TDesign 收缩为残余。**
+**现状：UnoCSS 原子类 + 自研 `Ui*` 控件层为主，Naive UI 接管残余的表单/表格/声明式节点；TDesign 已彻底移除（2026-12-19）。**
 
 早期全站使用 `tdesign-vue-next`，但遇到两个实际问题，因此逐步迁移：
 
 1. **样式不可控**：改一个按钮的高度/圆角要覆盖多层 TDesign 内部选择器，且升级时容易失效。
 2. **体积**：TDesign 全量引入时 chunk 达 1,371 kB。
 
-迁移策略是**按风险分批**，每批替换后逐页截图回归，而不是一次性重写：
+迁移分两阶段完成：
 
-| 批次 | 替换内容 | 结果 |
+| 阶段 | 替换内容 | 结果 |
 |---|---|---|
 | A | Button / Input / Tag / Badge | 12 个文件 |
 | B | Dialog / Popup / Drawer | 11 处浮层 |
 | C | Select / Slider / Switch / Checkbox / InputNumber / Tooltip | 14 个文件 |
-| — | **保留 TDesign** | 后台 `TTable`/`TTabs`、认证页 `TForm`/`TFormItem`、`TConfigProvider` |
+| D | 残余组件迁到 Naive UI：认证/找回页 `NForm`/`NFormItem`、后台 `NDataTable`/`NPagination`（封装为 `NaiveTable`）、声明式节点 `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` | 移除 `tdesign-vue-next` 与 `tdesign-icons-vue-next`；图标改为本地 `components/ui/icons.ts` |
 
-**保留部分的理由**：`Table`（排序/筛选/分页/行插槽）与 `Tabs` 自研成本高、收益低，且只在低频的后台页；`TForm` 的校验语义（rules/触发时机）重写风险大于观感收益。
+**关键约束**：
 
-**关键约束**（迁移期与迁移后都必须遵守）：
-
-- **颜色/圆角/字号/动效一律走令牌**：`--td-*`（TDesign 提供的变量，仍作为色板底座）与 `--mc-*`（项目自建的字号、圆角、时长、缓动、阴影、材质）。两套控件吃同一套变量，所以视觉不打架。
+- **颜色/圆角/字号/动效一律走令牌**：`--td-*` 由项目自有的 `assets/tokens.css` 维护（沿用旧前缀，兼容 600+ 处存量样式与插件 `api.theme.apply` 只放行 `--td-*` 的契约），`--mc-*` 是项目自建的字号、圆角、时长、缓动、阴影、材质；Naive UI 的配色由 `components/common/naiveTheme.ts`（`themeOverrides` + `darkTheme`）对齐同一色板。
+- **Naive UI 按需使用**：不 `app.use`；`components/common/NaiveConfig.vue` 只在认证/后台路由提供语言与主题，声明式渲染器在自身异步 chunk 内包一层 `NConfigProvider`，确保聊天首屏入口不预加载组件库。
 - **UnoCSS 的 `/alpha` 修饰对 CSS 变量无效**：需要淡色时用 `uno.config.ts` 里用 `color-mix` 预定义的 `*-soft` / `*-line` 档位，不要写 `bg-success/12`。
 - **自研按钮必须 `border-none`**：`<button>` 自带浏览器默认边框与灰底，暗色下会成为"白圈/白块"。
 - **插件白名单渲染器**（§8.2）走 `components/declarative/`，与主站控件解耦，插件不依赖任何具体组件库。
@@ -155,7 +154,7 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + 后端一键环境
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 版本化 SQL（0001…0046，生产用，ExpectedVersion=46）
+│   ├── migrations/                 版本化 SQL（0001…0048，生产用，ExpectedVersion=48）
 │   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
 │   ├── cmd/server/main.go          入口
@@ -376,7 +375,7 @@ modernchat-new/
 > 密钥由 `JWT_SECRET` 派生（`store/secretbox.go`）——**更换 `JWT_SECRET` 会导致这些值无法解密**。
 > 对外接口永不回显密钥明文，只返回 `hasPass` / `hasSecretKey`；提交时空值表示不修改。
 
-### 0033–0046 新增表与字段（按迁移号索引）
+### 0033–0048 新增表与字段（按迁移号索引）
 
 | 迁移 | 表 / 字段 | 用途 |
 |---|---|---|
@@ -391,6 +390,8 @@ modernchat-new/
 | 0044 | `agent_audits.prev_hash/hash` + `agent_audit_heads` | Agent 审计哈希链 |
 | 0045 | `agent_approvals` | Agent 工具写/外部操作审批 |
 | 0046 | `agent_workflows` | Agent 跨会话定时任务 |
+| 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` 默认值 | 服务端托管会话密钥（E2EE 默认开启） |
+| 0048 | `users.password_hash` 放宽为 `VARCHAR(255)` | 容纳 Argon2id PHC 字符串（约 97 字符）；列宽 60 会截断成永远验不过的值 |
 
 其余新增结构：`messages` 增 `audit_status`/`audit_*`（内容审核异步回调）、`plugin_data`（用户插件账号级 KV）、`templates`/邮件模板等，完整定义以 `server/migrations/` 与 `server/internal/model/` 为准。
 
@@ -719,6 +720,7 @@ type ServerFrame =
 ## 10. 部署
 
 - 前端 `npm run build` → 静态文件由 Nginx 托管；Nginx 反代 `/api` 到 `:8080`，`/ws` 加 `Upgrade`/`Connection` 头（示例：`deploy/nginx.conf.example` 裸机版 / `deploy/nginx.compose.conf` 容器版）。
+- **HTTP/2 / HTTP/3**：TLS 在 nginx 终止，浏览器侧支持 HTTP/2（`http2 on`）与 HTTP/3（`listen 443 quic` + `Alt-Svc: h3`）；回源与 `/ws` 固定 HTTP/1.1（WebSocket 不跑在 h2/h3 上）。QUIC 需要 nginx ≥ 1.26、TLS 1.3 与 UDP 443，见运维手册 §3.4。
 - 本地一键环境：`docker-compose.yml`（MySQL 8 + 后端，首次启动 `MIGRATE=true` 自动建表）。
 - 生产用 `migrations/` 版本化 SQL 建表，不用 AutoMigrate。
 - 生产必须设置 `JWT_SECRET`（release 模式缺省拒绝启动）与 `FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）。
@@ -778,7 +780,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **修复：`FRONTEND_URL` 解析为空导致找回密码 panic**：`FRONTEND_URL=","` 或全空白项时 `FrontendURLs` 为空，`Forgot` 取 `[0]` 越界；现在 `config.Load` 直接返回错误并提示至少配置一个来源。
 
 ### 13.5 多端接入（2026-11-23）
-- **定位**：`Modernchat-new` 是项目组核心项目；`Modernchat-desktop`（Tauri 2）、`Modernchat-mobile`（Flutter）、SSO、Hub 均可独立运行，但都是本项目的组件。新增 `docs/ops/客户端接入指南.md` 作为跨端接入总入口。
+- **定位**：`Modernchat-new` 是项目组核心项目；`Modernchat-desktop`（Tauri 2）、`Modernchat-mobile`（Kuikly/KMP）、SSO、Hub 均可独立运行，但都是本项目的组件。新增 `docs/ops/客户端接入指南.md` 作为跨端接入总入口。
 - **CORS**：新增 `middleware/cors.go`，按 `FRONTEND_URL` 白名单精确回显 `Access-Control-Allow-Origin`（不回 `*`，因带凭据），预检 `OPTIONS` 直接 204；装在限流之前，避免预检被认证接口的 10/min 误伤。与 WS Origin 白名单共用同一配置。
 - **登录会话**：JWT claims 增加 `sid`（128 位随机）；`user_sessions` 表（迁移 0033）只存 sid 不存 token。会话行由 `Auth` / WS 握手**首次见到时 lazy 落库**，因此密码 / 2FA / 扫码 / SSO / 迁移 7 处签发点无需改动；扫码登录的客户端归属也由桌面端首次请求自动带对。老 token 无 sid 时跳过会话校验（兼容存量登录态）。
 - **单设备下线**：`GET /api/me/sessions` 列出各端会话，`DELETE /api/me/sessions/:id` 撤销该 sid 并踢对应 WS（`Hub.KickSession`），不影响其他设备；设置页账号卡片新增会话列表（L3，低频、仅本人）。
@@ -835,7 +837,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **前端状态机**：乐观消息本地 id 改为「时间戳×1000 + 自增序号」，消除同毫秒碰撞；历史上翻增加 20 页上限（`loadMore` 是前置插入，不能复用裁剪最新消息的 `trimMessages`）；`DynamicScrollerItem` 增加 `sizeDependencies`，编辑/表情/撤回后重新测量。
 - **上传与 PWA**：预签名请求加 15s 超时；上传执行进入并发为 3 的全局队列；Service Worker 保留上一版缓存，避免长开页面懒加载 chunk 404；插件深链等待 iframe `addPage` 注册后再判定 notFound。
 - **文案与安全**：vue-i18n 字面 `|` 统一用 `{'|'}` 转义，回退语言固定 `zh-CN`；登录 / 2FA / SSO 回流统一 `safeRedirect` 站内白名单；令牌审计改为退出码 1 的真实门禁，上传卡片 / 后台进度条硬编码颜色改走 `--td-*` / `--mc-*` 令牌。
-- **包体**：聊天页低频面板改异步组件，Vite 不再强制合并 TDesign 大 chunk；`npm test` 固定 `--pool=forks` 以兼容 Node 26。
+- **包体**：聊天页低频面板改异步组件，第三方组件库大 chunk 不再强制合并；`npm test` 固定 `--pool=forks` 以兼容 Node 26。
 - **跨端契约**：新增 `scripts/check-contracts.mjs`，CI 校验 `contracts/*.sha256`（LF 归一化）、REST 版本样本与 CHANGELOG 一致、WS 帧类型存在于 `proto.ts`；金样本版本同步到 0.13.0。
 - **CI / 发版**：AI 审查缺密钥时 fail-closed；集成测试在 `DB_DSN` / `CI` 环境下连接失败直接 FAIL；Release 强制 tag 版本号等于 CHANGELOG 基准，增加 `concurrency` 与按 tag 精确资产列表；官网 i18n 特殊字符自检进 CI。
 - **运维脚本**：`update-release.sh` 支持指定 tag 并输出版本对比；`install.sh` 强制校验 sha256 与执行位、备份 nginx 配置；Markdown 纳入预压缩并由 nginx `text/markdown` 提供；插件同步校验能发现残留副本；文档站补齐旧站迁移方案与邮件模板目录镜像。
@@ -853,7 +855,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **全类型直传**：预签名白名单从 `image/file` 扩展到 `audio/sticker/video`；`presignKindMax` 与 `validatePresign` 使用各类型的后台上限（表情固定 2 MB），支持 mp4 / webm / mov / mp3 / m4a / aac / ogg / opus / wav 等扩展名。
 - **跨域直传**：预签名 PUT 不再携带站点 Cookie（`withCredentials=false`），避免对象存储 CORS 因 credentials 预检失败而回退到业务服务器；multipart 仍保留 Cookie 与鉴权。
 - **CDN 域名**：`storage.publicBase` 作为消息中的公开文件地址；后台未填协议时自动补 `https://`，留空才回退 Endpoint/Bucket。后台文案改为「CDN 加速域名」。
-- **上传小窗主题**：`UploadProgressStack` 的容器色 / 文字色 / 边框全部走 TDesign 令牌并补深色主题兜底，不再在亮色界面出现固定深色卡片。
+- **上传小窗主题**：`UploadProgressStack` 的容器色 / 文字色 / 边框全部走设计令牌并补深色主题兜底，不再在亮色界面出现固定深色卡片。
 - **后台角色边界**：前端只在当前账号为站长时展示「设为 / 取消管理员」；后端 `SetRole` 继续强制站长专属。
 - **管理员编辑用户资料**：新增 `PUT /api/admin/users/:id`，仅允许改昵称与邮箱；邮箱唯一、改后清除已验证标记；非站长不能编辑管理员 / 站长资料。详情弹窗新增编辑表单。
 
@@ -954,13 +956,14 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **预签名直传限长**：`Presigner` 新增 `PresignPost`，用 minio `PostPolicy.SetContentLengthRange(1, 类型上限)` 签 POST 表单；handler 在保留旧 PUT `uploadUrl` 的同时返回 `postUrl` / `postFields`，前端优先 POST multipart，签名失败则回退 multipart，不再回退无长度约束的 PUT。旧客户端仍走 PUT，但新前端与服务端同发时已闭合该风险。
 - **不变式**：REST 响应形状、错误文案与已发布契约不变；仅收紧权限与边界校验。
 
-### 13.28 端到端加密 E2EE（会话级可选，2026-12-13）
-**定位与威胁模型**：防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS 仍可在解锁状态下读取内存中的身份私钥）。本机不再明文持久化私钥，改用口令加密 blob + IndexedDB，降低静态窃取与旧 `localStorage` 副本泄露风险。E2EE 是**会话级 opt-in**：默认关闭，用户主动开启后该会话新消息走密文，历史明文消息不追溯加密。
+### 13.28 端到端加密 E2EE（会话级，2026-12-13；2026-12-16 起默认开启 + 服务端托管会话密钥）
+**定位与威胁模型**：设计目标为防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS 仍可在解锁状态下读取内存中的身份私钥）。本机不再明文持久化私钥，改用口令加密 blob + IndexedDB，降低静态窃取与旧 `localStorage` 副本泄露风险。2026-12-16 起调整为**默认开启**：新会话默认 `e2ee_enabled=1`，迁移 `0047_e2ee_escrow` 回填存量会话，管理端全局开关 `e2ee.enabled` 默认开。同时在原 X25519 身份密钥 + 逐成员包装（下文「兼容路径」）之外新增**方案 A 服务端托管会话密钥**：`GET /api/e2ee/conversations/:id/key` 对已验证成员直接返回明文 CK（`key`），换设备/新成员无需口令身份或逐人重发；此时服务端（管理员）凭托管密钥具备解密能力，后台群聊审查即依赖该能力。
 
 **密钥体系（实用版，非 Signal 双棘轮）**
-- **身份密钥 IK**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
-- **会话密钥 CK**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥，本地存 `mc_e2ee_ck_<convId>`。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
-- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。
+- **方案 A 托管 CK**：每个会话一把 32B 随机 AES-256 密钥，以 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`；主密钥取环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），格式为 32 字节 base64/hex。成员取钥时解封返回 `key`（base64url 无填充）；首次缺失时由服务端生成并封存。
+- **身份密钥 IK（兼容旧路径）**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
+- **会话密钥 CK（兼容旧路径）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥，本地存 `mc_e2ee_ck_<convId>`。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
+- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
 
 **服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
 | 能力 | 行为 |
@@ -976,7 +979,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 **已知限制（明确不做）**
 - 无前向保密 / 双棘轮：CK 泄露可解该会话全部历史；换设备靠恢复口令重新分发。
-- 群成员变更后，需任一在群且持有 CK 的成员为新人补发 wrappedCK。
+- 群成员变更：托管模式下新成员直接从 `GET /api/e2ee/conversations/:id/key` 取托管 CK，无需补发；兼容旧路径需任一在群且持有 CK 的成员为新人补发 wrappedCK。
 - 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
 - 解锁后私钥在内存中，XSS 仍可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。本地持久化已改为口令加密 blob，刷新后需重新解锁。
 - 备份 blob 仅恢复时用，口令离线派生，服务端无口令无法解密；口令丢失不可恢复。
@@ -1157,3 +1160,23 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **失败口径**：空串、畸形 PHC、版本不兼容一律返回 `ErrInvalidHash` 并按不匹配处理，不 panic、不回退明文比较；`m=0` / `p=0` 这类会让 `argon2.IDKey` panic 的参数在解析阶段就挡掉。
 - **不变式（勿退化）**：旧站迁移仍原样保留 `$2y$` bcrypt 哈希（只是校验入口换成 `passhash`），不能改成"迁移时重算"——迁移进程拿不到旧站明文。
 - **验证**：`passhash` 单测覆盖往返、盐随机、bcrypt 兼容与待升级标记、参数变更检测、10 种畸形哈希、Dummy 稳定性；`service` 的迁移单测改为断言"bcrypt 原样复制且可校验、明文转 Argon2id、空口令占位不可用空密码登录"；`go build ./...`、`go vet ./...`、`go test ./...` 全绿。
+
+### 13.47 Web 端 UI 组件库由 TDesign 全面切换为 Naive UI（2026-12-19）
+
+- **动机**：前几批已把按钮 / 输入 / 浮层 / 选择器等主力控件迁到自研 `Ui*`，TDesign 仅剩认证页 `TForm`、后台 `TTable`、语言/主题 `ConfigProvider`、声明式节点与图标包；但依赖本身仍在（样式全量引入、图标包独立、配置组件两套主题体系），且腾讯组件库的既定迁移目标为 Naive UI。
+- **依赖替换**：移除 `tdesign-vue-next` 与 `tdesign-icons-vue-next`，引入 `naive-ui`（2.45.3）。不再引入任何 TDesign 样式文件。
+- **设计令牌自有化**：新增 `web/src/assets/tokens.css`，由项目自行持有完整亮/暗两套 `--td-*` 变量（色板、字号、圆角、尺寸）。保留旧前缀是为了 600+ 处存量样式、`uno.config.ts` 映射与插件主题 API（`ui:theme` / `api.theme.apply` 只放行 `--td-*`）零改动；`components/common/naiveTheme.ts` 通过 `themeOverrides` + `darkTheme` 把 Naive UI 的通用色值对齐同一色板。
+- **认证/找回表单**：`TForm/TFormItem` → `NForm/NFormItem`，规则改为 Naive 的 `FormRules`（确认密码用 `validator` 返回 `Error`），提交统一 `validate()` 后执行；紧凑布局下收紧 `NFormItem` 反馈区默认 24px 的最小高度，注册密码提示改为表单项内说明文案。
+- **后台表格**：新增 `components/ui/NaiveTable.vue`（`NDataTable` + `NPagination`），兼容原有 `colKey/title/width` 列定义、具名单元格插槽、`pagination` + `page-change` 与 `row-click` 语义，后台用户/插件/服务端插件/审计与群组管理五张表零模板改写；深色/亮色表头与悬停样式改用 `.n-data-table` 选择器。
+- **声明式 UI 节点**：`button/input/textarea/checkbox/switch/divider` 改用 Naive 控件（文本域走 `NInput type="textarea"`，开关文案以 `label` 包裹），`DeclarativeSelect.vue` 懒加载 `NSelect` 并在失败时回退原生 `select`；渲染器在自身异步 chunk 内包 `NConfigProvider`，语言与明暗跟随 `prefs`，不进入聊天首屏入口包。
+- **配置与图标**：`TdConfig.vue` / `i18n/tdesign.ts` 改为 `NaiveConfig.vue`（仅包裹认证、后台路由）；39 个图标改为 `components/ui/icons.ts` 的本地内联 SVG（导出名不变，支持 `size` 与透传属性），零外部图标依赖。
+- **文档同步**：README / AGENTS / 前端技术方案 / UI 设计方案 / 插件令牌口径（`--td-*` 仍为唯一允许插件改写的令牌前缀）一并更新，官网中文与英文镜像同步。
+- **验证**：`vue-tsc --build` 通过；`oxlint` 0 警告、`eslint` 0 问题；Vitest 33 文件 309 用例全过；生产构建通过，入口 `index` chunk 5.35 KB gzip，Naive UI 仅随认证/后台/声明式异步 chunk 分包，聊天首屏入口不加载组件库。
+
+### 13.48 三端同步开发：门禁对齐、契约一致与 E2EE 行为收敛（2026-12-19）
+
+- **背景**：核心 `main` 推进到 `0.14.x`（扫码 `bind`、2FA、默认 E2EE、Agent 流式与工具审批），桌面端与移动端此前停留在各自旧基线；本轮按「门禁 → 文档/契约 → 功能 parity」顺序对齐三端。
+- **门禁对齐**：桌面端补入与核心一致的 `AI PR Review`（Gatekeeper 0.9.2 / sensenova-6.9-flash，仅 critical 阻断）、`Merge Authorization`、`Delete Merged Branch` 工作流与 `.gatekeeper.yml` / `docs/collaboration/代码审查技能.md`；移动端审查工作流由 Gatekeeper 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash。两端仓库需管理员配置变量 `DEVELOPERS` 与密钥 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY`（值与核心一致，不进仓库文件），否则门禁 fail-closed 属预期行为，已在各自 README 记录。
+- **契约一致**：三仓 WS 金样本指纹均为 `726df610…`（2026-12-15 版），desktop `contracts/ws-frames.json` 与 mobile `test/fixtures/contracts/ws_frames.json` 与核心逐字节一致。
+- **能力矩阵更新**：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui（原 Vue 3 已全量迁移），Agent 流式气泡与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入，H5 E2EE 改为 WebCrypto 真加解密（原占位），扫码确认支持相机扫描；两端 E2EE 解密重试与 pending 态按核心 #181–#184 口径收敛（见《客户端接入指南》）。
+- **自动合并**：三仓统一走「分支 + PR → CI/AI 审查全绿 → 原生 auto-merge squash」，AI 不手动 approve / merge。
