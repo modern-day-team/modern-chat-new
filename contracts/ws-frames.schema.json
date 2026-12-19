@@ -1,0 +1,1472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modern-day-team.github.io/modern-chat-new/contracts/ws-frames.schema.json",
+  "title": "ModernChat WS 帧契约 schema",
+  "description": "逐帧校验 contracts/ws-frames.json 的结构：oneOf + type 常量做判别，additionalProperties=false 保证「样本里出现了文档没写的字段」也会被抓住。真源仍是 web/src/types/proto.ts，改协议时先改 proto.ts，再同步本 schema 与样本。注意 read / typing / recall / reaction 四个 type 在两个方向形状不同，因此客户端定义统一 C_ 前缀、服务端 S_ 前缀，不能共用一个命名空间。",
+  "type": "object",
+  "required": [
+    "meta",
+    "clientToServer",
+    "serverToClient"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "meta": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "protocolDoc": {
+          "type": "string"
+        },
+        "protocolVersion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updated": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "protocolVersion"
+      ],
+      "additionalProperties": false
+    },
+    "clientToServer": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/ClientFrame"
+      }
+    },
+    "serverToClient": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/ServerFrame"
+      }
+    }
+  },
+  "$defs": {
+    "ClientFrame": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/C_chat"
+        },
+        {
+          "$ref": "#/$defs/C_typing"
+        },
+        {
+          "$ref": "#/$defs/C_read"
+        },
+        {
+          "$ref": "#/$defs/C_recall"
+        },
+        {
+          "$ref": "#/$defs/C_edit"
+        },
+        {
+          "$ref": "#/$defs/C_reaction"
+        },
+        {
+          "$ref": "#/$defs/C_delivered"
+        },
+        {
+          "$ref": "#/$defs/C_call_invite"
+        },
+        {
+          "$ref": "#/$defs/C_call_accept"
+        },
+        {
+          "$ref": "#/$defs/C_call_reject"
+        },
+        {
+          "$ref": "#/$defs/C_call_offer"
+        },
+        {
+          "$ref": "#/$defs/C_call_answer"
+        },
+        {
+          "$ref": "#/$defs/C_call_ice"
+        },
+        {
+          "$ref": "#/$defs/C_call_hangup"
+        },
+        {
+          "$ref": "#/$defs/C_agent_invoke"
+        },
+        {
+          "$ref": "#/$defs/C_agent_cancel"
+        },
+        {
+          "$ref": "#/$defs/C_agent_approve"
+        },
+        {
+          "$ref": "#/$defs/C_ping"
+        }
+      ]
+    },
+    "ServerFrame": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/S_message"
+        },
+        {
+          "$ref": "#/$defs/S_recall"
+        },
+        {
+          "$ref": "#/$defs/S_message_update"
+        },
+        {
+          "$ref": "#/$defs/S_reaction"
+        },
+        {
+          "$ref": "#/$defs/S_message_delivered"
+        },
+        {
+          "$ref": "#/$defs/S_message_admin_deleted"
+        },
+        {
+          "$ref": "#/$defs/S_read"
+        },
+        {
+          "$ref": "#/$defs/S_typing"
+        },
+        {
+          "$ref": "#/$defs/S_presence"
+        },
+        {
+          "$ref": "#/$defs/S_user_change"
+        },
+        {
+          "$ref": "#/$defs/S_conv_change"
+        },
+        {
+          "$ref": "#/$defs/S_e2ee_state"
+        },
+        {
+          "$ref": "#/$defs/S_agent_start"
+        },
+        {
+          "$ref": "#/$defs/S_agent_delta"
+        },
+        {
+          "$ref": "#/$defs/S_agent_end"
+        },
+        {
+          "$ref": "#/$defs/S_agent_tool_call"
+        },
+        {
+          "$ref": "#/$defs/S_agent_approval"
+        },
+        {
+          "$ref": "#/$defs/S_agent_error"
+        },
+        {
+          "$ref": "#/$defs/S_kicked"
+        },
+        {
+          "$ref": "#/$defs/S_call_incoming"
+        },
+        {
+          "$ref": "#/$defs/S_call_accepted"
+        },
+        {
+          "$ref": "#/$defs/S_call_rejected"
+        },
+        {
+          "$ref": "#/$defs/S_call_busy"
+        },
+        {
+          "$ref": "#/$defs/S_call_ended"
+        },
+        {
+          "$ref": "#/$defs/S_call_offer"
+        },
+        {
+          "$ref": "#/$defs/S_call_answer"
+        },
+        {
+          "$ref": "#/$defs/S_call_ice"
+        },
+        {
+          "$ref": "#/$defs/S_pong"
+        },
+        {
+          "$ref": "#/$defs/S_error"
+        },
+        {
+          "$ref": "#/$defs/S_server_restart"
+        }
+      ]
+    },
+    "C_chat": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "chat"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientMsgId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string"
+        },
+        "msgType": {
+          "type": "string"
+        },
+        "replyToId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "forwarded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "convId",
+        "clientMsgId",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "C_typing": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "typing"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId"
+      ],
+      "additionalProperties": false
+    },
+    "C_read": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "read"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "upToId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "upToId"
+      ],
+      "additionalProperties": false
+    },
+    "C_recall": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "recall"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "messageId"
+      ],
+      "additionalProperties": false
+    },
+    "C_edit": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "edit"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "messageId",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "C_reaction": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "reaction"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "enum": [
+            "set",
+            "remove"
+          ]
+        }
+      },
+      "required": [
+        "messageId",
+        "emoji",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "C_delivered": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "delivered"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "messageId"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_invite": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.invite"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toUserId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mediaType": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "callId",
+        "toUserId",
+        "mediaType"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_accept": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.accept"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_reject": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.reject"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_offer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.offer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sdp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "sdp"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_answer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.answer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sdp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "sdp"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_ice": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.ice"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "candidate"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_hangup": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.hangup"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "C_agent_invoke": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent.invoke"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agentId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientMsgId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "convId",
+        "agentId",
+        "clientMsgId",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "C_agent_cancel": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent.cancel"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "runId"
+      ],
+      "additionalProperties": false
+    },
+    "C_agent_approve": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent.approve"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "approvalId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decision": {
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        }
+      },
+      "required": [
+        "convId",
+        "approvalId",
+        "decision"
+      ],
+      "additionalProperties": false
+    },
+    "C_ping": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "ping"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "S_message": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "message"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "from": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "nickname": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "user",
+                "agent"
+              ]
+            },
+            "agentId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "avatarColor": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "content": {
+          "type": "string"
+        },
+        "msgType": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "pluginPayload": {},
+        "clientMsgId": {
+          "type": "string"
+        },
+        "replyToId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replyTo": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "senderId": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "senderNickname": {
+              "type": "string"
+            },
+            "msgType": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            },
+            "isRecalled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "senderId",
+            "senderNickname",
+            "msgType",
+            "content",
+            "isRecalled"
+          ],
+          "additionalProperties": false
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "forwarded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "convId",
+        "from",
+        "content",
+        "msgType",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "S_recall": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "recall"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recalledAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messageId",
+        "convId"
+      ],
+      "additionalProperties": false
+    },
+    "S_message_update": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "message_update"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "content": {
+          "type": "string"
+        },
+        "editedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "convId",
+        "content",
+        "editedAt"
+      ],
+      "additionalProperties": false
+    },
+    "S_reaction": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "reaction"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 1
+        },
+        "userId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "action": {
+          "enum": [
+            "set",
+            "remove"
+          ]
+        },
+        "before": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "messageId",
+        "convId",
+        "emoji",
+        "userId",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "S_message_delivered": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "message_delivered"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "userId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "messageId",
+        "convId",
+        "userId"
+      ],
+      "additionalProperties": false
+    },
+    "S_message_admin_deleted": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "message_admin_deleted"
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "messageId",
+        "convId"
+      ],
+      "additionalProperties": false
+    },
+    "S_read": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "read"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "userId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "upToId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "userId",
+        "upToId"
+      ],
+      "additionalProperties": false
+    },
+    "S_typing": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "typing"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "userId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "userId"
+      ],
+      "additionalProperties": false
+    },
+    "S_presence": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "presence"
+        },
+        "userId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "online": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "userId",
+        "online"
+      ],
+      "additionalProperties": false
+    },
+    "S_user_change": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "user_change"
+        },
+        "userId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nickname": {
+          "type": "string"
+        },
+        "avatar": {
+          "type": "string"
+        },
+        "avatarColor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "userId",
+        "nickname",
+        "avatar",
+        "avatarColor"
+      ],
+      "additionalProperties": false
+    },
+    "S_conv_change": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "conv_change"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "meta": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "convId"
+      ],
+      "additionalProperties": false
+    },
+    "S_e2ee_state": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "e2ee_state"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "byUserId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "enabled",
+        "byUserId"
+      ],
+      "additionalProperties": false
+    },
+    "S_agent_start": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_start"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agentId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientMsgId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seq": {
+          "const": 0
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "convId",
+        "runId",
+        "agentId",
+        "clientMsgId",
+        "seq",
+        "startedAt"
+      ],
+      "additionalProperties": false
+    },
+    "S_agent_delta": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_delta"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "convId",
+        "runId",
+        "seq",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "S_agent_end": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_end"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "convId",
+        "runId",
+        "messageId",
+        "seq",
+        "endedAt"
+      ],
+      "additionalProperties": false
+    },
+    "S_agent_tool_call": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_tool_call"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tool": {
+          "type": "string"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "argsSummary": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "approvalId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "runId",
+        "tool",
+        "risk",
+        "argsSummary",
+        "seq"
+      ],
+      "additionalProperties": false
+    },
+    "S_agent_approval": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_approval"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "approvalId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "timeout",
+            "canceled"
+          ]
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "convId",
+        "runId",
+        "approvalId",
+        "status",
+        "seq"
+      ],
+      "additionalProperties": false
+    },
+    "S_agent_error": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "agent_error"
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agentId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientMsgId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "messageId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "convId",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "S_kicked": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "kicked"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_incoming": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.incoming"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fromUserId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fromSid": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mediaType": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        },
+        "nickname": {
+          "type": "string"
+        },
+        "avatar": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "fromUserId",
+        "fromSid",
+        "mediaType"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_accepted": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.accepted"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fromSid": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId",
+        "fromSid"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_rejected": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.rejected"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_busy": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.busy"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_ended": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.ended"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_offer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.offer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sdp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "sdp"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_answer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.answer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sdp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "sdp"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_ice": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.ice"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "candidate"
+      ],
+      "additionalProperties": false
+    },
+    "S_pong": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "pong"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "S_error": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "clientMsgId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "S_server_restart": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "server_restart"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
