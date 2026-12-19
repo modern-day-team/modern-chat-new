@@ -55,17 +55,15 @@ func (u *Updater) runBootstrap() {
 		return
 	}
 
-	// 1) 源码：目录里没有源码时克隆；有源码但缺 .git 时初始化为上游跟踪仓库。
-	u.log("==> 准备源码目录：%s", srcDir)
-	if _, err := u.prepareSourceRepo(); err != nil {
+	// 1) 源码：一次性工作区克隆 main；不在安装目录的源码仓库里 git fetch/reset。
+	u.log("==> 准备源码更新工作区")
+	work, err := u.newSourceWorkspace()
+	if err != nil {
 		u.fail("%v", err)
 		return
 	}
-	if dirExists(filepath.Join(srcDir, ".git")) && u.GitURL() != "" {
-		if _, err := u.refreshSourceRepo(srcDir); err != nil {
-			u.log("!! 同步远端失败，按本地源码继续：%v", err)
-		}
-	}
+	defer u.cleanupSourceWorkspace(work)
+	srcDir = filepath.Join(work, "src")
 
 	// 2) 工具链：缺 Go / Node.js 时通过 apt 安装。
 	u.mu.Lock()

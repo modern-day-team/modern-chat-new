@@ -430,7 +430,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
         const release = await takeDecryptSlot(signal)
         if (!release) return null
         try {
-          if (epoch !== runtimeEpoch) return null
+          if (epoch !== runtimeEpoch || signal.aborted) return null
           const ok = await ensureKey(convId)
           if (epoch !== runtimeEpoch || signal.aborted) return null
           if (ok && convKeys.value[convId]) {
@@ -466,6 +466,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 登出清理全部内存密钥（本机加密 blob 保留，下次登录解锁）。 */
   function resetRuntime() {
     runtimeEpoch += 1
+    runtimeAbort.abort()
+    runtimeAbort = new AbortController()
     identity.value = null
     convKeys.value = {}
     enabled.value = {}
