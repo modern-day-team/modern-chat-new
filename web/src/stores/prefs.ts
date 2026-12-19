@@ -157,9 +157,6 @@ export const usePrefsStore = defineStore('prefs', () => {
     return persistVideoAutoLoad()
   }
 
-  function resetVideoAutoLoad(): boolean {
-    return setVideoAutoLoad(VIDEO_AUTOLOAD_DEFAULTS)
-  }
 
   const resolvedTheme = computed<'light' | 'dark'>(() =>
     theme.value === 'auto' ? (systemDark.value ? 'dark' : 'light') : theme.value,
@@ -376,7 +373,6 @@ export const usePrefsStore = defineStore('prefs', () => {
     appBgImage,
     videoAutoLoad,
     setVideoAutoLoad,
-    resetVideoAutoLoad,
     init,
     setLang,
     toggleLang,

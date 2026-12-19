@@ -1299,7 +1299,6 @@ export default {
     videoAutoLoadWarningTitle: 'Large video auto-load limit',
     videoAutoLoadWarningBody: 'The automatic video loading size you set is very large and may use a lot of memory. Do you want to continue?',
     videoAutoLoadContinue: 'Continue with this setting',
-    videoMemoryRecovered: 'Warning: This page reached the memory limit. Automatic video loading has been turned off and its size limit reset to {size} MB. We appreciate your understanding.',
     appBackgroundHint: 'Applies to every page; this browser only',
     appBgColor: 'Background color',
     appBgPattern: 'Background pattern',
