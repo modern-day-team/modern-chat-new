@@ -922,6 +922,14 @@ export const useConversationsStore = defineStore('conversations', () => {
   async function resend(msg: Message) {
     msg.pending = true
     msg.failed = false
+    let wire: string
+    try {
+      wire = await wireContent(msg.conversationId, msg.content, 'msg')
+    } catch {
+      msg.pending = false
+      msg.failed = true
+      return
+    }
     const sent = sendFrame({
       type: 'chat',
       convId: msg.conversationId,
@@ -929,7 +937,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       // 必须带上 msgType：否则重发图片/语音会被后端按默认 text 处理，
       // 变成一条内容是 URL 的文本消息
       msgType: msg.msgType,
-      content: await wireContent(msg.conversationId, msg.content, 'msg'),
+      content: wire,
       // 转发标记同理，丢了就变成普通消息
       forwarded: msg.forwarded,
       // 引用与 @ 同样要带上：否则重发后本地气泡仍挂引用块，
@@ -1104,6 +1112,8 @@ export const useConversationsStore = defineStore('conversations', () => {
         // 断线期间积压超过一页时，仅拉最新页会漏消息：按服务端已读游标补齐
         const conv = convById(id)
         if (needsBackfill(conv)) await catchUp(id)
+        // 上面都是 await：期间用户可能已切到别的会话，不能把原会话未读误清。
+        if (currentConvId.value !== id) return
         void syncAgentRuns(id)
         markRead(id)
       }
@@ -1763,21 +1773,35 @@ export const useConversationsStore = defineStore('conversations', () => {
       for (const m of trimMessages(list)) unindexMsg(m)
       // E2EE：多端场景本端未发过、别的端发的消息回显为密文，异步解密回填；
       // 本端刚发的乐观消息本就是明文，confirmed.content 是密文时也会在这里解开。
-      if (!pending && isCipher(confirmed.content)) {
+      const ownCipher = isCipher(confirmed.content)
+      if (!pending && ownCipher) {
         decryptIncoming(convId, confirmed.content, (plain) => {
           confirmed.content = plain
           const cc = convById(convId)
-          if (cc && cc.lastMessageId === frame.id) cc.lastMessagePreview = isCipher(plain) ? '' : plain
-        }, '')
+          if (cc && cc.lastMessageId === frame.id) {
+            cc.lastMessagePreview = isCipher(plain) ? '' : plain
+            cc.lastMessageType = isCipher(plain) ? 'encrypted' : frame.msgType
+          }
+        }, confirmed.content)
       }
       // 发送者本端不会收到「纯新消息」的 conv_change，列表摘要只能在这里更新；
       // 漏更新会出现「消息已发出，但会话列表的预览与时间还是上一条」。
+      // E2EE 回显的 frame.content 是 enc1. 密文：列表预览用本地明文（pending），
+      // 无法立即解密时先标成加密消息，绝不让密文直接进入侧栏预览。
       const sentConv = convById(convId)
       if (sentConv) {
         sentConv.lastMessageId = frame.id
         sentConv.lastMessageAt = frame.createdAt
-        sentConv.lastMessagePreview = frame.content
-        sentConv.lastMessageType = frame.msgType
+        if (pending) {
+          sentConv.lastMessagePreview = isCipher(pending.content) ? '' : pending.content
+          sentConv.lastMessageType = isCipher(pending.content) ? 'encrypted' : frame.msgType
+        } else if (ownCipher) {
+          sentConv.lastMessagePreview = ''
+          sentConv.lastMessageType = 'encrypted'
+        } else {
+          sentConv.lastMessagePreview = frame.content
+          sentConv.lastMessageType = frame.msgType
+        }
         reorderConversation(convId)
       }
       // 不要把发送水位直接写成 frame.id：该会话此前可能还有未读（例如把消息
@@ -1810,12 +1834,18 @@ export const useConversationsStore = defineStore('conversations', () => {
     indexMsg(convId, list[list.length - 1])
     for (const m of trimMessages(list)) unindexMsg(m)
     const newMsg = list[list.length - 1]!
-    if (isCipher(newMsg.content)) {
+    const incomingCipher = isCipher(newMsg.content)
+    if (incomingCipher) {
+      // 解密失败时保留原始密文（fallback = 原文），不能把消息正文覆盖成空串；
+      // 否则密钥恢复后也无法重新解密，消息永久空白。
       decryptIncoming(convId, newMsg.content, (plain) => {
         applyPlainToMessage(newMsg, plain)
         const c2 = convById(convId)
-        if (c2 && c2.lastMessageId === frame.id) c2.lastMessagePreview = isCipher(plain) ? '' : plain
-      }, '')
+        if (c2 && c2.lastMessageId === frame.id) {
+          c2.lastMessagePreview = isCipher(plain) ? '' : plain
+          c2.lastMessageType = isCipher(plain) ? 'encrypted' : frame.msgType
+        }
+      }, newMsg.content)
     }
 
     const conv = convById(convId)
@@ -1826,10 +1856,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (conv) {
       conv.lastMessageId = frame.id
       conv.lastMessageAt = frame.createdAt
-      conv.lastMessagePreview = frame.content
+      conv.lastMessagePreview = incomingCipher ? '' : frame.content
       // 类型必须同步：列表预览靠 lastMessageType 把图片/语音/视频换占位文案，
       // 漏更新会在收到媒体消息后短暂显示一串 /uploads/... 地址
-      conv.lastMessageType = frame.msgType
+      conv.lastMessageType = incomingCipher ? 'encrypted' : frame.msgType
       if (!autoRead) conv.unreadCount += 1
       reorderConversation(convId)
       // 单聊：收到即回送达回执，发送方据此显示「已送达」

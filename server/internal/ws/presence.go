@@ -69,10 +69,17 @@ func (h *Hub) relatedUsers(uid uint) []uint {
 			return e.ids
 		}
 	}
-	out, _ := h.relatedFlights.Do(uid, func() ([]uint, error) {
-		return h.computeRelatedUsers(uid), nil
-	})
-	h.relatedCache.Store(uid, &relatedEntry{ids: out, at: time.Now()})
+	for attempt := 0; attempt < 2; attempt++ {
+		epoch := h.relatedEpoch.Load()
+		out, _ := h.relatedFlights.Do(uid, func() ([]uint, error) {
+			return h.computeRelatedUsers(uid), nil
+		})
+		if h.relatedEpoch.Load() == epoch {
+			h.relatedCache.Store(uid, &relatedEntry{ids: out, at: time.Now()})
+			return out
+		}
+	}
+	out := h.computeRelatedUsers(uid)
 	return out
 }
 
@@ -105,6 +112,7 @@ func (h *Hub) computeRelatedUsers(uid uint) []uint {
 
 // InvalidateRelated 好友关系变化后失效双方的相关受众缓存（Notifier 接口）。
 func (h *Hub) InvalidateRelated(userID, friendID uint) {
+	h.relatedEpoch.Add(1)
 	h.relatedCache.Delete(userID)
 	if friendID != 0 {
 		h.relatedCache.Delete(friendID)

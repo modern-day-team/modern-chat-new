@@ -153,6 +153,11 @@ func validateEmail(s string) string {
 //
 // 所有 handler 的「未预期错误」都走这里，避免把底层错误文本回显给客户端。
 func internal(c *gin.Context, err error) {
+	if err == nil {
+		// 调用方常见写法 if err != nil || u == nil { httpx.Internal(c, err) }：
+		// u == nil 时 err 为 nil，直接 err.Error() 会 panic。
+		err = errors.New("unknown error (nil error passed to Internal)")
+	}
 	slog.Error("internal error", "path", c.Request.URL.Path, "err", err.Error())
 	fail(c, http.StatusInternalServerError, "服务器开小差了，请稍后再试")
 }

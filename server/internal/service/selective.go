@@ -146,11 +146,11 @@ func (u *Updater) compareChangedFiles(ctx context.Context, base, head string) ([
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Compare 请求失败：%w", err)
+		return nil, fmt.Errorf("请求 compare 接口失败：%w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Compare HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("compare 接口返回 HTTP %d", resp.StatusCode)
 	}
 	var out struct {
 		Status string `json:"status"`
@@ -167,7 +167,7 @@ func (u *Updater) compareChangedFiles(ctx context.Context, base, head string) ([
 	case "diverged", "behind":
 		return nil, fmt.Errorf("基线不在目标的历史上（status=%s）", out.Status)
 	default:
-		return nil, fmt.Errorf("Compare 状态异常（status=%q）", out.Status)
+		return nil, fmt.Errorf("compare 状态异常（status=%q）", out.Status)
 	}
 	// Compare API 单次最多返回 300 个文件，达到上限说明列表可能被截断，无法据它
 	// 判断另一侧是否也要编译，交给 git diff 兜底。

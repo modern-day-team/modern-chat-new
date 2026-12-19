@@ -433,11 +433,6 @@ func (h *ConversationHandler) initInboxes(convID uint, userIDs ...uint) error {
 	return h.lifecycle.InitInboxes(convID, userIDs...)
 }
 
-// leaveCleanup 移除成员与其收件箱行（薄包装，业务规则归 service.ConversationService）。
-func (h *ConversationHandler) leaveCleanup(convID, userID uint) error {
-	return h.lifecycle.LeaveCleanup(convID, userID)
-}
-
 // buildSingleView 单聊响应视图。
 func (h *ConversationHandler) buildSingleView(conv *model.Conversation, target *model.User, meID uint) model.ConversationView {
 	peer := target.Brief()

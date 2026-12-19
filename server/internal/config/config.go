@@ -30,9 +30,11 @@ type Config struct {
 	// https://legacy.example.com/chat/，用于把旧站头像的相对路径改写成可访问地址。
 	// 留空 = 不改写相对路径（头像留空），迁移其余部分照常进行。
 	LegacyUploadBase string
-	Migrate          bool
-	PluginMaxSize    int64
-	FrontendURLs     []string // 允许的前端来源（WS Origin + CORS 白名单 + 找回密码链接）
+	// LegacyTimeZone 旧站数据库时间列所在时区（IANA 名，如 Asia/Shanghai）；空=服务器本地时区。
+	LegacyTimeZone string
+	Migrate        bool
+	PluginMaxSize  int64
+	FrontendURLs   []string // 允许的前端来源（WS Origin + CORS 白名单 + 找回密码链接）
 	// MinClientVersion 最低客户端版本（如 0.2.0）；空表示不限制。
 	// 仅作提示：各端通过 /api/client/version 探测，不阻断旧端登录。
 	MinClientVersion string
@@ -297,7 +299,8 @@ func Load() (Config, error) {
 		LegacyAPISecret:          getv("LEGACY_API_SECRET", ""),
 		LegacyDBDSN:              getv("LEGACY_DB_DSN", ""),
 		LegacyUploadBase:         getv("LEGACY_UPLOAD_BASE", ""),
-		Migrate:                  getv("MIGRATE", "false") == "true",
+		LegacyTimeZone:           strings.TrimSpace(os.Getenv("LEGACY_TZ")),
+		Migrate:                  getBool("MIGRATE", false),
 		PluginMaxSize:            geti("PLUGIN_MAX_SIZE", 1<<20),
 		MinClientVersion:         strings.TrimSpace(os.Getenv("MIN_CLIENT_VERSION")),
 		CookieDomain:             strings.TrimSpace(os.Getenv("COOKIE_DOMAIN")),
@@ -494,6 +497,7 @@ func autoUpdateInterval() int {
 }
 
 // getBool 解析布尔环境变量；空值或无法识别时回退 def。
+// getBool 解析常见布尔写法（1/true/yes/on 与 0/false/no/off），避免只认小写 true。
 func getBool(key string, def bool) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
 	case "1", "true", "yes", "on":

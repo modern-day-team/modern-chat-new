@@ -128,6 +128,31 @@ func (s *E2EEStore) PutConvSecret(convID uint, wrapped string) error {
 	}).Create(&row).Error
 }
 
+// InsertConvSecretIfAbsent 仅在不存在时写入会话托管密钥，并返回最终落库的封装值：
+// 并发首次生成时只有一个写入成功，其余请求拿到同一个胜出值，不会互相覆盖。
+func (s *E2EEStore) InsertConvSecretIfAbsent(convID uint, wrapped string) (string, error) {
+	var winner string
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		row := model.E2EEConvSecret{ConversationID: convID, WrappedKey: wrapped}
+		now := time.Now()
+		row.CreatedAt = now
+		row.UpdatedAt = now
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "conversation_id"}},
+			DoNothing: true,
+		}).Create(&row).Error; err != nil {
+			return err
+		}
+		var got model.E2EEConvSecret
+		if err := tx.Where("conversation_id = ?", convID).First(&got).Error; err != nil {
+			return err
+		}
+		winner = got.WrappedKey
+		return nil
+	})
+	return winner, err
+}
+
 // GetConvSecret 读取会话托管密钥；无记录返回 ("", false, nil)。
 func (s *E2EEStore) GetConvSecret(convID uint) (string, bool, error) {
 	var row model.E2EEConvSecret

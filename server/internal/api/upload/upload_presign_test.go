@@ -90,6 +90,11 @@ func TestValidatePresignType(t *testing.T) {
 		{"image", "video/mp4", false},
 		{"video", "image/gif", false},
 		{"audio", "application/octet-stream", false},
+		{"image", "image/svg+xml", false},
+		{"sticker", "image/svg+xml", false},
+		{"file", "text/html", false},
+		{"file", "image/svg+xml", false},
+		{"file", "application/json", true},
 	}
 	for _, c := range cases {
 		got := validatePresignType(c.kind, c.mime) == ""

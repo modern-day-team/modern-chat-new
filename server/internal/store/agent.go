@@ -206,6 +206,19 @@ func (s *AgentStore) FinishRun(id uint64, status, errMsg string, messageID *uint
 	return res.RowsAffected > 0, res.Error
 }
 
+// UpdateRunResult 在一次 run 已抢到终态（FinishRun 返回 true）后回填最终状态与消息 id。
+// 用于「先抢占终态、再落最终消息」的流程：避免取消与完成竞态时先广播了已取消的回复。
+func (s *AgentStore) UpdateRunResult(id uint64, status, errMsg string, messageID *uint64) error {
+	updates := map[string]any{
+		"status": status,
+		"error":  textutil.TruncateRunes(errMsg, 500),
+	}
+	if messageID != nil {
+		updates["message_id"] = *messageID
+	}
+	return s.db.Model(&model.AgentRun{}).Where("id = ?", id).Updates(updates).Error
+}
+
 // CountRunsToday 统计某调用者当天对某 Agent 的 run 数（dailyLimit 配额）。
 func (s *AgentStore) CountRunsToday(agentID uint64, userID uint, since time.Time) (int64, error) {
 	var count int64

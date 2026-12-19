@@ -8,8 +8,14 @@
 
 ## [0.15.0] - 2026-12-19
 
+### 修复
+
+- **代码审查缺陷修复 PR 门禁（#162 rebase + 回归修复）**：分支 rebase 到最新 main 并解决冲突；`reauthPassword` 改用 `passhash.Check`（对齐 Argon2id 迁移，修复编译错误）。站长模型回归：概览「站长数」与 `role=admin` 筛选改按 owner+admin 统计（`CountManagers`），避免首个账号被补任站长后概览显示 0 人；集成测试期望随之恢复。修复迁移 SQL 的 OR 优先级（好友 status 过滤），并改用 GORM 查询构造器消除 Gatekeeper 的 SQL 拼接 critical。处理审查 warning：`AdminDeleteMessage` 消息不存在返回 `(false,nil)`、`ClearHistory` 未读游标取 `max(cursor, cleared)`、`Leave` 先校验成员再判会话类型防枚举、`initInboxes` 失败改为可重试 500、`MarkRead` 兜底分支要求 `upToID>0`、`getBool` 悬空注释归位。
+
 ### 新增
 
+- **WS 契约补 JSON Schema 并接入 CI 逐帧校验**：新增 `contracts/ws-frames.schema.json`（draft 2020-12），用 `oneOf` + `type` 常量逐帧判别、`additionalProperties: false`，覆盖 18 个客户端帧与 30 个服务端帧；新增 `web/scripts/check-contracts-schema.mjs`（依赖 `ajv` + `ajv-formats`，以 `npm run check:contracts` 暴露），在 `web` job 里执行——`repo` job 刻意不装 npm 依赖，所以指纹校验仍留在那里。此前的契约只有「样本 + 指纹」，能发现副本被手改，但发现不了样本本身结构错误（字段类型写错、漏字段、时间格式退化成非 RFC3339）。接入时立刻暴露一个真问题：`read` / `typing` / `recall` / `reaction` 四个 `type` 在两个方向形状不同（客户端不带 `userId`），共用命名空间会互相覆盖，schema 因此按方向用 `C_` / `S_` 前缀分开定义。校验器刻意做成逐帧而不是整份 oneOf：一条坏帧会让 ajv 把其它分支的失败原因全吐出来（几百行噪音，真错误被埋掉）
+- **可选单二进制部署（`-tags embedweb`）**：新增 `server/internal/webui`，用构建标签把 `web/dist` 嵌入二进制，自托管可以只分发一个可执行文件、不配 nginx 托管静态资源。默认不嵌入（仓库里没有构建产物，做成默认会让 `go build ./...` 直接失败），未加标签时 `Assets()` 返回 `nil`、不注册兜底路由，行为与改造前一致。静态服务语义收窄到「只服务静态站点」：`assets/` 前缀按内容哈希给一年 `immutable`，`index.html` 与其余文件 `no-cache` 保证发版立刻生效；无扩展名的路径回退 `index.html`（刷新 `/chat` 不 404），带扩展名却缺失的路径返回 404（缺失的 `.js` 绝不能以 200 返回 HTML）；只允许 GET/HEAD，路径穿越被 `path.Clean` + `fs.ValidPath` 双重挡掉；`dist/` 缺失或没有 `index.html` 时只记 error 日志并跳过挂载，不影响服务启动。`/api/`、`/ws`、`/uploads/` 下的未匹配路径仍返回 404，不回退成 HTML
 - **视频首帧海报捕获工具**：新增 `web/src/composables/videoPoster.ts`——`captureVideoPoster` 用临时 `<video>` + `<canvas>` 解码并抽取一张小尺寸首帧（默认 640×360 / JPEG 0.72），带 `AbortSignal`、15s 超时与完整资源释放（暂停、移除 src、canvas 置 1×1、跨域自动设 `crossOrigin`），`getPosterFrameSize` 按比例缩放且不放大；配套 3 个单测。作为独立可复用工具提供，不改动现有 `VideoPlayer` 的自动加载/大小确认/内存保护逻辑
 - **三端同步开发（门禁 / 契约 / E2EE 行为）**：桌面端补入与核心一致的 AI PR Review（Gatekeeper 0.9.2 / sensenova-6.9-flash）、Merge Authorization、Delete Merged Branch 工作流与 `.gatekeeper.yml` / 代码审查规则；移动端审查工作流由 0.9.1 / 6.8-flash-lite 对齐到 0.9.2 / 6.9-flash，两端 README 记录需管理员配置的 `DEVELOPERS` 变量与 `GATEKEEPER_ACCESS_KEY` / `SENSENOVA_API_KEY` 密钥。三仓 WS 金样本指纹统一为 `726df610…`。《项目组架构与集成》能力矩阵更新：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui、Agent 流式与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入、H5 E2EE 改为 WebCrypto 真加解密、扫码确认支持相机扫描。《客户端接入指南》补充 E2EE 解密重试与 pending 口径（最多 6 次短退避 + 正在解密占位，三端一致），桌面端与移动端据此补齐实现；设计文档新增 §13.48 实施记录。
 
@@ -45,6 +51,7 @@
 - **文档口径与代码对齐（迁移版本号 / 自动更新默认值）**：README、设计文档、后端需求规格、server/README 与运维手册仍写「0001…0046，ExpectedVersion=46」，而代码实际是 `ExpectedVersion=48`（`0047_e2ee_escrow`、`0048_password_hash_length` 已入库）；同时 `0033–0046` 的迁移概览表漏了这两条，运维按表核对会以为最新只到 0046。现统一为 0048，并补齐 0047 / 0048 的表结构、影响与回滚注意。另修正 `server/.env.example` 把 `AUTO_UPDATE` 写成「默认开」的错误事实——代码是 `getBool("AUTO_UPDATE", false)`、README 与运维手册均为默认关闭，照旧注释配置会与预期相反
 
 - **升级 Go 工具链与 x/net，修复 5 个已知漏洞并接入 govulncheck 门禁**：`govulncheck` 首次扫描发现 5 个标准库漏洞（GO-2026-7037 / 7039 / 7049 / 7051 / 7052，涉及 `net/http`、`mime/multipart` 与 `golang.org/x/net` 的 HTTP/2 实现），上传接口的 `MultipartReader` 与 `FormName` 都在受影响调用路径上。`server/go.mod` 的 `go` 指令升到 `1.26.12`（CI 的 `setup-go` 读 `go-version-file`，自动跟随），`golang.org/x/net` 升到 `v0.64.0`（连带 `x/crypto` / `x/sys` / `x/text`），复扫为 `No vulnerabilities found`。CI 的 `server` job 在 `go vet` 之后新增固定版本 `govulncheck@v1.11.0` 的扫描步骤，用默认 source 模式只拦「代码实际调用到」的漏洞，避免间接依赖的未触达 CVE 把门禁刷成噪音
+- **接入 staticcheck 并修掉它报出的 12 处问题**：`server` job 在 `go vet` 之后新增固定版本 `staticcheck@v0.8.2`（覆盖未使用的函数/字段、赋值后未读取、恒真比较、错误文案规范）。修掉的真问题：自动更新重启降级时，方式 1（`systemctl --no-block restart`）的失败原因被方式 2 直接覆盖，日志只剩最后一次尝试——「以为没权限」会被误判成「没装 sudo」，现改为拼接两条原因；`decideBuildScope` 算出的编译范围从未写进任务日志，现于构建前调用 `logBuildScope`，只改前端却重编后端这类情况终于有追溯线索；`config_test` 与 `ws/dispatch_test` 里 `if f() == f()` 形式的断言两侧恒等，等于什么都没验证，改为先取变量再比较；删除三个无人调用的实现（`leaveCleanup` 薄包装、`issuedKeys.forget`、`installSourceArtifacts` 包装），`issuedKeys.take` 本就在读取时原子删除；`totp` 常量组混用显式与无类型声明，改为分开声明以保持无类型（要跟 `len()` 比较）
 - **AI 审查升级到 Gatekeeper 0.9.2 并切换模型到 `sensenova-6.9-flash`**：工作流固定 `gatekeeper==0.9.2`，模型 `GATEKEEPER_LLM_MODEL` 由 `sensenova-6.8-flash-lite` 改为 `sensenova-6.9-flash`，沿用 SenseNova 单模型参数、第二遍专项审查与 critical 三票校验；0.9.2 修复本地无变更时 `--json` / SARIF 输出缺失、锁文件判定过宽（文件名含 `lock` 即跳过，现只跳过 npm/pnpm/yarn/bun 等真实锁文件）、依赖扫描误跳过以 `+++` 开头的行、BEFORE/AFTER 结构化 diff 行号偏移等问题；门禁口径不变（`--ci --fail-closed`）。
 - **对象存储直传经加速域名失败（400 / 403 / `ERR_HTTP2_PROTOCOL_ERROR`）**：此前把 `storage.publicBase`（CDN 加速域名）当作浏览器直传 POST 表单的目标地址，CDN 不接受表单 POST Object，浏览器只看到网络错误并在上传中途反复重试。现直传 POST 与预签名 PUT 一律打对象存储源站域名，加速域名只用于读取地址。
 - **用户侧 E2EE 开关与身份面板移除**：聊天页的 E2EE/OFF 按钮与口令身份面板下线，会话密钥由服务端下发，用户无需再创建或解锁本地加密身份。
@@ -69,6 +76,8 @@
 
 ### 性能
 
+- **路由级请求耗时直方图**：`/api/metrics` 新增 `modernchat_http_request_duration_seconds{method,path}`，按路由模板（不是真实 URL）与请求方法聚合，桶与其它耗时指标共用同一组上界。此前只有请求计数与全局动作耗时，「单消息 P99 < 100ms」这类验收指标无法按接口验证——热点接口会被其它接口的均值摊平。序列上限 512 条，超限的新路由丢弃并累加到 `modernchat_http_latency_dropped_series_total`（该计数上涨通常意味着有非模板路径漏进来，而不是容量告警）；0 时长样本照常计入，避免在同一时钟粒度较粗的平台上系统性抬高分位数
+- **耗时指标从 sum/count 升级为 Prometheus 直方图**：`modernchat_outbox_dispatch_duration_seconds`、`modernchat_agent_slo_run_duration_seconds`、`modernchat_agent_slo_first_token_seconds` 现在输出 `_bucket{le}` 累计桶。此前只有 sum/count，只能算均值，长尾被平均掉——「首 token P95」这类验收指标实际上无法验证。桶上界固定为 `0.01…300` 秒，`metrics.hist` 手写实现（每桶一个原子计数、读侧无锁），仍未引入 `client_golang`；`_sum` / `_count` 名字不变，既有看板与查询不需要改，`histogram_quantile(0.95, ...)` 可直接出分位数。累计口径由 `hist_test.go` 锁住：写成本段计数会让分位数算成偏低或负值
 - **会话侧栏虚拟化**：侧栏此前对全部会话 `v-for`，500 个会话会常驻 500 棵行 DOM 子树。现在改用 `RecycleScroller` 固定 64px 行高，只渲染可见的约 12–15 行，常驻行节点减少约 **97%**，列表更新只触及可见行；切会话时自动把当前项滚入视野，筛选、置顶顺序、右键菜单、草稿/在线/未读状态保持原语义。该比例只衡量常驻 DOM 节点数量，不代表端到端吞吐。
 - **E2EE 历史解密不再重复取钥**：打开含 30–100 条密文的会话时，逐条 `decrypt` 会并发发出同样数量的 `getConvKey`；现在按 `convId` 合并 in-flight 请求，30 条历史从 **30 次请求降为 1 次**。取钥失败不再抛未处理 rejection，解密层按占位处理；登出/擦除时递增 epoch，丢弃在途取钥结果，避免旧账号密钥回填到重新登录后的内存缓存。
 - **贴底滚动请求按帧合并**：同一 tick 收到多条消息或 Agent 流式增量时，此前每条都排一次 `nextTick` + 两帧校正，10 条突发就是 30 次 `scrollHeight`/`scrollTop` 布局读写；现在只保留最后一次调度，突发合并为 3 次（约 **-90%**）。同时移除 vue-virtual-scroller v3 已废弃的 `size-dependencies`，交给 ResizeObserver 自动测量。

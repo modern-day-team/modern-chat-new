@@ -38,6 +38,38 @@ type OwnershipTransfer struct {
 // TableName 固定表名，避免 GORM 复数化规则变化。
 func (OwnershipTransfer) TableName() string { return "ownership_transfers" }
 
+// EnsureSiteOwner 启动时幂等补齐站长：旧版本把首个注册账号写成 role='admin'，
+// 导致全新安装的站点没有任何站长（在线更新、站长转让全部 403）。若当前没有站长
+// 且存在管理员，把 id 最小的管理员提升为站长；已有站长时不做任何改动。
+func (s *UserStore) EnsureSiteOwner() (bool, error) {
+	s.registerMu.Lock()
+	defer s.registerMu.Unlock()
+	promoted := false
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var owners int64
+		if err := tx.Model(&model.User{}).Where("role = ?", "owner").Count(&owners).Error; err != nil {
+			return err
+		}
+		if owners > 0 {
+			return nil
+		}
+		var u model.User
+		if err := tx.Where("role = ?", "admin").Order("id ASC").First(&u).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		res := tx.Model(&model.User{}).Where("id = ? AND role = ?", u.ID, "admin").Update("role", "owner")
+		if res.Error != nil {
+			return res.Error
+		}
+		promoted = res.RowsAffected > 0
+		return nil
+	})
+	return promoted, err
+}
+
 // RawRole 读数据库里的原始角色值（不做 owner→admin 归一），用于判断站长身份。
 func (s *UserStore) RawRole(id uint) (string, error) {
 	var role string

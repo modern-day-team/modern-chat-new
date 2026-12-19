@@ -158,10 +158,16 @@ func main() {
 		backupDir = filepath.Join(cfg.DataDir, "backups")
 	}
 	backup := service.NewBackupService(cfg.DBDSN, backupDir, cfg.BackupRetain, cfg.MysqldumpPath)
+	backupCtx, backupCancel := context.WithCancel(context.Background())
+	var backupWg sync.WaitGroup
 	if cfg.BackupIntervalHours > 0 {
 		slog.Info("automatic backup enabled",
 			"dir", backupDir, "hours", cfg.BackupIntervalHours, "retain", cfg.BackupRetain)
-		go backup.Loop(time.Hour * time.Duration(cfg.BackupIntervalHours))
+		backupWg.Add(1)
+		go func() {
+			defer backupWg.Done()
+			backup.LoopContext(backupCtx, time.Hour*time.Duration(cfg.BackupIntervalHours))
+		}()
 	}
 
 	// Web Push（未配置 VAPID 密钥时 Enabled=false，所有推送静默跳过）
@@ -263,6 +269,13 @@ func main() {
 
 	// 宿主能力依赖：与 Hub 共用同一组 store，避免多实例口径漂移。
 	pluginUsers := store.NewUserStore(db)
+	// 旧版本首个注册账号被写成 admin 而非 owner：启动时幂等补齐站长，避免存量站点
+	// 的在线更新 / 站长转让永久 403（已有站长时不改动）。
+	if promoted, oErr := pluginUsers.EnsureSiteOwner(); oErr != nil {
+		slog.Warn("ensure site owner failed", "err", oErr.Error())
+	} else if promoted {
+		slog.Info("site owner backfilled from earliest admin")
+	}
 	pluginConvs := store.NewConversationStore(db)
 	pluginMsgs := store.NewMessageStore(db)
 	messageOutbox := store.NewMessageOutboxStore(db)
@@ -356,20 +369,6 @@ func main() {
 	if err := serverPluginRuntime.Reload(); err != nil {
 		slog.Warn("server plugin reload failed", "err", err.Error())
 	}
-	runtimeCtx, runtimeCancel := context.WithCancel(context.Background())
-	go serverPluginRuntime.Start(runtimeCtx)
-	go hub.RunAgentWorkflows(runtimeCtx)
-	// 插件 runtime 就绪后再消费 outbox，避免历史事件打到未初始化的插件宿主。
-	// outbox 使用独立可取消 ctx + WaitGroup：停机时先停止投递并等本轮 drain 结束，
-	// 再关闭 Hub/DB，避免 worker 在 store.Close 后仍持有事务。
-	outboxCtx, outboxCancel := context.WithCancel(context.Background())
-	var outboxWg sync.WaitGroup
-	outboxWg.Add(1)
-	go func() {
-		defer outboxWg.Done()
-		hub.RunOutbox(outboxCtx)
-	}()
-
 	r := router.New(router.Deps{
 		Cfg:            cfg,
 		DB:             db,
@@ -391,6 +390,26 @@ func main() {
 		ServerPlugins:  serverPluginRuntime,
 		Outbox:         messageOutbox,
 	})
+
+	// router.New 内部会完成插件 runtime 的 KV/AI/宿主能力注入；必须等它之后再启动
+	// runtime 的定时/事件 goroutine，否则 Start 立即 Reload 会与无锁注入并发读写。
+	// 插件 runtime 就绪后再消费 outbox，避免历史事件打到未初始化的插件宿主。
+	runtimeCtx, runtimeCancel := context.WithCancel(context.Background())
+	go serverPluginRuntime.Start(runtimeCtx)
+	workflowsDone := make(chan struct{})
+	go func() {
+		defer close(workflowsDone)
+		hub.RunAgentWorkflows(runtimeCtx)
+	}()
+	// outbox 使用独立可取消 ctx + WaitGroup：停机时先停止投递并等本轮 drain 结束，
+	// 再关闭 Hub/DB，避免 worker 在 store.Close 后仍持有事务。
+	outboxCtx, outboxCancel := context.WithCancel(context.Background())
+	var outboxWg sync.WaitGroup
+	outboxWg.Add(1)
+	go func() {
+		defer outboxWg.Done()
+		hub.RunOutbox(outboxCtx)
+	}()
 
 	// 只设读头/空闲超时，不设 ReadTimeout / WriteTimeout：
 	// WebSocket 与文件上传/下载都是长连接，整体读写超时会误杀正常会话。
@@ -423,10 +442,17 @@ func main() {
 
 	slog.Info("shutting down")
 	autoScheduler.Stop()
+	if sourceWatcher != nil {
+		sourceWatcher.Stop()
+	}
 	// 先停止 outbox 并等待当前批次结束：它依赖插件 runtime、Hub 与 DB。
 	outboxCancel()
 	outboxWg.Wait()
+	backupCancel()
+	backupWg.Wait()
 	runtimeCancel()
+	// 等待定时 Agent 工作流退出，避免 store.Close 后才写库。
+	<-workflowsDone
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {

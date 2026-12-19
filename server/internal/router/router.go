@@ -30,6 +30,7 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/serverplugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+	"github.com/modern-day-team/modern-chat-new/server/internal/webui"
 	"github.com/modern-day-team/modern-chat-new/server/internal/ws"
 )
 
@@ -127,7 +128,8 @@ func New(d Deps) *gin.Engine {
 	// 动态 JSON（会话列表 / 消息页）用实测 29KB 载荷对比——1 级 126µs vs 6 级
 	// 444µs（约 3.5× 快），压缩后仅多 558B（3.9KB vs 3.3KB）。REST 响应普遍是
 	// 小体积、高 QPS，CPU 是更稀缺的资源，多出的几百字节可忽略。
-	// 静态资源不走这里（nginx gzip_static 直接发预压缩文件）。
+	// 静态资源默认不走这里（nginx gzip_static 直接发预压缩文件）；用
+	// -tags embedweb 构建单二进制时前端也由本进程服务，会按同一策略压缩。
 	r.Use(gzip.Gzip(
 		gzip.BestSpeed,
 		// /api/ext 的插件响应可能只有几十字节；gzip 中间件会给小响应错误地打上
@@ -180,10 +182,16 @@ func New(d Deps) *gin.Engine {
 	// 系统设置与上传存储由 main 装配（Hub 也要用同一个 Storage 做 URL 归属校验）
 	settings := d.Settings
 	// 启动时用库里的配置覆盖环境变量：后台改过的值重启后继续生效
-	if cfg, ok := settings.SMTPConfig(d.Cfg.SMTP.LogResetLink); ok {
-		d.Mailer.SetConfig(cfg)
-		slog.Info("smtp config loaded from database", "host", cfg.Host, "port", cfg.Port)
+	mailCfg, mailOK := settings.SMTPConfig(d.Cfg.SMTP.LogResetLink)
+	if mailOK {
+		d.Mailer.SetConfig(mailCfg)
+		slog.Info("smtp config loaded from database", "host", mailCfg.Host, "port", mailCfg.Port)
+	} else {
+		mailCfg = d.Cfg.SMTP
 	}
+	// 与后台保存后的 reloadSMTP 同口径：启动时也要把库里的 SES 模板/区域/发件人
+	// 合并进 Mailer，否则重启后 SES 配置丢失、Ready() 误判可用却发送失败。
+	d.Mailer.SetSESConfig(service.MergeSESConfig(d.Cfg.SES, mailCfg))
 
 	// 注册邮箱验证码：哈希密钥由 JWT_SECRET 派生（换密钥后旧码自动失效）
 	emailCodes := store.NewEmailCodeStore(d.DB, d.Cfg.JWTSecret)
@@ -351,7 +359,8 @@ func New(d Deps) *gin.Engine {
 	)
 	{
 		authed.GET("/me", authH.Me)
-		authed.PATCH("/me", authH.UpdateMe)
+		profileLimit := middleware.RateLimit(newLimiter("profile", 30, 10), middleware.KeyByUID)
+		authed.PATCH("/me", profileLimit, authH.UpdateMe)
 		// 扫码登录：手机端（已登录）确认授权桌面登录；维护模式随组内中间件 503
 		authed.POST("/auth/qr/confirm", authH.QRConfirm)
 		// 两步验证：状态 / 开启（TOTP、邮箱）/ 关闭（需密码再认证）
@@ -644,6 +653,23 @@ func New(d Deps) *gin.Engine {
 	if d.WS != nil {
 		r.GET("/ws", func(c *gin.Context) {
 			ws.Serve(d.Cfg.JWTSecret, d.Cfg.FrontendURLs, users, d.WS, settings, c.ClientIP(), c.Writer, c.Request, sessions)
+		})
+	}
+
+	// 单二进制部署（-tags embedweb）：前端由本进程提供。
+	// 默认 Assets() 为 nil（前端仍由 Nginx 托管），此时不注册兜底路由，
+	// 未匹配路径行为与改造前完全一致。
+	if assets := webui.Assets(); assets != nil {
+		site := webui.New(assets)
+		r.NoRoute(func(c *gin.Context) {
+			p := c.Request.URL.Path
+			// 接口命名空间下的未匹配路径保持 404：不能回退成 index.html，
+			// 否则前端会把 HTML 当 JSON 解析，报出与真实原因无关的错误。
+			if p == "/ws" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") {
+				c.AbortWithStatus(http.StatusNotFound)
+				return
+			}
+			site.ServeHTTP(c.Writer, c.Request)
 		})
 	}
 

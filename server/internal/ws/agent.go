@@ -1028,6 +1028,17 @@ func (h *Hub) finishAgentRun(run *model.AgentRun, agent *model.Agent, members []
 	if h == nil || h.deps == nil || h.deps.Agents == nil || run == nil || agent == nil {
 		return
 	}
+	// 先条件抢占终态：若已被取消/完成（FinishRun 返回 false），直接返回，
+	// 既不落库也不广播，避免用户已取消仍收到并保存完整 AI 回复。
+	claimedStatus, claimedReason := status, reason
+	ok, err := h.deps.Agents.FinishRun(run.ID, status, reason, nil, seq, time.Now())
+	if err != nil {
+		slog.Error("agent finish failed", "err", err.Error(), "run", run.ID)
+		return
+	}
+	if !ok {
+		return // 已被取消/完成，终态与广播由先到者负责
+	}
 	var messageID *uint64
 	if content != "" && status != model.AgentRunCanceled && h.deps.Messages != nil {
 		aid := agent.ID
@@ -1071,13 +1082,11 @@ func (h *Hub) finishAgentRun(run *model.AgentRun, agent *model.Agent, members []
 		status = model.AgentRunFailed
 		reason = "AI 没有返回内容"
 	}
-	ok, err := h.deps.Agents.FinishRun(run.ID, status, reason, messageID, seq, time.Now())
-	if err != nil {
-		slog.Error("agent finish failed", "err", err.Error(), "run", run.ID)
-		return
-	}
-	if !ok {
-		return // 已被取消/完成，终态与广播由先到者负责
+	// 最终状态与抢占时不同（保存失败/无内容）或补上了 messageId 时回填运行记录。
+	if status != claimedStatus || reason != claimedReason || messageID != nil {
+		if uErr := h.deps.Agents.UpdateRunResult(run.ID, status, reason, messageID); uErr != nil {
+			slog.Error("agent update result failed", "err", uErr.Error(), "run", run.ID)
+		}
 	}
 	started := time.Now()
 	if run.StartedAt != nil {

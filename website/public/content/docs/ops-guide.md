@@ -24,6 +24,24 @@
 
 **nginx 必须为 `/ws` 配置 Upgrade 头**，否则 WebSocket 握手失败（见 §7）。
 
+### 1.0 单二进制部署（可选，`embedweb`）
+
+默认构建**不嵌入**前端，静态资源仍由 nginx 托管。需要「下载一个文件就能跑」时（内网试跑、单板机、演示环境），可以用构建标签把 `web/dist` 打进二进制：
+
+```bash
+cd web && npm ci && npm run build        # 产出 web/dist（含预压缩的 .gz/.br）
+cp -r web/dist server/internal/webui/site   # 该目录已 gitignore
+cd ../server && go build -tags embedweb -o bin/modernchat-server ./cmd/server
+```
+
+- 未使用 `-tags embedweb` 时 `webui.Assets()` 返回 `nil`，进程不注册兜底路由，行为与改造前一致；用标签构建后，未匹配的路径会按 SPA 规则回退 `index.html`。
+- `site/` 未填充（只有 `.gitkeep`）或没有 `index.html` 时不会 panic：`Assets()` 记一条 error 日志并返回 `nil`，服务照常启动（只是不提供前端页面）。
+- **缓存语义**：`assets/` 前缀按「内容哈希 ⇒ 不可变」给一年 `immutable`；`index.html` 与其余文件 `no-cache`，保证发版后立刻生效。
+- **`/api/`、`/ws`、`/uploads/` 下的未匹配路径仍返回 404**，绝不回退成 HTML——否则前端会把 HTML 当 JSON 解析，报出与真实原因无关的错误。
+- **压缩**：单二进制模式下前端响应会经过应用的 gzip 中间件（BestSpeed，<1KB 不压），路径与 nginx 的 `gzip_static` 不同但结果可用。公网大流量仍建议用 nginx 托管静态资源（brotli + CDN + 长缓存），单二进制适合内网与低频访问。
+- **不适用**：需要按文件名做边缘缓存规则、或要把前端发到 CDN 的场景——嵌入后前端与二进制同生命周期，改前端必须重新发版二进制。
+
+
 ### 1.1 官网 + 聊天室同域部署（本实例采用）
 
 官网与聊天前端可以部署在同一个域名下，聊天室挂在子路径 `/app/`：
@@ -62,7 +80,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `DB_MAX_IDLE_CONNS` | `50` | 否 | 最大空闲连接数；大于 `DB_MAX_OPEN_CONNS` 或为负时回退 `MaxOpen/4` |
 | `DB_CONN_MAX_LIFETIME_MINUTES` | `60` | 否 | 连接最大存活分钟数；≤0 回退 60。配合指标 `modernchat_db_pool_wait_count_total` 观察饱和 |
 | `JWT_SECRET` | 无 | **是**（生产） | 签名密钥，**≥32 字节**；生产未设置会拒绝启动。生成：`openssl rand -hex 32`。**更换它会导致后台已保存的 SMTP / 腾讯云 SES / Redis / 对象存储密钥无法解密**（详见 §2.1） |
-| `MIGRATE` | `false` | 否 | `true` 时启动自动执行 `migrations/`（生产建议用版本化 SQL 手工执行） |
+| `MIGRATE` | `false` | 否 | `true` / `1` / `yes` / `on` 时启动自动执行 `migrations/`（生产建议用版本化 SQL 手工执行） |
 | `FRONTEND_URL` | `http://localhost:5173` | **是** | 允许的前端来源，逗号分隔。用于 **WS Origin 白名单 + CORS 白名单 + 找回密码链接**里的站点地址。多端接入时把各端来源都列入（如桌面端开发 `http://localhost:1420`、移动端调试地址）；漏配会导致该端 WS 握手被拒、REST 跨源被浏览器拦截 |
 | `MIN_CLIENT_VERSION` | 空 | 否 | 最低客户端版本（如 `0.2.0`）。各端通过 `GET /api/client/version` 探测并提示升级；**空 = 不限制**，不阻断旧端登录 |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | 否 | 可信反向代理网段；**显式设为空串 = 不信任任何代理**（此时不使用 XFF 判定来源 IP） |
@@ -98,6 +116,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `LEGACY_API_SECRET` | 空 | 否 | 旧站迁移密钥（≥32 字节），必须与旧站 `chat/migrate_config.php` 的 `MC_MIGRATE_SECRET` 完全一致。留空则 `/api/migrate/*` 全部返回「迁移未启用」 |
 | `LEGACY_DB_DSN` | 空 | 否 | 旧站库（**只读账号**）连接串，迁移程序只读不写。生产示例：`legacy_ro:<密码>@tcp(127.0.0.1:3306)/chat?charset=utf8mb4&parseTime=True&loc=Local` |
 | `LEGACY_UPLOAD_BASE` | 空 | 否 | 旧站上传目录的公网前缀（如 `https://legacy.example.com/chat/`），用于把旧站头像的相对路径改写成可访问地址。为空时相对路径头像按未设置处理（返回空）；已是 `http(s)://` 的绝对地址原样保留 |
+| `LEGACY_TZ` | 空 | 否 | 旧站数据库时间列所在时区（IANA 名称，如 `Asia/Shanghai`）。留空使用服务器本地时区；旧库时间无时区信息，跨时区迁移时显式设置可避免整体偏移 |
 | `BACKUP_DIR` | `<DATA_DIR>/backups` | 否 | 数据库备份输出目录 |
 | `BACKUP_INTERVAL_HOURS` | `0` | 否 | 自动备份间隔小时数，`0` = 只保留后台手动「立即备份」 |
 | `BACKUP_RETAIN` | `7` | 否 | 自动备份保留份数（超出后删最旧） |
@@ -542,7 +561,20 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
   注意 `/api/readyz` 返回 503 时**不要**配成重启条件——数据库短暂不可用时重启只会让恢复更慢；重启条件应只看 `/api/livez`
 - 版本信息：`GET /api/version`
 - agentd：`GET /metrics`（Bearer）导出 `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`；Agent SLO 见 `modernchat_agent_slo_*`（runs/duration/first_token/tool_calls/approvals）。
-- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
+- Prometheus：`GET /api/metrics`（`METRICS_TOKEN` 非空时需 `Authorization: Bearer <token>`；生产留空直接 401），导出路由级请求计数、在线连接数，以及 Outbox 的 `pending` / `processing` / `failed` / `oldest_pending_age_seconds` 与 `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds`（直方图）。积压时优先看 `oldest_pending_age_seconds`，它比计数更早暴露 worker 停摆；计数类指标沿用 60s TTL 缓存，不带 `message_id` / `convId` 高基标签
+- 耗时指标是 **Prometheus 直方图**，不是 sum/count 对：`modernchat_outbox_dispatch_duration_seconds`、`modernchat_agent_slo_run_duration_seconds`、`modernchat_agent_slo_first_token_seconds`、`modernchat_http_request_duration_seconds{method,path}` 都带 `_bucket{le}`。看均值用 `rate(..._sum)/rate(..._count)`，看长尾必须用分位数，均值会被长尾拉平：
+  ```promql
+  # Agent 首 token P95（5 分钟窗口）
+  histogram_quantile(0.95, sum(rate(modernchat_agent_slo_first_token_seconds_bucket[5m])) by (le))
+  # Outbox 投递 P99
+  histogram_quantile(0.99, sum(rate(modernchat_outbox_dispatch_duration_seconds_bucket[5m])) by (le))
+  # 某个接口的 P99（热路径验收用；path 是路由模板，不是真实 URL）
+  histogram_quantile(0.99, sum(rate(modernchat_http_request_duration_seconds_bucket{path="/api/conversations"}[5m])) by (le))
+  # 全站 P95（所有路由合并）
+  histogram_quantile(0.95, sum(rate(modernchat_http_request_duration_seconds_bucket[5m])) by (le))
+  ```
+  路由级耗时只按 `method + path` 聚合、不带状态码：状态码已在 `modernchat_http_requests_total` 里，再乘一维会让 series 翻几倍。路由模板数量本身有上限（正常百级），超过 512 条序列后新路由会被丢弃并累加到 `modernchat_http_latency_dropped_series_total`——**这个计数持续上涨说明有非模板路径漏进来**（例如 unmatched 用了真实 URL），不是正常的容量告警
+  桶上界固定为 `0.01/0.025/0.05/0.1/0.25/0.5/1/2.5/5/10/30/60/120/300` 秒：落在 +Inf 桶的比例偏高时，说明真实耗时已超出这组上界，需要重新评估桶配置而不是相信分位数
 - 运行时基线：`modernchat_goroutines`（goroutine 数）、`modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`（堆分配与系统申请量），以及 DB 池 `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`。`wait_count_total` 持续上涨说明请求在排队等连接（连接池饱和），配合慢查询日志定位；这些指标每次抓取直接读 `Stats()` / `ReadMemStats`，无额外查询
 
 ### 6.1 性能与故障基线（可证伪验收）
@@ -715,6 +747,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - head 分支清理由 `delete-merged-branch.yml` 在 `AI PR Review` 完成后执行（`workflow_run`），并有每 6 小时定时兜底；不要依赖 Auto Merge job 长时间轮询，否则它会以自身 in_progress 把 PR 卡成 UNSTABLE。
 - `Auto Merge` job 仍调用 `gh pr merge --auto --squash`；规则集把 Gatekeeper、Merge Authorization 与四项 CI 设为必过，全部绿后自动 Squash 合并。项目成员无需人工 approve；fork/外部 PR 因缺少或失败 Merge Authorization 而无法合并。
 - 规则集已关闭 `required_review_thread_resolution`，避免普通 AI 评论/建议本身成为合并门禁；真正的 bug 拦截交给 Gatekeeper job。
+- `server` job 的静态检查链：`gofmt -l`（未格式化即失败）→ `go vet ./...` → `staticcheck ./...`（固定 `honnef.co/go/tools@v0.8.2`）→ `go test -race ./...` → 集成测试。`staticcheck` 补的是 `go vet` 不覆盖的一类问题：未使用的函数/字段（U1000）、赋值后再未读取（SA4006）、恒真比较（SA4000，典型是 `if x() == x()` 这种把纯函数调用写重复的断言）、错误文案以大写英文开头（ST1005）。版本固定是因为分析器升级会引入新检查，不能让它悄悄改变门禁口径；升级 `staticcheck` 要单独走 PR 并说明新增了哪类检测。
 - `e2e` job 跑前端 Playwright 冒烟（`web/e2e/`）：`/api` 全部打桩、不需要 MySQL 与后端进程，只验证「应用能在真浏览器启动 + 未登录访问控制 + 无未捕获异常」。失败时上传 `web/test-results` 的 trace，可本地 `npx playwright show-trace <zip>` 回放。**新增 job 默认不在必过规则集里**，要让它真正挡合并需在仓库 Ruleset 里加进 required checks
 - `nginx` job 用官方 `nginx:1.27-alpine` 镜像对 `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 跑 `nginx -t`（临时自签证书 + `--add-host server:127.0.0.1` 让 compose 里的 `server:8080` 可解析），真正校验 `listen ... quic`、`http3` 与 `Alt-Svc` 语法；它同样默认不在必过规则集里。
 

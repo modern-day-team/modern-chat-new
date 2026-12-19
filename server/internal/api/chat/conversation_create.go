@@ -86,6 +86,12 @@ func (h *ConversationHandler) joinCore(c *gin.Context, convID, userID uint) {
 		httpx.Internal(c, err)
 		return
 	} else if m != nil {
+		// 已在群中：顺手补齐缺失的收件箱行（历史失败可能留下有成员无收件箱）。
+		// 初始化失败说明数据不一致仍在，返回可重试的 500 而不是恒定 409 把用户锁在群外。
+		if err := h.initInboxes(convID, userID); err != nil {
+			httpx.Internal(c, err)
+			return
+		}
 		httpx.Fail(c, http.StatusConflict, "你已在群中")
 		return
 	}
@@ -102,6 +108,11 @@ func (h *ConversationHandler) joinCore(c *gin.Context, convID, userID uint) {
 		return
 	}
 	if err := h.initInboxes(convID, userID); err != nil {
+		// 收件箱初始化失败则回滚成员行，避免留下「已入群但无收件箱」的永久不一致。
+		if rbErr := h.lifecycle.LeaveCleanup(convID, userID); rbErr != nil {
+			slog.Error("join rollback failed", "conv", convID, "uid", userID, "err", rbErr.Error())
+		}
+		httpx.NotifyFor(c).InvalidateMembers(convID)
 		httpx.Internal(c, err)
 		return
 	}
@@ -151,6 +162,26 @@ func (h *ConversationHandler) inviteCore(c *gin.Context, convID, callerID uint, 
 	if conv.Type != 2 {
 		httpx.Fail(c, http.StatusUnprocessableEntity, "只有群聊可以拉人")
 		return
+	}
+	// 被禁言/全员禁言期间与生成邀请链接同口径：普通成员不能继续拉人扩充群成员。
+	{
+		member, mErr := h.convs.MemberOf(convID, callerID)
+		if mErr != nil {
+			httpx.Internal(c, mErr)
+			return
+		}
+		if member == nil {
+			httpx.Fail(c, http.StatusForbidden, "无权访问该会话")
+			return
+		}
+		if conv.MuteAll && !h.convs.CanBypassMuteAll(conv, member) {
+			httpx.Fail(c, http.StatusForbidden, "群已开启全员禁言，只有群主和管理员可以邀请成员")
+			return
+		}
+		if member.MuteUntil != nil && time.Now().Before(*member.MuteUntil) {
+			httpx.Fail(c, http.StatusForbidden, "你已被禁言，暂时不能邀请成员")
+			return
+		}
 	}
 
 	// 去重并排除自己
@@ -202,6 +233,13 @@ func (h *ConversationHandler) inviteCore(c *gin.Context, convID, callerID uint, 
 	}
 	if len(added) > 0 {
 		if err := h.initInboxes(convID, added...); err != nil {
+			// 回滚本轮新增成员，避免成员行与收件箱状态永久不一致。
+			for _, id := range added {
+				if rbErr := h.lifecycle.LeaveCleanup(convID, id); rbErr != nil {
+					slog.Error("invite rollback failed", "conv", convID, "uid", id, "err", rbErr.Error())
+				}
+			}
+			httpx.NotifyFor(c).InvalidateMembers(convID)
 			httpx.Internal(c, err)
 			return
 		}

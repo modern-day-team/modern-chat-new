@@ -408,8 +408,15 @@ func (h *PluginHandler) Remove(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if err := h.plugins.Delete(uint(id), me.ID); err != nil {
+	deleted, err := h.plugins.Delete(uint(id), me.ID)
+	if err != nil {
 		httpx.Internal(c, err)
+		return
+	}
+	if !deleted {
+		// 不是本人安装的插件（或不存在）：不能继续清它的共享数据，否则任意用户
+		// 都能靠枚举数字 id 清空别人的插件 KV。
+		httpx.Fail(c, http.StatusNotFound, "插件不存在")
 		return
 	}
 	if h.pluginData != nil {

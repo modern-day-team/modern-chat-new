@@ -188,6 +188,7 @@ func TestConvLeaveValidation(t *testing.T) {
 	msgs := &fakeConvMessages{}
 	svc := NewConversationService(convs, &fakeConvUsers{}, &fakeConvFriends{}, nil, msgs)
 	convs.memberIDs = []uint{3, 4}
+	convs.byID[1] = &model.Conversation{ID: 1, Type: 2}
 
 	if _, err := svc.Leave(1, 1); !errors.Is(err, ErrConvNotFound) {
 		t.Fatalf("non-member should map to ErrConvNotFound, got %v", err)
@@ -209,6 +210,22 @@ func TestConvLeaveValidation(t *testing.T) {
 	}
 	if len(msgs.removed) != 1 || msgs.removed[0] != [2]uint{2, 1} {
 		t.Fatalf("inbox not removed: %v", msgs.removed)
+	}
+
+	// 单聊与系统会话不允许退出（单聊退出会让 direct_key 永久占用无法重建）。
+	convs.byID[2] = &model.Conversation{ID: 2, Type: 1}
+	convs.members[2] = map[uint]*model.ConversationMember{
+		2: {ConversationID: 2, UserID: 2, Role: "member"},
+	}
+	if _, err := svc.Leave(2, 2); !errors.Is(err, ErrConvLeaveForbidden) {
+		t.Fatalf("single conversation leave should map to ErrConvLeaveForbidden, got %v", err)
+	}
+	convs.byID[3] = &model.Conversation{ID: 3, Type: 3}
+	convs.members[3] = map[uint]*model.ConversationMember{
+		2: {ConversationID: 3, UserID: 2, Role: "member"},
+	}
+	if _, err := svc.Leave(3, 2); !errors.Is(err, ErrConvLeaveForbidden) {
+		t.Fatalf("system conversation leave should map to ErrConvLeaveForbidden, got %v", err)
 	}
 }
 

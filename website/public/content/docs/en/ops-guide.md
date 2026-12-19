@@ -24,6 +24,24 @@ Config samples:
 
 **nginx must configure Upgrade headers for `/ws`**, otherwise the WebSocket handshake fails (see §7).
 
+### 1.0 Single-binary deployment (optional, `embedweb`)
+
+The default build does **not** embed the frontend; static assets stay with nginx. When you want "download one file and run it" (intranet trials, single-board machines, demos), the build tag can pack `web/dist` into the binary:
+
+```bash
+cd web && npm ci && npm run build        # produces web/dist (with precompressed .gz/.br)
+cp -r web/dist server/internal/webui/site   # this directory is gitignored
+cd ../server && go build -tags embedweb -o bin/modernchat-server ./cmd/server
+```
+
+- Without `-tags embedweb`, `webui.Assets()` returns `nil`, no fallback route is registered and behaviour is identical to before. With the tag, unmatched paths fall back to `index.html` following SPA rules.
+- An unfilled `site/` (only `.gitkeep`) or one without `index.html` never panics: `Assets()` logs one error and returns `nil`, so the service still starts (just without serving the frontend).
+- **Caching**: the `assets/` prefix is treated as content-hashed and immutable (`max-age=31536000, immutable`); `index.html` and everything else is `no-cache` so a release takes effect immediately.
+- **Unmatched paths under `/api/`, `/ws` and `/uploads/` still return 404** and never fall back to HTML — otherwise the client would parse HTML as JSON and report an error unrelated to the real cause.
+- **Compression**: in single-binary mode frontend responses go through the application's gzip middleware (BestSpeed, skipped below 1 KB) instead of nginx's `gzip_static`. For high-traffic public sites, nginx (brotli + CDN + long caching) is still the better choice; single binary suits intranets and low-traffic setups.
+- **Not a fit**: scenarios that need per-filename edge cache rules or shipping the frontend to a CDN — embedding ties the frontend to the binary's lifecycle, so any frontend change means re-releasing the binary.
+
+
 ---
 
 ## 2. Environment Variables (full table)
@@ -39,7 +57,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `DB_MAX_IDLE_CONNS` | `50` | no | Max idle connections; falls back to `MaxOpen/4` if negative or above `DB_MAX_OPEN_CONNS` |
 | `DB_CONN_MAX_LIFETIME_MINUTES` | `60` | no | Connection max lifetime in minutes; ≤0 falls back to 60. Watch `modernchat_db_pool_wait_count_total` for saturation |
 | `JWT_SECRET` | none | **yes** (prod) | signing key, **≥32 bytes**; production refuses to start unset. Generate: `openssl rand -hex 32`. **Changing it makes stored SMTP / Tencent Cloud SES / Redis / object storage secrets undecryptable** (see §2.1) |
-| `MIGRATE` | `false` | no | `true` runs the embedded versioned SQL at startup. Migrations are compiled into the binary; a missing source, dirty schema or version below the code's expected version fails startup |
+| `MIGRATE` | `false` | no | `true` / `1` / `yes` / `on` runs the embedded versioned SQL at startup. Migrations are compiled into the binary; a missing source, dirty schema or version below the code's expected version fails startup |
 | `FRONTEND_URL` | `http://localhost:5173` | **yes** | allowed frontend origins, comma-separated. Used for the **WS Origin whitelist + CORS whitelist** and the site base of recovery links. List every client origin (e.g. desktop dev `http://localhost:1420`, mobile debug address); omissions cause that client's WS handshake and cross-origin REST to be rejected |
 | `MIN_CLIENT_VERSION` | empty | no | minimum client version (e.g. `0.2.0`). Clients probe `GET /api/client/version` and prompt upgrades; **empty = no limit**, never blocks older clients |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | no | trusted reverse-proxy ranges; **setting it explicitly to an empty string = trust no proxy** (XFF is then not used to derive client IPs) |
@@ -74,6 +92,7 @@ The backend reads all config from environment variables (`server/internal/config
 | `LEGACY_API_SECRET` | empty | no | legacy migration secret (at least 32 bytes), must match `MC_MIGRATE_SECRET` in the legacy site's `chat/migrate_config.php`. When empty, every `/api/migrate/*` endpoint answers "migration disabled" |
 | `LEGACY_DB_DSN` | empty | no | legacy database (**read-only account**) DSN; the migrator only reads and never writes. Production shape: `legacy_ro:<password>@tcp(127.0.0.1:3306)/chat?charset=utf8mb4&parseTime=True&loc=Local` |
 | `LEGACY_UPLOAD_BASE` | empty | no | public prefix of the legacy upload directory (e.g. `https://legacy.example.com/chat/`), used to rewrite legacy avatar relative paths into reachable URLs. When empty, relative-path avatars are treated as unset (returned empty); absolute `http(s)://` addresses pass through unchanged |
+| `LEGACY_TZ` | empty | no | timezone of legacy database timestamps (IANA name, e.g. `Asia/Shanghai`). Empty uses the server's local timezone; legacy timestamps carry no zone, so set it explicitly when migrating across zones |
 | `BACKUP_DIR` | `<DATA_DIR>/backups` | no | database backup output directory |
 | `BACKUP_INTERVAL_HOURS` | `0` | no | automatic backup interval in hours; `0` = only the manual "Backup now" in the admin console |
 | `BACKUP_RETAIN` | `7` | no | number of automatic backups to retain (oldest deleted beyond this) |
@@ -519,7 +538,20 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
   Note that `/api/readyz` returning 503 must **not** be wired to restarts — restarting on a brief database outage only slows recovery. Restart conditions belong to `/api/livez` only
 - Version info: `GET /api/version`
 - agentd: `GET /metrics` (Bearer) exports `agentd_tool_total` / `agentd_tool_errors` / `agentd_active`; Agent SLO lives under `modernchat_agent_slo_*` (runs/duration/first_token/tool_calls/approvals).
-- Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds_sum|count`. For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
+- Prometheus: `GET /api/metrics` (requires `Authorization: Bearer <token>` when `METRICS_TOKEN` is non-empty), exporting route-level request counts, online connections, and Outbox `pending` / `processing` / `failed` / `oldest_pending_age_seconds` plus `dispatch_total` / `dispatch_failed_total` / `dispatch_duration_seconds` (histogram). For backlog triage watch `oldest_pending_age_seconds` first — it exposes a stalled worker earlier than raw counts. Counter metrics reuse a 60s TTL cache and carry no `message_id` / `convId` high-cardinality labels
+- Duration metrics are **Prometheus histograms**, not sum/count pairs: `modernchat_outbox_dispatch_duration_seconds`, `modernchat_agent_slo_run_duration_seconds` and `modernchat_agent_slo_first_token_seconds` and `modernchat_http_request_duration_seconds{method,path}` all expose `_bucket{le}`. For a mean use `rate(..._sum)/rate(..._count)`; for the tail you must use quantiles, because the mean is flattened by the tail:
+  ```promql
+  # Agent first-token P95 (5-minute window)
+  histogram_quantile(0.95, sum(rate(modernchat_agent_slo_first_token_seconds_bucket[5m])) by (le))
+  # Outbox dispatch P99
+  histogram_quantile(0.99, sum(rate(modernchat_outbox_dispatch_duration_seconds_bucket[5m])) by (le))
+  # P99 for one endpoint (hot-path acceptance; path is the route template, not a real URL)
+  histogram_quantile(0.99, sum(rate(modernchat_http_request_duration_seconds_bucket{path="/api/conversations"}[5m])) by (le))
+  # Site-wide P95 (all routes merged)
+  histogram_quantile(0.95, sum(rate(modernchat_http_request_duration_seconds_bucket[5m])) by (le))
+  ```
+  Route-level latency is aggregated by `method + path` only, without status codes: status already lives in `modernchat_http_requests_total`, and multiplying another dimension would multiply the series count. Route templates are bounded (low hundreds in practice); past 512 series new routes are dropped and counted in `modernchat_http_latency_dropped_series_total` — **a rising count there means a non-template path leaked in** (for instance `unmatched` recorded with a real URL), not a capacity warning
+  Bucket bounds are fixed at `0.01/0.025/0.05/0.1/0.25/0.5/1/2.5/5/10/30/60/120/300` seconds: when a large share of observations lands in `+Inf`, the real latency has outgrown these bounds — revisit the buckets instead of trusting the quantile
 - Runtime baselines: `modernchat_goroutines`, `modernchat_heap_alloc_bytes` / `modernchat_heap_sys_bytes`, and DB pool `modernchat_db_pool_open_connections` / `in_use_connections` / `wait_count_total` / `wait_duration_seconds_total`. A steadily rising `wait_count_total` means requests are queuing for a connection (pool saturation); correlate with slow-query logs. All are O(1) reads (`Stats()` / `ReadMemStats`) with no extra queries
 
 ### 6.1 Performance & failure baselines (falsifiable acceptance)
@@ -692,6 +724,7 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.9.2` f
 - Head-branch cleanup runs in `delete-merged-branch.yml` after `AI PR Review` via `workflow_run`, with a 6-hour scheduled fallback. Do not make the Auto Merge job poll for the merge, or its own in-progress check keeps the PR UNSTABLE.
 - `Auto Merge` still runs `gh pr merge --auto --squash`; the ruleset requires Gatekeeper, Merge Authorization plus the four CI jobs, so project-member PRs merge automatically. Native required approvals are 0; admins keep a break-glass bypass.
 - The ruleset disables `required_review_thread_resolution` so ordinary AI comments/suggestions do not block; actual bug blocking is handled by the Gatekeeper job.
+- The `server` job's static analysis chain: `gofmt -l` (any unformatted file fails) → `go vet ./...` → `staticcheck ./...` (pinned to `honnef.co/go/tools@v0.8.2`) → `go test -race ./...` → integration tests. `staticcheck` covers what `go vet` does not: unused functions/fields (U1000), assigned-then-unread values (SA4006), always-true comparisons (SA4000 — typically assertions written as `if f() == f()`), and capitalized error strings (ST1005). The version is pinned because analyzer upgrades introduce new checks and must not silently change the gate; bumping it belongs in its own PR that states which new detection class it adds.
 - The `e2e` job runs the frontend Playwright smoke (`web/e2e/`): all `/api` calls are stubbed and no MySQL or backend process is needed; it only checks "the app boots in a real browser + unauthenticated access control + no uncaught errors". On failure it uploads the trace from `web/test-results`, replay locally with `npx playwright show-trace <zip>`. **New jobs are not in the required ruleset by default**; add it to the repository Ruleset's required checks for it to actually block merges
 
 ### 9.3 CodeQL code scanning
