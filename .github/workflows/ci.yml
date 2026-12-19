@@ -119,6 +119,9 @@ jobs:
       - name: 单元测试（插件内核：UI 校验 / CSP / 转义 / 权限表）
         working-directory: web
         run: npm test
+      - name: 契约 schema 校验（ws-frames.json 逐帧结构）
+        working-directory: web
+        run: npm run check:contracts
       - name: 设计令牌审计（报告硬编码颜色基线）
         working-directory: web
         run: node scripts/audit-tokens.mjs
