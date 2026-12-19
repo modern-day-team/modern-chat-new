@@ -4,8 +4,6 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { captureVideoPoster } from '@/composables/videoPoster'
 import { useVideoPreview } from '@/composables/videoPreview'
-import { exceedsAutoLoadLimit } from '@/config/videoPreference'
-import { usePrefsStore } from '@/stores/prefs'
 
 /**
  * 聊天里的视频缩略图：进视口后抓取首帧作为封面，点击打开弹层播放。
@@ -22,31 +20,24 @@ const props = withDefaults(
 
 const { t } = useAppI18n()
 const { openVideoPreview } = useVideoPreview()
-const prefs = usePrefsStore()
 
-const posterCache = new Map<string, string>()
 const MAX_POSTER_CACHE = 60
+const posterCache = new Map<string, string>()
 
 const root = ref<HTMLButtonElement | null>(null)
 const poster = ref('')
-let controller: AbortController | null = null
 let observer: IntersectionObserver | null = null
-
-function allowPoster() {
-  if (!prefs.videoAutoLoad.enabled) return false
-  return props.autoLoadBytes == null || !exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)
-}
+let controller: AbortController | null = null
 
 function startCapture() {
   if (poster.value || controller) return
-  if (!allowPoster()) return
   const cached = posterCache.get(props.src)
   if (cached) {
     poster.value = cached
     return
   }
-  controller = new AbortController()
-  const current = controller
+  const current = new AbortController()
+  controller = current
   captureVideoPoster(props.src, { signal: current.signal })
     .then((blob) => {
       if (current.signal.aborted) return
@@ -95,8 +86,6 @@ watch(
   },
 )
 
-watch(() => [prefs.videoAutoLoad.enabled, prefs.videoAutoLoad.maxMB], () => startCapture())
-
 onBeforeUnmount(() => {
   observer?.disconnect()
   observer = null
@@ -124,14 +113,14 @@ onBeforeUnmount(() => {
   height: 100%;
   padding: 0;
   border: 0;
-  background: linear-gradient(160deg, var(--mc-video-veil-strong), var(--mc-video-veil-soft));
+  background: var(--mc-video-stage);
   color: var(--mc-video-fg);
   cursor: pointer;
   line-height: 0;
 }
 
 .mc-vthumb:focus-visible {
-  outline: 2px solid var(--mc-brand-primary, #3b82f6);
+  outline: 2px solid var(--mc-video-fg);
   outline-offset: -2px;
 }
 
@@ -153,15 +142,26 @@ onBeforeUnmount(() => {
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: var(--mc-video-veil-strong);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  background: var(--mc-video-backdrop-strong);
+  box-shadow: var(--mc-video-shadow-sm);
   transform: translate(-50%, -50%);
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
 .mc-vthumb:hover .mc-vthumb__play,
 .mc-vthumb:focus-visible .mc-vthumb__play {
-  background: var(--mc-video-accent, #3b82f6);
+  background: var(--mc-video-veil-strong);
   transform: translate(-50%, -50%) scale(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-vthumb__play {
+    transition: none;
+  }
+
+  .mc-vthumb:hover .mc-vthumb__play,
+  .mc-vthumb:focus-visible .mc-vthumb__play {
+    transform: translate(-50%, -50%);
+  }
 }
 </style>

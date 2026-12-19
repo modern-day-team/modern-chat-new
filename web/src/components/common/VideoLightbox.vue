@@ -60,10 +60,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   position: relative;
   width: min(1040px, 92vw, calc(86vh * 16 / 9));
   aspect-ratio: 16 / 9;
-  border-radius: var(--mc-radius-lg, 12px);
+  border-radius: var(--mc-radius-lg);
   overflow: hidden;
   box-shadow: var(--mc-elev-3);
-  background: #000;
+  background: var(--mc-video-stage);
 }
 
 .mc-vlb__close {
@@ -77,18 +77,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   height: 32px;
   border: 0;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: var(--mc-video-backdrop);
+  color: var(--mc-video-fg);
   cursor: pointer;
   transition: background 0.16s ease;
 }
 
 .mc-vlb__close:hover {
-  background: rgba(0, 0, 0, 0.75);
+  background: var(--mc-video-backdrop-strong);
 }
 
 .mc-vlb__close:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--mc-video-fg);
   outline-offset: 2px;
 }
 </style>

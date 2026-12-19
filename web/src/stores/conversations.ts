@@ -708,9 +708,15 @@ export const useConversationsStore = defineStore('conversations', () => {
     pushList.push(optimistic)
     indexMsg(convId, pushList[pushList.length - 1])
     // 连接不可用时立即标记失败，避免消息永远停在"发送中"
-    // E2EE 会话：明文留在乐观气泡里展示，WS 帧发加密后的信封。
-    // 加密失败不发明文，直接把乐观消息标失败。
-    let wire: string
+    //E2EE 会话：文本类消息明文留在乐观气泡里展示，WS 帧发加密后的信封。
+  // 媒体消息（视频/图片/音频/文件/贴纸）正文就是对象存储 CDN 链接：不加密直接明文发送，
+  // 只对文本类内容做 E2EE；否则接收端解不开就拿不到可播放地址。
+  const isMediaPayload =
+    msgType === 'image' || msgType === 'audio' || msgType === 'sticker' || msgType === 'video' || msgType === 'file'
+  let wire: string
+  if (isMediaPayload) {
+    wire = content
+  } else {
     try {
       wire = await wireContent(convId, content, 'msg')
     } catch {
@@ -718,11 +724,8 @@ export const useConversationsStore = defineStore('conversations', () => {
       optimistic.failed = true
       return optimistic
     }
-    // E2EE 媒体消息：密文里的 /uploads/ 路径服务端抽不到，上报保护集防 GC 误删
-    if (isCipher(wire) && (msgType === 'image' || msgType === 'audio' || msgType === 'sticker' || msgType === 'video' || msgType === 'file')) {
-      void useE2EEStore().protectURLs(convId, [content])
-    }
-    const sent = sendFrame(
+  }
+  const sent = sendFrame(
       agentId
         ? { type: 'agent.invoke', convId, agentId, clientMsgId, content: wire }
         : {
@@ -1058,8 +1061,9 @@ export const useConversationsStore = defineStore('conversations', () => {
         list.push(m)
       }
       // E2EE 历史消息：异步解密回填；解密前渲染层按密文占位。
-      if (isCipher(m.content)) {
-        decryptIncoming(convId, m.content, (plain) => applyPlainToMessage(m, plain), m.content)
+      const target = local ?? m
+      if (isCipher(target.content)) {
+        decryptIncoming(convId, target.content, (plain) => applyPlainToMessage(target, plain), target.content)
       }
     }
     sortMessages(list)

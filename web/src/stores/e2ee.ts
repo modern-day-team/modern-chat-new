@@ -113,8 +113,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // 有界重试：保留约 1.45 秒的密钥就绪窗口，但最多 5 次尝试且可随时取消。
   const DECRYPT_RETRY_DELAYS = [100, 250, 450, 650]
   // 限制同时进行的密钥读取/解密，避免大量消息或重复事件堆积任务。
-  const MAX_ACTIVE_DECRYPTS = 4
-const MAX_DECRYPT_QUEUE = 64
+  const MAX_ACTIVE_DECRYPTS = 16
+const MAX_DECRYPT_QUEUE = 1024
   let activeDecrypts = 0
   const decryptQueue: Array<() => void> = []
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
