@@ -60,7 +60,7 @@ func (c *Client) Initialize(ctx context.Context) error {
 		Params: map[string]any{
 			"protocolVersion": "2025-03-26",
 			"capabilities":    map[string]any{},
-			"clientInfo":      map[string]any{"name": "modernchat", "version": "0.14.0"},
+			"clientInfo":      map[string]any{"name": "modernchat", "version": "0.15.0"},
 		},
 	})
 	if err != nil {

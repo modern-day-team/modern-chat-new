@@ -531,7 +531,7 @@ Every performance change must be compared against a baseline under the **same lo
 2. **WS load test**: `scripts/baseline-ws.k6.js` (k6 ≥ 0.50, run on a separate load machine, **never against the sole production instance**):
 
    ```bash
-   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.14.0' \
+   K6_WS_URL='wss://your-host/ws?platform=k6&clientType=Chrome&appVersion=0.15.0' \
    K6_TOKEN='<logged-in user JWT>' \
    k6 run --vus 100 --duration 2m scripts/baseline-ws.k6.js
    ```
