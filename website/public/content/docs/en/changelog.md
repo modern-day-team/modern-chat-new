@@ -82,6 +82,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 - **Service Worker cache clone timing fix**: offline cache writes previously called `res.clone()` inside the async `caches.open()` callback, by which time the page had already consumed the response body, logging `Failed to execute 'clone' on 'Response': Response body is already used`. The response is now cloned synchronously right after it arrives and handed to `cache.put`, with cache write failures (quota / aborts) ignored; both the fingerprinted-asset and generic static branches are fixed.
 
+- **Video messages now show a first-frame thumbnail and play in a lightbox**: the chat list no longer embeds `VideoPlayer`; the new `VideoThumb` component captures the first frame with `captureVideoPoster` once it scrolls into view (still governed by the "auto-load video" toggle and size limit), and clicking opens `VideoLightbox`, which reuses the existing player and starts playback immediately. A global capture-phase `play` listener pauses every other `<video>` whenever one starts, so multiple videos can no longer play at once, and the browser's "Download this media" overlay no longer appears over inline videos in the list.
+
 > All performance figures above are local microbenchmarks, structural counts or single-host A/B results. They are not a claim of 80% end-to-end system throughput improvement. End-to-end acceptance still requires same-load ACK-goodput/P99 A/B runs.
 
 ## [0.14.0] — 2026-12-16

@@ -82,6 +82,8 @@
 
 - **Service Worker 缓存克隆时机修正**：离线缓存写入此前在 `caches.open()` 的异步回调里才调用 `res.clone()`，此时响应体已被页面消费，控制台报 `Failed to execute 'clone' on 'Response': Response body is already used`。改为拿到响应后立即同步克隆再交给 `cache.put`，并忽略缓存写入失败（配额 / 中断）；带指纹资源与其余静态资源两条分支同时修复。
 
+- **视频消息改为首帧缩略图 + 弹层播放**：聊天列表里不再内嵌 `VideoPlayer`，改用新组件 `VideoThumb` 在进入视口时调用 `captureVideoPoster` 抓首帧做封面（仍受「自动加载视频」开关与体积上限约束），点击后在 `VideoLightbox` 弹层里复用原播放器并打开即播；新增全局 `play` 捕获监听，任一 `<video>` 开始播放即暂停其它视频，避免多条视频同时出声。列表里也不再出现浏览器压在视频上的「下载此媒体」浮层。
+
 > 以上性能数字均为局部微基准、结构性计数或单机 A/B，不等价于全系统端到端吞吐提升 80%。端到端验收仍以 ACK goodput / P99 的同负载 A/B 为准。
 
 ## [0.14.0] — 2026-12-16
