@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
+import { isEncrypted as isCipher } from '@/core/crypto/message'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
@@ -153,6 +154,8 @@ function notifyPreview(frame: Extract<ServerFrame, { type: 'message' }>): string
   if (frame.msgType === 'sticker') return t('message.quoteSticker')
   if (frame.msgType === 'video') return t('chat.previewVideo')
   if (frame.msgType !== 'text') return t('message.unknownType', { type: frame.msgType })
+  // E2EE 会话服务端只有密文：不要把 enc1. 密文直接弹进桌面通知。
+  if (isCipher(frame.content)) return t('message.encryptedPreview')
   return frame.content
 }
 

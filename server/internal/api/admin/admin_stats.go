@@ -26,7 +26,7 @@ func (h *AdminHandler) statsSnapshot() (adminStatsSnapshot, error) {
 	if s.usersBanned, err = h.users.CountBanned(); err != nil {
 		return s, err
 	}
-	if s.admins, err = h.users.CountByRole("admin"); err != nil {
+	if s.admins, err = h.users.CountManagers(); err != nil {
 		return s, err
 	}
 	if s.single, s.group, err = h.convs.CountByType(); err != nil {

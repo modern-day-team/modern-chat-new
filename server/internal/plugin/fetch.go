@@ -27,6 +27,7 @@ const fetchTimeout = 10 * time.Second
 // 240.0.0.0/4（保留）、文档网段，以及 NAT64（64:ff9b::/96）——
 // 后者可把 IPv4 内网地址嵌进 IPv6，绕过常规私网判断。
 var blockedNetworks = mustCIDRs(
+	"0.0.0.0/8",
 	"100.64.0.0/10",
 	"192.0.0.0/24",
 	"192.0.2.0/24",

@@ -154,6 +154,7 @@ function createHost() {
   const state = reactive<PluginHostState>({ started: false, panels: {}, pages: {}, actions: {} })
   const runtimes = new Map<number, Runtime>()
   let offFrame: (() => void) | null = null
+  let startSeq = 0
 
   // ----- 消息桥 -----
 
@@ -1197,10 +1198,12 @@ function createHost() {
 
   async function start(skipReload = false) {
     if (state.started) return
+    const seq = ++startSeq
     const pluginsStore = usePluginsStore()
     // 调用方（聊天引导）可能已拉过 active 清单并据此决定是否加载宿主，
     // 此时跳过重复请求；手动启动 / 插件页启动仍按原样刷新清单。
     if (!skipReload) await pluginsStore.loadActive()
+    if (seq !== startSeq) return
     // 先订阅广播帧：单个插件代码拉取失败时，其余插件仍要能收到 message/recall/presence
     const ws = useWsStore()
     offFrame = ws.onFrame(handleBroadcastFrame)
@@ -1225,6 +1228,8 @@ function createHost() {
         }
       }),
     )
+    // 拉取插件代码期间宿主可能已被 stop()：不能再挂 iframe/监听器。
+    if (!state.started || seq !== startSeq) return
     for (const row of loaded) {
       if (!row) continue
       mountRuntime(row.p, row.code)
@@ -1243,6 +1248,7 @@ function createHost() {
   }
 
   function stop() {
+    startSeq += 1
     offFrame?.()
     offFrame = null
     // unmountRuntime 会删除当前项，Map 迭代器按序遍历时这是安全的

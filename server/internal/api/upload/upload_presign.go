@@ -56,18 +56,8 @@ func validatePresign(kind string, size int64, imageMax, audioMax, fileMax, video
 // validatePresignType 校验 kind 与实际解析出的 MIME 一致：
 // 否则可以用 image 的小限额签发视频/任意文件，绕过按类型的体积上限。
 func validatePresignType(kind, mime string) string {
-	mime = strings.ToLower(mime)
-	need := ""
-	switch kind {
-	case "image", "sticker":
-		need = "image/"
-	case "audio":
-		need = "audio/"
-	case "video":
-		need = "video/"
-	}
-	if need != "" && !strings.HasPrefix(mime, need) {
-		return "文件类型与声明不符：" + kind + " 需要 " + need + "*"
+	if !service.PresignMimeAllowed(kind, mime) {
+		return "文件类型与声明不符或不受支持：" + kind
 	}
 	return ""
 }
@@ -87,6 +77,12 @@ func (h *UploadHandler) Presign(c *gin.Context) {
 	}
 
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	// 先判存储能力再校验文件名/类型：本地磁盘没有直传能力，必须返回 local_storage
+	// 让前端继续走 multipart 中转，不能因为普通文件（如 .docx）不在直传白名单里就 400。
+	if h.storage == nil || h.storage.Kind() == "local" {
+		c.JSON(200, gin.H{"supported": false, "kind": kind, "reason": "local_storage"})
+		return
+	}
 	imageMax, audioMax, fileMax, videoMax := h.limits()
 	maxSize, msg := validatePresign(kind, req.Size, imageMax, audioMax, fileMax, videoMax)
 	if msg != "" {

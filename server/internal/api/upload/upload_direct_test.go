@@ -438,8 +438,9 @@ func TestConfirmExpiredCredentialMessage(t *testing.T) {
 	}
 }
 
-// HEAD 不返回 Content-Type（部分厂商对 PUT 直传对象省略该头）：不能判成类型不符把对象删掉。
-func TestConfirmSkipsTypeCheckWhenContentTypeEmpty(t *testing.T) {
+// HEAD 不返回 Content-Type：按 fail-closed 处理，清理对象并要求重新上传，
+// 避免借 PUT 直传写入无法校验类型的可执行内容。
+func TestConfirmRejectsMissingContentType(t *testing.T) {
 	base := &fakeStorage{kind: "s3", direct: service.DirectMethodPUT, statSize: 1024, statType: ""}
 	st := fakeStorageWithInspector{base}
 	h := newTestUploadHandler(st, store.DefaultOps())
@@ -448,11 +449,28 @@ func TestConfirmSkipsTypeCheckWhenContentTypeEmpty(t *testing.T) {
 	c, w := newTestContext(http.MethodPost, "/api/upload/confirm",
 		`{"kind":"image","key":"`+key+`","size":1024}`)
 	h.Confirm(c)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200, body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400, body=%s", w.Code, w.Body.String())
 	}
-	if len(base.deleted) != 0 {
-		t.Fatalf("类型未知时不应删除对象: %v", base.deleted)
+	if len(base.deleted) != 1 || base.deleted[0] != key {
+		t.Fatalf("类型缺失时应清理对象: %v", base.deleted)
+	}
+}
+
+// 真实本地存储虽然实现了 Presigner 接口（方法恒返回 ErrPresignNotSupported），
+// presign 仍必须按 kind=local 返回 local_storage，前端才能走 multipart 中转。
+func TestPresignRealLocalStorageReturnsLocalStorageReason(t *testing.T) {
+	st, err := service.NewLocalStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalStorage: %v", err)
+	}
+	h := NewUploadHandler(st, nil)
+	c, w := newTestContext(http.MethodPost, "/api/upload/presign",
+		`{"kind":"file","name":"a.docx","size":1024,"contentType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}`)
+	h.Presign(c)
+	body := decodeBody(t, w)
+	if body["supported"] != false || body["reason"] != "local_storage" {
+		t.Fatalf("本地存储 presign 应返回 local_storage, body=%s", w.Body.String())
 	}
 }
 

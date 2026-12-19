@@ -35,6 +35,7 @@ const (
 // LegacyDB 旧站只读库连接（懒加载）。DSN 为空时永不连接。
 type LegacyDB struct {
 	dsn string
+	loc *time.Location
 
 	once sync.Once
 	db   *gorm.DB
@@ -46,8 +47,20 @@ type LegacyDB struct {
 }
 
 // newLegacyDB 构造只读连接包装；真正建立连接发生在第一次查询。
-func newLegacyDB(dsn string) *LegacyDB {
-	return &LegacyDB{dsn: strings.TrimSpace(dsn)}
+func newLegacyDB(dsn string, loc *time.Location) *LegacyDB {
+	if loc == nil {
+		loc = time.Local
+	}
+	return &LegacyDB{dsn: strings.TrimSpace(dsn), loc: loc}
+}
+
+// parseTime 按旧库时区解析时间列，结果与部署机器时区无关。
+func (l *LegacyDB) parseTime(s *string) time.Time {
+	loc := time.Local
+	if l != nil && l.loc != nil {
+		loc = l.loc
+	}
+	return parseLegacyTime(s, loc)
 }
 
 // conn 返回旧库连接（首次调用时建立，失败后缓存错误不再重试）。
@@ -153,8 +166,8 @@ func legacyCreatedAtExpr(alias string) string {
 	return "DATE_FORMAT(`created_at`, '%Y-%m-%d %H:%i:%s') AS `" + alias + "`"
 }
 
-// parseLegacyTime 解析 DATE_FORMAT 读出的时间；解析失败返回零值（调用方用当前时间兜底）。
-func parseLegacyTime(s *string) time.Time {
+// parseLegacyTime 解析 DATE_FORMAT 读出的时间（按旧库时区 loc）；解析失败返回零值。
+func parseLegacyTime(s *string, loc *time.Location) time.Time {
 	if s == nil {
 		return time.Time{}
 	}
@@ -162,8 +175,11 @@ func parseLegacyTime(s *string) time.Time {
 	if v == "" {
 		return time.Time{}
 	}
+	if loc == nil {
+		loc = time.Local
+	}
 	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04:05.000", time.RFC3339} {
-		if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
+		if t, err := time.ParseInLocation(layout, v, loc); err == nil {
 			return t
 		}
 	}
@@ -342,16 +358,19 @@ func (l *LegacyDB) friends(userID int32) ([]legacyFriendRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	sel, _ := legacySelect(cols, []string{"user_id", "friend_id"}, map[string]string{
-		"status":     "`status`",
-		"created_at": legacyCreatedAtExpr("created_at_s"),
-	})
-	sql := "SELECT " + sel + " FROM `friends` WHERE `user_id` = ? OR `friend_id` = ?"
+	// 列名全部来自服务端白名单（tableColumns 探测），无外部输入；
+	// 用 GORM 查询构造器拼 SELECT / WHERE，值全部走占位符，避免手写 SQL 字符串拼接。
+	selectCols := []string{"`user_id`", "`friend_id`"}
+	if cols["created_at"] {
+		selectCols = append(selectCols, legacyCreatedAtExpr("created_at_s"))
+	}
+	q := db.Table("`friends`").Select(strings.Join(selectCols, ", ")).
+		Where("`user_id` = ? OR `friend_id` = ?", userID, userID)
 	if cols["status"] {
-		sql += " AND `status` = 'accepted'"
+		q = q.Where("`status` = ?", "accepted")
 	}
 	var rows []legacyFriendRow
-	if err := db.Raw(sql, userID, userID).Scan(&rows).Error; err != nil {
+	if err := q.Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("读取旧站好友失败: %w", err)
 	}
 	return rows, nil

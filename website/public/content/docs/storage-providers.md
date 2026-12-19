@@ -39,6 +39,7 @@
 - **Bucket**：必填；留空视为未启用对象存储，上传走本地磁盘。
 - **AccessKey / SecretKey**：静态 AK/SK。SecretKey 加密落库、永不回显；留空表示不修改。
 - **PublicBase / CDN 域名**：消息中文件地址的对外前缀，推荐填 CDN 加速域名。未填协议时自动补 `https://`；留空才按 `scheme://endpoint/bucket` 拼。**浏览器直传（POST policy 表单与预签名 PUT）一律指向存储 Endpoint / 桶源站域名**——CDN 通常只缓存 GET、不接受上传（表单 POST 会被 400 / 403 拒绝，大文件被提前拒绝时浏览器表现为 `net::ERR_HTTP2_PROTOCOL_ERROR`），读取地址才走该 CDN 域名。
+- **直传校验边界**：预签名 PUT 会把 `Content-Type` 签进请求头；`/api/upload/confirm` 以 fail-closed 口径要求对象存在且能读到合法的 `Content-Type`，类型不在白名单（如 `text/html`、`image/svg+xml`）或大小超限会立即删除对象。本地磁盘存储的 `/api/upload/presign` 固定返回 `reason: "local_storage"`，前端继续走 multipart 中转。
 
 ### 寻址风格为什么重要
 

@@ -301,9 +301,13 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 		httpx.Fail(c, http.StatusNotFound, "接口不存在")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20+1))
 	if err != nil {
 		httpx.Fail(c, http.StatusBadRequest, "读取请求体失败")
+		return
+	}
+	if len(body) > 1<<20 {
+		httpx.Fail(c, http.StatusRequestEntityTooLarge, "请求体不能超过 1MB")
 		return
 	}
 	headers := make(map[string]string, 1)

@@ -134,6 +134,12 @@ func (s *AutoScheduler) Start() bool {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
+	if s.stop != nil {
+		// 已在运行：不重复开 goroutine，也不覆盖原取消函数（否则旧 loop 永远泄漏）。
+		s.mu.Unlock()
+		cancel()
+		return true
+	}
 	s.stop = cancel
 	s.mode = mode
 	s.state.Enabled = true

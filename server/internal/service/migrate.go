@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
@@ -64,6 +65,22 @@ type MigrateService struct {
 	msgs  *store.MessageStore
 
 	legacy *LegacyDB
+	// tickMu 串行化同一进程内的迁移 tick：并发请求会各自读同一 job 行并整行覆盖进度。
+	tickMu sync.Mutex
+}
+
+// legacyLocation 解析 LEGACY_TZ（IANA 时区名）；空或非法时回落到服务器本地时区。
+func legacyLocation(tz string) *time.Location {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		return time.Local
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		slog.Warn("legacy timezone invalid, fallback to local", "tz", tz, "err", err.Error())
+		return time.Local
+	}
+	return loc
 }
 
 // NewMigrateService 构造迁移服务；未启用时不会连接旧库。
@@ -74,7 +91,7 @@ func NewMigrateService(cfg config.Config, db *gorm.DB, users *store.UserStore, c
 		users:  users,
 		convs:  convs,
 		msgs:   msgs,
-		legacy: newLegacyDB(cfg.LegacyDBDSN),
+		legacy: newLegacyDB(cfg.LegacyDBDSN, legacyLocation(cfg.LegacyTimeZone)),
 	}
 }
 
@@ -191,7 +208,7 @@ func (s *MigrateService) Preview(legacyID int32) (*PreviewResult, error) {
 			Nickname:        legacyNickname(u.Username, u.ID),
 			Email:           legacyStr(u.Email),
 			AvatarURL:       legacyAvatarURL(s.cfg.LegacyUploadBase, u.Avatar),
-			CreatedAt:       formatLegacyTime(parseLegacyTime(u.CreatedAtS)),
+			CreatedAt:       formatLegacyTime(s.legacy.parseTime(u.CreatedAtS)),
 			AlreadyMigrated: migrated,
 		},
 		Stats: PreviewStats{
@@ -256,8 +273,8 @@ func (s *MigrateService) previewSample(legacyID int32) ([]PreviewSample, error) 
 	}
 	// 按旧消息时间倒序（同时间按 id 倒序），拼接私聊/群聊两个来源。
 	sort.SliceStable(cands, func(i, j int) bool {
-		ti := parseLegacyTime(cands[i].row.CreatedAtS)
-		tj := parseLegacyTime(cands[j].row.CreatedAtS)
+		ti := s.legacy.parseTime(cands[i].row.CreatedAtS)
+		tj := s.legacy.parseTime(cands[j].row.CreatedAtS)
 		if ti.Equal(tj) {
 			return cands[i].row.ID > cands[j].row.ID
 		}
@@ -297,7 +314,7 @@ func (s *MigrateService) previewSample(legacyID int32) ([]PreviewSample, error) 
 			ConversationLabel: label,
 			SenderName:        name,
 			Preview:           legacyMessagePreview(c.row),
-			CreatedAt:         formatLegacyTime(parseLegacyTime(c.row.CreatedAtS)),
+			CreatedAt:         formatLegacyTime(s.legacy.parseTime(c.row.CreatedAtS)),
 			Kind:              c.kind,
 		})
 	}
@@ -375,6 +392,8 @@ func (s *MigrateService) Tick(jobID string) (*TickResult, error) {
 	if !s.Enabled() {
 		return nil, ErrMigrateDisabled
 	}
+	s.tickMu.Lock()
+	defer s.tickMu.Unlock()
 	var job model.MigrationJob
 	if err := s.db.Where("id = ?", jobID).First(&job).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

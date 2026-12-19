@@ -55,23 +55,24 @@ func (s *UserStore) CreateWithAdminElection(u *model.User) error {
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
 
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&model.User{}).Count(&count).Error; err != nil {
 			return err
 		}
 		u.Role = "user"
 		if count == 0 {
-			u.Role = "admin"
+			// 首任账号是站长（DB 里 role='owner'；读库时由 AfterFind 归一为 admin + IsOwner）。
+			u.Role = "owner"
 		}
 		if err := tx.Create(u).Error; err != nil {
 			return err
 		}
-		// 兜底：已存在 id 更小的 admin 时本次降级（id 最小者为站长）
-		if u.Role == "admin" {
+		// 兜底：已存在 id 更小的管理账号时本次降级（id 最小者为站长）
+		if u.Role == "owner" {
 			var smaller int64
 			if err := tx.Model(&model.User{}).
-				Where("role = ? AND id < ?", "admin", u.ID).Count(&smaller).Error; err != nil {
+				Where("role IN ? AND id < ?", []string{"owner", "admin"}, u.ID).Count(&smaller).Error; err != nil {
 				return err
 			}
 			if smaller > 0 {
@@ -87,11 +88,29 @@ func (s *UserStore) CreateWithAdminElection(u *model.User) error {
 		return tx.Model(&model.User{}).Where("id = ?", u.ID).
 			Update("avatar_color", u.AvatarColor).Error
 	})
+	if err != nil {
+		return err
+	}
+	// 与读库口径一致：DB 保留 owner，对外模型归一为 admin + owner=true，
+	// 避免注册响应里出现前端未识别的 role=owner。
+	if u.Role == "owner" {
+		u.IsOwner = true
+		u.Role = "admin"
+	}
+	return nil
 }
 
 func (s *UserStore) Create(u *model.User) error { return s.db.Create(u).Error }
 
 func (s *UserStore) Save(u *model.User) error { return s.db.Save(u).Error }
+
+// UpdateProfileFields 字段级更新资料列（昵称/头像/邮箱等），不触碰密码/封禁/2FA/角色等安全字段。
+func (s *UserStore) UpdateProfileFields(id uint, fields map[string]any) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	return s.db.Model(&model.User{}).Where("id = ?", id).Updates(fields).Error
+}
 
 // UpdateTwofaSecret 只更新待启用的 TOTP 密钥，避免整行 Save 覆盖并发封禁/改密。
 func (s *UserStore) UpdateTwofaSecret(uid uint, secret string) error {
@@ -280,7 +299,7 @@ func (s *UserStore) UpdateProfile(id uint, nickname *string, email *string) erro
 
 // Search 按用户名或昵称模糊匹配（前缀通配，走不了索引，量级可接受）。
 func (s *UserStore) Search(kw string, limit int) ([]model.UserBrief, error) {
-	var rows []model.UserBrief
+	rows := make([]model.UserBrief, 0)
 	pat := "%" + likeEscape(kw) + "%"
 	err := s.db.Model(&model.User{}).
 		Select("id, username, nickname, avatar_color, avatar_thumb, avatar").
@@ -333,8 +352,12 @@ func (s *UserStore) ListFiltered(f AdminUserFilter, page, pageSize int) ([]model
 		pat := "%" + likeEscape(f.Keyword) + "%"
 		q = q.Where("username LIKE ? ESCAPE '!' OR nickname LIKE ? ESCAPE '!'", pat, pat)
 	}
-	if f.Role == "user" || f.Role == "admin" {
+	if f.Role == "user" {
 		q = q.Where("role = ?", f.Role)
+	} else if f.Role == "admin" {
+		// 站长在 DB 里是 role='owner'，但对外以 admin 身份呈现；
+		// 按 admin 筛选时必须把 owner 一并计入，否则概览列表看不到站长。
+		q = q.Where("role IN ?", []string{"owner", "admin"})
 	}
 	switch f.Status {
 	case "banned":
@@ -419,6 +442,15 @@ func (s *UserStore) SetRole(id uint, role string) (bool, error) {
 func (s *UserStore) CountByRole(role string) (int64, error) {
 	var n int64
 	err := s.db.Model(&model.User{}).Where("role = ?", role).Count(&n).Error
+	return n, err
+}
+
+// CountManagers 统计管理角色（站长 owner + 管理员 admin）。
+// 站点角色分三档，但对外（后台概览/用户筛选）站长仍以 admin 身份呈现，
+// 因此「站长数」必须把 owner 计入，否则首个注册账号被补任站长后概览会显示 0。
+func (s *UserStore) CountManagers() (int64, error) {
+	var n int64
+	err := s.db.Model(&model.User{}).Where("role IN ?", []string{"owner", "admin"}).Count(&n).Error
 	return n, err
 }
 

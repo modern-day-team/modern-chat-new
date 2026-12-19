@@ -21,7 +21,8 @@ func TestPluginDataStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Skipf("数据库连接失败: %v", err)
 	}
-	if err := db.AutoMigrate(&model.UserPluginData{}); err != nil {
+	// Set 会在事务内按用户行加锁以串行化键数检查，测试库需同时存在 users 表。
+	if err := db.AutoMigrate(&model.User{}, &model.UserPluginData{}); err != nil {
 		t.Fatalf("AutoMigrate: %v", err)
 	}
 	s := NewPluginDataStore(db)

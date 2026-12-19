@@ -312,7 +312,8 @@ async function download() {
     document.body.appendChild(a)
     a.click()
     a.remove()
-    URL.revokeObjectURL(url)
+    // 立刻 revoke 会让部分浏览器下载中断（见 composables/download.ts 同款处理）。
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
     void MessagePlugin.success(t('message.videoSaved'))
   } catch (e) {
     // 细节只进控制台，界面只给本地化文案，不回显底层英文异常

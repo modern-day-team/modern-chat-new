@@ -126,7 +126,7 @@ func (h *ConversationHandler) SearchGroups(c *gin.Context) {
 func convFail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrConvSelfChat), errors.Is(err, service.ErrConvNotFriend),
-		errors.Is(err, service.ErrConvOwnerCannotLeave):
+		errors.Is(err, service.ErrConvOwnerCannotLeave), errors.Is(err, service.ErrConvLeaveForbidden):
 		httpx.Fail(c, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, service.ErrConvUserNotFound), errors.Is(err, service.ErrConvNotFound),
 		errors.Is(err, service.ErrConvInviteNotFound), errors.Is(err, service.ErrConvInviteExpired):

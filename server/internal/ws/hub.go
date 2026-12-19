@@ -169,6 +169,10 @@ type Hub struct {
 	// relatedCache 用户「相关受众」短 TTL 缓存（见 presence.go）：上下线广播
 	// 每次要取同会话全部成员 ∪ 好友，最热的高频查库路径之一。
 	relatedCache sync.Map // userID -> *relatedEntry
+	// membersEpoch / relatedEpoch 失效代次：在途查询完成时若代次已变，丢弃结果
+	// 不写回缓存，避免失效前发起的慢查询把旧成员列表/相关受众写回缓存。
+	membersEpoch atomic.Uint64
+	relatedEpoch atomic.Uint64
 	// agentRunCancels runID -> context.CancelFunc：agent.cancel 取消上游流式请求。
 	agentRunCancels sync.Map
 	// agentApprovals approvalID -> chan string：agent.approve 唤醒等待中的 run。

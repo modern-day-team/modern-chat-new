@@ -8,6 +8,10 @@
 
 ## [0.15.0] - 2026-12-19
 
+### 修复
+
+- **代码审查缺陷修复 PR 门禁（#162 rebase + 回归修复）**：分支 rebase 到最新 main 并解决冲突；`reauthPassword` 改用 `passhash.Check`（对齐 Argon2id 迁移，修复编译错误）。站长模型回归：概览「站长数」与 `role=admin` 筛选改按 owner+admin 统计（`CountManagers`），避免首个账号被补任站长后概览显示 0 人；集成测试期望随之恢复。修复迁移 SQL 的 OR 优先级（好友 status 过滤），并改用 GORM 查询构造器消除 Gatekeeper 的 SQL 拼接 critical。处理审查 warning：`AdminDeleteMessage` 消息不存在返回 `(false,nil)`、`ClearHistory` 未读游标取 `max(cursor, cleared)`、`Leave` 先校验成员再判会话类型防枚举、`initInboxes` 失败改为可重试 500、`MarkRead` 兜底分支要求 `upToID>0`、`getBool` 悬空注释归位。
+
 ### 新增
 
 - **WS 契约补 JSON Schema 并接入 CI 逐帧校验**：新增 `contracts/ws-frames.schema.json`（draft 2020-12），用 `oneOf` + `type` 常量逐帧判别、`additionalProperties: false`，覆盖 18 个客户端帧与 30 个服务端帧；新增 `web/scripts/check-contracts-schema.mjs`（依赖 `ajv` + `ajv-formats`，以 `npm run check:contracts` 暴露），在 `web` job 里执行——`repo` job 刻意不装 npm 依赖，所以指纹校验仍留在那里。此前的契约只有「样本 + 指纹」，能发现副本被手改，但发现不了样本本身结构错误（字段类型写错、漏字段、时间格式退化成非 RFC3339）。接入时立刻暴露一个真问题：`read` / `typing` / `recall` / `reaction` 四个 `type` 在两个方向形状不同（客户端不带 `userId`），共用命名空间会互相覆盖，schema 因此按方向用 `C_` / `S_` 前缀分开定义。校验器刻意做成逐帧而不是整份 oneOf：一条坏帧会让 ajv 把其它分支的失败原因全吐出来（几百行噪音，真错误被埋掉）
