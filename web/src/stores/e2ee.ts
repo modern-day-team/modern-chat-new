@@ -401,13 +401,12 @@ export const useE2EEStore = defineStore('e2ee', () => {
   function waitForDecryptRetry(ms: number, epoch: number, signal: AbortSignal): Promise<void> {
     if (epoch !== runtimeEpoch || signal.aborted) return Promise.resolve()
     return new Promise<void>((resolve) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const finish = () => {
-        if (timer !== undefined) clearTimeout(timer)
+            const finish = () => {
+        clearTimeout(timer)
         signal.removeEventListener('abort', finish)
         resolve()
       }
-      timer = setTimeout(finish, ms)
+      const timer = setTimeout(finish, ms)
       signal.addEventListener('abort', finish, { once: true })
     })
   }
