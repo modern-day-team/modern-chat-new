@@ -24,6 +24,24 @@
 
 **nginx 必须为 `/ws` 配置 Upgrade 头**，否则 WebSocket 握手失败（见 §7）。
 
+### 1.0 单二进制部署（可选，`embedweb`）
+
+默认构建**不嵌入**前端，静态资源仍由 nginx 托管。需要「下载一个文件就能跑」时（内网试跑、单板机、演示环境），可以用构建标签把 `web/dist` 打进二进制：
+
+```bash
+cd web && npm ci && npm run build        # 产出 web/dist（含预压缩的 .gz/.br）
+cp -r web/dist server/internal/webui/site   # 该目录已 gitignore
+cd ../server && go build -tags embedweb -o bin/modernchat-server ./cmd/server
+```
+
+- 未使用 `-tags embedweb` 时 `webui.Assets()` 返回 `nil`，进程不注册兜底路由，行为与改造前一致；用标签构建后，未匹配的路径会按 SPA 规则回退 `index.html`。
+- `site/` 未填充（只有 `.gitkeep`）或没有 `index.html` 时不会 panic：`Assets()` 记一条 error 日志并返回 `nil`，服务照常启动（只是不提供前端页面）。
+- **缓存语义**：`assets/` 前缀按「内容哈希 ⇒ 不可变」给一年 `immutable`；`index.html` 与其余文件 `no-cache`，保证发版后立刻生效。
+- **`/api/`、`/ws`、`/uploads/` 下的未匹配路径仍返回 404**，绝不回退成 HTML——否则前端会把 HTML 当 JSON 解析，报出与真实原因无关的错误。
+- **压缩**：单二进制模式下前端响应会经过应用的 gzip 中间件（BestSpeed，<1KB 不压），路径与 nginx 的 `gzip_static` 不同但结果可用。公网大流量仍建议用 nginx 托管静态资源（brotli + CDN + 长缓存），单二进制适合内网与低频访问。
+- **不适用**：需要按文件名做边缘缓存规则、或要把前端发到 CDN 的场景——嵌入后前端与二进制同生命周期，改前端必须重新发版二进制。
+
+
 ### 1.1 官网 + 聊天室同域部署（本实例采用）
 
 官网与聊天前端可以部署在同一个域名下，聊天室挂在子路径 `/app/`：
