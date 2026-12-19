@@ -447,9 +447,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
         } finally {
           release()
         }
-        if (attempt < DECRYPT_RETRY_DELAYS.length) {
-          await waitForDecryptRetry(DECRYPT_RETRY_DELAYS[attempt], epoch, signal)
-        }
+    const retryDelay = DECRYPT_RETRY_DELAYS[attempt]
+    if (retryDelay !== undefined) {
+      await waitForDecryptRetry(retryDelay, epoch, signal)
+    }
       }
       return null
     } finally {
