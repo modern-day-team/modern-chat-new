@@ -1172,13 +1172,33 @@ export const useConversationsStore = defineStore('conversations', () => {
         decryptIncoming(
           convId,
           target.content,
-          (plain) => applyPlainToMessage(target, plain),
+          (plain) => {
+            applyPlainToMessage(target, plain)
+            // 解密完成后同步会话列表预览（含本地缓存命中的最后一页）
+            const cv = convById(convId)
+            if (
+              cv &&
+              cv.lastMessageId === target.id &&
+              plain !== DECRYPT_PENDING_TEXT &&
+              !isCipher(target.content)
+            ) {
+              cv.lastMessagePreview = target.content
+              cv.lastMessageType = target.msgType
+            }
+          },
           target.content,
           {
             priority: 'history',
             dedupeKey: target.id > 0 ? String(target.id) : target.clientMsgId,
           },
         )
+      } else if (target.id > 0 && target.msgType === 'text') {
+        // 本地缓存已解密且会话列表仍为服务端加密占位：回填明文预览
+        const cv = convById(convId)
+        if (cv && cv.lastMessageId === target.id && cv.lastMessageType === 'encrypted') {
+          cv.lastMessagePreview = target.content
+          cv.lastMessageType = target.msgType
+        }
       }
     }
     sortMessages(list)

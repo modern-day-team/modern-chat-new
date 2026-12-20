@@ -9,12 +9,16 @@ import { UNKNOWN_AVATAR_COLOR } from '@/config/avatar'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatFullHm } from '@/composables/format'
 import { useConversationsStore } from '@/stores/conversations'
+import { useE2EEStore } from '@/stores/e2ee'
 import { useFavoritesStore } from '@/stores/favorites'
 import type { FavoriteItem } from '@/types/proto'
 
 const visible = defineModel<boolean>({ default: false })
 const favorites = useFavoritesStore()
 const convStore = useConversationsStore()
+const e2ee = useE2EEStore()
+// 收藏的 E2EE 消息正文按 messageId 缓存本地解密结果
+const decrypted = ref<Record<number, string>>({})
 const { t, te } = useAppI18n()
 
 const loading = ref(false)
@@ -27,6 +31,17 @@ watch(
     loading.value = true
     try {
       await favorites.load(true)
+      const next: Record<number, string> = {}
+      await Promise.all(
+        favorites.items.map(async (item) => {
+          if (item.isRecalled || !item.content.startsWith('enc1.')) return
+          const plain = await e2ee
+            .decrypt(item.conversationId, item.content, 'msg')
+            .catch(() => null)
+          if (plain) next[item.messageId] = plain
+        }),
+      )
+      decrypted.value = next
     } catch (e) {
       void MessagePlugin.error(te(e))
     } finally {
@@ -41,11 +56,17 @@ function convLabel(item: FavoriteItem): string {
   if (item.convName) return item.convName
   const c = convStore.convById(item.conversationId)
   if (!c) return t('favorites.unknownConv')
-  return c.type === 1 ? (c.peer?.nickname ?? t('favorites.unknownConv')) : (c.name ?? t('favorites.unknownConv'))
+  return c.type === 1
+    ? (c.peer?.nickname ?? t('favorites.unknownConv'))
+    : (c.name ?? t('favorites.unknownConv'))
 }
 
 function previewText(item: FavoriteItem): string {
   if (item.isRecalled) return t('message.recalledPreview')
+  const plain = decrypted.value[item.messageId]
+  if (plain) {
+    return item.msgType === 'chatcard' ? t('message.quoteCard') : plain
+  }
   if (item.content.startsWith('enc1.')) return t('message.encryptedPreview')
   if (item.msgType === 'image') return t('chat.previewImage')
   if (item.msgType === 'audio') return t('chat.previewVoice')
@@ -92,7 +113,11 @@ async function unfavorite(item: FavoriteItem) {
       <template v-else>
         <div v-for="item in favorites.items" :key="item.messageId" class="mc-fav__item">
           <div class="mc-fav__head">
-            <AvatarBadge :name="item.senderNickname || '?'" :color="UNKNOWN_AVATAR_COLOR" :size="28" />
+            <AvatarBadge
+              :name="item.senderNickname || '?'"
+              :color="UNKNOWN_AVATAR_COLOR"
+              :size="28"
+            />
             <span class="mc-fav__sender">{{ item.senderNickname }}</span>
             <span class="mc-fav__conv text-placeholder">{{ convLabel(item) }}</span>
             <span class="mc-fav__time text-placeholder num">{{ fmtTime(item.createdAt) }}</span>
