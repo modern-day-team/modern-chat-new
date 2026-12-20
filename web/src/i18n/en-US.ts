@@ -433,6 +433,9 @@ export default {
     hint: 'When on, the server stores only ciphertext for text messages; conversation keys are escrowed by the server for multi-device and history decryption. Images, voice, video, and files are sent as plaintext links and are not end-to-end encrypted.',
     mediaPlainHint:
       'Text messages are end-to-end encrypted; images, voice, video, and files are sent as plaintext links.',
+    rotateKey: 'Rotate conversation key',
+    rotateKeyHint: 'Rotate the current conversation key (old keys stay available to decrypt history)',
+    rotateDone: 'Conversation key rotated',
     setupTitle: 'First-time setup · create identity',
     setupBtn: 'Create encryption identity',
     passPlaceholder: 'Choose a recovery passphrase (8+ characters)',
