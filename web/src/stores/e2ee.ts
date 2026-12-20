@@ -222,6 +222,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return readLegacyIdentity() !== null
   }
 
+  /** @deprecated 兼容旧版 X25519 身份路径（UI 已下线），新功能请使用托管会话密钥。 */
   /** 创建身份（首次使用）：本地生成 X25519，上传公钥与口令加密的备份。 */
   async function createIdentity(passphrase: string): Promise<void> {
     // 服务端已注册过身份时不得覆盖公钥/备份：旧公钥包装的会话密钥将永久不可解
@@ -237,6 +238,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     identity.value = bytesToBase64Url(pair.privateKey)
   }
 
+  /** @deprecated 兼容旧版 X25519 身份路径（UI 已下线）。 */
   /** 跨设备恢复：从服务端取备份 blob，用口令解开私钥并校验服务端公钥。 */
   async function restoreFromBackup(passphrase: string): Promise<boolean> {
     const { restoreIdentity, publicKeyOf } = await loadIdentityCrypto()
@@ -252,6 +254,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return true
   }
 
+  /** @deprecated 兼容旧版 X25519 身份路径（UI 已下线）。 */
   /**
    * 解锁本机当前账号的加密身份 blob；解锁后公钥必须匹配记录值。
    * 旧版全局 localStorage 明文副本不再读取，避免跨账号复用；登出/擦除时统一清理。
@@ -383,6 +386,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return flight
   }
 
+  /** @deprecated 兼容旧版逐成员包装路径；托管模式下直接 setEnabled 即可。 */
   /** 开启会话 E2EE：生成 CK、为所有成员包装分发、通知服务端开启。 */
   async function enable(convId: number): Promise<boolean> {
     if (!identity.value) return false
@@ -424,6 +428,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     enabled.value[convId] = false
   }
 
+  /** @deprecated 兼容旧版逐成员包装路径；托管模式下新成员自动取回 CK。 */
   /** 为后来加入/新注册 E2EE 的成员补发会话密钥。 */
   async function redistribute(convId: number): Promise<boolean> {
     const cached = convKeys.value[convId]

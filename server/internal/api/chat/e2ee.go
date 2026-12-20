@@ -83,6 +83,8 @@ func (h *E2EEHandler) requireMemberE2EE(c *gin.Context, convID uint) (*model.Con
 }
 
 // PutIdentity 上传身份公钥与口令加密的私钥备份。
+//
+// Deprecated: 旧版 X25519 身份兼容路径，新功能使用托管会话密钥。
 func (h *E2EEHandler) PutIdentity(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	var req struct {
@@ -141,6 +143,8 @@ func decodePublicKey(s string) ([]byte, bool) {
 }
 
 // GetIdentity 取自己的私钥备份 blob（跨设备恢复用）。
+//
+// Deprecated: 旧版 X25519 身份兼容路径。
 func (h *E2EEHandler) GetIdentity(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	backup, ok, err := h.e2ee.GetBackup(me.ID)
@@ -162,6 +166,8 @@ func (h *E2EEHandler) GetIdentity(c *gin.Context) {
 }
 
 // GetIdentities 批量取成员公钥。
+//
+// Deprecated: 旧版 X25519 身份兼容路径。
 func (h *E2EEHandler) GetIdentities(c *gin.Context) {
 	ids, err := httpx.ParseUint32Slice(c.Query("userIds"))
 	if err != nil || len(ids) == 0 || len(ids) > 500 {
@@ -177,6 +183,8 @@ func (h *E2EEHandler) GetIdentities(c *gin.Context) {
 }
 
 // PutConvKeys 分发会话密钥封装（会话成员可调用；校验每个目标成员都真实在会话里）。
+//
+// Deprecated: 旧版逐成员包装兼容路径，托管模式下无需调用。
 func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
 	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
