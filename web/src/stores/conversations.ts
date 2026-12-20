@@ -15,6 +15,7 @@ import { runOnDeviceAgent } from '@/core/ondevice/agent'
 import { recallNoticeVisible } from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
+import { clearMessageCache, loadCachedMessages, saveCachedMessages } from './messageCache'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
 // 乐观消息本地 id：同毫秒连发时 -Date.now() 会碰撞并污染 msgIdx。
@@ -131,7 +132,28 @@ export const useConversationsStore = defineStore('conversations', () => {
     maxIdByConv.set(convId, max)
   }
 
-  function indexMsg(convId: number, m: Message | undefined) {
+    // 消息本地缓存（IndexedDB）：落库/解密后防抖写入，刷新后直接读本地，不再重复向服务器拉取与解密
+  let persistTimer: ReturnType<typeof setTimeout> | undefined
+  const dirtyCacheConvs = new Set<number>()
+
+  function flushCachedMessages() {
+    persistTimer = undefined
+    for (const id of dirtyCacheConvs) {
+      if (!loadedFirstPageByConv[id]) continue
+      const list = messagesByConv[id] ?? []
+      const cacheable = list.filter((m) => !m.pending && m.content !== '正在解密…')
+      void saveCachedMessages(id, cacheable, !!hasMoreByConv[id])
+    }
+    dirtyCacheConvs.clear()
+  }
+
+  function schedulePersistMessages(convId: number) {
+    dirtyCacheConvs.add(convId)
+    if (persistTimer !== undefined) return
+    persistTimer = setTimeout(flushCachedMessages, 400)
+  }
+
+function indexMsg(convId: number, m: Message | undefined) {
     if (!m) return
     let idx = msgIdx.get(convId)
     if (!idx) {
@@ -141,7 +163,8 @@ export const useConversationsStore = defineStore('conversations', () => {
     idx.set(m.id, m)
     if (m.clientMsgId) msgByClient.set(m.clientMsgId, m)
     if (m.id > (maxIdByConv.get(convId) ?? 0)) maxIdByConv.set(convId, m.id)
-  }
+    schedulePersistMessages(convId)
+}
 
   function unindexMsg(m: Message | undefined) {
     if (!m) return
@@ -454,12 +477,20 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (!loadedFirstPageByConv[convId]) {
       loadingMessages.value = true
       try {
+        const cached = await loadCachedMessages(convId)
+      if (cached && cached.messages.length) {
+        // 本地已缓存含明文的会话消息：直接渲染，不再向服务器拉第一页（刷新不再重复下载与解密）
+        hasMoreByConv[convId] = cached.hasMore
+        loadedFirstPageByConv[convId] = true
+        mergeServerPage(convId, cached.messages)
+      } else {
         const page = await convApi.messages(convId)
-        // 必须走合并而不是整表赋值：await 期间 WS 可能已把新消息推入该会话，
-        // 直接覆盖会让刚收到的消息从当前视图消失（直到重新打开会话）
         hasMoreByConv[convId] = page.hasMore
         loadedFirstPageByConv[convId] = true
+        // 必须走合并而不是整表赋值：await 可能已把新消息推入该会话，
+        // 直接覆盖会让刚收到的消息从当前视图消失（直到重新打开会话）
         mergeServerPage(convId, (page.messages ?? []).slice().reverse())
+      }
       } catch (e) {
         // 会话已失效（被踢 / 已退群）或网络异常：回退选择，避免停在空白会话
         console.warn('[conv] open failed:', e)
@@ -1079,6 +1110,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     rebuildMsgIndex(convId)
     // 裁剪过说明本地已丢弃更早的消息，hasMore 必须保持 true 才能继续上翻
     if (hasMore !== undefined && list.length) hasMoreByConv[convId] = removed.length ? true : hasMore
+    schedulePersistMessages(convId)
   }
 
   /**
@@ -1214,7 +1246,8 @@ export const useConversationsStore = defineStore('conversations', () => {
     msg.senderAgentId = env.agent.id || undefined
     msg.senderAgentName = env.agent.name
     msg.senderAgentAvatarColor = env.agent.color
-  }
+    schedulePersistMessages(msg.conversationId)
+}
 
   // ===== Agent 流式气泡 =====
 
@@ -1871,6 +1904,12 @@ export const useConversationsStore = defineStore('conversations', () => {
   // ===== 清空（登出/被踢） =====
 
   function reset() {
+    if (persistTimer !== undefined) {
+      clearTimeout(persistTimer)
+      persistTimer = undefined
+    }
+    dirtyCacheConvs.clear()
+    void clearMessageCache()
     cancelPendingDecrypts()
     useE2EEStore().resetRuntime()
     useAgentsStore().reset()
