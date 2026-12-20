@@ -1169,3 +1169,20 @@ Each phase ships as its own branch and PR, so a phase can be reverted alone; no 
 - **Completeness check**: the split was validated by comparing the multiset of non-empty lines before and after, confirming nothing but the added `package`/`import` headers changed.
 - **Verification**: `gofmt -l` clean, `go build ./...`, `go vet ./...`, `go test ./internal/ws ./internal/service` and the full `go test ./...` pass; `vue-tsc --build` passes; `oxlint` 0 warnings; Vitest 38 files / 358 tests pass; `contracts/` fingerprints unchanged.
 - **Rollback**: no data or contract changes; any file can be reverted on its own.
+
+### 14.6 Phase 2 log (in progress, 2026-12-21)
+
+Done:
+
+- **`web/src/core/network/endpoints.ts` 1,204 lines → `endpoints/` directory**: `types.ts` (552, all interfaces and types in one place), `auth.ts` (106), `user.ts` (24), `chat.ts` (171), `agent.ts` (37), `plugin.ts` (83), `admin.ts` (179), `site.ts` (39), with `index.ts` as the barrel so `@/core/network/endpoints` import paths stay unchanged. Private per-domain helpers (`agentPath` / `convAgentPath` / `workflowPath`) moved next to their callers; the type file now holds declarations only.
+- **New `ws` pure-function tests**: `resolveMentions` (non-member/self/zero/duplicate/20-cap) and `hitBlockedWord` (empty word list, empty entry, case sensitivity) had no direct tests, yet they decide who receives a mention and whether a message is blocked.
+- **Local checks aligned with the CI strict profile**: full-tree `gofmt -l .`, plus `staticcheck` (0.8.2, same as CI) and `go test -race`, all clean.
+- **Root `.gitignore` gained `*.tsbuildinfo`**: `web/.gitignore` had it, the website side did not, so `vue-tsc --build` left untracked artifacts.
+
+Lesson from phase 1 is now part of the checklist: the first PR run failed at the `gofmt` step because `updater_version_test.go` lacked a trailing newline — the local check had only covered package directories, not the whole tree.
+
+Remaining (following the 14.3 risk contract):
+
+- A shared `web/src/core/storage/idb.ts` for the four IndexedDB open/fallback paths (tests first, implementation second).
+- Handler contract tests for `api/plugin` and `api/user` (reusing the `database/sql/driver` stub approach from `api/admin`).
+- Keep moving the `conversations` store's pure logic into unit-testable modules.

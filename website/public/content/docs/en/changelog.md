@@ -30,6 +30,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 - **Oversized backend files split by responsibility (no behaviour change)**: `service/updater.go` (1,833 lines) is now seven files (mode policy / release lookup / run entry / archive and replace / source build / restart / exec helpers), and `ws/dispatch.go` (1,191 lines) is now five (dispatch and rate limits / chat path / lightweight ops / offline push / membership guards); signatures and bodies are untouched and the split stays inside the package, so no contract or data change
 - **Frontend network layer moved home**: `src/api/uploadWithProgress.ts` now lives in `src/core/network/`, removing the inverted dependency of `core` on `api`; `formatDuration` keeps a single implementation in `composables/format` (the call timer previously rendered `00:59.6` for fractional seconds)
+- **Endpoint layer split by domain**: the 1,204-line `core/network/endpoints.ts` became an `endpoints/` directory (types in one file, one file per domain api) while callers keep importing `@/core/network/endpoints`
 - **Version logic tests added**: table-driven cases for `compareVersion`, `versionParts` and `pickReleaseAsset`, covering the branches that decide update availability and asset selection
 - Roadmap, priorities and the verification/rollback contract for each phase are in [Design §14 Refactoring roadmap](design.md)
 

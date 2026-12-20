@@ -1266,3 +1266,20 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **完整性校验方式**：拆分后用脚本按「非空行多重集」比对重构前后内容，确认除新增的 `package`/`import` 头之外逐行一致，杜绝机械拆分时漏掉无引用函数。
 - **验证**：`gofmt -l` 干净、`go build ./...` / `go vet ./...` 通过、`go test ./internal/ws ./internal/service` 通过、全量 `go test ./...` 通过；前端 `vue-tsc --build` 通过、`oxlint` 0 警告、Vitest 38 文件 358 用例通过；`contracts/` 指纹未变（未触碰契约）。
 - **回滚**：本阶段无数据与契约变更，任一文件可单独 `git revert`；拆分文件与新增测试均为独立提交单元。
+
+### 14.6 阶段二记录（进行中，2026-12-21）
+
+已完成：
+
+- **`web/src/core/network/endpoints.ts` 1,204 行 → `endpoints/` 目录**：`types.ts`（552 行，全部接口与类型集中一处）、`auth.ts`（106）、`user.ts`（24）、`chat.ts`（171）、`agent.ts`（37）、`plugin.ts`（83）、`admin.ts`（179）、`site.ts`（39），`index.ts` 作为 barrel 统一再导出，业务侧 `@/core/network/endpoints` 导入路径不变。跨域私有辅助函数（`agentPath` / `convAgentPath` / `workflowPath`）随其调用方归入 `agent.ts`，类型文件只留声明。
+- **补 `ws` 纯函数用例**：`resolveMentions`（非成员/自己/0/重复/20 人上限）与 `hitBlockedWord`（空词表、空串条目、大小写）此前无直接测试，二者分别决定 @ 提醒的收件人与敏感词拦截结果。
+- **本地校验对齐 CI 严格档**：`gofmt -l .` 改为整仓检查、补跑 `staticcheck`（与 CI 同为 0.8.2）与 `go test -race`，均无问题。
+- **根 `.gitignore` 补 `*.tsbuildinfo`**：`web/.gitignore` 有该规则、官网侧没有，跑 `vue-tsc --build` 会留下未跟踪产物。
+
+阶段一的教训已并入校验流程：首轮 PR 的 CI 因 `updater_version_test.go` 缺文件尾换行在 `gofmt` 步骤失败——本地当时只按包目录检查，未跑 CI 同款的整仓 `gofmt -l .`。
+
+待做（按 14.3 的风险口径逐步推进）：
+
+- `web/src/core/storage/idb.ts` 统一 `messageCache` / `uploadCache` / `videoPosterCache` / `e2ee` 四处 IndexedDB 打开与降级路径（先补单测再改实现）。
+- `api/plugin`、`api/user` 的 handler 契约测试（复用 `api/admin` 的 `database/sql/driver` 打桩手法）。
+- `conversations` store 的纯逻辑继续外移到可单测模块。

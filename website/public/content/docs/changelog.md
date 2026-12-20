@@ -30,6 +30,7 @@
 
 - **后端超长文件按职责拆分（零行为变更）**：`service/updater.go` 1,833 行拆为 7 个文件（模式判定 / Release 查询 / 执行入口 / 解包替换 / 源码构建 / 重启 / 执行工具），`ws/dispatch.go` 1,191 行拆为 5 个文件（分发与限流 / 聊天链路 / 轻操作 / 离线推送 / 成员校验）；函数签名与函数体未改写，同包拆分不涉及接口与数据变更
 - **前端网络层归位**：`src/api/uploadWithProgress.ts` 迁至 `src/core/network/`，去掉 `core` 反向依赖 `api` 的倒挂；`formatDuration` 只保留 `composables/format` 一份实现（此前通话计时对小数秒会显示 `00:59.6`）
+- **接口层按域拆分**：1,204 行的 `core/network/endpoints.ts` 拆为 `endpoints/` 目录（类型集中一处、各域 api 各一文件），对外仍从 `@/core/network/endpoints` 导入，调用方零改动
 - **版本逻辑补测试**：新增 `compareVersion` / `versionParts` / `pickReleaseAsset` 表驱动用例，覆盖更新判定与安装包挑选的关键分支
 - 路线图、优先级与每阶段的验证/回滚口径见[设计文档 §14 重构路线图](docs/architecture/设计文档.md)
 
