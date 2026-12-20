@@ -120,11 +120,13 @@ func (h *AdminGroupsHandler) GroupMessages(c *gin.Context) {
 		return
 	}
 	// 方案 A：管理后台凭服务端托管会话密钥解密群消息用于审查；
-	// 解密失败保留密文原文，不影响列表返回。
-	if h.escrow != nil {
+	// 解密失败保留密文原文，不影响列表返回。整页只解封一次会话密钥。
+	if h.escrow != nil && len(items) > 0 {
+		contents := make([]*string, len(items))
 		for i := range items {
-			h.escrow.DecryptMessageIfNeeded(id, &items[i].Content)
+			contents[i] = &items[i].Content
 		}
+		h.escrow.DecryptMessagesIfNeeded(id, contents)
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "hasMore": hasMore})
 }

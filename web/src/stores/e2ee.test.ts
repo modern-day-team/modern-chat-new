@@ -86,4 +86,31 @@ describe('E2EE 取钥并发合并', () => {
     await expect(pending).resolves.toBe(false)
     expect(store.isEnabled(7)).toBe(false)
   })
+
+  it('refreshEnabled 取到的托管密钥直接复用，随后 ensureKey 不再请求', async () => {
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: 'B'.repeat(43) })
+    const store = useE2EEStore()
+
+    await expect(store.refreshEnabled(9)).resolves.toBe(true)
+    await expect(store.ensureKey(9)).resolves.toBe(true)
+    expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshEnabled 与 ensureKey 并发时共用同一请求', async () => {
+    let resolveInfo!: (value: { enabled: boolean; found: boolean; key: string }) => void
+    mocks.getConvKey.mockReturnValue(
+      new Promise((resolve) => {
+        resolveInfo = resolve
+      }),
+    )
+    const store = useE2EEStore()
+
+    const refresh = store.refreshEnabled(5)
+    const ensure = store.ensureKey(5)
+    expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
+    resolveInfo({ enabled: true, found: false, key: 'C'.repeat(43) })
+
+    await expect(refresh).resolves.toBe(true)
+    await expect(ensure).resolves.toBe(true)
+  })
 })
