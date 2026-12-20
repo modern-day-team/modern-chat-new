@@ -25,16 +25,57 @@ export function bufferSource(v: Uint8Array): BufferSource {
   return buf(v)
 }
 
+const B64URL_CODES = new Uint8Array(64)
+for (let i = 0; i < B64URL.length; i += 1) B64URL_CODES[i] = B64URL.charCodeAt(i)
+
 export function bytesToBase64Url(bytes: Uint8Array): string {
+  const n = bytes.length
+  // 大输入（如 48KB 密文）预分配字符码数组并分块 fromCharCode，减少字符串拼接开销；
+  // 小输入（32B 密钥等）保留直接拼接的轻量路径。
+  if (n >= 1024) {
+    const codes = new Uint8Array(Math.floor((n * 4 + 2) / 3))
+    let oi = 0
+    let i = 0
+    for (; i + 2 < n; i += 3) {
+      const a = bytes[i]!
+      const b = bytes[i + 1]!
+      const c = bytes[i + 2]!
+      codes[oi++] = B64URL_CODES[a >> 2]!
+      codes[oi++] = B64URL_CODES[((a & 3) << 4) | (b >> 4)]!
+      codes[oi++] = B64URL_CODES[((b & 15) << 2) | (c >> 6)]!
+      codes[oi++] = B64URL_CODES[c & 63]!
+    }
+    const rem = n - i
+    if (rem === 1) {
+      const a = bytes[i]!
+      codes[oi++] = B64URL_CODES[a >> 2]!
+      codes[oi++] = B64URL_CODES[(a & 3) << 4]!
+    } else if (rem === 2) {
+      const a = bytes[i]!
+      const b = bytes[i + 1]!
+      codes[oi++] = B64URL_CODES[a >> 2]!
+      codes[oi++] = B64URL_CODES[((a & 3) << 4) | (b >> 4)]!
+      codes[oi++] = B64URL_CODES[(b & 15) << 2]!
+    }
+    let out = ''
+    const CHUNK = 8192
+    for (let j = 0; j < oi; j += CHUNK) {
+      out += String.fromCharCode.apply(
+        null,
+        codes.subarray(j, Math.min(oi, j + CHUNK)) as unknown as number[],
+      )
+    }
+    return out
+  }
   let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
+  for (let i = 0; i < n; i += 3) {
     const a = bytes[i]!
-    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0
-    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0
+    const b = i + 1 < n ? bytes[i + 1]! : 0
+    const c = i + 2 < n ? bytes[i + 2]! : 0
     out += B64URL[a >> 2]
     out += B64URL[((a & 3) << 4) | (b >> 4)]
-    out += i + 1 < bytes.length ? B64URL[((b & 15) << 2) | (c >> 6)] : ''
-    out += i + 2 < bytes.length ? B64URL[c & 63] : ''
+    out += i + 1 < n ? B64URL[((b & 15) << 2) | (c >> 6)] : ''
+    out += i + 2 < n ? B64URL[c & 63] : ''
   }
   return out
 }
