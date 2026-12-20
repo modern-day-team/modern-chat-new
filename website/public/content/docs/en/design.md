@@ -1178,11 +1178,11 @@ Done:
 - **New `ws` pure-function tests**: `resolveMentions` (non-member/self/zero/duplicate/20-cap) and `hitBlockedWord` (empty word list, empty entry, case sensitivity) had no direct tests, yet they decide who receives a mention and whether a message is blocked.
 - **Local checks aligned with the CI strict profile**: full-tree `gofmt -l .`, plus `staticcheck` (0.8.2, same as CI) and `go test -race`, all clean.
 - **Root `.gitignore` gained `*.tsbuildinfo`**: `web/.gitignore` had it, the website side did not, so `vue-tsc --build` left untracked artifacts.
+- **IndexedDB open logic consolidated into `web/src/core/storage/idb.ts`**: `messageCache` / `uploadCache` / `videoPosterCache` each had their own open + upgrade + fallback code with different behaviour — `uploadCache` cached the `null` from a failed open forever (one transient failure killed the cache for the session) and ignored version changes, while the other two handled them. All three now use `createIdbOpener`: missing `indexedDB` / a throwing open / `onerror` / `onblocked` all fall back to null and the failure is **not** cached (next call retries); `onversionchange` closes and clears the connection; the upgrade callback stays with each cache and only creates stores. New `idb.test.ts` (6 cases) covers these branches. The key store `stores/e2ee.ts` deliberately stays out — it is isolated from caches by database name, and clearing a cache must never touch keys.
 
 Lesson from phase 1 is now part of the checklist: the first PR run failed at the `gofmt` step because `updater_version_test.go` lacked a trailing newline — the local check had only covered package directories, not the whole tree.
 
 Remaining (following the 14.3 risk contract):
 
-- A shared `web/src/core/storage/idb.ts` for the four IndexedDB open/fallback paths (tests first, implementation second).
 - Handler contract tests for `api/plugin` and `api/user` (reusing the `database/sql/driver` stub approach from `api/admin`).
 - Keep moving the `conversations` store's pure logic into unit-testable modules.

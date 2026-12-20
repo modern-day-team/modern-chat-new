@@ -1275,11 +1275,11 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **补 `ws` 纯函数用例**：`resolveMentions`（非成员/自己/0/重复/20 人上限）与 `hitBlockedWord`（空词表、空串条目、大小写）此前无直接测试，二者分别决定 @ 提醒的收件人与敏感词拦截结果。
 - **本地校验对齐 CI 严格档**：`gofmt -l .` 改为整仓检查、补跑 `staticcheck`（与 CI 同为 0.8.2）与 `go test -race`，均无问题。
 - **根 `.gitignore` 补 `*.tsbuildinfo`**：`web/.gitignore` 有该规则、官网侧没有，跑 `vue-tsc --build` 会留下未跟踪产物。
+- **IndexedDB 打开逻辑收敛到 `web/src/core/storage/idb.ts`**：`messageCache` / `uploadCache` / `videoPosterCache` 原先各写一份 open + 升级 + 降级，且行为不一致——`uploadCache` 把「打开失败」的 null 永久缓存住（一次瞬时失败整场缓存失效）、也不处理版本变更，另两处则有。统一为 `createIdbOpener`：无 `indexedDB` / open 抛错 / `onerror` / `onblocked` 一律降级为 null 且**不缓存失败**（下次重试）；`onversionchange` 主动关库并清空连接；升级回调由各缓存提供，只负责建 store。新增 `idb.test.ts` 6 例覆盖这些分支。密钥库 `stores/e2ee.ts` 刻意不接入——它与缓存按库名隔离，清空缓存不能碰密钥。
 
 阶段一的教训已并入校验流程：首轮 PR 的 CI 因 `updater_version_test.go` 缺文件尾换行在 `gofmt` 步骤失败——本地当时只按包目录检查，未跑 CI 同款的整仓 `gofmt -l .`。
 
 待做（按 14.3 的风险口径逐步推进）：
 
-- `web/src/core/storage/idb.ts` 统一 `messageCache` / `uploadCache` / `videoPosterCache` / `e2ee` 四处 IndexedDB 打开与降级路径（先补单测再改实现）。
 - `api/plugin`、`api/user` 的 handler 契约测试（复用 `api/admin` 的 `database/sql/driver` 打桩手法）。
 - `conversations` store 的纯逻辑继续外移到可单测模块。
