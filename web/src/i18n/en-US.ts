@@ -18,7 +18,8 @@ export default {
   },
   upload: {
     directFailed: 'Direct upload to object storage failed and server relay is disabled',
-    directNetworkFailed: 'Direct upload failed: the upload URL is unreachable. Check the CDN domain and the object storage CORS configuration.',
+    directNetworkFailed:
+      'Direct upload failed: the upload URL is unreachable. Check the CDN domain and the object storage CORS configuration.',
     confirmFailed: 'Direct upload verification failed; the file may not have been stored',
   },
   announcement: {
@@ -51,7 +52,8 @@ export default {
     migrateChecking: 'Signing you in from the old site…',
     migrateDone:
       'Migration complete. Some users have not signed up here yet, so you may not be able to message them. Thanks for understanding.',
-    migrateFailed: 'This auto-login link is no longer valid. Please sign in with your original password.',
+    migrateFailed:
+      'This auto-login link is no longer valid. Please sign in with your original password.',
     migrateManualLogin: 'Sign in manually',
     // QR sign-in (desktop shows the QR; the phone confirms)
     qrLogin: 'Scan QR to sign in',
@@ -68,10 +70,12 @@ export default {
     qrPhoneNeedLogin: 'Sign in to ModernChat on this device first, then come back to confirm',
     qrPhoneGoLogin: 'Go to sign in',
     qrPhoneRetry: 'Confirm again',
-    qrPhoneFailed: 'Confirmation failed: the QR code is invalid or expired. Generate a new one on the desktop',
+    qrPhoneFailed:
+      'Confirmation failed: the QR code is invalid or expired. Generate a new one on the desktop',
     // Two-factor auth (off by default; enabled in settings; second factor at login)
     twofaLoginTitle: 'Two-factor authentication',
-    twofaLoginDesc: 'Two-factor authentication is enabled on this account. Enter a code to finish signing in.',
+    twofaLoginDesc:
+      'Two-factor authentication is enabled on this account. Enter a code to finish signing in.',
     twofaMethodApp: 'Authenticator app',
     twofaMethodEmail: 'Email code',
     twofaNotConfigured: 'Enter the 6-digit code from your authenticator app.',
@@ -88,12 +92,15 @@ export default {
     twofaRecoveryDesc: 'Enter a recovery code saved when you enabled 2FA (each works once).',
     twofaBackToCode: 'Back to code sign-in',
     twofaBackToLogin: 'Back to password sign-in',
-    scanDesc: 'Scan the QR below with your authenticator app (name: {issuer}), then enter the 6-digit code.',
+    scanDesc:
+      'Scan the QR below with your authenticator app (name: {issuer}), then enter the 6-digit code.',
     manualCode: 'Enter the key manually',
     enter6: 'Enter the 6-digit code shown in the app:',
-    emailDesc: "We'll send a verification email to {email}. Enter the code within 5 minutes to finish enabling.",
+    emailDesc:
+      "We'll send a verification email to {email}. Enter the code within 5 minutes to finish enabling.",
     setupDone: 'Done',
-    setupDoneDesc: 'In case you lose your authenticator app, save the recovery codes below (each works once).',
+    setupDoneDesc:
+      'In case you lose your authenticator app, save the recovery codes below (each works once).',
     recoveryWarn: 'Recovery codes are shown only this once — download and keep them now.',
     downloadRecovery: 'Download recovery codes',
     setupFailed: 'Setup failed, please retry',
@@ -103,7 +110,8 @@ export default {
     ssoLoginOk: 'Signed in successfully',
     ssoFailed: 'The unified-login ticket is invalid or expired. Please sign in again.',
     ssoBackLogin: 'Back to sign in',
-    ssoOnlyHint: 'Unified login is enabled — use the button above. Password sign-in is folded below.',
+    ssoOnlyHint:
+      'Unified login is enabled — use the button above. Password sign-in is folded below.',
     usePasswordLogin: 'Use username and password',
     backToSso: 'Back to unified login',
     validation: {
@@ -159,11 +167,13 @@ export default {
     unarchived: 'Unarchived',
     clearHistory: 'Clear chat history',
     clearHistoryTitle: 'Clear chat history',
-    clearHistoryBody: 'Clears the messages you can see in this conversation. Other members are not affected.',
+    clearHistoryBody:
+      'Clears the messages you can see in this conversation. Other members are not affected.',
     clearHistoryOk: 'Chat history cleared',
     deleteConversation: 'Delete conversation',
     deleteTitle: 'Delete conversation',
-    deleteBody: 'Removes this conversation from your list. You do not leave the group, and messages are kept. It reappears when a new message arrives.',
+    deleteBody:
+      'Removes this conversation from your list. You do not leave the group, and messages are kept. It reappears when a new message arrives.',
     deleted: 'Conversation deleted',
     createGroup: 'New group',
     moreMenu: 'New',
@@ -250,7 +260,8 @@ export default {
     fileFallbackName: 'File',
     downloading: 'Downloading…',
     downloadFailed: 'Download failed, please try again',
-    downloadFallback: 'The browser blocked the download and the file was opened in a new window; save it manually',
+    downloadFallback:
+      'The browser blocked the download and the file was opened in a new window; save it manually',
     quoteFile: '[File]',
     uploading: 'Uploading…',
     videoPlay: 'Play',
@@ -260,7 +271,7 @@ export default {
     videoRetry: 'Retry',
     videoMute: 'Mute',
     videoUnmute: 'Unmute',
-  videoVolume: 'Volume',
+    videoVolume: 'Volume',
     videoDownload: 'Download video',
     videoSaved: 'Video saved',
     videoSaveFailed: 'Failed to save video',
@@ -314,7 +325,8 @@ export default {
     quoteCard: '[Chat history]',
     cardOpen: 'View chat history',
     cardCount: '{n} messages',
-    cardSnapshot: 'Snapshot taken when forwarded; later changes to the originals do not appear here',
+    cardSnapshot:
+      'Snapshot taken when forwarded; later changes to the originals do not appear here',
     cardBroken: 'This chat history is damaged and cannot be viewed',
     copied: 'Copied to clipboard',
     copyFailed: 'Copy failed, please select the text manually',
@@ -336,7 +348,8 @@ export default {
     addReaction: 'Add reaction',
     delete: 'Delete',
     deleteTitle: 'Delete message',
-    deleteBody: 'This only removes the message from your own chat history; others can still see it. Delete this message?',
+    deleteBody:
+      'This only removes the message from your own chat history; others can still see it. Delete this message?',
     deleteOk: 'Deleted',
     report: 'Report',
     reportTitle: 'Report message',
@@ -417,11 +430,14 @@ export default {
     status: 'Encryption in this conversation',
     on: 'On',
     off: 'Off',
-    hint: 'When on, the server stores only ciphertext and cannot read message bodies; keys stay on your device. Past messages are not retroactively encrypted.',
+    hint: 'When on, the server stores only ciphertext for text messages; conversation keys are escrowed by the server for multi-device and history decryption. Images, voice, video, and files are sent as plaintext links and are not end-to-end encrypted.',
+    mediaPlainHint:
+      'Text messages are end-to-end encrypted; images, voice, video, and files are sent as plaintext links.',
     setupTitle: 'First-time setup · create identity',
     setupBtn: 'Create encryption identity',
     passPlaceholder: 'Choose a recovery passphrase (8+ characters)',
-    passNote: 'The passphrase retrieves your private key on a new device; the server cannot unlock it. Memorize it — it cannot be recovered if lost.',
+    passNote:
+      'The passphrase retrieves your private key on a new device; the server cannot unlock it. Memorize it — it cannot be recovered if lost.',
     passShort: 'Passphrase must be at least 8 characters',
     setupDone: 'Encryption identity created',
     setupFail: 'Setup failed, please retry',
@@ -431,7 +447,8 @@ export default {
     restoreDone: 'Identity restored',
     restoreFail: 'Restore failed, wrong passphrase?',
     unlockTitle: 'Unlock local encryption identity',
-    unlockNote: 'Your private key is stored encrypted on this device and is only kept in memory after unlocking. Enter the passphrase again after a refresh.',
+    unlockNote:
+      'Your private key is stored encrypted on this device and is only kept in memory after unlocking. Enter the passphrase again after a refresh.',
     unlockPlaceholder: 'Enter recovery passphrase',
     unlockBtn: 'Unlock identity',
     unlockDone: 'Encryption identity unlocked',
@@ -444,7 +461,8 @@ export default {
     redistributeBtn: 'Re-distribute keys to new members',
     redistributeDone: 'Re-distributed',
     noKey: 'No local conversation key; cannot re-distribute',
-    warning: 'Note: no forward secrecy. On a new device you need the recovery passphrase, and an existing device must re-distribute conversation keys before history can be decrypted.',
+    warning:
+      'Note: no forward secrecy. On a new device you need the recovery passphrase, and an existing device must re-distribute conversation keys before history can be decrypted.',
   },
   favorites: {
     title: 'Favorites',
@@ -479,14 +497,16 @@ export default {
     pick: 'Choose an Agent',
     none: 'No Agent is bound to this conversation',
     e2eeDisabled: 'Server-side Agents are unavailable in encrypted conversations',
-    onDeviceHint: 'On-device Agent: decrypted and generated in your browser; the server sees ciphertext only (experimental)',
+    onDeviceHint:
+      'On-device Agent: decrypted and generated in your browser; the server sees ciphertext only (experimental)',
     currentLocal: 'On-device chat: {name}',
     sendFailed: 'Agent is unavailable; check binding and configuration',
     thinking: 'Thinking…',
     cancel: 'Stop',
     delete: 'Delete',
     deleteTitle: 'Delete Agent',
-    deleteConfirm: '"{name}" will be deleted. History is kept, but the Agent can no longer be invoked.',
+    deleteConfirm:
+      '"{name}" will be deleted. History is kept, but the Agent can no longer be invoked.',
     created: 'Agent created',
     approvalTitle: 'Agent requests an action',
     approvalTool: 'Tool',
@@ -504,7 +524,7 @@ export default {
     workflowName: 'Name',
     workflowNamePlaceholder: 'e.g. Daily standup reminder',
     workflowPrompt: 'Prompt sent each run',
-    workflowPromptPlaceholder: 'e.g. Summarize today\'s discussion and list TODOs',
+    workflowPromptPlaceholder: "e.g. Summarize today's discussion and list TODOs",
     workflowInterval: 'Interval (minutes)',
     workflowAgent: 'Agent',
     workflowCreate: 'Create workflow',
@@ -583,7 +603,8 @@ export default {
     unblock: 'Unblock',
     blockTitle: 'Block user',
     unblockTitle: 'Unblock user',
-    blockBody: 'Neither side will be able to send messages or add each other as friends. Block “{name}”?',
+    blockBody:
+      'Neither side will be able to send messages or add each other as friends. Block “{name}”?',
     unblockBody: 'Unblocking restores the conversation with “{name}”. Continue?',
     blockOk: 'Blocked',
     unblockOk: 'Unblocked',
@@ -636,14 +657,17 @@ export default {
     uninstallOk: 'Uninstalled',
     installTitle: 'Install “{name}” v{version}',
     updateTitle: 'Update “{name}” to v{version}',
-    marketPreset: 'From the plugin marketplace: {name}. Review the URL and the permission list below before installing.',
+    marketPreset:
+      'From the plugin marketplace: {name}. Review the URL and the permission list below before installing.',
     updateFromTo: 'Version change: v{old} → v{new}',
-    downgradeWarn: 'Warning: this is a downgrade (current v{old}, target v{new}); old data may be incompatible.',
+    downgradeWarn:
+      'Warning: this is a downgrade (current v{old}, target v{new}); old data may be incompatible.',
     permBody: 'This plugin requests:\n{perms}\n\nNetwork allowlist: {hosts}\n\n{desc}',
     updatePermChangedBody:
       'Note: the new version changes permissions or the network allowlist; the previous grant does not carry over.\n\nNew permissions:\n{perms}\n\nNetwork allowlist: {hosts}\n\n{desc}\n\nConfirm to apply the new version; declining disables the plugin until you re-enable it.',
     declineDisable: 'Decline & disable',
-    declinedDisabled: 'Disabled “{name}”: the new version’s permissions were not confirmed. Re-enable it in plugin management.',
+    declinedDisabled:
+      'Disabled “{name}”: the new version’s permissions were not confirmed. Re-enable it in plugin management.',
     confirmEnable: 'Confirm and enable',
     confirmUpdate: 'Update and reload',
     laterEnable: 'Not now',
@@ -683,7 +707,8 @@ export default {
     pluginsDesc: 'Installation records aggregated by plugin; disable globally or force remove.',
     auditsDesc: 'Every write action from the console, kept for accountability.',
     invitesDesc: 'Generate registration invites; disable them or issue more as needed.',
-    settingsPanelDesc: 'Site and app settings take effect immediately; leave secrets blank to keep them.',
+    settingsPanelDesc:
+      'Site and app settings take effect immediately; leave secrets blank to keep them.',
     updatesDesc: 'Check for releases and upgrade online; every action is audited.',
     itemsTotal: '{n} items',
     emptyUsers: 'No matching users',
@@ -693,7 +718,8 @@ export default {
     tabGroups: 'Groups',
     tabPlugins: 'Plugins',
     tabServerPlugins: 'Server plugins',
-    serverPluginsDesc: 'Install server plugin manifests to provide site pages, static APIs and scheduled jobs.',
+    serverPluginsDesc:
+      'Install server plugin manifests to provide site pages, static APIs and scheduled jobs.',
     serverManifestLabel: 'manifest JSON',
     serverManifestPlaceholder: 'Paste a server plugin manifest JSON…',
     serverWasmLabel: 'WASM file (required when runtime=wasm)',
@@ -814,12 +840,14 @@ export default {
     cfgActive: 'Active',
     cfgLive: 'Live',
     tabInvites: 'Invites',
-    invitesHint: 'Generate registration invite codes. Enable "Invite-only registration" in System Settings to enforce them.',
+    invitesHint:
+      'Generate registration invite codes. Enable "Invite-only registration" in System Settings to enforce them.',
     inviteMaxUses: 'Max uses',
     inviteExpiresDays: 'Expires in (days, 0=never)',
     inviteCount: 'How many',
     inviteGenerate: 'Generate',
-    inviteExpiresHint: 'ⓘ Codes use crypto/rand and are consumed with an atomic conditional UPDATE — no oversubscription.',
+    inviteExpiresHint:
+      'ⓘ Codes use crypto/rand and are consumed with an atomic conditional UPDATE — no oversubscription.',
     inviteCopy: 'Click to copy',
     inviteDisabled: 'Disabled',
     inviteExhausted: 'Used up / expired',
@@ -852,7 +880,8 @@ export default {
     securityDesc: 'Lock an account after repeated failed logins to slow down brute-force attacks.',
     loginMaxAttempts: 'Failed attempts (0 = off)',
     loginLockMinutes: 'Lock duration (minutes)',
-    loginLockHint: 'ⓘ 0 disables account locking; IP rate limiting still applies. A successful login resets the counter.',
+    loginLockHint:
+      'ⓘ 0 disables account locking; IP rate limiting still applies. A successful login resets the counter.',
     siteTitle: 'Site',
     siteDesc:
       'The site name shows in the browser title and sign-in page. Turning off registration blocks new sign-ups; existing accounts still work.',
@@ -861,7 +890,8 @@ export default {
     siteAllowRegister: 'Registration',
     allowRegisterOn: 'Open to new users',
     allowRegisterOff: 'Registration closed',
-    registerOffHint: '⚠ When closed, the register endpoint returns 403. Only existing accounts can sign in.',
+    registerOffHint:
+      '⚠ When closed, the register endpoint returns 403. Only existing accounts can sign in.',
     siteCallEnabled: 'Voice & video calls',
     callEnabledOn: 'Allow voice and video calls in direct chats',
     callEnabledOff: 'Calls disabled (entry hidden and signaling rejected)',
@@ -875,25 +905,31 @@ export default {
     maxGroupMembers: 'Max group members',
     blockedWords: 'Blocked words',
     blockedWordsHint: 'One word per line, e.g.:\nads\nscam',
-    blockedWordsNote: 'ⓘ Text messages containing these words are rejected. Images and voice are unaffected.',
-    recallZeroHint: 'ⓘ 0 disables recall entirely. Messages older than the window cannot be recalled.',
+    blockedWordsNote:
+      'ⓘ Text messages containing these words are rejected. Images and voice are unaffected.',
+    recallZeroHint:
+      'ⓘ 0 disables recall entirely. Messages older than the window cannot be recalled.',
     uploadTitle: 'Upload limits',
-    uploadDesc: 'Per-type size cap for a single file. Oversized uploads are rejected with the exact limit.',
+    uploadDesc:
+      'Per-type size cap for a single file. Oversized uploads are rejected with the exact limit.',
     maxImageMB: 'Image (MB)',
     maxAudioMB: 'Voice (MB)',
     maxFileMB: 'Group file (MB)',
     maxVideoMB: 'Video (MB)',
     maxStorageMB: 'Local storage quota (MB)',
-    maxStorageHint: 'ⓘ 0 means unlimited. Applies to local uploads only; set quotas in your object storage provider otherwise.',
+    maxStorageHint:
+      'ⓘ 0 means unlimited. Applies to local uploads only; set quotas in your object storage provider otherwise.',
     opsTitle: 'Operations',
-    opsDesc: 'Inspect local attachment usage, clean unreferenced orphan files, or back up the database now.',
+    opsDesc:
+      'Inspect local attachment usage, clean unreferenced orphan files, or back up the database now.',
     opsFiles: 'Files',
     opsSize: 'Disk usage',
     opsReferenced: 'Referenced',
     opsOrphans: 'Orphans (older than 24h)',
     gcDryRun: 'Dry run',
     gcRun: 'Clean orphans',
-    gcConfirm: 'Files not referenced by any message, sticker, group file or avatar and older than 24 hours will be deleted. This cannot be undone. Continue?',
+    gcConfirm:
+      'Files not referenced by any message, sticker, group file or avatar and older than 24 hours will be deleted. This cannot be undone. Continue?',
     gcDryRunOk: 'Dry run finished: {n} files can be cleaned',
     gcOk: 'Cleaned {n} files, freed {size}',
     backupNow: 'Back up now',
@@ -906,7 +942,8 @@ export default {
     secretSaved: 'Already set (leave blank to keep it)',
     saveSettings: 'Save settings',
     settingsSaved: 'Settings saved',
-    settingsSavedNeedRestart: 'Saved; restart the service for Redis / storage changes to take effect',
+    settingsSavedNeedRestart:
+      'Saved; restart the service for Redis / storage changes to take effect',
     mailTemplateTitle: 'Email templates',
     mailTemplateDesc:
       'Local HTML templates used by the SMTP channel; downloaded from the cloud when missing. For API sending (Tencent SES), upload templates in the provider console.',
@@ -930,18 +967,25 @@ export default {
     sesSecretId: 'SecretId',
     sesSecretKey: 'SecretKey',
     sesRegion: 'Region',
-    sesRegionHint: 'Match your server location: ap-hongkong for Hong Kong, ap-guangzhou / ap-shanghai for mainland China. Templates and sender domains are isolated per region, so a wrong region cannot find them.',
+    sesRegionHint:
+      'Match your server location: ap-hongkong for Hong Kong, ap-guangzhou / ap-shanghai for mainland China. Templates and sender domains are isolated per region, so a wrong region cannot find them.',
     sesTemplateId: 'Verification code template ID',
-    sesTemplateHint: 'Template variables: code / minutes / email / username / year; leave blank to send plain text via Simple (requires Tencent Cloud permission for non-template sending)',
+    sesTemplateHint:
+      'Template variables: code / minutes / email / username / year; leave blank to send plain text via Simple (requires Tencent Cloud permission for non-template sending)',
     sesResetTemplateId: 'Password reset template ID',
-    sesResetTemplateHint: 'Template variables: token / minutes / email / username / year; leave blank to send plain text via Simple',
+    sesResetTemplateHint:
+      'Template variables: token / minutes / email / username / year; leave blank to send plain text via Simple',
     sesLoginTemplateId: 'Sign-in notice template ID',
-    sesLoginTemplateHint: 'Template variables: loginTime / loginDevice / loginLocation / loginIp / email / username / year; leave blank to skip sign-in notices',
+    sesLoginTemplateHint:
+      'Template variables: loginTime / loginDevice / loginLocation / loginIp / email / username / year; leave blank to skip sign-in notices',
     sesNoticeTemplateId: 'Notification template ID',
-    sesNoticeTemplateHint: 'Template variables: noticeTitle / noticeContent / noticePath / email / username / time / year; leave blank to skip notifications',
+    sesNoticeTemplateHint:
+      'Template variables: noticeTitle / noticeContent / noticePath / email / username / time / year; leave blank to skip notifications',
     sesAnnounceTemplateId: 'Announcement template ID',
-    sesAnnounceTemplateHint: 'Template variables: noticeTitle / noticeContent / noticePath / email / time / year; leave blank to skip announcements',
-    sesTemplateMapHint: 'Each template maps to one purpose: verification code → register / email verification; reset → password recovery; sign-in notice → remote-login alert; notification → system notice; announcement → site-wide announcement. Get template IDs from the Tencent Cloud SES console; blank falls back to the TENCENT_SES_TEMPLATE_* environment variables.',
+    sesAnnounceTemplateHint:
+      'Template variables: noticeTitle / noticeContent / noticePath / email / time / year; leave blank to skip announcements',
+    sesTemplateMapHint:
+      'Each template maps to one purpose: verification code → register / email verification; reset → password recovery; sign-in notice → remote-login alert; notification → system notice; announcement → site-wide announcement. Get template IDs from the Tencent Cloud SES console; blank falls back to the TENCENT_SES_TEMPLATE_* environment variables.',
     storageProvider: 'Provider',
     storageProviderCustom: 'Custom (S3-compatible)',
     testStorage: 'Test connection',
@@ -955,7 +999,8 @@ export default {
     mailNoticeDedup: 'Login notice dedup (min)',
     mailDailyLimit: 'Daily cap per email',
     mailInterval: 'Send interval (sec)',
-    mailPolicyHint: 'Sending quota and pace per email within 24 hours; sign-in notices are deduped within the window; 0 disables the policy. Remote-login alerts ignore dedup.',
+    mailPolicyHint:
+      'Sending quota and pace per email within 24 hours; sign-in notices are deduped within the window; 0 disables the policy. Remote-login alerts ignore dedup.',
     testMailPlaceholder: 'Recipient address for the test',
     sendTestMail: 'Send test email',
     testMailOk: 'Test email sent',
@@ -975,13 +1020,17 @@ export default {
     storageAK: 'AccessKeyId',
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN domain (recommended)',
-    storagePublicBaseHint: 'e.g. https://cdn.example.com; file URLs use this domain, falling back to Endpoint/Bucket only when blank',
-    storagePublicBaseWarn: 'Without a CDN domain, an attack can rapidly consume your traffic or balance; without a traffic or balance cap this may cause losses. DDoS and CC attacks are usually large-scale, so configuring this domain is strongly recommended.',
+    storagePublicBaseHint:
+      'e.g. https://cdn.example.com; file URLs use this domain, falling back to Endpoint/Bucket only when blank',
+    storagePublicBaseWarn:
+      'Without a CDN domain, an attack can rapidly consume your traffic or balance; without a traffic or balance cap this may cause losses. DDoS and CC attacks are usually large-scale, so configuring this domain is strongly recommended.',
     uploadRelayFallback: 'Allow server relay when upload fails',
-    uploadRelayFallbackHint: 'When enabled, files fall back to relaying through the business server if direct browser upload to object storage fails, consuming server bandwidth; when off, the upload fails with an error instead.',
+    uploadRelayFallbackHint:
+      'When enabled, files fall back to relaying through the business server if direct browser upload to object storage fails, consuming server bandwidth; when off, the upload fails with an error instead.',
     storageRestartHint:
       'ⓘ Fill in Endpoint and Bucket, save, then restart the service to switch to object storage. Existing files are not migrated.',
-    auditHint: 'Records console write operations and plugin installs/upgrades: ban, force offline, role changes, plugin actions, installs and announcements.',
+    auditHint:
+      'Records console write operations and plugin installs/upgrades: ban, force offline, role changes, plugin actions, installs and announcements.',
     auditTime: 'Time',
     auditAction: 'Action',
     auditTarget: 'Target',
@@ -1012,13 +1061,15 @@ export default {
     roleUser: 'Member',
     roleOwner: 'Owner',
     ownerBarOwner: 'Site owner',
-    ownerBarDesc: 'You own this site. You can transfer ownership to another admin; it takes effect after they accept.',
+    ownerBarDesc:
+      'You own this site. You can transfer ownership to another admin; it takes effect after they accept.',
     ownerTransfer: 'Transfer ownership',
     ownerTransferPick: 'Choose the admin to take over',
     ownerTransferSend: 'Send request',
     ownerTransferSent: 'Request sent, waiting for confirmation',
     ownerIncoming: '{name} wants to transfer site ownership to you',
-    ownerIncomingDesc: 'If you accept you become the owner and they become an admin. Decline to keep things as they are.',
+    ownerIncomingDesc:
+      'If you accept you become the owner and they become an admin. Decline to keep things as they are.',
     ownerAccept: 'Accept',
     ownerDecline: 'Decline',
     ownerAccepted: 'You are now the owner',
@@ -1027,7 +1078,8 @@ export default {
     ownerCancel: 'Cancel request',
     ownerCancelled: 'Request cancelled',
     ownerConfirmTitle: 'Transfer ownership?',
-    ownerConfirmBody: 'After the transfer you become an admin and {name} becomes the owner. It takes effect once they accept.',
+    ownerConfirmBody:
+      'After the transfer you become an admin and {name} becomes the owner. It takes effect once they accept.',
     ownerConfirmOk: 'Confirm',
     ownerCancelBtn: 'Cancel',
     ownerNoStaff: 'No admin available yet. Promote someone to admin first.',
@@ -1048,7 +1100,8 @@ export default {
     resetBody: 'Generate a new random password for “{name}”?',
     newPasswordTitle: 'New password',
     newPasswordBody: 'New password: {pwd}\n\nTell the user now. This is shown only once.',
-    pluginHint: 'Aggregated by plugin name across all users. A global disable takes effect immediately for everyone.',
+    pluginHint:
+      'Aggregated by plugin name across all users. A global disable takes effect immediately for everyone.',
     globalDisable: 'Disable globally',
     globalEnable: 'Restore',
     disableTitle: 'Disable plugin globally',
@@ -1125,7 +1178,8 @@ export default {
     updateWatchWarnBody:
       'Warning: you are about to enable live source update. Once enabled, the system polls GitHub for new code every 120 seconds and updates automatically when found. This setting is for debugging only. If the live-updated source makes the service unavailable, we accept no responsibility. Please think twice before proceeding.',
     updateWatchWarnAsk: 'Do you want to enable it?',
-    updateWatchWarnCountdown: 'Please read the notice above carefully; you can continue in {seconds}s',
+    updateWatchWarnCountdown:
+      'Please read the notice above carefully; you can continue in {seconds}s',
     updateWatchWarnConfirmWait: 'Please wait ({seconds}s)',
     updateWatchWarnConfirm: 'I understand the risk, continue',
     updateWatchPasswordConfirmWait: 'Confirm ({seconds}s)',
@@ -1138,10 +1192,13 @@ export default {
     updateDeployDocker: 'Docker deployment',
     updateDeployNone: 'Unknown',
     updateBootTitle: 'Start on boot',
-    updateBootDesc: 'Start the service automatically when the system boots (systemd enable). Available for source and binary deployments; updates do not change this setting',
+    updateBootDesc:
+      'Start the service automatically when the system boots (systemd enable). Available for source and binary deployments; updates do not change this setting',
     updateBootConfirmTitle: 'Start on boot',
-    updateBootConfirm: 'Enable start on boot? The service will start automatically after the system reboots.',
-    updateBootDisableConfirm: 'Disable start on boot? The service will not start automatically after the system reboots.',
+    updateBootConfirm:
+      'Enable start on boot? The service will start automatically after the system reboots.',
+    updateBootDisableConfirm:
+      'Disable start on boot? The service will not start automatically after the system reboots.',
     updateBootPasswordRequired: 'Enter your current login password',
     updateBootPasswordPrompt: 'Enter your current login password to confirm this action',
     updateBootPasswordPlaceholder: 'Current login password',
@@ -1164,14 +1221,16 @@ export default {
     updateDirsFrontendPlaceholder: 'e.g. /data/modern-chat-new/web/dist',
     updateDirsSubmit: 'Save and deploy',
     updateDirsRequired: 'Source, build output and frontend page directories must not be empty',
-    updateBootstrapStarted: 'One-click deploy started; pulling source and building, refreshing every 5s…',
+    updateBootstrapStarted:
+      'One-click deploy started; pulling source and building, refreshing every 5s…',
     updateBootstrapDone: 'Installation complete!',
     updateBootstrapFailed: 'One-click deploy failed; check the update log',
     updateGithubTitle: 'GitHub account',
     updateGithubNotConfigured: 'GitHub OAuth App not configured',
     updateGithubNotLoggedIn: 'Not signed in',
     updateGithubLogin: 'Sign in with GitHub',
-    updateGithubLoginPending: 'Authorization is being completed in another tab; waiting for sign-in…',
+    updateGithubLoginPending:
+      'Authorization is being completed in another tab; waiting for sign-in…',
     updateGithubLogout: 'Sign out',
     updateGithubLogoutDone: 'Signed out of GitHub',
     updateGithubConfigure: 'Configure GitHub account',
@@ -1205,8 +1264,10 @@ export default {
     updateJobsEmpty: 'No task records yet',
     updateJobManual: 'Manual',
     updateJobAuto: 'Auto',
-    updateRestarting: 'Build finished; swapping artifacts and restarting the service. The page reconnects automatically…',
-    updateRestartSkipped: 'The new version is installed, but this deployment cannot restart automatically. Restart the service manually to activate it.',
+    updateRestarting:
+      'Build finished; swapping artifacts and restarting the service. The page reconnects automatically…',
+    updateRestartSkipped:
+      'The new version is installed, but this deployment cannot restart automatically. Restart the service manually to activate it.',
     updateBuildingHint:
       'Pulling sources and compiling. Artifacts are swapped and the service restarted only after the whole build succeeds, so the site stays available meanwhile — you can close this page.',
     updateCheckNow: 'Check for updates',
@@ -1225,7 +1286,8 @@ export default {
     updateStarted: 'Update task started',
     updateUpToDate: 'Already up to date',
     retry: 'Retry',
-    updateBackendOld: 'Backend is outdated (no update API). Run scripts/update.sh on the server or redeploy the backend first, then refresh this page.',
+    updateBackendOld:
+      'Backend is outdated (no update API). Run scripts/update.sh on the server or redeploy the backend first, then refresh this page.',
   },
   layout: {
     resizeGroup: 'Drag to resize the group pane',
@@ -1259,7 +1321,8 @@ export default {
   settings: {
     // Two-factor auth card
     twofaTitle: 'Two-factor authentication',
-    twofaHint: 'When enabled, sign-in requires a second factor (authenticator app / email code / recovery code). Off by default; can be turned off anytime.',
+    twofaHint:
+      'When enabled, sign-in requires a second factor (authenticator app / email code / recovery code). Off by default; can be turned off anytime.',
     twofaOn: 'Enabled ({method})',
     twofaOff: 'Disabled',
     twofaEnable: 'Enable',
@@ -1277,30 +1340,38 @@ export default {
     appearance: 'Appearance',
     notify: 'Desktop notifications',
     notifyLabel: 'New message notifications',
-    notifyHint: 'Show a system notification while the page is in the background. Muted chats stay silent.',
+    notifyHint:
+      'Show a system notification while the page is in the background. Muted chats stay silent.',
     notifyOn: 'Message notifications enabled',
     notifyOff: 'Message notifications disabled',
     notifyDenied: 'Notification permission was not granted; allow it in your site settings',
     pushLabel: 'Offline push',
-    pushHint: 'Receive new-message alerts even when the app is closed (requires HTTPS and browser permission).',
+    pushHint:
+      'Receive new-message alerts even when the app is closed (requires HTTPS and browser permission).',
     pushOn: 'Offline push enabled',
     pushOff: 'Offline push disabled',
     pushUnsupported: 'Offline push is unavailable here (HTTPS or localhost required)',
-    pushUnavailable: 'Cannot enable offline push: VAPID keys are not configured or permission was denied',
+    pushUnavailable:
+      'Cannot enable offline push: VAPID keys are not configured or permission was denied',
     notifyUnsupported: 'This browser does not support desktop notifications',
     appBackground: 'Page background',
     videoAutoLoad: 'Automatically load videos',
-    videoAutoLoadHint: 'Loading does not start playback. When enabled, videos up to the size limit load automatically; click one to play it.',
+    videoAutoLoadHint:
+      'Loading does not start playback. When enabled, videos up to the size limit load automatically; click one to play it.',
     videoAutoLoadSaved: 'Video auto-load settings saved',
-    videoAutoLoadSaveFailed: 'Could not save video auto-load settings. Check browser storage permissions and available space.',
+    videoAutoLoadSaveFailed:
+      'Could not save video auto-load settings. Check browser storage permissions and available space.',
     videoAutoLoadSize: 'Auto-load video size',
-    videoAutoLoadSizeHint: 'Applies only to videos up to this size. Set {min}–{max} MB (default: {default} MB). Values over {warn} MB require confirmation.',
+    videoAutoLoadSizeHint:
+      'Applies only to videos up to this size. Set {min}–{max} MB (default: {default} MB). Values over {warn} MB require confirmation.',
     videoAutoLoadMB: 'MB',
     videoAutoLoadInvalid: 'Enter a valid value between {min} and {max} MB',
     videoAutoLoadWarningTitle: 'Large video auto-load limit',
-    videoAutoLoadWarningBody: 'The automatic video loading size you set is very large and may use a lot of memory. Do you want to continue?',
+    videoAutoLoadWarningBody:
+      'The automatic video loading size you set is very large and may use a lot of memory. Do you want to continue?',
     videoAutoLoadContinue: 'Continue with this setting',
-    videoMemoryRecovered: 'Warning: This page reached the memory limit. Automatic video loading has been turned off and its size limit reset to {size} MB. We appreciate your understanding.',
+    videoMemoryRecovered:
+      'Warning: This page reached the memory limit. Automatic video loading has been turned off and its size limit reset to {size} MB. We appreciate your understanding.',
     appBackgroundHint: 'Applies to every page; this browser only',
     appBgColor: 'Background color',
     appBgPattern: 'Background pattern',
@@ -1332,7 +1403,8 @@ export default {
     resetLayout: 'Reset layout',
     // Local cache
     cache: 'Local cache',
-    cacheHint: 'Static resources cached for this site. Offline assets are downloaded again after clearing.',
+    cacheHint:
+      'Static resources cached for this site. Offline assets are downloaded again after clearing.',
     cacheUsage: 'Cache used',
     cacheUsageHint: 'Approximate site storage; clearing removes the PWA static cache only',
     cachePrefs: 'Local preferences',
@@ -1345,16 +1417,19 @@ export default {
     cacheCleared: 'Local cache cleared',
     cacheClearFailed: 'Failed to clear the cache. Please try again.',
     clearAllCache: 'Clear all cache (incl. cookie)',
-    clearAllCacheHint: 'Clears all local cache, local preferences and cookies for this site and signs you out; end-to-end encryption keys are kept',
+    clearAllCacheHint:
+      'Clears all local cache, local preferences and cookies for this site and signs you out; end-to-end encryption keys are kept',
     clearAllCacheBtn: 'Clear all',
     clearAllCacheConfirmTitle: 'Clear all cache',
     clearAllCacheConfirmBody:
       'Clear all local cache, local preferences and cookies for this site? You will need to sign in again; end-to-end encryption keys are kept.',
     clearAllCacheDone: 'Cleared. Redirecting to the sign-in page.',
     uploadCacheUsage: 'Sender file cache',
-    uploadCacheUsageHint: 'Copies of files uploaded from this client; reopening them reads local data instead of downloading again',
+    uploadCacheUsageHint:
+      'Copies of files uploaded from this client; reopening them reads local data instead of downloading again',
     uploadCacheClear: 'Clear upload file cache',
-    uploadCacheClearHint: 'Deletes only the local copies of files uploaded from this client; chats and sign-in stay intact',
+    uploadCacheClearHint:
+      'Deletes only the local copies of files uploaded from this client; chats and sign-in stay intact',
     uploadCacheClearConfirmTitle: 'Clear upload file cache',
     uploadCacheClearConfirmBody:
       'Clear the local copies of files uploaded from this client? They will be downloaded from the server again afterwards.',
@@ -1376,15 +1451,19 @@ export default {
     nicknameRequired: 'Display name cannot be empty',
     logout: 'Sign out',
     logoutOthers: 'Sign out all devices',
-    logoutOthersHint: 'Invalidate sign-ins on other devices; this page will also sign out and need a new login.',
-    logoutOthersConfirm: 'Sign out all devices? Every device, including this one, will need to sign in again.',
+    logoutOthersHint:
+      'Invalidate sign-ins on other devices; this page will also sign out and need a new login.',
+    logoutOthersConfirm:
+      'Sign out all devices? Every device, including this one, will need to sign in again.',
     sessions: 'Signed-in devices',
-    sessionsHint: 'See where this account is signed in; revoking a session signs that device out immediately.',
+    sessionsHint:
+      'See where this account is signed in; revoking a session signs that device out immediately.',
     sessionsEmpty: 'No sessions yet',
     sessionsExpand: 'Show all {n} devices',
     sessionsCollapse: 'Show fewer devices',
     sessionRevoke: 'Sign out device',
-    sessionRevokeConfirm: 'Sign out this device? It will be disconnected and need to sign in again.',
+    sessionRevokeConfirm:
+      'Sign out this device? It will be disconnected and need to sign in again.',
     sessionRevoked: 'Device signed out',
     logoutConfirmTitle: 'Sign out',
     logoutConfirmBody: 'Sign out of this account?',
@@ -1406,7 +1485,8 @@ export default {
     navAbout: 'About',
     status: 'Status',
     profileTitle: 'Profile',
-    profileHint: 'Save after editing your display name or email. Changing email requires a code sent to the new address.',
+    profileHint:
+      'Save after editing your display name or email. Changing email requires a code sent to the new address.',
     dangerZone: 'Danger zone',
     dangerZoneHint: 'These actions affect your sign-in state. Please confirm before continuing.',
     unsavedChanges: 'Unsaved changes',
@@ -1433,7 +1513,8 @@ export default {
     agreePrefix: 'I have read and agree to the',
     agreeRequired: 'Please accept the Terms of Service and Privacy Policy first.',
     and: 'and',
-    zhPrevails: 'This English translation is provided for convenience only. If it conflicts with the Chinese version, the Chinese version prevails.',
+    zhPrevails:
+      'This English translation is provided for convenience only. If it conflicts with the Chinese version, the Chinese version prevails.',
     termsLink: 'Terms of Service',
     privacyLink: 'Privacy Policy',
   },

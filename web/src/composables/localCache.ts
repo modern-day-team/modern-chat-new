@@ -92,21 +92,16 @@ export async function clearStaticCache(): Promise<void> {
 }
 
 /**
- * 端到端加密相关的本地数据：清缓存时必须保留，否则历史消息将永久无法解密。
- * - localStorage: `mc_e2ee_ik`（身份私钥备份指针）与 `mc_e2ee_ck_<convId>`（会话密钥）
- * - IndexedDB: `modernchat-e2ee`（身份密钥库）
+ * 端到端加密相关的本地数据：清缓存时必须保留 IndexedDB 身份密钥库。
+ * 会话密钥已不再落盘 localStorage（由服务端托管按需取回）；旧版残留明文 key
+ * 在清缓存时一并删除。
  */
-const E2EE_LOCALSTORAGE_PREFIXES = ['mc_e2ee_ik', 'mc_e2ee_ck_'] as const
 const E2EE_IDB_NAMES = new Set(['modernchat-e2ee'])
-
-function isE2EEKey(key: string): boolean {
-  return E2EE_LOCALSTORAGE_PREFIXES.some((p) => key === p || key.startsWith(p))
-}
 
 /**
  * 一键清除本机全部可再生的缓存与本地数据，用于「设置页 → 一键清除缓存（含 cookie）」。
  *
- * 清除范围：Cache Storage、localStorage（保留端到端加密密钥）、sessionStorage、
+ * 清除范围：Cache Storage、localStorage、sessionStorage、
  * IndexedDB（保留 `modernchat-e2ee` 密钥库）、Service Worker 注册、可读的 cookie。
  * 登录 cookie `mc_auth` 是 HttpOnly、JS 删不掉，因此调用方必须先调用 `auth.logout()`
  * 让后端下发过期 Set-Cookie。
@@ -122,17 +117,9 @@ export async function clearAllLocalData(): Promise<void> {
     /* 忽略单项失败，继续清理其余部分 */
   }
 
-  // 2) localStorage（保留 E2EE 密钥）
+  // 2) localStorage（旧版 E2EE 明文密钥一并清理）
   try {
-    const keep: Array<[string, string]> = []
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i)
-      if (!key || !isE2EEKey(key)) continue
-      const value = localStorage.getItem(key)
-      if (value !== null) keep.push([key, value])
-    }
     localStorage.clear()
-    for (const [key, value] of keep) localStorage.setItem(key, value)
   } catch {
     /* 隐私模式等不可写场景忽略 */
   }

@@ -31,6 +31,9 @@ func TestSiteGetETagAnd304(t *testing.T) {
 	if !strings.Contains(first.Body.String(), `"name"`) {
 		t.Fatalf("unexpected body: %s", first.Body.String())
 	}
+	if !strings.Contains(first.Body.String(), `"e2eeEnabled":true`) {
+		t.Fatalf("site payload missing e2eeEnabled: %s", first.Body.String())
+	}
 
 	second := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/site", nil)

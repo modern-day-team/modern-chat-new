@@ -99,6 +99,52 @@ func TestGCKeepsFreshUnreferencedFiles(t *testing.T) {
 	}
 }
 
+func TestProtectedUploadStateClassification(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "2026", "12"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "2026", "12", "a.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "2026", "12", "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if keep, stale := protectedUploadState(root, "/uploads/2026/12/a.png"); !keep || stale {
+		t.Fatalf("existing file should be kept: keep=%v stale=%v", keep, stale)
+	}
+	for _, u := range []string{
+		"/uploads/2026/12/missing.png",
+		"/uploads/2026/12/dir",
+		"/uploads/../etc/passwd",
+		"/uploads//x.png",
+		"/uploads/",
+		"https://cdn.example.com/a.png",
+	} {
+		if keep, stale := protectedUploadState(root, u); keep || !stale {
+			t.Fatalf("invalid/missing url should be stale: %q keep=%v stale=%v", u, keep, stale)
+		}
+	}
+}
+
+func TestUploadsRootUsable(t *testing.T) {
+	root := t.TempDir()
+	if !uploadsRootUsable(root) {
+		t.Fatal("temp dir should be usable")
+	}
+	if uploadsRootUsable(filepath.Join(root, "missing")) {
+		t.Fatal("missing root must not be usable")
+	}
+	f := filepath.Join(root, "file")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if uploadsRootUsable(f) {
+		t.Fatal("file must not be usable as root")
+	}
+}
+
 // 合并转发卡片把媒体放在 JSON 的 items[].c 里，不以 /uploads/ 开头；
 // GC 必须从任意 content 中抽出路径，否则卡片引用的图片会被当孤儿删掉。
 func TestExtractUploadRefsFromChatCard(t *testing.T) {

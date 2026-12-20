@@ -3,16 +3,27 @@ import { defineStore } from 'pinia'
 
 import { convApi, agentApi, type MessagesPage } from '@/core/network/endpoints'
 import { uuid } from '@/core/network/uuid'
-import type { AgentApprovalState, AgentRun, Conversation, ConversationMember, Message, ReplyBrief } from '@/types/proto'
+import type {
+  AgentApprovalState,
+  AgentRun,
+  Conversation,
+  ConversationMember,
+  Message,
+  ReplyBrief,
+} from '@/types/proto'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAuthStore } from './auth'
 import { useAgentsStore } from './agents'
 import { useBadgeStore } from './badge'
-import { useE2EEStore } from './e2ee'
+import { extractUploadRefs, useE2EEStore } from './e2ee'
 import { isEncrypted as isCipher } from '@/core/crypto/message'
-import { decodeAgentEnvelope, encodeAgentEnvelope, type AgentEnvelope } from '@/core/ondevice/envelope'
+import {
+  decodeAgentEnvelope,
+  encodeAgentEnvelope,
+  type AgentEnvelope,
+} from '@/core/ondevice/envelope'
 import { runOnDeviceAgent } from '@/core/ondevice/agent'
-import { recallNoticeVisible } from '@/components/chat/messageRules'
+import { isMediaMsgType, recallNoticeVisible } from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
 import { clearMessageCache, loadCachedMessages, saveCachedMessages } from './messageCache'
@@ -35,7 +46,9 @@ function nextLocalMessageId(): number {
  * 把它当缺口会在每次重连时反复空扫、重复拉同一批消息。真正的会话内缺口
  * 由 Sync v2 的服务端会话级 seq 解决；在此之前，中间断档由用户上翻历史自然补齐。
  */
-export function needsBackfill(conv: Pick<Conversation, 'unreadCount' | 'lastReadMessageId'> | undefined): boolean {
+export function needsBackfill(
+  conv: Pick<Conversation, 'unreadCount' | 'lastReadMessageId'> | undefined,
+): boolean {
   return !!conv && conv.unreadCount > 0 && (conv.lastReadMessageId ?? 0) > 0
 }
 
@@ -133,7 +146,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     maxIdByConv.set(convId, max)
   }
 
-    // 消息本地缓存（IndexedDB）：落库/解密后防抖写入，刷新后直接读本地，不再重复向服务器拉取与解密
+  // 消息本地缓存（IndexedDB）：落库/解密后防抖写入，刷新后直接读本地，不再重复向服务器拉取与解密
   const DECRYPT_PENDING_TEXT = '正在解密…'
 
   function cacheScope(): string {
@@ -148,7 +161,9 @@ export const useConversationsStore = defineStore('conversations', () => {
       const cacheable = list
         .filter((m) => !m.pending && !(m.decrypting && !m.cipherContent))
         .map((m) =>
-          m.decrypting && m.cipherContent ? { ...m, content: m.cipherContent, decrypting: false } : m,
+          m.decrypting && m.cipherContent
+            ? { ...m, content: m.cipherContent, decrypting: false }
+            : m,
         )
       void saveCachedMessages(scope, id, cacheable, !!hasMoreByConv[id])
     },
@@ -158,7 +173,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     messageCacheQueue.schedule(convId)
   }
 
-function indexMsg(convId: number, m: Message | undefined) {
+  function indexMsg(convId: number, m: Message | undefined) {
     if (!m) return
     let idx = msgIdx.get(convId)
     if (!idx) {
@@ -169,7 +184,7 @@ function indexMsg(convId: number, m: Message | undefined) {
     if (m.clientMsgId) msgByClient.set(m.clientMsgId, m)
     if (m.id > (maxIdByConv.get(convId) ?? 0)) maxIdByConv.set(convId, m.id)
     schedulePersistMessages(convId)
-}
+  }
 
   function unindexMsg(m: Message | undefined) {
     if (!m) return
@@ -237,7 +252,10 @@ function indexMsg(convId: number, m: Message | undefined) {
     pendingDrafts.set(convId, text)
     const t = draftTimers.get(convId)
     if (t) clearTimeout(t)
-    draftTimers.set(convId, setTimeout(() => flushDraft(convId), DRAFT_DEBOUNCE_MS))
+    draftTimers.set(
+      convId,
+      setTimeout(() => flushDraft(convId), DRAFT_DEBOUNCE_MS),
+    )
   }
 
   /** 立即落定某会话的未决草稿（空串即清除）。切换会话/发送前调用 */
@@ -287,9 +305,7 @@ function indexMsg(convId: number, m: Message | undefined) {
   // 同类偏好分散在两处。现在统一走 user_conversations。
 
   /** 置顶会话 id（从服务端字段派生，列表排序用） */
-  const pinnedIds = computed(() =>
-    conversations.value.filter((c) => c.pinned).map((c) => c.id),
-  )
+  const pinnedIds = computed(() => conversations.value.filter((c) => c.pinned).map((c) => c.id))
 
   function isPinned(convId: number): boolean {
     return convById(convId)?.pinned === true
@@ -300,7 +316,10 @@ function indexMsg(convId: number, m: Message | undefined) {
   }
 
   /** 更新个人设置：只改传了的字段，返回服务端确认后的值 */
-  async function setPrefs(convId: number, prefs: { pinned?: boolean; muted?: boolean; archived?: boolean }) {
+  async function setPrefs(
+    convId: number,
+    prefs: { pinned?: boolean; muted?: boolean; archived?: boolean },
+  ) {
     const r = await convApi.setPrefs(convId, prefs)
     const c = convById(convId)
     if (c) {
@@ -412,9 +431,7 @@ function indexMsg(convId: number, m: Message | undefined) {
   /** convId -> userId -> 已读到的消息 id */
   const readByConv = reactive<Record<number, Record<number, number>>>({})
 
-  const currentConv = computed(
-    () => convById(currentConvId.value) ?? null,
-  )
+  const currentConv = computed(() => convById(currentConvId.value) ?? null)
   const currentMessages = computed(() =>
     currentConvId.value === null ? [] : (messagesByConv[currentConvId.value] ?? []),
   )
@@ -432,7 +449,10 @@ function indexMsg(convId: number, m: Message | undefined) {
       if (hasMoreByConv[c.id] === undefined) hasMoreByConv[c.id] = true
     }
     // 当前会话已不在列表中（被踢 / 已退群）：清空选择，避免展示失效会话
-    if (currentConvId.value !== null && !conversations.value.some((c) => c.id === currentConvId.value)) {
+    if (
+      currentConvId.value !== null &&
+      !conversations.value.some((c) => c.id === currentConvId.value)
+    ) {
       currentConvId.value = null
     }
   }
@@ -446,7 +466,12 @@ function indexMsg(convId: number, m: Message | undefined) {
   }
 
   /** 用户资料变更（昵称/头像）后就地更新会话 peer 与成员缓存，无需重新拉取 */
-  function applyUserProfile(u: { userId: number; nickname: string; avatar: string; avatarColor: string }) {
+  function applyUserProfile(u: {
+    userId: number
+    nickname: string
+    avatar: string
+    avatarColor: string
+  }) {
     for (const c of conversations.value) {
       if (c.peer?.id === u.userId) {
         c.peer = { ...c.peer, nickname: u.nickname, avatar: u.avatar, avatarColor: u.avatarColor }
@@ -752,23 +777,28 @@ function indexMsg(convId: number, m: Message | undefined) {
     indexMsg(convId, pushList[pushList.length - 1])
     // 连接不可用时立即标记失败，避免消息永远停在"发送中"
     //E2EE 会话：文本类消息明文留在乐观气泡里展示，WS 帧发加密后的信封。
-  // 媒体消息（视频/图片/音频/文件/贴纸）正文就是对象存储 CDN 链接：不加密直接明文发送，
-  // 只对文本类内容做 E2EE；否则接收端解不开就拿不到可播放地址。
-  const isMediaPayload =
-    msgType === 'image' || msgType === 'audio' || msgType === 'sticker' || msgType === 'video' || msgType === 'file'
-  let wire: string
-  if (isMediaPayload) {
-    wire = content
-  } else {
-    try {
-      wire = await wireContent(convId, content, 'msg')
-    } catch {
-      optimistic.pending = false
-      optimistic.failed = true
-      return optimistic
+    // 媒体消息（视频/图片/音频/文件/贴纸）正文就是对象存储 CDN 链接：不加密直接明文发送，
+    // 只对文本类内容做 E2EE；否则接收端解不开就拿不到可播放地址。
+    const isMediaPayload = isMediaMsgType(msgType)
+    let wire: string
+    if (isMediaPayload) {
+      wire = content
+    } else {
+      try {
+        wire = await wireContent(convId, content, 'msg')
+      } catch {
+        optimistic.pending = false
+        optimistic.failed = true
+        return optimistic
+      }
     }
-  }
-  const sent = sendFrame(
+    if (isCipher(wire)) {
+      // 加密后服务端抽不到正文里的 /uploads/ 路径，上报保护集防孤儿 GC 误删
+      void useE2EEStore()
+        .protectURLs(convId, extractUploadRefs(content))
+        .catch(() => {})
+    }
+    const sent = sendFrame(
       agentId
         ? { type: 'agent.invoke', convId, agentId, clientMsgId, content: wire }
         : {
@@ -869,11 +899,12 @@ function indexMsg(convId: number, m: Message | undefined) {
         .filter((m) => m.id !== 0 && !m.pending && !isCipher(m.content))
         .slice(-10)
         .map((m) => {
-          const who = m.senderKind === 'agent'
-            ? (m.senderAgentName || 'Agent')
-            : m.senderId === auth.user?.id
-              ? '我'
-              : '成员'
+          const who =
+            m.senderKind === 'agent'
+              ? m.senderAgentName || 'Agent'
+              : m.senderId === auth.user?.id
+                ? '我'
+                : '成员'
           return `${who}: ${m.content}`
         })
       const result = await runOnDeviceAgent(trimmed, history)
@@ -966,12 +997,22 @@ function indexMsg(convId: number, m: Message | undefined) {
     msg.pending = true
     msg.failed = false
     let wire: string
-    try {
-      wire = await wireContent(msg.conversationId, msg.content, 'msg')
-    } catch {
-      msg.pending = false
-      msg.failed = true
-      return
+    if (isMediaMsgType(msg.msgType)) {
+      // 与首次发送保持一致：媒体/文件消息正文是存储 URL，不加密直发
+      wire = msg.content
+    } else {
+      try {
+        wire = await wireContent(msg.conversationId, msg.content, 'msg')
+      } catch {
+        msg.pending = false
+        msg.failed = true
+        return
+      }
+    }
+    if (isCipher(wire)) {
+      void useE2EEStore()
+        .protectURLs(msg.conversationId, extractUploadRefs(msg.content))
+        .catch(() => {})
     }
     const sent = sendFrame({
       type: 'chat',
@@ -994,7 +1035,7 @@ function indexMsg(convId: number, m: Message | undefined) {
       return
     }
     armPendingTimer(msg)
-    }
+  }
 
   function sendTyping(convId: number) {
     sendFrame({ type: 'typing', convId })
@@ -1082,7 +1123,9 @@ function indexMsg(convId: number, m: Message | undefined) {
   function mergeServerPage(convId: number, incoming: Message[], hasMore?: boolean) {
     const list = (messagesByConv[convId] ??= [])
     const knownIds = new Set(list.map((m) => m.id))
-    const byClientId = new Map(list.filter((m) => m.clientMsgId).map((m) => [m.clientMsgId, m] as const))
+    const byClientId = new Map(
+      list.filter((m) => m.clientMsgId).map((m) => [m.clientMsgId, m] as const),
+    )
 
     for (const m of incoming) {
       if (knownIds.has(m.id)) continue
@@ -1092,9 +1135,15 @@ function indexMsg(convId: number, m: Message | undefined) {
         // 注意服务端对象不含 pending/failed，必须显式清掉——否则 8 秒后
         // PENDING_TIMEOUT 会把一条其实已送达的消息改成「发送失败」
         const priorPlain = !isCipher(local.content) ? local.content : null
-        const priorAgent = local.senderKind === 'agent'
-          ? { kind: local.senderKind, id: local.senderAgentId, name: local.senderAgentName, color: local.senderAgentAvatarColor }
-          : null
+        const priorAgent =
+          local.senderKind === 'agent'
+            ? {
+                kind: local.senderKind,
+                id: local.senderAgentId,
+                name: local.senderAgentName,
+                color: local.senderAgentAvatarColor,
+              }
+            : null
         Object.assign(local, m)
         // E2EE：乐观消息本地是明文，服务端分页返回密文时保留明文，避免闪烁
         if (priorPlain !== null && isCipher(local.content)) local.content = priorPlain
@@ -1114,14 +1163,20 @@ function indexMsg(convId: number, m: Message | undefined) {
       // E2EE 历史消息：异步解密回填；解密前渲染层按密文占位。
       const target = local ?? m
       if (isCipher(target.content)) {
-        decryptIncoming(convId, target.content, (plain) => applyPlainToMessage(target, plain), target.content)
+        decryptIncoming(
+          convId,
+          target.content,
+          (plain) => applyPlainToMessage(target, plain),
+          target.content,
+        )
       }
     }
     sortMessages(list)
     const removed = trimMessages(list)
     rebuildMsgIndex(convId)
     // 裁剪过说明本地已丢弃更早的消息，hasMore 必须保持 true 才能继续上翻
-    if (hasMore !== undefined && list.length) hasMoreByConv[convId] = removed.length ? true : hasMore
+    if (hasMore !== undefined && list.length)
+      hasMoreByConv[convId] = removed.length ? true : hasMore
     schedulePersistMessages(convId)
   }
 
@@ -1183,7 +1238,11 @@ function indexMsg(convId: number, m: Message | undefined) {
    * 发送消息正文：E2EE 会话先加密；乐观消息始终保留明文本地展示。
    * 返回用于 WS 帧的 content（明文会话原样返回）。
    */
-  async function wireContent(convId: number, content: string, purpose: 'msg' | 'edit'): Promise<string> {
+  async function wireContent(
+    convId: number,
+    content: string,
+    purpose: 'msg' | 'edit',
+  ): Promise<string> {
     const e2ee = useE2EEStore()
     if (!e2ee.isEnabled(convId)) return content
     const enc = await e2ee.encrypt(convId, content, purpose)
@@ -1267,7 +1326,7 @@ function indexMsg(convId: number, m: Message | undefined) {
     msg.senderAgentName = env.agent.name
     msg.senderAgentAvatarColor = env.agent.color
     schedulePersistMessages(msg.conversationId)
-}
+  }
 
   // ===== Agent 流式气泡 =====
 
@@ -1389,9 +1448,8 @@ function indexMsg(convId: number, m: Message | undefined) {
 
   function pendingApprovalFor(convId: number): AgentApprovalState | null {
     return (
-      Object.values(agentApprovals).find(
-        (a) => a.convId === convId && a.status === 'pending',
-      ) ?? null
+      Object.values(agentApprovals).find((a) => a.convId === convId && a.status === 'pending') ??
+      null
     )
   }
 
@@ -1523,7 +1581,9 @@ function indexMsg(convId: number, m: Message | undefined) {
         const payload = (ev.payload ?? {}) as Record<string, unknown>
         if (canApprove && ev.kind === 'tool_call' && typeof payload.approvalId === 'number') {
           handleAgentToolCall({
-            type: 'agent_tool_call', convId: run.convId, runId: run.id,
+            type: 'agent_tool_call',
+            convId: run.convId,
+            runId: run.id,
             approvalId: payload.approvalId as number,
             tool: String(payload.tool ?? ''),
             risk: String(payload.risk ?? ''),
@@ -1532,7 +1592,9 @@ function indexMsg(convId: number, m: Message | undefined) {
           })
         } else if (ev.kind === 'approval' && typeof payload.approvalId === 'number') {
           handleAgentApproval({
-            type: 'agent_approval', convId: run.convId, runId: run.id,
+            type: 'agent_approval',
+            convId: run.convId,
+            runId: run.id,
             approvalId: payload.approvalId as number,
             status: payload.status as AgentApprovalState['status'],
             expiresAt: payload.expiresAt as string | undefined,
@@ -1611,14 +1673,20 @@ function indexMsg(convId: number, m: Message | undefined) {
         if (msg) {
           msg.editedAt = frame.editedAt
           if (isCipher(frame.content)) {
-            decryptIncoming(frame.convId, frame.content, (plain) => {
-              if (msg) applyPlainToMessage(msg, plain)
-              for (const m of list ?? []) {
-                if (m.replyTo?.id === frame.id) m.replyTo.content = plain
-              }
-              const cv = convById(frame.convId)
-              if (cv && cv.lastMessageId === frame.id) cv.lastMessagePreview = isCipher(plain) ? '' : plain
-            }, frame.content)
+            decryptIncoming(
+              frame.convId,
+              frame.content,
+              (plain) => {
+                if (msg) applyPlainToMessage(msg, plain)
+                for (const m of list ?? []) {
+                  if (m.replyTo?.id === frame.id) m.replyTo.content = plain
+                }
+                const cv = convById(frame.convId)
+                if (cv && cv.lastMessageId === frame.id)
+                  cv.lastMessagePreview = isCipher(plain) ? '' : plain
+              },
+              frame.content,
+            )
           } else {
             msg.content = frame.content
             for (const m of list ?? []) {
@@ -1811,8 +1879,8 @@ function indexMsg(convId: number, m: Message | undefined) {
         mentions: frame.mentions,
         forwarded: frame.forwarded,
         createdAt: frame.createdAt,
-        }
-        if (frame.clientMsgId) clearPendingTimer(frame.clientMsgId)
+      }
+      if (frame.clientMsgId) clearPendingTimer(frame.clientMsgId)
       if (pendingIdx >= 0) {
         const old = list[pendingIdx]
         list.splice(pendingIdx, 1, confirmed)
@@ -1828,14 +1896,19 @@ function indexMsg(convId: number, m: Message | undefined) {
       // 本端刚发的乐观消息本就是明文，confirmed.content 是密文时也会在这里解开。
       const ownCipher = isCipher(confirmed.content)
       if (!pending && ownCipher) {
-        decryptIncoming(convId, confirmed.content, (plain) => {
-          confirmed.content = plain
-          const cc = convById(convId)
-          if (cc && cc.lastMessageId === frame.id) {
-            cc.lastMessagePreview = isCipher(plain) ? '' : plain
-            cc.lastMessageType = isCipher(plain) ? 'encrypted' : frame.msgType
-          }
-        }, confirmed.content)
+        decryptIncoming(
+          convId,
+          confirmed.content,
+          (plain) => {
+            confirmed.content = plain
+            const cc = convById(convId)
+            if (cc && cc.lastMessageId === frame.id) {
+              cc.lastMessagePreview = isCipher(plain) ? '' : plain
+              cc.lastMessageType = isCipher(plain) ? 'encrypted' : frame.msgType
+            }
+          },
+          confirmed.content,
+        )
       }
       // 发送者本端不会收到「纯新消息」的 conv_change，列表摘要只能在这里更新；
       // 漏更新会出现「消息已发出，但会话列表的预览与时间还是上一条」。
@@ -1883,7 +1956,7 @@ function indexMsg(convId: number, m: Message | undefined) {
       mentions: frame.mentions,
       forwarded: frame.forwarded,
       createdAt: frame.createdAt,
-      })
+    })
     indexMsg(convId, list[list.length - 1])
     for (const m of trimMessages(list)) unindexMsg(m)
     const newMsg = list[list.length - 1]!
@@ -1891,21 +1964,28 @@ function indexMsg(convId: number, m: Message | undefined) {
     if (incomingCipher) {
       // 解密失败时保留原始密文（fallback = 原文），不能把消息正文覆盖成空串；
       // 否则密钥恢复后也无法重新解密，消息永久空白。
-      decryptIncoming(convId, newMsg.content, (plain) => {
-        applyPlainToMessage(newMsg, plain)
-        const c2 = convById(convId)
-        if (c2 && c2.lastMessageId === frame.id) {
-          c2.lastMessagePreview = isCipher(plain) ? '' : plain
-          c2.lastMessageType = isCipher(plain) ? 'encrypted' : frame.msgType
-        }
-      }, newMsg.content)
+      decryptIncoming(
+        convId,
+        newMsg.content,
+        (plain) => {
+          applyPlainToMessage(newMsg, plain)
+          const c2 = convById(convId)
+          if (c2 && c2.lastMessageId === frame.id) {
+            c2.lastMessagePreview = isCipher(plain) ? '' : plain
+            c2.lastMessageType = isCipher(plain) ? 'encrypted' : frame.msgType
+          }
+        },
+        newMsg.content,
+      )
     }
 
     const conv = convById(convId)
     // 只有「当前会话 + 页面可见 + 用户贴着最新消息」才自动已读：
     // 后台标签页或正在上翻历史时把红点清掉，等于把没看过的消息当已读
     const autoRead =
-      convId === currentConvId.value && !autoReadPaused.value && document.visibilityState === 'visible'
+      convId === currentConvId.value &&
+      !autoReadPaused.value &&
+      document.visibilityState === 'visible'
     if (conv) {
       conv.lastMessageId = frame.id
       conv.lastMessageAt = frame.createdAt

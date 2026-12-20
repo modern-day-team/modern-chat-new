@@ -12,8 +12,14 @@ import {
   isEncrypted,
 } from '@/core/crypto/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
+import { useAuthStore } from './auth'
 
-const IK_KEY = 'mc_e2ee_ik'
+/** 从明文内容中提取站内上传 URL（加密后服务端无法抽取，用于 GC 保护集上报）。 */
+export function extractUploadRefs(content: string): string[] {
+  const matches = content.match(/\/uploads\/[A-Za-z0-9._~%/-]+/g)
+  return matches ? [...new Set(matches)] : []
+}
+
 const IDB_NAME = 'modernchat-e2ee'
 const IDB_STORE = 'identity'
 
@@ -33,35 +39,44 @@ function loadConversationCrypto(): Promise<ConversationCrypto> {
 }
 
 interface LocalIdentityRecord {
-  id: 'self'
+  id: string
   blob: string
   publicKey: string
   updatedAt: number
 }
 
-function readLocal(key: string): string | null {
+// 旧版曾把明文身份私钥与会话密钥写在 localStorage；启动时仍支持把旧身份迁移到
+// 当前账号的 IndexedDB 记录，登出/擦除时一并清理。
+export const LEGACY_IK_KEY = 'mc_e2ee_ik'
+const LEGACY_CK_PREFIX = 'mc_e2ee_ck_'
+
+function readLegacyIdentity(): string | null {
   try {
-    return localStorage.getItem(key)
+    return localStorage.getItem(LEGACY_IK_KEY)
   } catch {
     return null
   }
 }
-function writeLocal(key: string, value: string) {
+
+function removeLegacyIdentity(): void {
   try {
-    localStorage.setItem(key, value)
-  } catch {
-    /* 隐私模式忽略 */
-  }
-}
-function removeLocal(key: string) {
-  try {
-    localStorage.removeItem(key)
+    localStorage.removeItem(LEGACY_IK_KEY)
   } catch {
     /* 忽略 */
   }
 }
-function ckKey(convId: number): string {
-  return `mc_e2ee_ck_${convId}`
+
+function clearLegacyLocalKeys(): void {
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i)
+      if (key && (key === LEGACY_IK_KEY || key.startsWith(LEGACY_CK_PREFIX))) keys.push(key)
+    }
+    for (const key of keys) localStorage.removeItem(key)
+  } catch {
+    /* 隐私模式忽略 */
+  }
 }
 
 // IndexedDB 只存加密后的身份 blob 与对应公钥；公钥用于解锁后校验，不是秘密。
@@ -79,12 +94,12 @@ function openIdentityDB(): Promise<IDBDatabase | null> {
   })
 }
 
-async function loadLocalIdentity(): Promise<LocalIdentityRecord | null> {
+async function loadLocalIdentity(id: string): Promise<LocalIdentityRecord | null> {
   const db = await openIdentityDB()
   if (!db) return null
   return new Promise((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readonly')
-    const req = tx.objectStore(IDB_STORE).get('self')
+    const req = tx.objectStore(IDB_STORE).get(id)
     req.onsuccess = () => {
       const row = req.result as LocalIdentityRecord | undefined
       resolve(row ?? null)
@@ -97,10 +112,10 @@ async function loadLocalIdentity(): Promise<LocalIdentityRecord | null> {
   })
 }
 
-async function saveLocalIdentity(blob: string, publicKey: string): Promise<void> {
+async function saveLocalIdentity(id: string, blob: string, publicKey: string): Promise<void> {
   const db = await openIdentityDB()
   if (!db) return
-  const row: LocalIdentityRecord = { id: 'self', blob, publicKey, updatedAt: Date.now() }
+  const row: LocalIdentityRecord = { id, blob, publicKey, updatedAt: Date.now() }
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite')
     tx.objectStore(IDB_STORE).put(row)
@@ -115,12 +130,12 @@ async function saveLocalIdentity(blob: string, publicKey: string): Promise<void>
   })
 }
 
-async function deleteLocalIdentity(): Promise<void> {
+async function deleteLocalIdentity(id: string): Promise<void> {
   const db = await openIdentityDB()
   if (!db) return
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite')
-    tx.objectStore(IDB_STORE).delete('self')
+    tx.objectStore(IDB_STORE).delete(id)
     tx.oncomplete = () => {
       db.close()
       resolve()
@@ -133,6 +148,11 @@ async function deleteLocalIdentity(): Promise<void> {
 }
 
 export const useE2EEStore = defineStore('e2ee', () => {
+  const auth = useAuthStore()
+  // 身份 blob 按账号隔离，避免同浏览器多账号共用/覆盖同一份身份密钥。
+  function identityId(): string {
+    return `u:${auth.user?.id ?? 0}`
+  }
   // 明文私钥（base64url 32 字节）只在本 store 内存中；刷新页面需重新解锁。
   const identity = ref<string | null>(null)
   // 会话密钥缓存：convId -> base64url(CK)
@@ -177,23 +197,32 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const decryptQueue: Array<() => void> = []
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
   const enabled = ref<Record<number, boolean>>({})
+  // 管理端全局开关（/api/site 轮询同步）；关闭后所有会话按明文收发，但已缓存密钥仍可用于解密历史。
+  const globalEnabled = ref(true)
+  function setGlobalEnabled(next: boolean): void {
+    globalEnabled.value = next !== false
+  }
 
   const hasIdentity = computed(() => !!identity.value)
 
-  /** 本机是否已有加密身份 blob（含待迁移的旧版明文副本）。 */
+  /** 本机当前账号是否已有加密身份 blob（含待迁移的旧版 localStorage 明文副本）。 */
   async function hasLocalIdentity(): Promise<boolean> {
-    if (readLocal(IK_KEY)) return true
-    return (await loadLocalIdentity()) !== null
+    if ((await loadLocalIdentity(identityId())) !== null) return true
+    return readLegacyIdentity() !== null
   }
 
   /** 创建身份（首次使用）：本地生成 X25519，上传公钥与口令加密的备份。 */
   async function createIdentity(passphrase: string): Promise<void> {
+    // 服务端已注册过身份时不得覆盖公钥/备份：旧公钥包装的会话密钥将永久不可解
+    const existing = await e2eeApi.getIdentity()
+    if (existing.registered) {
+      throw new Error('该账号已注册加密身份，请使用恢复口令恢复')
+    }
     const { generateIdentityKey, backupIdentity } = await loadIdentityCrypto()
     const pair = generateIdentityKey()
     const backup = await backupIdentity(pair.privateKey, passphrase)
     await e2eeApi.putIdentity(pair.publicKey, backup)
-    await saveLocalIdentity(backup, pair.publicKey)
-    removeLocal(IK_KEY)
+    await saveLocalIdentity(identityId(), backup, pair.publicKey)
     identity.value = bytesToBase64Url(pair.privateKey)
   }
 
@@ -207,19 +236,18 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (info.publicKey && pub !== info.publicKey) {
       throw new Error('恢复的加密身份与服务端公钥不一致')
     }
-    await saveLocalIdentity(info.backup, pub)
-    removeLocal(IK_KEY)
+    await saveLocalIdentity(identityId(), info.backup, pub)
     identity.value = bytesToBase64Url(priv)
     return true
   }
 
   /**
-   * 解锁本机加密身份：优先读 IndexedDB 加密 blob；若发现旧版明文 localStorage
-   * 副本则用它重新生成加密 blob 并清理明文。解锁后公钥必须匹配记录值。
+   * 解锁本机当前账号的加密身份 blob；解锁后公钥必须匹配记录值。
+   * 旧版全局 localStorage 明文副本不再读取，避免跨账号复用；登出/擦除时统一清理。
    */
   async function unlockLocal(passphrase: string): Promise<boolean> {
     const { restoreIdentity, publicKeyOf, backupIdentity } = await loadIdentityCrypto()
-    const record = await loadLocalIdentity()
+    const record = await loadLocalIdentity(identityId())
     if (record) {
       const priv = await restoreIdentity(record.blob, passphrase)
       if (publicKeyOf(priv) !== record.publicKey) {
@@ -228,12 +256,14 @@ export const useE2EEStore = defineStore('e2ee', () => {
       identity.value = bytesToBase64Url(priv)
       return true
     }
-    const legacy = readLocal(IK_KEY)
+    // 旧版全局 localStorage 明文身份：迁移到当前账号的口令加密 blob 并清理明文
+    const legacy = readLegacyIdentity()
     if (!legacy) return false
     const priv = base64UrlToBytes(legacy)
     const pub = publicKeyOf(priv)
-    await saveLocalIdentity(await backupIdentity(priv, passphrase), pub)
-    removeLocal(IK_KEY)
+    const backup = await backupIdentity(priv, passphrase)
+    await saveLocalIdentity(identityId(), backup, pub)
+    removeLegacyIdentity()
     identity.value = legacy
     return true
   }
@@ -259,10 +289,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
       if (epoch !== runtimeEpoch) return false
       enabled.value[convId] = info.enabled
       // 托管密钥顺手写入缓存：随后解密/发送无需再请求一次 getConvKey。
-      if (info.key) {
-        rememberKey(convId, info.key)
-        writeLocal(ckKey(convId), info.key)
-      }
+      if (info.key) rememberKey(convId, info.key)
       return info.enabled
     } catch {
       return false
@@ -275,7 +302,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (!stateEnabled) forgetKey(convId)
   }
 
-  const isEnabled = (convId: number) => !!enabled.value[convId]
+  const isEnabled = (convId: number) => globalEnabled.value && !!enabled.value[convId]
 
   /**
    * 为某会话准备密钥：从服务端取我的会话密钥封装并用身份私钥解开；
@@ -299,7 +326,6 @@ export const useE2EEStore = defineStore('e2ee', () => {
     // 也不再要求本地身份与解锁口令。
     if (info.key) {
       rememberKey(convId, info.key)
-      writeLocal(ckKey(convId), info.key)
       return true
     }
 
@@ -310,9 +336,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
         const { unwrapConversationKey } = await loadConversationCrypto()
         const ck = await unwrapConversationKey(info.wrappedKey, myPriv, info.fromPublicKey, convId)
         if (epoch !== runtimeEpoch) return false
-        const b64 = bytesToBase64Url(ck)
-        rememberKey(convId, b64)
-        writeLocal(ckKey(convId), b64)
+        rememberKey(convId, bytesToBase64Url(ck))
         return true
       } catch {
         // 密钥封装损坏 / 身份不匹配：不要抛出未处理 rejection，调用方按
@@ -321,12 +345,6 @@ export const useE2EEStore = defineStore('e2ee', () => {
       }
     }
 
-    // 已有本地 CK（换设备尚未分发的兜底）：直接采用
-    const local = readLocal(ckKey(convId))
-    if (local) {
-      rememberKey(convId, local)
-      return true
-    }
     return false
   }
 
@@ -374,9 +392,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (epoch !== runtimeEpoch) return false
     await e2eeApi.setEnabled(convId, true)
     if (epoch !== runtimeEpoch) return false
-    const b64 = bytesToBase64Url(ck)
-    rememberKey(convId, b64)
-    writeLocal(ckKey(convId), b64)
+    rememberKey(convId, bytesToBase64Url(ck))
     enabled.value[convId] = true
     return true
   }
@@ -389,7 +405,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 为后来加入/新注册 E2EE 的成员补发会话密钥。 */
   async function redistribute(convId: number): Promise<boolean> {
-    const cached = convKeys.value[convId] ?? readLocal(ckKey(convId))
+    const cached = convKeys.value[convId]
     if (!cached || !identity.value) return false
     const [{ publicKeyOf }, { wrapConversationKey }] = await Promise.all([
       loadIdentityCrypto(),
@@ -563,14 +579,14 @@ export const useE2EEStore = defineStore('e2ee', () => {
     keyFlights.clear()
     infoFlights.clear()
     clearCryptoKeyCache()
+    // 清理旧版本可能残留在 localStorage 的明文 CK / 身份私钥
+    clearLegacyLocalKeys()
   }
 
-  /** 彻底清除本机身份与所有会话密钥（危险操作）。 */
+  /** 彻底清除本机当前账号身份与所有会话密钥（危险操作）。 */
   async function wipeLocal(): Promise<void> {
-    await deleteLocalIdentity()
-    removeLocal(IK_KEY)
+    await deleteLocalIdentity(identityId())
     identity.value = null
-    for (const k of Object.keys(convKeys.value)) removeLocal(ckKey(Number(k)))
     resetRuntime()
   }
 
@@ -579,6 +595,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     hasIdentity,
     hasLocalIdentity,
     isEnabled,
+    setGlobalEnabled,
     createIdentity,
     restoreFromBackup,
     unlockLocal,

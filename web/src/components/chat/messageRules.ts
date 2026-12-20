@@ -23,6 +23,17 @@ export function canRecallMessage(
   return now - new Date(m.createdAt).getTime() < recallMinutes * 60 * 1000
 }
 
+/** 媒体/文件消息的 msgType：正文是本站存储 URL，E2EE 会话下仍按明文直发。 */
+export function isMediaMsgType(msgType: string): boolean {
+  return (
+    msgType === 'image' ||
+    msgType === 'audio' ||
+    msgType === 'sticker' ||
+    msgType === 'video' ||
+    msgType === 'file'
+  )
+}
+
 /** 撤回提示在聊天记录里保留多久（3 分钟），到点整条移除。 */
 export const RECALL_NOTICE_TTL = 3 * 60 * 1000
 

@@ -136,7 +136,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | `conversations` | 会话列表、按会话的消息缓存、未读数、发送队列 | 乐观消息 + `clientMsgId` 幂等；`resync()` 用于断线重连后补数据 |
 | `friends` | 好友列表、收到的申请、申请计数 | 与 `conversations` 解耦，好友变更单独推送 |
 | `favorites` | 收藏 id 集合（右键菜单判断「收藏 / 取消收藏」） | 一次拉取 200 条 id，本地判断 |
-| `e2ee` | 身份私钥、会话密钥环、加解密与 E2EE 开关 | 身份私钥只在解锁后驻留内存；持久副本是口令加密 blob，存 `indexedDB: modernchat-e2ee/identity`，刷新后需重新解锁；旧 `localStorage.mc_e2ee_ik` 在解锁流程中迁移并清除。会话 CK 仍存本地缓存；`e2ee_state` 帧就地同步开关 |
+| `e2ee` | 身份私钥、会话密钥环、加解密与 E2EE 开关 | 身份私钥只在解锁后驻留内存；持久副本是口令加密 blob，存 `indexedDB: modernchat-e2ee/identity`（按 `u:<userId>` 账号隔离）；会话 CK 仅内存缓存、不写 localStorage（登出清理旧残留）；`e2ee_state` 帧与 `/api/site` 的 `e2eeEnabled` 同步开关 |
 | `agents` | Agent REST、会话绑定与审计缓存 | 与 `conversations` 解耦：AgentBrief 缓存与管理者弹窗状态在此，流式 run 与消息仍在 `conversations` |
 | `badge` | 标签页未读角标计数 | 轻量 store；`App.vue` 不静态引入 `conversations`，由 `badge` 承接未读总数 |
 | `plugins` | 插件清单（启用 / 停用 / 全局下架） | 与插件宿主 `usePluginHost` 配合 |

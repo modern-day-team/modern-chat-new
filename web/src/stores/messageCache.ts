@@ -76,7 +76,9 @@ export async function loadCachedMessages(
   if (!db) return null
   return new Promise((resolve) => {
     try {
-      const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(recordKey(scope, convId))
+      const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
+      const key = recordKey(scope, convId)
+      const request = store.get(key)
       request.onsuccess = () => {
         const record = request.result as MessageCacheRecord | undefined
         if (!record || !Array.isArray(record.messages)) {
@@ -84,6 +86,8 @@ export async function loadCachedMessages(
           return
         }
         if (!isMessageCacheFresh(record.savedAt)) {
+          // 过期记录直接删除，避免旧明文长期驻留 IndexedDB
+          store.delete(key)
           resolve(null)
           return
         }

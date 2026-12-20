@@ -960,6 +960,8 @@ export interface SiteConfig {
   call: { enabled: boolean }
   /** 直传失败是否允许回退服务器中转（默认 false；老后端不传时按关闭处理） */
   uploadRelayFallback?: boolean
+  /** 端到端加密全局开关（老后端不传时按开启处理） */
+  e2eeEnabled?: boolean
 }
 
 export interface ChatRules {

@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopup from '@/components/ui/UiPopup.vue'
@@ -107,15 +115,16 @@ const boundAgents = computed<AgentBrief[]>(() => {
   return (agents.convAgents[id] ?? []).filter((a) => a.enabled)
 })
 
-const agentDisabled = computed(() => {
+const convEncrypted = computed(() => {
   const id = convStore.currentConvId
   return !!id && e2ee.isEnabled(id)
 })
+const agentDisabled = convEncrypted
 
-const activeAgent = computed(() => boundAgents.value.find((a) => a.id === activeAgentId.value) ?? null)
-const pendingApproval = computed(() =>
-  myConvId ? convStore.pendingApprovalFor(myConvId) : null,
+const activeAgent = computed(
+  () => boundAgents.value.find((a) => a.id === activeAgentId.value) ?? null,
 )
+const pendingApproval = computed(() => (myConvId ? convStore.pendingApprovalFor(myConvId) : null))
 
 function onApprovalDecision(decision: 'approve' | 'reject') {
   const approval = pendingApproval.value
@@ -748,7 +757,12 @@ function onKeydown(e: KeyboardEvent) {
           @click="cancelEdit"
         >
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path
+              d="M6 6l12 12M18 6L6 18"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
           </svg>
         </button>
       </div>
@@ -764,7 +778,12 @@ function onKeydown(e: KeyboardEvent) {
           @click="convStore.setReplyTarget(null)"
         >
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path
+              d="M6 6l12 12M18 6L6 18"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
           </svg>
         </button>
       </div>
@@ -857,6 +876,32 @@ function onKeydown(e: KeyboardEvent) {
       />
       <div class="mc-composer__footer">
         <div class="mc-composer__tools">
+          <!-- 加密会话提示：文字消息加密，媒体/文件按明文链接传输 -->
+          <span
+            v-if="convEncrypted"
+            class="mc-composer__e2ee"
+            role="img"
+            :title="t('e2ee.mediaPlainHint')"
+            :aria-label="t('e2ee.mediaPlainHint')"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect
+                x="5"
+                y="11"
+                width="14"
+                height="9"
+                rx="2"
+                stroke="currentColor"
+                stroke-width="1.6"
+              />
+              <path
+                d="M8 11V8a4 4 0 0 1 8 0v3"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+              />
+            </svg>
+          </span>
           <!-- Agent：选择当前会话已绑定的 Agent；未绑定/加密会话时禁用或引导管理 -->
           <UiPopup
             v-model:visible="agentOpen"
@@ -873,16 +918,38 @@ function onKeydown(e: KeyboardEvent) {
               :aria-label="agentDisabled ? t('agent.onDeviceHint') : t('agent.pick')"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4" y="7" width="16" height="12" rx="4" stroke="currentColor" stroke-width="1.6" />
-                <path d="M12 3v4M9 12h.01M15 12h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                <path d="M9.5 16h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <rect
+                  x="4"
+                  y="7"
+                  width="16"
+                  height="12"
+                  rx="4"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                />
+                <path
+                  d="M12 3v4M9 12h.01M15 12h.01"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M9.5 16h5"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
               </svg>
             </button>
             <template #content>
               <div class="mc-composer__agents">
                 <div class="mc-composer__agents-head">
                   <span>{{ t('agent.title') }}</span>
-                  <button type="button" class="mc-composer__agents-manage" @click="openAgentManager">
+                  <button
+                    type="button"
+                    class="mc-composer__agents-manage"
+                    @click="openAgentManager"
+                  >
                     {{ t('agent.manage') }}
                   </button>
                 </div>
@@ -891,16 +958,16 @@ function onKeydown(e: KeyboardEvent) {
                 </p>
                 <button
                   v-for="a in boundAgents"
-                    :key="a.id"
-                    type="button"
-                    class="mc-composer__agent-item"
-                    :class="{ 'is-active': activeAgentId === a.id }"
-                    @click="selectAgent(a)"
-                  >
-                    <AvatarBadge :name="a.name" :color="a.avatarColor" :size="22" />
-                    <span class="mc-composer__agent-name">{{ a.name }}</span>
-                    <span v-if="activeAgentId === a.id" class="mc-composer__agent-check">✓</span>
-                  </button>
+                  :key="a.id"
+                  type="button"
+                  class="mc-composer__agent-item"
+                  :class="{ 'is-active': activeAgentId === a.id }"
+                  @click="selectAgent(a)"
+                >
+                  <AvatarBadge :name="a.name" :color="a.avatarColor" :size="22" />
+                  <span class="mc-composer__agent-name">{{ a.name }}</span>
+                  <span v-if="activeAgentId === a.id" class="mc-composer__agent-check">✓</span>
+                </button>
                 <p v-if="!boundAgents.length" class="mc-composer__agents-empty text-placeholder">
                   {{ t('agent.none') }}
                 </p>
@@ -909,23 +976,23 @@ function onKeydown(e: KeyboardEvent) {
           </UiPopup>
           <!-- 图片 -->
           <button
-          type="button"
-          class="mc-tool"
-          :disabled="uploading || recording || !!editing || !canSpeak"
-          :title="t('message.uploadFile')"
-          :aria-label="t('message.uploadFile')"
-          @click="pickFile"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M12 5v14M5 12h14"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-            />
-          </svg>
-        </button>
-        <button
+            type="button"
+            class="mc-tool"
+            :disabled="uploading || recording || !!editing || !canSpeak"
+            :title="t('message.uploadFile')"
+            :aria-label="t('message.uploadFile')"
+            @click="pickFile"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M12 5v14M5 12h14"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+          <button
             type="button"
             class="mc-tool"
             :disabled="uploading || recording || !!editing || !canSpeak"
@@ -1064,12 +1131,7 @@ function onKeydown(e: KeyboardEvent) {
           class="mc-composer__file"
           @change="onStickerChange"
         />
-<input
-  ref="fileInput"
-  type="file"
-  class="mc-composer__file"
-  @change="onFileChange"
-/>
+        <input ref="fileInput" type="file" class="mc-composer__file" @change="onFileChange" />
 
         <div class="mc-composer__right">
           <span
@@ -1079,7 +1141,12 @@ function onKeydown(e: KeyboardEvent) {
           >
             {{ text.length }}/{{ maxMessageLength }}
           </span>
-          <UiButton theme="primary" size="small" :disabled="!text.trim() || !canSpeak" @click="send">
+          <UiButton
+            theme="primary"
+            size="small"
+            :disabled="!text.trim() || !canSpeak"
+            @click="send"
+          >
             {{ editing ? t('common.save') : t('message.send') }}
           </UiButton>
         </div>
@@ -1379,6 +1446,14 @@ function onKeydown(e: KeyboardEvent) {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.mc-composer__e2ee {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--td-text-color-placeholder);
+  cursor: help;
 }
 
 .mc-tool {
