@@ -3,15 +3,24 @@ export interface MessageCacheQueueOptions {
   /** 当前登录账号作用域（flush 时校验，切号后旧条目丢弃） */
   currentScope: () => string
   /** 真正写入本地缓存 */
-  write: (scope: string, convId: number) => void
+  write: (scope: string, convId: number) => void | Promise<void>
   delayMs?: number
 }
 
-export function createMessageCacheQueue({ currentScope, write, delayMs = 400 }: MessageCacheQueueOptions) {
+export interface MessageCacheQueue {
+  schedule: (convId: number) => void
+  reset: () => void
+}
+
+export function createMessageCacheQueue({ currentScope, write, delayMs = 400 }: MessageCacheQueueOptions): MessageCacheQueue {
   const pending = new Map<string, { scope: string; convId: number }>()
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  function flush() {
+  function reportWriteError(entry: { scope: string; convId: number }, error: unknown): void {
+    console.warn('[cache-queue] write failed:', entry.scope, entry.convId, error)
+  }
+
+  function flush(): void {
     timer = undefined
     const scopeNow = currentScope()
     const entries = [...pending.values()]
@@ -19,27 +28,28 @@ export function createMessageCacheQueue({ currentScope, write, delayMs = 400 }: 
     for (const entry of entries) {
       if (entry.scope !== scopeNow) continue
       try {
-        write(entry.scope, entry.convId)
-      } catch {
-        // 单个条目写入异常不应中断其它会话的缓存写入
+        const result = write(entry.scope, entry.convId)
+        if (result && typeof result.then === 'function') {
+          void result.catch((error) => reportWriteError(entry, error))
+        }
+      } catch (error) {
+        reportWriteError(entry, error)
       }
     }
   }
 
-  function schedule(convId: number) {
-    const scope = currentScope()
-    pending.set(`${scope}:${convId}`, { scope, convId })
-    if (timer !== undefined) return
-    timer = setTimeout(flush, delayMs)
+  return {
+    schedule(convId: number): void {
+      const scope = currentScope()
+      pending.set(`${scope}:${convId}`, { scope, convId })
+      if (timer === undefined) timer = setTimeout(flush, delayMs)
+    },
+    reset(): void {
+      pending.clear()
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    },
   }
-
-  function reset() {
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      timer = undefined
-    }
-    pending.clear()
-  }
-
-  return { schedule, reset }
 }
