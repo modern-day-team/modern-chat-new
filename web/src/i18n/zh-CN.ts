@@ -262,6 +262,7 @@ export default {
     videoRetry: '重新加载',
     videoMute: '静音',
     videoUnmute: '取消静音',
+  videoVolume: '音量',
     videoDownload: '下载视频',
     videoSaved: '视频已保存',
     videoSaveFailed: '视频保存失败',

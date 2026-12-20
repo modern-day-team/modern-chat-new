@@ -377,4 +377,49 @@ describe('视频延迟加载与自动加载', () => {
     expect(signals.length).toBeGreaterThanOrEqual(5)
     for (const w of rest) w.unmount()
   })
+  it('音量滑杆调节播放器音量，拖到 0 静音，拖离 0 取消静音', async () => {
+    const w = await mountVideo({ enabled: false, maxMB: 1024 })
+    w.cover!.dispatchEvent(new Event('click', { bubbles: true }))
+    await nextTick()
+    const video = w.video
+    expect(video.volume).toBe(1)
+
+    const range = document.querySelector<HTMLInputElement>('.mc-video__volume-range')
+    expect(range).not.toBeNull()
+    range!.value = '35'
+    range!.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(video.volume).toBeCloseTo(0.35, 5)
+    expect(video.muted).toBe(false)
+    expect(document.querySelector('.mc-video__volume-value')!.textContent).toBe('35')
+
+    range!.value = '0'
+    range!.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(video.muted).toBe(true)
+
+    range!.value = '80'
+    range!.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    expect(video.muted).toBe(false)
+    expect(video.volume).toBeCloseTo(0.8, 5)
+    w.unmount()
+  })
+
+  it('音量设置在媒体就绪后同步到 video 元素', async () => {
+    const w = await mountVideo({ enabled: false, maxMB: 1024 })
+    w.cover!.dispatchEvent(new Event('click', { bubbles: true }))
+    await nextTick()
+    const range = document.querySelector<HTMLInputElement>('.mc-video__volume-range')!
+    range.value = '60'
+    range.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+    const video = w.video
+    video.volume = 1
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(video.volume).toBeCloseTo(0.6, 5)
+    expect(video.muted).toBe(false)
+    w.unmount()
+  })
+
 })
