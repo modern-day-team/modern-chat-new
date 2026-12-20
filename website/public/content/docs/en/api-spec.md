@@ -575,7 +575,7 @@ Tests share directories with the code under test as `*_test.go`; cross-process i
 
 ### 10.4 Acceptance criteria (Definition of Done)
 
-1. Every endpoint called in `web/src/core/network/endpoints.ts` works and its response shape matches §3 of this document item by item (integration checklist checked off)
+1. Every endpoint called in `web/src/core/network/endpoints/` (barrel `index.ts`) works and its response shape matches §3 of this document item by item (integration checklist checked off)
 2. WS frames match `web/src/types/proto.ts` field for field; heartbeat / reconnect / kicked verified on the real frontend
 3. First registered user role=admin; after a ban their REST is all 403 and WS receives kicked
 4. `client_msg_id` resends create no duplicates; unread & read receipts behave consistently on both ends

@@ -36,13 +36,14 @@ web/src/
 ├── core/
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token
-│   │   ├── endpoints.ts    # REST 用例清单：auth/user/conv/friend/plugin/admin/agent/e2ee…
+│   │   ├── uploadWithProgress.ts # 带上传进度的 XHR 封装（进度条 / 取消 / 重试）
+│   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连/握手统计
 │   │   └── safeRedirect.ts # 站内跳转白名单
 │   ├── crypto/             # E2EE：X25519 身份、会话密钥包装、消息信封、PBKDF2 备份
 │   ├── ondevice/           # 端侧 Agent：加密信封与浏览器内置模型适配
-│   └── agentPreset.ts      # Agent 市场深链解析
-├── api/uploadWithProgress.ts # 带上传进度的 XHR 封装
+│   ├── agentPreset.ts      # Agent 市场深链解析
+│   └── storage/idb.ts      # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
 ├── features/               # 业务模块（独立开发、互不侵入，各含 README 边界规则）
 │   ├── chat/               # 聊天（现有 components/chat 逐步迁入）
 │   ├── contacts/           # 联系人（好友关系；现嵌在聊天侧栏呈现）

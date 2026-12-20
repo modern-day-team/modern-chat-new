@@ -38,7 +38,7 @@ Modernchat-new 是项目组核心（网页聊天平台）；其余四个仓库�
 
 | 契约 | 真源 | 消费方 |
 |---|---|---|
-| REST 形状 | `docs/backend/后端需求规格.md` §3 ↔ `web/src/core/network/endpoints.ts`（请求封装 `http.ts`） | 全部客户端 |
+| REST 形状 | `docs/backend/后端需求规格.md` §3 ↔ `web/src/core/network/endpoints/index.ts`（请求封装 `http.ts`） | 全部客户端 |
 | WS 帧 | `web/src/types/proto.ts`（`ClientFrame` / `ServerFrame`） | desktop / mobile / 插件 |
 | 第三方客户端接入 | `docs/ops/客户端接入指南.md` | desktop / mobile / 未来端 |
 | JWT / OAuth | Hub `/oauth/authorize` + `/api/oauth/{token,userinfo}`（与主仓库 SSO 客户端契约对齐） | 主仓库 / sso |

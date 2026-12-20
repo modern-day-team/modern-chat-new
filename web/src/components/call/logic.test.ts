@@ -56,6 +56,10 @@ describe('formatDuration / normalizeMediaType', () => {
     expect(formatDuration(65)).toBe('01:05')
     expect(formatDuration(600)).toBe('10:00')
   })
+  it('与消息列表共用同一实现：小数秒四舍五入、负数按 0 处理', () => {
+    expect(formatDuration(59.6)).toBe('01:00')
+    expect(formatDuration(-3)).toBe('00:00')
+  })
   it('未知媒体类型归一为 audio', () => {
     expect(normalizeMediaType('video')).toBe('video')
     expect(normalizeMediaType('audio')).toBe('audio')

@@ -1,4 +1,5 @@
 import type { Message } from '@/types/proto'
+import { createIdbOpener } from '@/core/storage/idb'
 
 /**
  * 会话消息本地缓存（IndexedDB）：按「账号:会话」存已落库的消息（含解密后的明文），
@@ -24,7 +25,6 @@ interface MessageCacheRecord {
   savedAt: number
 }
 
-let dbPromise: Promise<IDBDatabase | null> | null = null
 /** 清理/登出时递增：清理之后才落地的写入一律丢弃，避免明文在登出后被写回 */
 let cacheEpoch = 0
 
@@ -36,42 +36,15 @@ let allRowsCache: {
   rows: Array<{ convId: number; messages: Message[] }>
 } | null = null
 
-function openDB(): Promise<IDBDatabase | null> {
-  if (dbPromise) return dbPromise
-  const pending = new Promise<IDBDatabase | null>((resolve) => {
-    if (typeof indexedDB === 'undefined') {
-      resolve(null)
-      return
-    }
-    try {
-      const request = indexedDB.open(DB_NAME, DB_VERSION)
-      request.onupgradeneeded = () => {
-        const db = request.result
-        // v1 曾以 convId 作 keyPath；切到「账号:会话」组合键后重建 store，旧库不迁移（可再拉取）
-        if (db.objectStoreNames.contains(STORE)) db.deleteObjectStore(STORE)
-        db.createObjectStore(STORE, { keyPath: 'key' })
-      }
-      request.onsuccess = () => {
-        const db = request.result
-        db.onversionchange = () => {
-          db.close()
-          dbPromise = null
-        }
-        resolve(db)
-      }
-      request.onerror = () => resolve(null)
-      request.onblocked = () => resolve(null)
-    } catch {
-      resolve(null)
-    }
-  })
-  dbPromise = pending
-  // 打开失败不永久缓存，下次调用重试
-  void pending.then((db) => {
-    if (!db && dbPromise === pending) dbPromise = null
-  })
-  return pending
-}
+const openDB = createIdbOpener({
+  name: DB_NAME,
+  version: DB_VERSION,
+  upgrade: (db) => {
+    // v1 曾以 convId 作 keyPath；切到「账号:会话」组合键后重建 store，旧库不迁移（可再拉取）
+    if (db.objectStoreNames.contains(STORE)) db.deleteObjectStore(STORE)
+    db.createObjectStore(STORE, { keyPath: 'key' })
+  },
+})
 
 function recordKey(scope: string, convId: number): string {
   return `${scope}:${convId}`

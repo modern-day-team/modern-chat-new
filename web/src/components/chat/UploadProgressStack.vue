@@ -54,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { cancelUpload, dismissUpload, retryUpload, uploadTasks } from '@/api/uploadWithProgress'
+import { cancelUpload, dismissUpload, retryUpload, uploadTasks } from '@/core/network/uploadWithProgress'
 
 function formatSize(bytes: number): string {
   if (!bytes) return '0 B'

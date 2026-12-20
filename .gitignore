@@ -34,6 +34,8 @@ web/.eslintcache
 *.so
 *.dylib
 *.a
+# TypeScript 增量构建信息（vue-tsc --build 产物；web/ 已单独忽略，官网缺规则会留未跟踪文件）
+*.tsbuildinfo
 
 # ===== 测试与覆盖率 =====
 coverage/

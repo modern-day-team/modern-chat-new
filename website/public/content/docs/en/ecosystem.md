@@ -38,7 +38,7 @@ The main repo supports three identity sources. **One main-repo instance should u
 
 | Contract | Source of truth | Consumers |
 |---|---|---|
-| REST shape | `docs/backend/后端需求规格.md` §3 ↔ `web/src/core/network/endpoints.ts` (request wrapper in `http.ts`) | All clients |
+| REST shape | `docs/backend/后端需求规格.md` §3 ↔ `web/src/core/network/endpoints/index.ts` (request wrapper in `http.ts`) | All clients |
 | WS frames | `web/src/types/proto.ts` (`ClientFrame` / `ServerFrame`) | desktop / mobile / plugins |
 | Third-party client onboarding | `docs/ops/客户端接入指南.md` | desktop / mobile / future clients |
 | JWT / OAuth | Hub `/oauth/authorize` + `/api/oauth/{token,userinfo}` (contract-aligned with the main repo's SSO client) | main repo / sso |

@@ -1,4 +1,4 @@
-import { runTrackedUpload, setAuthTokenProvider } from '../../api/uploadWithProgress'
+import { runTrackedUpload, setAuthTokenProvider } from './uploadWithProgress'
 /** REST 客户端：统一前缀 /api、Bearer 鉴权、错误归一。 */
 
 const BASE = '/api'

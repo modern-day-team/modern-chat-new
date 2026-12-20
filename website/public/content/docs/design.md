@@ -182,7 +182,8 @@ modernchat-new/
     ├── uno.config.ts               # 原子类配置：颜色/圆角映射到 CSS 变量
     ├── scripts/precompress.mjs     # 构建后生成 .gz / .br
     └── src/
-        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints.ts / ws.ts）
+        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints/ 按域分文件 / ws.ts）
+        ├── core/storage/           # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
         ├── core/crypto/            # E2EE 身份密钥 / 会话密钥包装 / 消息信封
         ├── core/ondevice/          # 端侧 Agent 信封与本地模型适配
         ├── core/agentPreset.ts     # Agent 市场深链解析
@@ -1186,3 +1187,102 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **契约一致**：三仓 WS 金样本指纹均为 `726df610…`（2026-12-15 版），desktop `contracts/ws-frames.json` 与 mobile `test/fixtures/contracts/ws_frames.json` 与核心逐字节一致。
 - **能力矩阵更新**：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui（原 Vue 3 已全量迁移），Agent 流式气泡与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入，H5 E2EE 改为 WebCrypto 真加解密（原占位），扫码确认支持相机扫描；两端 E2EE 解密重试与 pending 态按核心 #181–#184 口径收敛（见《客户端接入指南》）。
 - **自动合并**：三仓统一走「分支 + PR → CI/AI 审查全绿 → 原生 auto-merge squash」，AI 不手动 approve / merge。
+
+## 14. 重构路线图与阶段记录（2026-12-21 起）
+
+本节是结构性重构的唯一真源：体检结论、优先级、阶段划分、每阶段的验证与回滚口径。**重构只改结构，不改对外契约**——REST 形状、WS 帧、数据库结构在这条线上不动；需要动契约的改动走《后端需求规格》的常规流程，不并入重构。
+
+### 14.1 体检结论（可复现的度量）
+
+规模（`find <dir> -name '*.go' | xargs wc -l`、`wc -l`，均含测试）：
+
+| 区域 | 行数 | 备注 |
+|---|---|---|
+| `server/` | 63,114 | Go；`internal` 占约 5.96 万（`service` 17,174 / `api` 14,572 / `store` 7,587 / `ws` 7,293） |
+| `web/src/` | 50,839 | Vue SFC + TS |
+| `website/` | 少量 | 官网，无组件库，结构稳定，暂不纳入 |
+
+超长文件（单一文件承担 3 类及以上职责，是后续拆分的首选目标）：
+
+| 文件 | 行数 | 混住的职责 |
+|---|---|---|
+| `web/src/views/admin/AdminView.vue` | 4,176 | 8 个后台 tab、表格、批量对话框、轮询与表单状态 |
+| `web/src/stores/conversations.ts` | 2,227 | 221 个局部状态 + 拉取/合并/回填/本地缓存 4 类副作用 |
+| `web/src/views/settings/SettingsView.vue` | 2,046 | 全部设置分区 + 校验 + 提交 |
+| `web/src/core/network/endpoints.ts` | 1,204 | 23 个 api 对象 + 40 余个 interface |
+| `server/internal/service/updater.go`（重构前） | 1,833 | 模式判定、版本比较、Release 查询、解包替换、重启编排 |
+| `server/internal/ws/dispatch.go`（重构前） | 1,191 | 上行限流、帧路由、聊天链路、轻操作、推送、成员校验 |
+| `server/internal/store/conversation.go` | 1,202 | CRUD + 成员 + 邀请 + 偏好 + 列表视图 + 系统会话 |
+| `server/internal/router/router.go` | 731 | 231 条路由集中注册 |
+
+结构性问题（按优先级排列，证据均为重构前状态）：
+
+- **P0-1 分层倒挂与目录语义重复**：`web/src/core/network/http.ts` 反向 `import '../../api/uploadWithProgress'`，而 `web/src/api/` 当时只剩这一个模块——`core` 依赖 `api` 与既定的「core 是底层、上层单向依赖」相反，且两个目录表达同一层语义。
+- **P0-2 重复实现**：`formatDuration` 在 `composables/format.ts` 与 `components/call/logic.ts` 各写一份，口径不同（`format.ts` 四舍五入并夹取负数，`logic.ts` 直接取模，小数秒会渲染成 `00:59.6`）。
+- **P0-3 超长文件**：上表前两条后端文件（`updater.go` / `dispatch.go`）已到「改一处要通读两千行」的程度；同包内按职责拆文件是零行为变更的低风险动作，且能立刻降低后续改动的阅读成本。
+- **P1-1 文档与代码漂移**：《前端技术方案》把 `web/src/features/{chat,contacts,settings}` 定义为业务层并要求「新文件直接落 `features/<模块>/`」，但仓库内只有 3 个 README，零实现文件；存量仍全在 `components/chat/*`。两套说法并存比任选其一更糟。
+- **P1-2 IndexedDB 样板重复 4 份**：`stores/messageCache.ts`、`composables/uploadCache.ts`、`composables/videoPosterCache.ts`、`stores/e2ee.ts` 各自实现 open / `onupgradeneeded` / `onversionchange` / 失败降级，四份的降级分支不一致（有的 catch 打开失败，有的只判 `indexedDB` 是否存在）。
+- **P1-3 接口测试覆盖不均**：`server/internal/api/plugin/`、`server/internal/api/user/` 无测试文件；后台 4,176 行前端只靠 `AdminGroupsPanel` 与 5 个 Go 测试兜底。
+- **P2-1 状态与视图巨型化**：`conversations` store 与 `AdminView.vue` 的耦合方向是「视图直接读写 store 内部数组」，缺一层可单测的纯逻辑。
+- **P2-2 注册表单体**：`router.go` 731 行集中注册 231 条路由，定位某个接口要全文搜索。
+- **P2-3 响应封装口径混用**：`api` 层 233 处直接 `c.JSON` 与 738 处 `httpx.*` 并存。
+
+### 14.2 目标与非目标
+
+目标：单文件职责单一（新代码 ≤ 800 行为目标，存量逐步逼近）；同一语义只有一处实现；目录语义唯一；可读性与可维护性提升，**性能不退化**（拆分不引入新分配、不改热路径顺序）。
+
+非目标：不改 REST / WS 契约与数据库结构；不引入新依赖或替换框架；不做纯格式重排；不为了「分层好看」把 `handler → store` 的既有捷径改成绕行 `service`（`AGENTS.md` 已把两层都列为合法路径）。
+
+### 14.3 优先级、验证与回滚
+
+| 变更 | 优先级 | 风险 | 验证 | 回滚 |
+|---|---|---|---|---|
+| 同包文件拆分（`updater` / `dispatch`） | P0 | 低（函数体逐字节保留） | `gofmt -l` / `go build` / `go vet` / 包级 `go test` | 单文件级 `git revert` |
+| 前端分层归位（`uploadWithProgress`） | P0 | 低 | `vue-tsc` / 相关 vitest | `git revert` |
+| 重复实现归并（`formatDuration`） | P0 | 低（口径变化仅影响小数秒） | 新增回归断言 + 全量 vitest | `git revert` |
+| 补测试（版本比较/资产挑选） | P0 | 无（只加测试） | `go test -run` 定向 | 删除文件 |
+| IndexedDB 公共封装 | P1 | 中（触碰本地缓存与密钥库） | 各缓存既有测试 + 新单测 + 手工冒烟 | `git revert` |
+| `features/` 目录收敛 | P1 | 中（大量 import 变更） | `vue-tsc` + 全量 vitest + 手工冒烟 | 按目录回退 |
+| `AdminView` 拆 tab 组件 | P2 | 中高（UI 行为） | 逐 tab 手工回归 + 截图比对 | 按 tab 回退 |
+| `router.go` 拆注册表 | P2 | 低 | `go build` + 路由清单比对（231 条不变） | `git revert` |
+
+所有变更都必须满足：对外契约零变更（`contracts/` 金样本指纹不变）、`gofmt` / `go vet` / `vue-tsc` / 全量测试绿。
+
+### 14.4 分阶段实施
+
+- **阶段 1（结构整理，已完成，见 14.5）**：P0 三项。目标是先把「两千行文件」和「倒挂依赖」清掉，让后续改动有可读的落点。
+- **阶段 2（去重与下沉）**：抽 `web/src/core/storage/idb.ts` 统一四个 IndexedDB 用法；把 `conversations` store 的纯逻辑（合并、排序、回填判定）继续外移到可单测模块；为 `api/plugin`、`api/user` 补契约测试（handler + store 打桩）。
+- **阶段 3（目录收敛 + 后台拆分）**：二选一终结 `features/` 双轨——按《前端技术方案》执行迁移（`components/chat/*` → `features/chat/`），或反向修订文档删除 `features/` 说法；随后按 `AdminSettingsPanel` / `AdminGroupsPanel` 的既有先例把 `AdminView` 拆成每 tab 一个组件。
+- **阶段 4（后端注册表与响应口径）**：`router.go` 按域拆成多个注册函数（路由条数不变）；统一 `api` 层响应封装，`c.JSON(gin.H{...})` 收敛到 `httpx`。
+
+阶段之间不做「顺手重构」：每个阶段按独立提交单元推进（可同分支连续提交，也可单独分支 + PR；前一阶段 PR 未合并时以后者为主），阶段末更新本节记录，保证任一阶段可单独回滚。
+
+### 14.5 阶段一实施记录（2026-12-21）
+
+- **`service/updater.go` 1,833 行 → 7 个文件**：`updater.go` 462（类型、构造、能力与模式、`Status`、版本比较）、`updater_release.go` 246（`Check` / GitHub 请求 / 资产挑选）、`updater_run.go` 236（两种模式的统一执行入口）、`updater_archive.go` 419（解包、替换、目录交换）、`updater_source.go` 278（一次性克隆工作区与源码构建）、`updater_restart.go` 148（重启与 `beforeRestart`）、`updater_exec.go` 105（`log`/`run`/`gitOutput` 等执行与文件小工具）。同包拆分，函数签名与函数体未改写。
+- **`ws/dispatch.go` 1,191 行 → 5 个文件**：`dispatch.go` 249（限流桶、`clientFrame`、`Dispatch` 路由、错误帧与 `messageFrame`）、`dispatch_chat.go` 341（chat 上行链路与内容校验）、`dispatch_topic.go` 283（typing / read / recall / delivered / edit / reaction）、`dispatch_push.go` 183（离线推送收集与固定 worker 池）、`dispatch_guard.go` 172（连接级复核与成员校验）。
+- **前端分层归位**：`web/src/api/uploadWithProgress.ts` → `web/src/core/network/uploadWithProgress.ts`（含测试），`core/network/http.ts` 的引用由跨层相对路径改为同目录；`web/src/api/` 目录随之消失，`core/network` 成为网络层唯一入口。
+- **时长格式化归并**：删除 `components/call/logic.ts` 的第二份实现，改为从 `composables/format` 再导出，通话计时与语音时长从此同一口径；新增回归断言（`59.6` → `01:00`、`-3` → `00:00`）。
+- **补齐版本逻辑测试**：新增 `server/internal/service/updater_version_test.go`，表驱动覆盖 `compareVersion`（11 例，含对称性校验）、`versionParts`（6 例）、`pickReleaseAsset`（5 例，含架构/系统不匹配与空列表）。这三个函数此前无直接测试，而它们决定「有没有更新、下载哪个包」。
+- **完整性校验方式**：拆分后用脚本按「非空行多重集」比对重构前后内容，确认除新增的 `package`/`import` 头之外逐行一致，杜绝机械拆分时漏掉无引用函数。
+- **验证**：`gofmt -l` 干净、`go build ./...` / `go vet ./...` 通过、`go test ./internal/ws ./internal/service` 通过、全量 `go test ./...` 通过；前端 `vue-tsc --build` 通过、`oxlint` 0 警告、Vitest 38 文件 358 用例通过；`contracts/` 指纹未变（未触碰契约）。
+- **回滚**：本阶段无数据与契约变更，任一文件可单独 `git revert`；拆分文件与新增测试均为独立提交单元。
+
+### 14.6 阶段二记录（进行中，2026-12-21）
+
+已完成：
+
+- **`web/src/core/network/endpoints.ts` 1,204 行 → `endpoints/` 目录**：`types.ts`（552 行，全部接口与类型集中一处）、`auth.ts`（106）、`user.ts`（24）、`chat.ts`（171）、`agent.ts`（37）、`plugin.ts`（83）、`admin.ts`（179）、`site.ts`（39），`index.ts` 作为 barrel 统一再导出，业务侧 `@/core/network/endpoints` 导入路径不变。跨域私有辅助函数（`agentPath` / `convAgentPath` / `workflowPath`）随其调用方归入 `agent.ts`，类型文件只留声明。
+- **补 `ws` 纯函数用例**：`resolveMentions`（非成员/自己/0/重复/20 人上限）与 `hitBlockedWord`（空词表、空串条目、大小写）此前无直接测试，二者分别决定 @ 提醒的收件人与敏感词拦截结果。
+- **本地校验对齐 CI 严格档**：`gofmt -l .` 改为整仓检查、补跑 `staticcheck`（与 CI 同为 0.8.2）与 `go test -race`，均无问题。
+- **补 `api/plugin` 纯函数用例**：`decodeStringList`（空/空白/非法 JSON/类型不符）、`jsonSetEqual`（顺序无关、数量与元素差异、重复元素）、`validPluginDataKey`（空/边界/汉字按字符计）。该包此前没有任何测试文件，而三者分别决定依赖列表解析、权限变更是否写审计、插件数据键是否合法。
+- **补 i18n 键一致性守卫**：`web/src/i18n/parity.test.ts` 递归扁平化 `zh-CN.ts` / `en-US.ts`，断言两边叶子键与分组路径集合完全相等，并附「扁平化结果非空且含已知键」的自检防止空集合假通过。此前「新增文案两边同步加键」只是约定，漏加只会表现为切换语言时静默回退，属于上线后才能发现的缺陷。
+- **根 `.gitignore` 补 `*.tsbuildinfo`**：`web/.gitignore` 有该规则、官网侧没有，跑 `vue-tsc --build` 会留下未跟踪产物。
+- **IndexedDB 打开逻辑收敛到 `web/src/core/storage/idb.ts`**：`messageCache` / `uploadCache` / `videoPosterCache` 原先各写一份 open + 升级 + 降级，且行为不一致——`uploadCache` 把「打开失败」的 null 永久缓存住（一次瞬时失败整场缓存失效）、也不处理版本变更，另两处则有。统一为 `createIdbOpener`：无 `indexedDB` / open 抛错 / `onerror` / `onblocked` 一律降级为 null 且**不缓存失败**（下次重试）；`onversionchange` 主动关库并清空连接；升级回调由各缓存提供，只负责建 store。新增 `idb.test.ts` 6 例覆盖这些分支。密钥库 `stores/e2ee.ts` 刻意不接入——它与缓存按库名隔离，清空缓存不能碰密钥。
+
+阶段一的教训已并入校验流程：首轮 PR 的 CI 因 `updater_version_test.go` 缺文件尾换行在 `gofmt` 步骤失败——本地当时只按包目录检查，未跑 CI 同款的整仓 `gofmt -l .`。
+
+待做（按 14.3 的风险口径逐步推进）：
+
+- `api/plugin`、`api/user` 的 handler 契约测试（复用 `api/admin` 的 `database/sql/driver` 打桩手法）。打桩实现目前是 `api/admin` 的包内私有代码，直接复制会制造新的重复——先把它提到 `internal/dbkit`（或同类测试辅助包）再复用，是本阶段的前置动作。
+- `conversations` store 的纯逻辑继续外移到可单测模块。

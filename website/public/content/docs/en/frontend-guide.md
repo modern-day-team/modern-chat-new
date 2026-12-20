@@ -36,13 +36,14 @@ web/src/
 ├── core/
 │   ├── network/            # single outbound network layer (business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token
-│   │   ├── endpoints.ts    # REST use-case registry: auth/user/conv/friend/plugin/admin/agent/e2ee…
+│   │   ├── uploadWithProgress.ts # XHR upload helper with progress / cancel / retry
+│   │   ├── endpoints/      # REST use-case registry split by domain: types.ts holds types, index.ts is the barrel
 │   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/handshake stats
 │   │   └── safeRedirect.ts # in-site redirect whitelist
 │   ├── crypto/             # E2EE: X25519 identity, conversation key wrapping, AES-GCM envelope, passphrase backup
 │   ├── ondevice/           # on-device Agent: encrypted envelope and built-in browser model adapter
-│   └── agentPreset.ts      # Agent market deep-link parsing
-├── api/uploadWithProgress.ts # XHR helper with upload progress
+│   ├── agentPreset.ts      # Agent market deep-link parsing
+│   └── storage/idb.ts      # IndexedDB opener shared by message/upload/poster caches (keys stay isolated)
 ├── features/               # business modules (each has README boundary rules: chat / contacts / settings)
 ├── stores/                 # Pinia (see §3): auth / ws / conversations / friends / favorites / e2ee / agents / badge /
 │                           # plugins / layout / site / prefs

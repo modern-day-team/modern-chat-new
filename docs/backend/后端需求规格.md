@@ -598,7 +598,7 @@ server/
 
 ### 10.4 验收标准（Definition of Done）
 
-1. 前端 `web/src/core/network/endpoints.ts` 中**每一个**调用的端点可用，响应形状与本文档 §3 逐项一致（联调清单逐项勾选）
+1. 前端 `web/src/core/network/endpoints/`（barrel `index.ts`）中**每一个**调用的端点可用，响应形状与本文档 §3 逐项一致（联调清单逐项勾选）
 2. WS 帧与 `web/src/types/proto.ts` 字段级一致；心跳 / 重连 / kicked 在真实前端上验证
 3. 首个注册用户 role=admin；封禁后该用户 REST 全部 403、WS 收 kicked
 4. `client_msg_id` 重发不产生重复消息；未读数与已读回执在双端表现一致
