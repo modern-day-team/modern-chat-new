@@ -1268,6 +1268,18 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **验证**：`gofmt -l` 干净、`go build ./...` / `go vet ./...` 通过、`go test ./internal/ws ./internal/service` 通过、全量 `go test ./...` 通过；前端 `vue-tsc --build` 通过、`oxlint` 0 警告、Vitest 38 文件 358 用例通过；`contracts/` 指纹未变（未触碰契约）。
 - **回滚**：本阶段无数据与契约变更，任一文件可单独 `git revert`；拆分文件与新增测试均为独立提交单元。
 
+### 14.7 性能优化记录（2026-12-21）
+
+**前端消息合并（`stores/messageMerge.ts`）**
+
+- **问题**：`mergeServerPage` 每收到一批服务端消息都要做四遍全表操作——`new Set(list.map(id))`、`new Map(filter(clientMsgId))`、`list.sort()`、`rebuildMsgIndex()`（整表重建 Map）。会话缓存上限 800 条，群聊高峰每秒十余批时，这四遍全表都在主线程上跑，表现为滚动掉帧；每发一条消息的乐观确认也走同一条全表路径。
+- **改法**：把「去重 / 确认 / 排序 / 裁剪」抽成纯函数 `mergeServerMessages`，语义不变（已落库升序 + pending 在后 + 按 clientMsgId 确认），实现改为：去重与 pending 匹配复用 store 已有的 `msgIdx` / `msgByClient`（O(1)）；只对「本批新增的那一小撮」排序后与已有序段做两路归并（`O(n + k log k)`）；返回新增/命中/被裁三组，索引改为增量维护。唯一退回全表排序的情形是多端乱序回执（服务端 id 小于本地最大值），行为与旧实现一致。
+- **基准**（`web/src/stores/messageMerge.test.ts` 内置对照，对照方为重构前的算法并包含其索引整表重建成本，300 轮取均值）：
+  - 800 条已加载 + 每批 20 条新消息：0.103ms → 0.012ms/次，**8.37x**
+  - 800 条已加载 + 1 条乐观确认（每次发送都会走）：0.074ms → 0.008ms/次，**8.74x**
+- **不变的部分**：E2EE 解密回填、会话预览回填、缓存落盘节奏、`hasMore` 判定全部保持原语义（同一函数内逐行保留），仅顺序与索引维护方式改变。
+- **顺带修掉两个旧缺陷**：同一批里重复下发同一个 id 会被插入两条；裁剪后 `maxIdByConv` 会被重建为更小的值（现在保持单调，已读水位不会回退）。
+
 ### 14.6 阶段二记录（进行中，2026-12-21）
 
 已完成：

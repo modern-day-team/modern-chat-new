@@ -38,6 +38,7 @@ import {
   saveCachedMessages,
 } from './messageCache'
 import { createMessageCacheQueue } from './messageCacheQueue'
+import { mergeServerMessages } from './messageMerge'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
 // 乐观消息本地 id：同毫秒连发时 -Date.now() 会碰撞并污染 msgIdx。
@@ -1106,17 +1107,6 @@ export const useConversationsStore = defineStore('conversations', () => {
   /** 单个会话本地缓存上限：只保留最新 N 条，避免长时间使用后内存无限增长 */
   const MAX_CACHED_MESSAGES = 800
 
-  /** 归一化顺序：已落库消息按 id 升序，未落库的 pending（id<0）固定在末尾 */
-  function sortMessages(list: Message[]) {
-    list.sort((a, b) => {
-      const aServer = a.id > 0
-      const bServer = b.id > 0
-      if (aServer && bServer) return a.id - b.id
-      if (aServer !== bServer) return aServer ? -1 : 1
-      return 0
-    })
-  }
-
   /** 裁剪缓存并返回被裁掉的条目（保留最新 MAX_CACHED_MESSAGES 条） */
   function trimMessages(list: Message[]): Message[] {
     if (list.length <= MAX_CACHED_MESSAGES) return []
@@ -1132,44 +1122,54 @@ export const useConversationsStore = defineStore('conversations', () => {
    */
   function mergeServerPage(convId: number, incoming: Message[], hasMore?: boolean) {
     const list = (messagesByConv[convId] ??= [])
-    const knownIds = new Set(list.map((m) => m.id))
-    const byClientId = new Map(
-      list.filter((m) => m.clientMsgId).map((m) => [m.clientMsgId, m] as const),
+    // 排序 / 去重 / 裁剪由纯函数完成：只做一遍线性归并，不再每批重建 Set、Map 与全表排序
+    const outcome = mergeServerMessages(
+      list,
+      incoming,
+      {
+        byId: (id) => msgById(convId, id),
+        byClientId: (clientMsgId) => {
+          const local = msgByClient.get(clientMsgId)
+          return local && local.conversationId === convId ? local : undefined
+        },
+        applyIncoming: (local, m) => {
+          // 服务端已落库：就地确认，避免重复气泡。
+          // 注意服务端对象不含 pending/failed，必须显式清掉——否则 8 秒后
+          // PENDING_TIMEOUT 会把一条其实已送达的消息改成「发送失败」
+          const priorPlain = !isCipher(local.content) ? local.content : null
+          const priorAgent =
+            local.senderKind === 'agent'
+              ? {
+                  kind: local.senderKind,
+                  id: local.senderAgentId,
+                  name: local.senderAgentName,
+                  color: local.senderAgentAvatarColor,
+                }
+              : null
+          // id 由负变正：索引里的旧键必须换掉（旧实现靠整表重建兜底）
+          unindexMsg(local)
+          Object.assign(local, m)
+          // E2EE：乐观消息本地是明文，服务端分页返回密文时保留明文，避免闪烁
+          if (priorPlain !== null && isCipher(local.content)) local.content = priorPlain
+          // 端侧 Agent 回复的服务端 sender 是用户本人：分页覆盖不能抹掉本地 Agent 标记
+          if (priorAgent) {
+            local.senderKind = 'agent'
+            local.senderAgentId = priorAgent.id
+            local.senderAgentName = priorAgent.name
+            local.senderAgentAvatarColor = priorAgent.color
+          }
+          local.pending = false
+          local.failed = false
+          if (local.clientMsgId) clearPendingTimer(local.clientMsgId)
+          indexMsg(convId, local)
+        },
+      },
+      MAX_CACHED_MESSAGES,
     )
 
-    for (const m of incoming) {
-      if (knownIds.has(m.id)) continue
-      const local = m.clientMsgId ? byClientId.get(m.clientMsgId) : undefined
-      if (local) {
-        // 服务端已落库：就地确认，避免重复气泡。
-        // 注意服务端对象不含 pending/failed，必须显式清掉——否则 8 秒后
-        // PENDING_TIMEOUT 会把一条其实已送达的消息改成「发送失败」
-        const priorPlain = !isCipher(local.content) ? local.content : null
-        const priorAgent =
-          local.senderKind === 'agent'
-            ? {
-                kind: local.senderKind,
-                id: local.senderAgentId,
-                name: local.senderAgentName,
-                color: local.senderAgentAvatarColor,
-              }
-            : null
-        Object.assign(local, m)
-        // E2EE：乐观消息本地是明文，服务端分页返回密文时保留明文，避免闪烁
-        if (priorPlain !== null && isCipher(local.content)) local.content = priorPlain
-        // 端侧 Agent 回复的服务端 sender 是用户本人：分页覆盖不能抹掉本地 Agent 标记
-        if (priorAgent) {
-          local.senderKind = 'agent'
-          local.senderAgentId = priorAgent.id
-          local.senderAgentName = priorAgent.name
-          local.senderAgentAvatarColor = priorAgent.color
-        }
-        local.pending = false
-        local.failed = false
-        if (local.clientMsgId) clearPendingTimer(local.clientMsgId)
-      } else {
-        list.push(m)
-      }
+    for (const { incoming: m, existing: local } of outcome.resolved) {
+      // 新落库的消息增量入索引；命中本地 pending 时已在 applyIncoming 里换好键
+      if (!local) indexMsg(convId, m)
       // E2EE 历史消息：异步解密回填；解密前渲染层按密文占位。
       const target = local ?? m
       if (isCipher(target.content)) {
@@ -1205,12 +1205,14 @@ export const useConversationsStore = defineStore('conversations', () => {
         }
       }
     }
-    sortMessages(list)
-    const removed = trimMessages(list)
-    rebuildMsgIndex(convId)
+
+    // 写回原数组：组件与其他读写点持有的是同一个引用，不能整体替换
+    list.length = outcome.list.length
+    for (let i = 0; i < outcome.list.length; i++) list[i] = outcome.list[i] as Message
+    for (const m of outcome.dropped) unindexMsg(m)
     // 裁剪过说明本地已丢弃更早的消息，hasMore 必须保持 true 才能继续上翻
     if (hasMore !== undefined && list.length)
-      hasMoreByConv[convId] = removed.length ? true : hasMore
+      hasMoreByConv[convId] = outcome.dropped.length ? true : hasMore
     schedulePersistMessages(convId)
   }
 
