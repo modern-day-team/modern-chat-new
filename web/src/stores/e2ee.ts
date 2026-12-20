@@ -534,18 +534,28 @@ export const useE2EEStore = defineStore('e2ee', () => {
       }
       try {
         // 常见热路径：密钥已在内存中，跳过 ensureKey 的 Promise 包装与中止竞态。
-        let ok = !!convKeys.value[convId]
-        if (!ok) {
-          ok = await ensureKey(convId)
-          if (stopped()) return null
+        let ck: Uint8Array | null = null
+        try {
+          ck = convKeys.value[convId] ? keyBytesFor(convId) : null
+          if (!ck) {
+            const ok = await ensureKey(convId)
+            if (stopped()) return null
+            ck = ok ? keyBytesFor(convId) : null
+          }
+        } catch {
+          // 取钥或存储暂时失败：等待后重试同一把密钥。
+          ck = null
         }
-        const ck = ok ? keyBytesFor(convId) : null
         if (ck) {
-          const plain = await decryptContent(content, ck, convId, purpose)
-          return stopped() ? null : plain
+          try {
+            const plain = await decryptContent(content, ck, convId, purpose)
+            return stopped() ? null : plain
+          } catch {
+            // 密钥已就绪后的 GCM 失败（密文损坏 / 密钥不匹配）是确定性失败，
+            // 继续退避重试同一密钥不会成功，直接落占位。
+            return null
+          }
         }
-      } catch {
-        // 取钥或存储暂时失败：等待后重试同一把密钥。
       } finally {
         release()
       }
