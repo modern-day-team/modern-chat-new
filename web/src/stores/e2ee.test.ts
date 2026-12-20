@@ -11,6 +11,7 @@ vi.mock('@/core/network/endpoints', () => ({
   convApi: { members: vi.fn() },
 }))
 
+import { bytesToBase64Url } from '@/core/crypto/encoding'
 import { useE2EEStore } from './e2ee'
 
 describe('E2EE 取钥并发合并', () => {
@@ -93,6 +94,18 @@ describe('E2EE 取钥并发合并', () => {
 
     await expect(store.refreshEnabled(9)).resolves.toBe(true)
     await expect(store.ensureKey(9)).resolves.toBe(true)
+    expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshEnabled 取到的密钥可直接加解密且不再请求取钥', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+
+    await expect(store.refreshEnabled(3)).resolves.toBe(true)
+    const enc = await store.encrypt(3, 'hello e2ee', 'msg')
+    expect(enc).toBeTruthy()
+    await expect(store.decrypt(3, enc!, 'msg')).resolves.toBe('hello e2ee')
     expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
   })
 

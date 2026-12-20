@@ -79,6 +79,33 @@ func TestE2EEEscrowDecryptMessagesSafeWithoutStore(t *testing.T) {
 	e.DecryptMessageIfNeeded(1, nil)
 }
 
+func TestE2EEEscrowConvKeyCache(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "")
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	e.rememberConvKey(7, ck)
+	got, err := e.EnsureConvKey(7)
+	if err != nil {
+		t.Fatalf("EnsureConvKey cached: %v", err)
+	}
+	if !bytes.Equal(got, ck) {
+		t.Fatal("EnsureConvKey did not return cached key")
+	}
+	got, ok, err := e.ConvKey(7)
+	if err != nil || !ok || !bytes.Equal(got, ck) {
+		t.Fatalf("ConvKey cached: ok=%v err=%v", ok, err)
+	}
+	e.InvalidateConvKey(7)
+	if _, ok, _ := e.ConvKey(7); ok {
+		t.Fatal("ConvKey should miss after invalidation")
+	}
+	if _, err := e.EnsureConvKey(7); err == nil {
+		t.Fatal("EnsureConvKey should fail without store after invalidation")
+	}
+}
+
 func TestE2EEEscrowMasterKeyCache(t *testing.T) {
 	e := NewE2EEEscrow(nil, nil, "", "0123456789abcdef0123456789abcdef")
 	first, err := e.masterKey()

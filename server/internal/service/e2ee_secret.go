@@ -36,7 +36,14 @@ type E2EEEscrow struct {
 	aeadOnce     sync.Once
 	aeadCached   cipher.AEAD
 	aeadErr      error
+
+	// 已解封会话密钥的内存缓存（有界）：成员每次打开会话、后台每次翻页都会取钥，
+	// 命中后不再查库 + AES-GCM 解封。CK 在托管模式下只生成一次，不会变化。
+	cacheMu  sync.RWMutex
+	keyCache map[uint][]byte
 }
+
+const convKeyCacheMax = 4096
 
 // NewE2EEEscrow 构造托管器。convSecret 为会话密钥存储（nil 时只做加解密）；
 // settings 为全局设置（nil 时视为开启加密）；masterKey 为 E2EE_MASTER_KEY
@@ -129,15 +136,60 @@ func (e *E2EEEscrow) openKey(convID uint, wrapped string) ([]byte, error) {
 	return ck, nil
 }
 
+func (e *E2EEEscrow) cachedConvKey(convID uint) ([]byte, bool) {
+	e.cacheMu.RLock()
+	ck, ok := e.keyCache[convID]
+	e.cacheMu.RUnlock()
+	return ck, ok
+}
+
+func (e *E2EEEscrow) rememberConvKey(convID uint, ck []byte) {
+	e.cacheMu.Lock()
+	defer e.cacheMu.Unlock()
+	if e.keyCache == nil {
+		e.keyCache = make(map[uint][]byte, 64)
+	}
+	if _, exists := e.keyCache[convID]; !exists && len(e.keyCache) >= convKeyCacheMax {
+		for k := range e.keyCache {
+			delete(e.keyCache, k)
+			break
+		}
+	}
+	cp := make([]byte, len(ck))
+	copy(cp, ck)
+	e.keyCache[convID] = cp
+}
+
+// InvalidateConvKey 清除某会话的密钥缓存（托管密钥被覆盖时调用）。
+func (e *E2EEEscrow) InvalidateConvKey(convID uint) {
+	if e == nil {
+		return
+	}
+	e.cacheMu.Lock()
+	delete(e.keyCache, convID)
+	e.cacheMu.Unlock()
+}
+
 // EnsureConvKey 返回会话的会话密钥（CK）：已托管则解封，否则随机生成 32 字节并托管。
 func (e *E2EEEscrow) EnsureConvKey(convID uint) ([]byte, error) {
-	if e == nil || e.convSecret == nil {
+	if e == nil {
+		return nil, errors.New("未初始化会话密钥存储")
+	}
+	if ck, ok := e.cachedConvKey(convID); ok {
+		return ck, nil
+	}
+	if e.convSecret == nil {
 		return nil, errors.New("未初始化会话密钥存储")
 	}
 	if wrapped, ok, err := e.convSecret.GetConvSecret(convID); err != nil {
 		return nil, err
 	} else if ok && wrapped != "" {
-		return e.openKey(convID, wrapped)
+		ck, err := e.openKey(convID, wrapped)
+		if err != nil {
+			return nil, err
+		}
+		e.rememberConvKey(convID, ck)
+		return ck, nil
 	}
 	ck := make([]byte, 32)
 	if _, err := rand.Read(ck); err != nil {
@@ -154,15 +206,27 @@ func (e *E2EEEscrow) EnsureConvKey(convID uint) ([]byte, error) {
 		return nil, err
 	}
 	if winner != "" && winner != wrapped {
-		return e.openKey(convID, winner)
+		ck, err := e.openKey(convID, winner)
+		if err != nil {
+			return nil, err
+		}
+		e.rememberConvKey(convID, ck)
+		return ck, nil
 	}
+	e.rememberConvKey(convID, ck)
 	return ck, nil
 }
 
 // ConvKey 只读取已有托管密钥，不生成（管理端解密用：为缺失密钥的会话生成新 CK
 // 不可能解开历史密文，只会制造一个无用的假密钥）。
 func (e *E2EEEscrow) ConvKey(convID uint) ([]byte, bool, error) {
-	if e == nil || e.convSecret == nil {
+	if e == nil {
+		return nil, false, nil
+	}
+	if ck, ok := e.cachedConvKey(convID); ok {
+		return ck, true, nil
+	}
+	if e.convSecret == nil {
 		return nil, false, nil
 	}
 	wrapped, ok, err := e.convSecret.GetConvSecret(convID)
@@ -173,12 +237,17 @@ func (e *E2EEEscrow) ConvKey(convID uint) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	e.rememberConvKey(convID, ck)
 	return ck, true, nil
 }
 
-// DecryptContent 解密 enc1. 消息信封（格式：enc1. + base64url([1][nonce12][ct])，
-// AAD = mc-e2ee|<convID>|<purpose>，purpose 依次尝试 msg / edit）。
-func (e *E2EEEscrow) DecryptContent(convID uint, ck []byte, envelope string) (string, error) {
+// convAAD 返回会话消息 / 编辑帧的 AAD（避免逐条消息重复拼接与格式化）。
+func convAAD(convID uint) (msg, edit []byte) {
+	prefix := "mc-e2ee|" + strconv.FormatUint(uint64(convID), 10) + "|"
+	return []byte(prefix + "msg"), []byte(prefix + "edit")
+}
+
+func decryptEnvelope(aead cipher.AEAD, envelope string, aadMsg, aadEdit []byte) (string, error) {
 	if !strings.HasPrefix(envelope, "enc1.") {
 		return "", errors.New("不是 E2EE 密文")
 	}
@@ -189,19 +258,26 @@ func (e *E2EEEscrow) DecryptContent(convID uint, ck []byte, envelope string) (st
 	if len(raw) < 1+12+16 || raw[0] != 1 {
 		return "", errors.New("加密信封格式无效")
 	}
+	nonce := raw[1:13]
+	ct := raw[13:]
+	if pt, err := aead.Open(nil, nonce, ct, aadMsg); err == nil {
+		return string(pt), nil
+	}
+	if pt, err := aead.Open(nil, nonce, ct, aadEdit); err == nil {
+		return string(pt), nil
+	}
+	return "", errors.New("解密失败")
+}
+
+// DecryptContent 解密 enc1. 消息信封（格式：enc1. + base64url([1][nonce12][ct])，
+// AAD = mc-e2ee|<convID>|<purpose>，purpose 依次尝试 msg / edit）。
+func (e *E2EEEscrow) DecryptContent(convID uint, ck []byte, envelope string) (string, error) {
 	aead, err := newGCM(ck)
 	if err != nil {
 		return "", err
 	}
-	nonce := raw[1:13]
-	ct := raw[13:]
-	for _, purpose := range []string{"msg", "edit"} {
-		aad := []byte("mc-e2ee|" + strconv.FormatUint(uint64(convID), 10) + "|" + purpose)
-		if pt, err := aead.Open(nil, nonce, ct, aad); err == nil {
-			return string(pt), nil
-		}
-	}
-	return "", errors.New("解密失败")
+	aadMsg, aadEdit := convAAD(convID)
+	return decryptEnvelope(aead, envelope, aadMsg, aadEdit)
 }
 
 // DecryptMessageIfNeeded 管理端展示消息用：若 content 是 enc1. 密文，尝试用托管
@@ -233,11 +309,17 @@ func (e *E2EEEscrow) DecryptMessagesIfNeeded(convID uint, contents []*string) {
 	if err != nil || !ok {
 		return
 	}
+	// 整页复用同一个 AEAD 与 AAD，避免逐条重建 AES 密钥表。
+	aead, err := newGCM(ck)
+	if err != nil {
+		return
+	}
+	aadMsg, aadEdit := convAAD(convID)
 	for _, content := range contents {
 		if content == nil || !strings.HasPrefix(*content, "enc1.") {
 			continue
 		}
-		if plain, err := e.DecryptContent(convID, ck, *content); err == nil {
+		if plain, err := decryptEnvelope(aead, *content, aadMsg, aadEdit); err == nil {
 			*content = plain
 		}
 	}
