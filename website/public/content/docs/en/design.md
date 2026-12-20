@@ -167,7 +167,7 @@ modernchat-new/
 │       ├── service/ logx/ metrics/ router/
 └── web/
     └── src/
-        ├── core/network/ core/crypto/ core/ondevice/ core/agentPreset.ts
+        ├── core/network/ core/storage/ core/crypto/ core/ondevice/ core/agentPreset.ts
         ├── features/ (chat / contacts / settings)
         ├── stores/ (auth/ws/conversations/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge)
         ├── composables/ (useWebSocket/usePluginHost/plugin/notifications/announcement/localCache/useOverlay/format/clipboard)

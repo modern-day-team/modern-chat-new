@@ -182,7 +182,8 @@ modernchat-new/
     ├── uno.config.ts               # 原子类配置：颜色/圆角映射到 CSS 变量
     ├── scripts/precompress.mjs     # 构建后生成 .gz / .br
     └── src/
-        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints.ts / ws.ts）
+        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints/ 按域分文件 / ws.ts）
+        ├── core/storage/           # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
         ├── core/crypto/            # E2EE 身份密钥 / 会话密钥包装 / 消息信封
         ├── core/ondevice/          # 端侧 Agent 信封与本地模型适配
         ├── core/agentPreset.ts     # Agent 市场深链解析
