@@ -1177,11 +1177,13 @@ Each phase lands as a separate commit unit (consecutive commits on one branch, o
 
 - **Problem**: every incoming batch of server messages cost four full-table passes — `new Set(list.map(id))`, `new Map(filter(clientMsgId))`, `list.sort()`, and `rebuildMsgIndex()` (a full index rebuild). With an 800-message cache cap and a dozen batches per second in busy groups, all four ran on the main thread and showed up as dropped frames during scrolling; confirming one optimistic message took the same full-table path.
 - **Change**: dedupe / confirm / order / trim moved into the pure `mergeServerMessages`, same semantics (server messages ascending, pending last, confirm by clientMsgId): dedupe and pending matching reuse the store's existing `msgIdx` / `msgByClient` (O(1)); only the handful of newly arrived messages is sorted, then merged with the already sorted run (`O(n + k log k)`); the call returns inserted/confirmed/dropped so the caller can update the index incrementally. The only fallback is out-of-order acknowledgements (server id below the local max), where behaviour matches the old code exactly.
+- **Invariant guard**: the realtime push paths (receiving your own echo, finishing an Agent stream) append directly to the list, so it can temporarily look like "server → pending → server" or have an unsorted prefix. The merge first scans the server prefix and checks its ordering, pulling any positive-id message stranded behind pendings into the merge run (otherwise it would be filtered out as pending and silently disappear); an unsorted prefix, or an acknowledgement id below the local max, falls back to a full sort exactly like the old code.
 - **Benchmark** (in `web/src/stores/messageMerge.test.ts`, comparing against the pre-refactor algorithm including its index rebuild, averaged over 300 rounds):
-  - 800 cached + 20 new messages per batch: 0.103ms → 0.012ms, **8.37x**
-  - 800 cached + 1 optimistic confirmation (every send): 0.074ms → 0.008ms, **8.74x**
+  - 800 cached + 20 new messages per batch: 0.101ms → 0.017ms, **6.08x**
+  - 800 cached + 1 optimistic confirmation (every send): 0.076ms → 0.011ms, **6.84x**
+  (8.37x / 8.74x before the invariant guard; the guard spends roughly 1.3x more time so that no write path can lose messages by breaking the order.)
 - **Unchanged**: E2EE decryption backfill, conversation preview backfill, cache persistence cadence and the `hasMore` decision keep their exact semantics; only ordering and index maintenance changed.
-- **Two old defects fixed on the way**: a duplicated id inside one batch used to be inserted twice; trimming used to rebuild `maxIdByConv` to a smaller value (it is now monotonic, so the read watermark cannot regress).
+- **Three old defects fixed on the way**: a duplicated id inside one batch used to be inserted twice; trimming used to rebuild `maxIdByConv` to a smaller value (it is now monotonic, so the read watermark cannot regress); a positive-id message appended behind a pending bubble used to be rescued by the full sort, whereas merge-only would lose it — now covered by the invariant guard.
 
 ### 14.6 Phase 2 log (in progress, 2026-12-21)
 

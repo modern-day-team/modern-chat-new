@@ -84,11 +84,20 @@ function mergeOrdered(base: readonly Message[], add: readonly Message[]): Messag
   return out
 }
 
-/** 已落库段长度：pending 固定在末尾，从尾部跳过来即可（无需扫全表）。 */
-function serverLength(list: readonly Message[]): number {
-  let len = list.length
-  while (len > 0 && !isServerMessage(list[len - 1] as Message)) len--
-  return len
+/**
+ * 已落库段长度与前缀是否有序。
+ *
+ * 正常情况下已落库段是列表前缀，扫到第一条 pending 即可停。这里顺带校验前缀是否
+ * 按 id 递增：其他写入口（收到自己的回显、Agent 流式收尾）会直接往列表末尾 push，
+ * 万一推入了更旧的 id，前缀就失序，必须退回整表排序而不是硬套归并。
+ */
+function scanServerPrefix(list: readonly Message[]): { len: number; sorted: boolean } {
+  let len = 0
+  while (len < list.length && isServerMessage(list[len] as Message)) len++
+  for (let i = 1; i < len; i++) {
+    if ((list[i - 1] as Message).id > (list[i] as Message).id) return { len, sorted: false }
+  }
+  return { len, sorted: true }
 }
 
 /**
@@ -103,8 +112,8 @@ export function mergeServerMessages(
   maxCached: number,
 ): MergeOutcome {
   // 边界与最大 id 必须在 applyIncoming 之前取：确认会把 pending 的 id 由负变正，
-  // 之后再扫尾部就会把「刚变正的项」误算进有序段。
-  const serverLen = serverLength(list)
+  // 之后再扫前缀就会把「刚变正的项」误算进已落库段。
+  const { len: serverLen, sorted: prefixSorted } = scanServerPrefix(list)
   const lastServerID = serverLen > 0 ? (list[serverLen - 1] as Message).id : 0
 
   const resolved: MergeResolution[] = []
@@ -138,7 +147,9 @@ export function mergeServerMessages(
 
   const addServer: Message[] = []
   const addPending: Message[] = []
-  let outOfOrder = false
+  const pendingPart: Message[] = []
+  // 前缀失序（其他写入口推入更旧 id）同样退回整表排序，行为与旧实现一致
+  let outOfOrder = !prefixSorted
 
   for (const m of fresh) {
     if (isServerMessage(m)) addServer.push(m)
@@ -147,6 +158,21 @@ export function mergeServerMessages(
   for (const m of confirmed) {
     if (!isServerMessage(m)) continue
     // 乱序回执（多端同时发送时服务端 id 可能小于本地最大值）：有序段无法直接并入
+    if (m.id < lastServerID) outOfOrder = true
+    addServer.push(m)
+  }
+  // 尾部「夹在 pending 之后」的已落库消息：实时帧的直插路径（收到自己的回显 /
+  // Agent 流式收尾）会直接 push 到列表末尾，此时列表并不满足「已落库段在前」。
+  // 这些消息必须收进 addServer 一起归位，否则会被当成 pending 段过滤掉（消息凭空消失）。
+  // 刚确认过的实例已经在 addServer 里，这里按引用跳过，避免同一气泡出现两次。
+  const confirmedSet = new Set<Message>(confirmed)
+  for (let i = serverLen; i < list.length; i++) {
+    const m = list[i] as Message
+    if (confirmedSet.has(m)) continue
+    if (!isServerMessage(m)) {
+      pendingPart.push(m)
+      continue
+    }
     if (m.id < lastServerID) outOfOrder = true
     addServer.push(m)
   }
@@ -168,13 +194,6 @@ export function mergeServerMessages(
 
   const serverPart = serverLen > 0 ? list.slice(0, serverLen) : []
   const mergedServer = mergeOrdered(serverPart, addServer)
-
-  // pending 段：排除刚被确认（id 变正）的项，避免同一实例出现两次
-  const pendingPart: Message[] = []
-  for (let i = serverLen; i < list.length; i++) {
-    const m = list[i] as Message
-    if (!isServerMessage(m)) pendingPart.push(m)
-  }
 
   return finish([...mergedServer, ...pendingPart, ...addPending], resolved, maxCached, true)
 }

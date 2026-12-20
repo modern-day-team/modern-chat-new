@@ -25,7 +25,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 ### Performance
 
 - **End-to-end encryption decryption hot path**: zero-copy ciphertext slices into Web Crypto, faster base64url for large inputs, cached AAD and per-key-byte `CryptoKey` reuse, decrypt queue with realtime/history priority and message-id dedupe, merged membership/switch query with serialized concurrent misses, no repeated key fetch when opening a conversation with a cached key (#203 / #205)
-- **Message-merge hot path**: merging server messages into the local list went from four full-table passes per batch (Set/Map rebuild, full sort, full index rebuild) to a single linear merge with incremental index updates — 8.4x faster for batches with an 800-message cache and 8.7x for a single optimistic confirmation; two old defects were fixed along the way (a duplicated id inside one batch was inserted twice, and trimming could make the read watermark regress)
+- **Message-merge hot path**: merging server messages into the local list went from four full-table passes per batch (Set/Map rebuild, full sort, full index rebuild) to a single linear merge with incremental index updates — 6.1x faster for batches with an 800-message cache and 6.8x for a single optimistic confirmation; three old defects were fixed along the way (a duplicated id inside one batch was inserted twice, trimming could make the read watermark regress, and a message appended behind a pending bubble would be lost once the full sort was replaced by a merge)
 
 ### Refactoring
 
