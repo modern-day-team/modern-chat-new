@@ -159,6 +159,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const convKeys = ref<Record<number, string>>({})
   // 已解码的会话密钥字节缓存：每条消息加解密不再重复 base64url 解码。
   const convKeyBytes = new Map<number, Uint8Array>()
+  // 旧版逐成员包装 CK 回退：托管 CK 与旧密文 CK 不同时，解密失败后尝试旧 CK。
+  const convLegacyKeys = new Map<number, Uint8Array>()
   function rememberKey(convId: number, b64: string): void {
     convKeys.value[convId] = b64
     convKeyBytes.set(convId, base64UrlToBytes(b64))
@@ -166,6 +168,23 @@ export const useE2EEStore = defineStore('e2ee', () => {
   function forgetKey(convId: number): void {
     delete convKeys.value[convId]
     convKeyBytes.delete(convId)
+    convLegacyKeys.delete(convId)
+  }
+
+  /** 尝试用身份私钥解开旧版 wrappedKey，作为历史密文解密回退（不用于新消息加密）。 */
+  async function attachLegacyKey(convId: number, info: ConvKeyInfo, epoch: number): Promise<void> {
+    if (!info.found || !info.fromPublicKey || !info.wrappedKey || !identity.value) return
+    try {
+      const myPriv = base64UrlToBytes(identity.value)
+      const { unwrapConversationKey } = await loadConversationCrypto()
+      const ck = await unwrapConversationKey(info.wrappedKey, myPriv, info.fromPublicKey, convId)
+      if (epoch !== runtimeEpoch) return
+      const b64 = bytesToBase64Url(ck)
+      if (info.key && b64 === info.key) return
+      convLegacyKeys.set(convId, ck)
+    } catch {
+      // 旧封装损坏/身份不匹配：忽略回退，不影响托管密钥使用
+    }
   }
   function keyBytesFor(convId: number): Uint8Array | null {
     const cached = convKeyBytes.get(convId)
@@ -275,6 +294,11 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (!legacy) return false
     const priv = base64UrlToBytes(legacy)
     const pub = publicKeyOf(priv)
+    // 迁移前校验服务端已注册公钥：避免把其他账号残留的旧身份误绑到当前账号
+    const info = await e2eeApi.getIdentity()
+    if (info.registered && info.publicKey && info.publicKey !== pub) {
+      throw new Error('旧身份与服务端已注册公钥不一致')
+    }
     const backup = await backupIdentity(priv, passphrase)
     await saveLocalIdentity(identityId(), backup, pub)
     removeLegacyIdentity()
@@ -312,7 +336,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
       enabled.value[convId] = info.enabled
       enabledCheckedAt.set(convId, Date.now())
       // 托管密钥顺手写入缓存：随后解密/发送无需再请求一次 getConvKey。
-      if (info.key) rememberKey(convId, info.key)
+      if (info.key) {
+        rememberKey(convId, info.key)
+        await attachLegacyKey(convId, info, epoch)
+      }
       return info.enabled
     } catch {
       return false
@@ -351,6 +378,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     // 也不再要求本地身份与解锁口令。
     if (info.key) {
       rememberKey(convId, info.key)
+      await attachLegacyKey(convId, info, epoch)
       return true
     }
 
@@ -583,8 +611,16 @@ export const useE2EEStore = defineStore('e2ee', () => {
             const plain = await decryptContent(content, ck, convId, purpose)
             return stopped() ? null : plain
           } catch {
-            // 密钥已就绪后的 GCM 失败（密文损坏 / 密钥不匹配）是确定性失败，
-            // 继续退避重试同一密钥不会成功，直接落占位。
+            // 托管 CK 解不开时尝试旧版逐成员包装 CK（历史密文兼容）；仍失败则落占位。
+            const legacy = convLegacyKeys.get(convId)
+            if (legacy) {
+              try {
+                const plain = await decryptContent(content, legacy, convId, purpose)
+                return stopped() ? null : plain
+              } catch {
+                // fallthrough
+              }
+            }
             return null
           }
         }
@@ -617,6 +653,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     identity.value = null
     convKeys.value = {}
     convKeyBytes.clear()
+    convLegacyKeys.clear()
     enabled.value = {}
     enabledCheckedAt.clear()
     keyFlights.clear()

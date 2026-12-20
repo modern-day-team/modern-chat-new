@@ -19,6 +19,8 @@ vi.mock('@/core/network/endpoints', () => ({
 
 import { base64UrlToBytes, bytesToBase64Url } from '@/core/crypto/encoding'
 import { encryptContent } from '@/core/crypto/message'
+import { generateIdentityKey } from '@/core/crypto/identity'
+import { wrapConversationKey } from '@/core/crypto/conversation'
 import { extractUploadRefs, LEGACY_IK_KEY, useE2EEStore } from './e2ee'
 
 describe('E2EE 加密内容媒体引用提取', () => {
@@ -212,6 +214,42 @@ describe('E2EE 取钥并发合并', () => {
     } finally {
       timeoutSpy.mockRestore()
     }
+  })
+
+  it('托管 CK 与旧包装 CK 不同时回退旧 CK 解密历史密文', async () => {
+    const sender = generateIdentityKey()
+    const me = generateIdentityKey()
+    const legacyCk = crypto.getRandomValues(new Uint8Array(32))
+    const wrapped = await wrapConversationKey(legacyCk, sender.privateKey, me.publicKey, 3)
+    const escrowCk = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({
+      enabled: true,
+      found: true,
+      fromPublicKey: sender.publicKey,
+      wrappedKey: wrapped,
+      key: escrowCk,
+    })
+    const store = useE2EEStore()
+    store.identity = bytesToBase64Url(me.privateKey)
+    const oldEnc = await encryptContent('old history', legacyCk, 3, 'msg')
+    await store.refreshEnabled(3)
+    await expect(store.decrypt(3, oldEnc, 'msg')).resolves.toBe('old history')
+    // 新消息仍用托管 CK 加密
+    const newEnc = await store.encrypt(3, 'new history', 'msg')
+    await expect(store.decrypt(3, newEnc!, 'msg')).resolves.toBe('new history')
+  })
+
+  it('旧版明文身份迁移前校验服务端已注册公钥', async () => {
+    const me = generateIdentityKey()
+    localStorage.setItem(LEGACY_IK_KEY, bytesToBase64Url(me.privateKey))
+    mocks.getIdentity.mockResolvedValue({
+      registered: true,
+      publicKey: bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32))),
+      backup: 'x',
+    })
+    const store = useE2EEStore()
+    await expect(store.unlockLocal('password123')).rejects.toThrow()
+    expect(localStorage.getItem(LEGACY_IK_KEY)).not.toBeNull()
   })
 
   it('取钥阶段临时失败仍按退避重试并最终解密成功', async () => {
