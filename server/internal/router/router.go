@@ -713,6 +713,7 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 	// 仍用 private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
 	// immutable 让浏览器命中缓存时不再发条件请求，减少往返。
 	c.Header("Cache-Control", "private, max-age=31536000, immutable")
+	c.Header("Vary", "Cookie, Authorization")
 	c.Header("X-Content-Type-Options", "nosniff")
 	// 强 ETag（mtime+size）：ServeContent 据此处理 If-None-Match 304。
 	c.Header("ETag", `"`+strconv.FormatInt(st.ModTime().UnixNano(), 36)+`-`+strconv.FormatInt(st.Size(), 36)+`"`)

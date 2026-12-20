@@ -29,8 +29,8 @@ export function createMessageCacheQueue({ currentScope, write, delayMs = 400 }: 
       if (entry.scope !== scopeNow) continue
       try {
         const result = write(entry.scope, entry.convId)
-        if (result && typeof result.then === 'function') {
-          void result.catch((error) => reportWriteError(entry, error))
+        if (result !== undefined) {
+          void Promise.resolve(result).catch((error) => reportWriteError(entry, error))
         }
       } catch (error) {
         reportWriteError(entry, error)
