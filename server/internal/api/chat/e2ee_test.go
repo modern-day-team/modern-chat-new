@@ -84,6 +84,24 @@ func TestConvKeyForResponseEnabledVsDisabled(t *testing.T) {
 	}
 }
 
+func TestShouldRotateConvKey(t *testing.T) {
+	cases := []struct {
+		was, will, hasEnc bool
+		want              bool
+	}{
+		{false, true, false, true},
+		{false, true, true, false},
+		{true, true, false, false},
+		{true, false, false, false},
+		{false, false, false, false},
+	}
+	for _, tc := range cases {
+		if got := shouldRotateConvKey(tc.was, tc.will, tc.hasEnc); got != tc.want {
+			t.Fatalf("shouldRotateConvKey(%v,%v,%v)=%v want %v", tc.was, tc.will, tc.hasEnc, got, tc.want)
+		}
+	}
+}
+
 func TestSanitizeProtectedURLs(t *testing.T) {
 	got := sanitizeProtectedURLs([]string{
 		"/uploads/a/b.png",

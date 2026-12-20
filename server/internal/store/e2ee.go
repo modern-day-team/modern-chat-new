@@ -187,6 +187,20 @@ func (s *E2EEStore) GetConvSecret(convID uint) (string, bool, error) {
 	return row.WrappedKey, true, nil
 }
 
+// DeleteConvSecret 删除会话托管密钥（用于重新开启且无历史密文时的安全轮换）。
+func (s *E2EEStore) DeleteConvSecret(convID uint) error {
+	return s.db.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error
+}
+
+// HasEncryptedMessages 会话是否已有 enc1. 密文消息（决定能否安全轮换 CK）。
+func (s *E2EEStore) HasEncryptedMessages(convID uint) (bool, error) {
+	var count int64
+	err := s.db.Model(&model.Message{}).
+		Where("conversation_id = ? AND content LIKE ?", convID, "enc1.%").
+		Limit(1).Count(&count).Error
+	return count > 0, err
+}
+
 // AddProtectedURLs 记录加密会话引用的媒体 URL（GC 保护集）。
 func (s *E2EEStore) AddProtectedURLs(convID uint, urls []string) error {
 	rows := make([]model.E2EEProtectedURL, 0, len(urls))
