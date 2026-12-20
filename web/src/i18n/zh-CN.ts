@@ -18,7 +18,8 @@ export default {
   },
   upload: {
     directFailed: '直传对象存储失败，且当前未开启服务器中转',
-    directNetworkFailed: '直传对象存储失败：上传地址无法连接，请检查加速域名与对象存储的跨域（CORS）配置',
+    directNetworkFailed:
+      '直传对象存储失败：上传地址无法连接，请检查加速域名与对象存储的跨域（CORS）配置',
     confirmFailed: '直传校验失败，文件可能未成功写入对象存储',
   },
   announcement: {
@@ -162,7 +163,8 @@ export default {
     clearHistoryOk: '聊天记录已清空',
     deleteConversation: '删除会话',
     deleteTitle: '删除会话',
-    deleteBody: '会话将从你的列表移除，不会退出群聊，也不会删除聊天记录。之后收到新消息会重新出现。',
+    deleteBody:
+      '会话将从你的列表移除，不会退出群聊，也不会删除聊天记录。之后收到新消息会重新出现。',
     deleted: '会话已删除',
     createGroup: '建群',
     moreMenu: '新建',
@@ -262,11 +264,12 @@ export default {
     videoRetry: '重新加载',
     videoMute: '静音',
     videoUnmute: '取消静音',
-  videoVolume: '音量',
+    videoVolume: '音量',
     videoDownload: '下载视频',
     videoSaved: '视频已保存',
     videoSaveFailed: '视频保存失败',
-    hevcUnsupported: '由于设备或浏览器未启用/安装HEVC解码软件，该文件已被当作文件解析，如需查看请下载',
+    hevcUnsupported:
+      '由于设备或浏览器未启用/安装HEVC解码软件，该文件已被当作文件解析，如需查看请下载',
     videoFullscreen: '全屏',
     videoExitFullscreen: '退出全屏',
     sendVoice: '发送语音',
@@ -419,7 +422,9 @@ export default {
     status: '本会话加密状态',
     on: '已开启',
     off: '未开启',
-    hint: '开启后服务端只保存密文，无法读取消息正文；密钥只存在你的设备上。历史消息不会追溯加密。',
+    hint: '开启后服务端只保存文字密文，无法读取正文；会话密钥由服务端托管以便多设备与历史解密。图片/语音/视频/文件消息按明文链接传输，不参与端到端加密。',
+    mediaPlainHint:
+      '加密会话中文字消息已加密；图片、语音、视频、文件消息按明文链接传输，不参与端到端加密。',
     setupTitle: '首次设置 · 创建身份',
     setupBtn: '创建加密身份',
     passPlaceholder: '设置恢复口令（至少 8 位）',
@@ -446,7 +451,8 @@ export default {
     redistributeBtn: '为新成员补发密钥',
     redistributeDone: '已补发',
     noKey: '本机没有该会话密钥，无法补发',
-    warning: '注意：加密消息无前向保密；换设备需用恢复口令，且新设备需任一台旧设备补发会话密钥后才能解密历史。',
+    warning:
+      '注意：加密消息无前向保密；换设备需用恢复口令，且新设备需任一台旧设备补发会话密钥后才能解密历史。',
   },
   favorites: {
     title: '收藏夹',
@@ -822,7 +828,8 @@ export default {
     inviteExpiresDays: '有效期（天，0=永久）',
     inviteCount: '生成数量',
     inviteGenerate: '生成邀请码',
-    inviteExpiresHint: 'ⓘ 邀请码是凭据，用 crypto/rand 生成；核销由数据库条件 UPDATE 原子完成，不会超发。',
+    inviteExpiresHint:
+      'ⓘ 邀请码是凭据，用 crypto/rand 生成；核销由数据库条件 UPDATE 原子完成，不会超发。',
     inviteCopy: '点击复制邀请码',
     inviteDisabled: '已停用',
     inviteExhausted: '已用完/过期',
@@ -855,8 +862,7 @@ export default {
     loginLockHint: 'ⓘ 阈值填 0 关闭账号级锁定；IP 限流仍然生效。登录成功后计数自动清零。',
     // 站点
     siteTitle: '站点信息',
-    siteDesc:
-      '站点名称显示在浏览器标题与登录页；关闭注册后不再接受新用户，已有账号仍可正常登录。',
+    siteDesc: '站点名称显示在浏览器标题与登录页；关闭注册后不再接受新用户，已有账号仍可正常登录。',
     siteName: '站点名称',
     siteNameHint: '例如 ModernChat',
     siteAllowRegister: '开放注册',
@@ -896,7 +902,8 @@ export default {
     opsOrphans: '孤儿（超 24 小时）',
     gcDryRun: '预演清理',
     gcRun: '清理孤儿文件',
-    gcConfirm: '将删除未被消息/表情/群文件/头像引用且超过 24 小时的文件，删除后不可恢复。确定继续吗？',
+    gcConfirm:
+      '将删除未被消息/表情/群文件/头像引用且超过 24 小时的文件，删除后不可恢复。确定继续吗？',
     gcDryRunOk: '预演完成：可清理 {n} 个文件',
     gcOk: '已清理 {n} 个文件，释放 {size}',
     backupNow: '立即备份',
@@ -922,7 +929,8 @@ export default {
     mailTemplateSyncDone: '下载完成（{total}/{total}）',
     mailTemplateSyncFailed: '同步结束：{total} 个中 {failed} 个失败，详见服务端日志',
     smtpTitle: '邮件服务',
-    smtpDesc: '用于发送找回密码与验证码邮件。SMTP 通道 QQ / 163 需用授权码；HTTP API 通道可接 SendGrid / Resend / Mailgun 等；SES 通道走腾讯云官方 SDK。',
+    smtpDesc:
+      '用于发送找回密码与验证码邮件。SMTP 通道 QQ / 163 需用授权码；HTTP API 通道可接 SendGrid / Resend / Mailgun 等；SES 通道走腾讯云官方 SDK。',
     mailProvider: '发送通道',
     mailProviderSmtp: 'SMTP（自建 / QQ / 163）',
     mailProviderApi: 'HTTP API（SendGrid / Resend 等）',
@@ -932,18 +940,25 @@ export default {
     sesSecretId: 'SecretId',
     sesSecretKey: 'SecretKey',
     sesRegion: '地域',
-    sesRegionHint: '按服务器所在地填：香港 ap-hongkong，国内站 ap-guangzhou / ap-shanghai；模板与发件域名按地域隔离，填错会查不到模板',
+    sesRegionHint:
+      '按服务器所在地填：香港 ap-hongkong，国内站 ap-guangzhou / ap-shanghai；模板与发件域名按地域隔离，填错会查不到模板',
     sesTemplateId: '验证码模板 ID',
-    sesTemplateHint: '模板变量：code / minutes / email / username / year；留空则用 Simple 正文（需向腾讯云申请非模板发送权限）',
+    sesTemplateHint:
+      '模板变量：code / minutes / email / username / year；留空则用 Simple 正文（需向腾讯云申请非模板发送权限）',
     sesResetTemplateId: '重置密码模板 ID',
-    sesResetTemplateHint: '模板变量：token / minutes / email / username / year；留空则用 Simple 正文',
+    sesResetTemplateHint:
+      '模板变量：token / minutes / email / username / year；留空则用 Simple 正文',
     sesLoginTemplateId: '登录通知模板 ID',
-    sesLoginTemplateHint: '模板变量：loginTime / loginDevice / loginLocation / loginIp / email / username / year；留空则不发登录通知',
+    sesLoginTemplateHint:
+      '模板变量：loginTime / loginDevice / loginLocation / loginIp / email / username / year；留空则不发登录通知',
     sesNoticeTemplateId: '通知模板 ID',
-    sesNoticeTemplateHint: '模板变量：noticeTitle / noticeContent / noticePath / email / username / time / year；留空则不发通知',
+    sesNoticeTemplateHint:
+      '模板变量：noticeTitle / noticeContent / noticePath / email / username / time / year；留空则不发通知',
     sesAnnounceTemplateId: '公告模板 ID',
-    sesAnnounceTemplateHint: '模板变量：noticeTitle / noticeContent / noticePath / email / time / year；留空则不发公告',
-    sesTemplateMapHint: '模板与用途一一对应：验证码 → 注册/邮箱验证；重置密码 → 找回密码；登录通知 → 异地登录提醒；通知 → 系统通知；公告 → 全站公告。模板 ID 在腾讯云 SES 控制台创建模板后获取，留空则回退到环境变量 TENCENT_SES_TEMPLATE_*。',
+    sesAnnounceTemplateHint:
+      '模板变量：noticeTitle / noticeContent / noticePath / email / time / year；留空则不发公告',
+    sesTemplateMapHint:
+      '模板与用途一一对应：验证码 → 注册/邮箱验证；重置密码 → 找回密码；登录通知 → 异地登录提醒；通知 → 系统通知；公告 → 全站公告。模板 ID 在腾讯云 SES 控制台创建模板后获取，留空则回退到环境变量 TENCENT_SES_TEMPLATE_*。',
     storageProvider: '服务商',
     storageProviderCustom: '自定义（S3 兼容）',
     testStorage: '测试连接',
@@ -957,7 +972,8 @@ export default {
     mailNoticeDedup: '登录通知去重（分钟）',
     mailDailyLimit: '单邮箱每日上限（封）',
     mailInterval: '发信间隔（秒）',
-    mailPolicyHint: '同一邮箱 24 小时内的发信额度与节奏；登录通知在去重窗口内只发一封；填 0 表示关闭该策略。异地登录提醒不受去重限制。',
+    mailPolicyHint:
+      '同一邮箱 24 小时内的发信额度与节奏；登录通知在去重窗口内只发一封；填 0 表示关闭该策略。异地登录提醒不受去重限制。',
     testMailPlaceholder: '收件邮箱，用于验证配置',
     sendTestMail: '发送测试邮件',
     testMailOk: '测试邮件已发送，请查收',
@@ -975,10 +991,13 @@ export default {
     storageAK: 'AccessKeyId',
     storageSK: 'SecretKey',
     storagePublicBase: 'CDN 加速域名（推荐）',
-    storagePublicBaseHint: '如 https://cdn.example.com；消息中的文件地址走该域名，留空才回退 Endpoint/Bucket',
-    storagePublicBaseWarn: '若不配置加速域名，遇到攻击时您的流量或余额会快速消耗，若没有配置余额或流量使用上限则可能导致损失，通常 DDoS 攻击或 CC 攻击规模较大，强烈推荐配置该域名',
+    storagePublicBaseHint:
+      '如 https://cdn.example.com；消息中的文件地址走该域名，留空才回退 Endpoint/Bucket',
+    storagePublicBaseWarn:
+      '若不配置加速域名，遇到攻击时您的流量或余额会快速消耗，若没有配置余额或流量使用上限则可能导致损失，通常 DDoS 攻击或 CC 攻击规模较大，强烈推荐配置该域名',
     uploadRelayFallback: '上传失败时允许服务器中转',
-    uploadRelayFallbackHint: '开启后，浏览器直传对象存储失败时文件会改经业务服务器转发，占用服务器带宽；关闭则直接报错，不回退。',
+    uploadRelayFallbackHint:
+      '开启后，浏览器直传对象存储失败时文件会改经业务服务器转发，占用服务器带宽；关闭则直接报错，不回退。',
     storageRestartHint:
       'ⓘ 填好 Endpoint 与 Bucket 并保存后，重启服务即切换到对象存储；未填则继续使用本地磁盘。已上传的历史文件不会自动迁移。',
     auditHint: '记录后台写操作与插件安装/升级：封禁、踢下线、角色调整、插件处理、插件安装与公告。',
@@ -1141,7 +1160,8 @@ export default {
     updateDeployDocker: 'Docker 部署',
     updateDeployNone: '未知',
     updateBootTitle: '开机自启',
-    updateBootDesc: '系统启动时自动拉起服务（systemd enable），仅源码部署与二进制安装可用，更新不会改变该设置',
+    updateBootDesc:
+      '系统启动时自动拉起服务（systemd enable），仅源码部署与二进制安装可用，更新不会改变该设置',
     updateBootConfirmTitle: '开机自启',
     updateBootConfirm: '确认开启开机自启？系统重启后会自动启动服务。',
     updateBootDisableConfirm: '确认关闭开机自启？系统重启后服务不会自动启动。',
@@ -1209,7 +1229,8 @@ export default {
     updateJobManual: '手动',
     updateJobAuto: '自动',
     updateRestarting: '编译完成，正在替换产物并重启服务，页面会自动重连…',
-    updateRestartSkipped: '新版本已安装，但当前部署方式无法自动重启，请手动重启服务后新版本才会生效。',
+    updateRestartSkipped:
+      '新版本已安装，但当前部署方式无法自动重启，请手动重启服务后新版本才会生效。',
     updateBuildingHint:
       '正在拉取源码并编译，产物全部生成后才替换并重启；编译期间站点保持可用，可关闭此页，任务在后台继续。',
     updateCheckNow: '检查更新',
@@ -1217,15 +1238,15 @@ export default {
     updateRemoteVersion: '最新版本',
     updateRemoteMsg: '最新提交',
     updateStart: '立即更新',
-    updateStartHint:
-      '更新期间服务短暂重启，在线用户会自动重连；消息不会丢失。构建约需 1-5 分钟。',
+    updateStartHint: '更新期间服务短暂重启，在线用户会自动重连；消息不会丢失。构建约需 1-5 分钟。',
     updateConfirmTitle: '确认在线更新',
     updateConfirmBody:
       '将从代码仓库拉取最新版本并在本机编译后自动重启服务。过程约 1-5 分钟，期间消息收发短暂中断。确定继续吗？',
     updateStarted: '更新任务已启动',
     updateUpToDate: '已是最新版本',
     retry: '重试',
-    updateBackendOld: '后端版本过旧（不含在线更新接口），请先在服务器执行 scripts/update.sh 或重新部署后端，再刷新本页。',
+    updateBackendOld:
+      '后端版本过旧（不含在线更新接口），请先在服务器执行 scripts/update.sh 或重新部署后端，再刷新本页。',
   },
   layout: {
     resizeGroup: '拖动调整分组栏宽度',
@@ -1290,17 +1311,20 @@ export default {
     pushUnavailable: '无法开启离线推送：服务端未配置 VAPID 密钥，或浏览器拒绝授权',
     appBackground: '页面背景',
     videoAutoLoad: '自动加载视频',
-    videoAutoLoadHint: '加载不等于播放；开启后，会话中的视频在不超过大小限制时自动加载，点击即可播放。',
+    videoAutoLoadHint:
+      '加载不等于播放；开启后，会话中的视频在不超过大小限制时自动加载，点击即可播放。',
     videoAutoLoadSaved: '自动加载视频设置已保存',
     videoAutoLoadSaveFailed: '未能保存自动加载视频设置，请检查浏览器存储权限或可用空间',
     videoAutoLoadSize: '自动加载视频大小',
-    videoAutoLoadSizeHint: '仅对此大小及以下的视频生效，可设置 {min}–{max} MB，默认 {default} MB；超过 {warn} MB 时会再次确认。',
+    videoAutoLoadSizeHint:
+      '仅对此大小及以下的视频生效，可设置 {min}–{max} MB，默认 {default} MB；超过 {warn} MB 时会再次确认。',
     videoAutoLoadMB: 'MB',
     videoAutoLoadInvalid: '请输入 {min}–{max} MB 之间的有效数值',
     videoAutoLoadWarningTitle: '自动加载视频大小风险提示',
     videoAutoLoadWarningBody: '您设置的自动加载视频大小过大，可能会占用大量内存，您要继续吗？',
     videoAutoLoadContinue: '忽略提示继续设置',
-    videoMemoryRecovered: '警告：内存占用达到网页允许上限，已恢复自动加载视频大小为：{size} 且为您关闭了自动加载视频，为了您的体验，请谅解',
+    videoMemoryRecovered:
+      '警告：内存占用达到网页允许上限，已恢复自动加载视频大小为：{size} 且为您关闭了自动加载视频，为了您的体验，请谅解',
     appBackgroundHint: '全站页面通用，仅影响当前浏览器',
     appBgColor: '背景颜色',
     appBgPattern: '背景纹理',
