@@ -1277,6 +1277,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **本地校验对齐 CI 严格档**：`gofmt -l .` 改为整仓检查、补跑 `staticcheck`（与 CI 同为 0.8.2）与 `go test -race`，均无问题。
 - **补 `api/plugin` 纯函数用例**：`decodeStringList`（空/空白/非法 JSON/类型不符）、`jsonSetEqual`（顺序无关、数量与元素差异、重复元素）、`validPluginDataKey`（空/边界/汉字按字符计）。该包此前没有任何测试文件，而三者分别决定依赖列表解析、权限变更是否写审计、插件数据键是否合法。
 - **补 i18n 键一致性守卫**：`web/src/i18n/parity.test.ts` 递归扁平化 `zh-CN.ts` / `en-US.ts`，断言两边叶子键与分组路径集合完全相等，并附「扁平化结果非空且含已知键」的自检防止空集合假通过。此前「新增文案两边同步加键」只是约定，漏加只会表现为切换语言时静默回退，属于上线后才能发现的缺陷。
+- **`server/internal/store/conversation.go` 1,202 行 → 7 个文件**：`conversation.go`（132，类型与基础读写）、`conversation_member.go`（256，成员/角色/禁言/踢人）、`conversation_prefs.go`（182，收件箱与偏好、已读水位）、`conversation_invite.go`（52，邀请令牌）、`conversation_single.go`（90，单聊组合键与去重创建）、`conversation_view.go`（365，列表视图的分页/预览/成员数组装）、`conversation_system.go`（175，系统会话与默认群）。同包拆分，函数体未改写，非空行多重集比对确认无增删。
 - **根 `.gitignore` 补 `*.tsbuildinfo`**：`web/.gitignore` 有该规则、官网侧没有，跑 `vue-tsc --build` 会留下未跟踪产物。
 - **IndexedDB 打开逻辑收敛到 `web/src/core/storage/idb.ts`**：`messageCache` / `uploadCache` / `videoPosterCache` 原先各写一份 open + 升级 + 降级，且行为不一致——`uploadCache` 把「打开失败」的 null 永久缓存住（一次瞬时失败整场缓存失效）、也不处理版本变更，另两处则有。统一为 `createIdbOpener`：无 `indexedDB` / open 抛错 / `onerror` / `onblocked` 一律降级为 null 且**不缓存失败**（下次重试）；`onversionchange` 主动关库并清空连接；升级回调由各缓存提供，只负责建 store。新增 `idb.test.ts` 6 例覆盖这些分支。密钥库 `stores/e2ee.ts` 刻意不接入——它与缓存按库名隔离，清空缓存不能碰密钥。
 
