@@ -1,4 +1,5 @@
 import { http } from '../http'
+import { seg } from './paths'
 import type { AuthPayload, LoginResult, TwofaEnableResult, TwofaStatus, User, UserSession } from '@/types/proto'
 
 export const authApi = {
@@ -88,7 +89,7 @@ export const authApi = {
   /** 登录会话列表（设置页展示各端设备） */
   sessions: () => http.get<{ sessions: UserSession[] }>('/me/sessions'),
   /** 退出指定设备：该 token 立即失效并踢掉其 WS */
-  revokeSession: (id: number) => http.delete<{ ok: true }>(`/me/sessions/${id}`),
+  revokeSession: (id: number) => http.delete<{ ok: true }>('/me/sessions' + seg(id)),
   updateMe: (body: {
     nickname?: string
     email?: string

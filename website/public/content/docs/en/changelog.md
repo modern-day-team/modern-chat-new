@@ -35,6 +35,18 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Version logic tests added**: table-driven cases for `compareVersion`, `versionParts` and `pickReleaseAsset`, covering the branches that decide update availability and asset selection
 - Roadmap, priorities and the verification/rollback contract for each phase are in [Design §14 Refactoring roadmap](design.md)
 
+## [0.16.0] - 2026-12-20
+
+### Fixed
+
+**Shared caching of API responses left admin lists empty, produced "the server returned an unparsable response", and showed other accounts' default avatars**: the BT panel "website acceleration" plugin (site_speed) and a global nginx `proxy_cache` cached `/api/` and `/uploads/` responses by URL, so a cache hit could serve another account's data or an authentication failure to the current user. The backend now sends `Cache-Control: no-store, no-cache, must-revalidate` on every `/api` response (401 included), and `/uploads` responses carry `Vary: Cookie, Authorization`; on the deployment side site_speed is disabled, the global `proxy_cache` is commented out and its directory cleared.
+**Video first frame re-downloaded the whole file on every refresh**: `VideoThumb` now persists captured frames to IndexedDB (max 300 entries, evicted by save time), so a refresh or reopening a conversation hits the local frame instead of fetching video bytes again.
+**Thenable warning from the cache queue**: write results are handled through `Promise.resolve(result).catch(...)`, tolerating non-Promise thenables and avoiding false "sync write failed" warnings.
+
+### Added
+
+**Volume control for inline video preview**: the `VideoPlayer` control bar gained a volume slider with a numeric readout (0-100); dragging applies immediately, 0 mutes and moving away from 0 unmutes, and the current volume/mute state is synced once the media is ready (kept per source). Chinese「音量」/English "Volume" strings and unit tests added.
+
 ## [0.15.0] - 2026-12-19
 
 ### Fixed

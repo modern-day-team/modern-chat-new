@@ -1,4 +1,5 @@
 import { ApiError, http, rawFetch } from '../http'
+import { seg } from './paths'
 import type { AdminAuditsPage, AdminBootState, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateSettings, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
 import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } from '@/types/proto'
 
@@ -97,7 +98,7 @@ export const adminApi = {
   /** 在线更新（图形化；仅 install.sh 的 systemd 部署可用） */
   updateStatus: () => http.get<AdminUpdateStatus>('/admin/update/status'),
   updateCheck: (mode?: string) =>
-    http.get<AdminUpdateCheck>(mode ? `/admin/update/check?mode=${mode}` : '/admin/update/check'),
+    http.get<AdminUpdateCheck>('/admin/update/check', mode ? { mode } : undefined),
   updateStart: (mode?: string) =>
     http.post<{ started: true }>('/admin/update/start', mode ? { mode } : {}),
   /** 更新方式偏好（release=二进制更新 / source=源码更新，仅站长） */
@@ -109,11 +110,11 @@ export const adminApi = {
   updateAutoDisable: () => http.post<{ enabled: boolean }>('/admin/update/auto/disable', {}),
   /** 日志窗口：before<=0 取最新；只回一页（默认 30 行） */
   updateLog: (before = 0, limit = 30) =>
-    http.get<AdminUpdateLogWindow>(`/admin/update/log?before=${before}&limit=${limit}`),
+    http.get<AdminUpdateLogWindow>('/admin/update/log', { before, limit }),
   updateJobs: (limit = 20) =>
-    http.get<{ jobs: AdminUpdateJob[] }>(`/admin/update/jobs?limit=${limit}`),
+    http.get<{ jobs: AdminUpdateJob[] }>('/admin/update/jobs', { limit }),
   updateJobLog: (id: string, before = 0, limit = 30) =>
-    http.get<AdminUpdateLogWindow>(`/admin/update/jobs/${encodeURIComponent(id)}/log?before=${before}&limit=${limit}`),
+    http.get<AdminUpdateLogWindow>('/admin/update/jobs' + seg(id) + '/log', { before, limit }),
   /** 实时源码编译更新：启用需当前登录密码（仅站长） */
   updateWatchEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
@@ -163,7 +164,7 @@ export const adminApi = {
     toggle: (id: string | number, enabled: boolean) =>
       http.patch<ServerPluginRow>(`/admin/server-plugins/${encodeURIComponent(String(id))}`, { enabled }),
     remove: (id: string | number) =>
-      http.delete<{ ok: true }>(`/admin/server-plugins/${encodeURIComponent(String(id))}`),
+      http.delete<{ ok: true }>('/admin/server-plugins' + seg(id)),
   },
 }
 

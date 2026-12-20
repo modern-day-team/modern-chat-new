@@ -1118,6 +1118,7 @@ This section is the single source of truth for structural refactoring: findings,
 |---|---|---|
 | `server/` | 63,114 | Go incl. tests; `internal` ≈ 59.6k (`service` 17,174 / `api` 14,572 / `store` 7,587 / `ws` 7,293) |
 | `web/src/` | 50,839 | Vue SFC + TS |
+| `website/` | small | Marketing site, no component library, stable structure — out of scope for now |
 
 Oversized files (one file carrying three or more responsibilities): `AdminView.vue` 4,176, `stores/conversations.ts` 2,227, `SettingsView.vue` 2,046, `core/network/endpoints.ts` 1,204, `service/updater.go` 1,833 (pre-refactor), `ws/dispatch.go` 1,191 (pre-refactor), `store/conversation.go` 1,202, `router/router.go` 731 (231 routes).
 
