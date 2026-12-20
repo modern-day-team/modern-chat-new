@@ -291,18 +291,11 @@ function setVolume(percent: number) {
   const v = videoEl.value
   const clamped = Math.min(100, Math.max(0, Math.round(percent)))
   volume.value = clamped
-  if (clamped === 0) {
-    muted.value = true
-    if (v) {
-      v.muted = true
-    }
-    return
-  }
-  muted.value = false
   if (v) {
-    v.muted = false
     v.volume = clamped / 100
+    v.muted = clamped === 0
   }
+  muted.value = clamped === 0
 }
 
 async function toggleFullscreen() {
