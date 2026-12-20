@@ -119,6 +119,22 @@ describe('mergeServerMessages 语义与旧实现一致', () => {
     expect(isServerMessage(out.list[0] as Message)).toBe(true)
   })
 
+  it('直插到 pending 之后的正 id 消息不会被丢掉（其他写入口破坏前缀不变式）', () => {
+    const pending = { ...msg(-7, { clientMsgId: 'c7' }), pending: true } as Message
+    // 收到自己的回显时其他写入口直接 push 到末尾，形成「已落库 → pending → 已落库」
+    const list = [msg(1), msg(2), pending, msg(3)]
+    const out = mergeServerMessages(list, [msg(4)], hooksFor(list), 800)
+    expect(ids(out.list)).toEqual([1, 2, 3, 4, -7])
+    expect(out.list).toHaveLength(5)
+  })
+
+  it('前缀失序（推入了更旧的 id）退回整表排序，不硬套归并', () => {
+    const list = [msg(1), msg(5), msg(3)]
+    const out = mergeServerMessages(list, [msg(4)], hooksFor(list), 800)
+    expect(ids(out.list)).toEqual([1, 3, 4, 5])
+    expect(out.ordered).toBe(false)
+  })
+
   it('已落库但本地索引缺项时按重复处理，不重复插入', () => {
     const list = [msg(1), { ...msg(9, { clientMsgId: 'c9' }) } as Message]
     // byId 查不到 9（模拟索引缺项），但 clientMsgId 命中已落库消息
