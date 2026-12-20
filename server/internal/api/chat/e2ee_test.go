@@ -107,6 +107,27 @@ func TestConvKeyForResponseEnabledVsDisabled(t *testing.T) {
 	}
 }
 
+func TestConvKeyRotateGate(t *testing.T) {
+	cases := []struct {
+		name     string
+		convType int8
+		role     string
+		enabled  bool
+		wantCode int
+	}{
+		{"disabled", 2, "owner", false, 409},
+		{"group member forbidden", 2, "member", true, 403},
+		{"group admin ok", 2, "admin", true, 0},
+		{"group owner ok", 2, "owner", true, 0},
+		{"single member ok", 1, "member", true, 0},
+	}
+	for _, tc := range cases {
+		if code, _ := convKeyRotateGate(tc.convType, tc.role, tc.enabled); code != tc.wantCode {
+			t.Fatalf("%s: code=%d want %d", tc.name, code, tc.wantCode)
+		}
+	}
+}
+
 func TestShouldRotateConvKey(t *testing.T) {
 	cases := []struct {
 		was, will, hasEnc bool

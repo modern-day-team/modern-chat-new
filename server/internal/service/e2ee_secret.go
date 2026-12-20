@@ -387,31 +387,40 @@ func (e *E2EEEscrow) RotateConvKey(convID uint) (uint, []byte, error) {
 	if _, _, err := e.EnsureConvKeyVersion(convID); err != nil {
 		return 0, nil, err
 	}
-	wrapped, oldID, ok, err := e.convSecret.GetConvSecretVersion(convID)
-	if err != nil {
-		return 0, nil, err
+	// 乐观锁重试：多实例并发轮换时条件更新失败（key_id 已被改动）则重读当前版本重试。
+	for attempt := 0; attempt < 3; attempt++ {
+		wrapped, oldID, ok, err := e.convSecret.GetConvSecretVersion(convID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !ok || wrapped == "" {
+			return 0, nil, errors.New("缺少当前会话密钥")
+		}
+		if oldID == 0 {
+			oldID = 1
+		}
+		newID := oldID + 1
+		ck := make([]byte, 32)
+		if _, err := rand.Read(ck); err != nil {
+			return 0, nil, err
+		}
+		newWrapped, err := e.sealKey(convID, ck)
+		if err != nil {
+			return 0, nil, err
+		}
+		err = e.convSecret.RotateConvSecret(convID, oldID, wrapped, newID, newWrapped)
+		if errors.Is(err, store.ErrConvSecretVersionConflict) {
+			e.InvalidateConvKey(convID)
+			continue
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		e.InvalidateConvKey(convID)
+		e.rememberConvKey(convID, ck, newID)
+		return newID, ck, nil
 	}
-	if !ok || wrapped == "" {
-		return 0, nil, errors.New("缺少当前会话密钥")
-	}
-	if oldID == 0 {
-		oldID = 1
-	}
-	newID := oldID + 1
-	ck := make([]byte, 32)
-	if _, err := rand.Read(ck); err != nil {
-		return 0, nil, err
-	}
-	newWrapped, err := e.sealKey(convID, ck)
-	if err != nil {
-		return 0, nil, err
-	}
-	if err := e.convSecret.RotateConvSecret(convID, oldID, wrapped, newID, newWrapped); err != nil {
-		return 0, nil, err
-	}
-	e.InvalidateConvKey(convID)
-	e.rememberConvKey(convID, ck, newID)
-	return newID, ck, nil
+	return 0, nil, store.ErrConvSecretVersionConflict
 }
 
 // IsEncryptedEnvelope 判断 content 是否为受支持的 E2EE 信封（enc1./enc2.）。

@@ -480,7 +480,7 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 
 > Numbering note: the repo contains migrations 0001–0049 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
 >
-> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=48`) instead of appearing to succeed on an old schema.
+> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=49`) instead of appearing to succeed on an old schema.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).

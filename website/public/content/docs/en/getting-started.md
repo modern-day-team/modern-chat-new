@@ -115,7 +115,7 @@ modernchat-new/
 │   │   ├── service/ bounded/   # mailer / storage(local+S3) / push / backup / updater / bounded async queue
 │   │   ├── logx/ metrics/      # Log rotation / Prometheus metrics
 │   │   └── router/             # All routes & middleware wiring
-│   ├── migrations/             # 0001_init … 0048_password_hash_length (versioned SQL, ExpectedVersion=48)
+│   ├── migrations/             # 0001_init … 0049_e2ee_key_versions (versioned SQL, ExpectedVersion=49)
 │   ├── tests/integration/      # Integration tests (-tags integration; needs MySQL, see server/README)
 │   └── Dockerfile
 ├── web/                        # Vue frontend

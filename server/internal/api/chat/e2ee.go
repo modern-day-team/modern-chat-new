@@ -313,6 +313,17 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// convKeyRotateGate 校验轮换权限与加密开关；返回 0 表示允许。
+func convKeyRotateGate(convType int8, role string, enabled bool) (int, string) {
+	if !enabled {
+		return http.StatusConflict, "会话未开启端到端加密"
+	}
+	if convType == 2 && role != "owner" && role != "admin" {
+		return http.StatusForbidden, "仅群主或管理员可轮换会话密钥"
+	}
+	return 0, ""
+}
+
 // RotateConvKey 手动轮换会话当前密钥（群聊限群主/管理员，单聊成员可调用）：
 // 旧当前密钥封存进历史版本表，新消息用新版本号加密，随后广播 e2ee_state 让客户端重取密钥。
 func (h *E2EEHandler) RotateConvKey(c *gin.Context) {
@@ -334,12 +345,20 @@ func (h *E2EEHandler) RotateConvKey(c *gin.Context) {
 		httpx.Fail(c, http.StatusNotFound, "会话不存在")
 		return
 	}
-	if conv.Type == 2 && member.Role != "owner" && member.Role != "admin" {
-		httpx.Fail(c, http.StatusForbidden, "仅群主或管理员可轮换会话密钥")
-		return
-	}
 	if h.escrow == nil {
 		httpx.Fail(c, http.StatusServiceUnavailable, "未启用会话密钥托管")
+		return
+	}
+	effectiveEnabled, err := h.e2ee.IsEnabled(convID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if h.escrow != nil && !h.escrow.GlobalEnabled() {
+		effectiveEnabled = false
+	}
+	if status, msg := convKeyRotateGate(conv.Type, member.Role, effectiveEnabled); status != 0 {
+		httpx.Fail(c, status, msg)
 		return
 	}
 	keyID, _, err := h.escrow.RotateConvKey(convID)

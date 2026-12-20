@@ -570,7 +570,7 @@ server/
 │   ├── service/ bounded/  # mailer / storage / push / backup / updater / 有界异步队列
 │   ├── logx/ metrics/     # 日志轮转 / Prometheus
 │   └── router/            # 全部路由与中间件装配
-├── migrations/            # 0001_init … 0048_password_hash_length（up/down SQL，ExpectedVersion=48）
+├── migrations/            # 0001_init … 0049_e2ee_key_versions（up/down SQL，ExpectedVersion=49）
 ├── tests/integration/     # 集成测试（//go:build integration）
 ├── Dockerfile             # 多阶段构建（含 migrations）
 ├── .env.example

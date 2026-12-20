@@ -119,7 +119,7 @@ modernchat-new/
 │   │   ├── service/ bounded/   # mailer / storage(本地+S3) / push / backup / updater / 有界异步队列
 │   │   ├── logx/ metrics/      # 日志轮转 / Prometheus 指标
 │   │   └── router/             # 全部路由与中间件装配
-│   ├── migrations/             # 0001_init … 0048_password_hash_length（版本化 SQL，ExpectedVersion=48）
+│   ├── migrations/             # 0001_init … 0049_e2ee_key_versions（版本化 SQL，ExpectedVersion=49）
 │   ├── tests/integration/      # 集成测试（-tags integration；需 MySQL，详见 server/README）
 │   └── Dockerfile
 ├── web/                        # Vue 前端

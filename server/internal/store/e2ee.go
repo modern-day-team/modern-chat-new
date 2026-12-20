@@ -167,7 +167,7 @@ func (s *E2EEStore) PutConvSecret(convID uint, wrapped string) error {
 	row.UpdatedAt = now
 	return s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "conversation_id"}},
-		DoUpdates: clause.Assignments(map[string]any{"wrapped_key": wrapped, "key_id": 1, "updated_at": now}),
+		DoUpdates: clause.Assignments(map[string]any{"wrapped_key": wrapped, "updated_at": now}),
 	}).Create(&row).Error
 }
 
@@ -238,7 +238,11 @@ func (s *E2EEStore) ListConvSecretVersions(convID uint) ([]ConvSecretVersion, er
 	return out, nil
 }
 
-// RotateConvSecret 在同一事务内把旧当前密钥封存进版本表并切换为新密钥。
+// ErrConvSecretVersionConflict 轮换时当前行 key_id 已被其他实例修改（乐观锁冲突）。
+var ErrConvSecretVersionConflict = errors.New("会话密钥版本冲突")
+
+// RotateConvSecret 在同一事务内把旧当前密钥封存进版本表并条件更新为新密钥：
+// 仅当主行 key_id 仍等于 oldKeyID 时才更新，避免多实例并发轮换互相覆盖丢失密钥。
 func (s *E2EEStore) RotateConvSecret(convID, oldKeyID uint, oldWrapped string, newKeyID uint, newWrapped string) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
@@ -248,9 +252,16 @@ func (s *E2EEStore) RotateConvSecret(convID, oldKeyID uint, oldWrapped string, n
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&old).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.E2EEConvSecret{}).
-			Where("conversation_id = ?", convID).
-			Updates(map[string]any{"key_id": newKeyID, "wrapped_key": newWrapped, "updated_at": now}).Error
+		res := tx.Model(&model.E2EEConvSecret{}).
+			Where("conversation_id = ? AND key_id = ?", convID, oldKeyID).
+			Updates(map[string]any{"key_id": newKeyID, "wrapped_key": newWrapped, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrConvSecretVersionConflict
+		}
+		return nil
 	})
 }
 
