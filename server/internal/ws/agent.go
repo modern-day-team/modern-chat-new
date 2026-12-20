@@ -504,7 +504,7 @@ func (h *Hub) buildAgentMessages(conv *model.Conversation, agent *model.Agent, p
 		if m.ID == prompt.ID || m.IsRecalled || m.AdminDeletedAt != nil {
 			continue
 		}
-		if m.MsgType != "text" || m.Content == "" || strings.HasPrefix(m.Content, "enc1.") {
+		if m.MsgType != "text" || m.Content == "" || strings.HasPrefix(m.Content, "enc1.") || strings.HasPrefix(m.Content, "enc2.") {
 			continue
 		}
 		content := m.Content

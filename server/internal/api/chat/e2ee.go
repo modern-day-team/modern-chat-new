@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -19,8 +20,10 @@ import (
 // escrowKeySource 会话密钥托管能力（方便 handler 单测注入 fake）。
 type escrowKeySource interface {
 	GlobalEnabled() bool
-	EnsureConvKey(convID uint) ([]byte, error)
-	ConvKey(convID uint) ([]byte, bool, error)
+	EnsureConvKeyVersion(convID uint) ([]byte, uint, error)
+	ConvKeyVersion(convID uint) ([]byte, uint, bool, error)
+	ConvKeyVersions(convID uint) (map[uint][]byte, uint, error)
+	RotateConvKey(convID uint) (uint, []byte, error)
 }
 
 // E2EEHandler 端到端加密元数据接口。启用托管后服务端持有会话密钥托管副本，
@@ -44,27 +47,27 @@ func (h *E2EEHandler) WithEscrow(escrow escrowKeySource) *E2EEHandler {
 
 // convKeyForResponse 决定下发的托管密钥：开启时允许生成并封存，关闭时只读已有密钥
 // （换设备解密历史用），不得生成新密钥；错误只记日志不阻断响应。
-func (h *E2EEHandler) convKeyForResponse(convID uint, enabled bool) (string, bool) {
+func (h *E2EEHandler) convKeyForResponse(convID uint, enabled bool) (string, uint, bool) {
 	if h.escrow == nil {
-		return "", false
+		return "", 0, false
 	}
 	if enabled {
-		ck, err := h.escrow.EnsureConvKey(convID)
+		ck, keyID, err := h.escrow.EnsureConvKeyVersion(convID)
 		if err != nil {
 			slog.Warn("e2ee escrow ensure key failed", "conv", convID, "err", err.Error())
-			return "", false
+			return "", 0, false
 		}
-		return base64.RawURLEncoding.EncodeToString(ck), true
+		return base64.RawURLEncoding.EncodeToString(ck), keyID, true
 	}
-	ck, ok, err := h.escrow.ConvKey(convID)
+	ck, keyID, ok, err := h.escrow.ConvKeyVersion(convID)
 	if err != nil {
 		slog.Warn("e2ee escrow read history key failed", "conv", convID, "err", err.Error())
-		return "", false
+		return "", 0, false
 	}
 	if !ok {
-		return "", false
+		return "", 0, false
 	}
-	return base64.RawURLEncoding.EncodeToString(ck), true
+	return base64.RawURLEncoding.EncodeToString(ck), keyID, true
 }
 
 // requireMemberE2EE 校验当前用户是会话成员，并返回成员记录（含角色）。
@@ -274,8 +277,31 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	resp := gin.H{"enabled": enabled, "found": false}
 	// 方案 A：服务端托管会话密钥，成员登录后可直接取回（无需口令身份与成员间封装）。
 	// 关闭会话/全局加密后仍下发已有的托管 CK（只读不生成），供换设备解密历史密文。
-	if key, ok := h.convKeyForResponse(convID, enabled); ok {
+	if key, keyID, ok := h.convKeyForResponse(convID, enabled); ok {
 		resp["key"] = key
+		resp["keyId"] = keyID
+		if h.escrow != nil {
+			if versions, currentID, vErr := h.escrow.ConvKeyVersions(convID); vErr == nil && len(versions) > 0 {
+				ids := make([]uint, 0, len(versions))
+				for id := range versions {
+					ids = append(ids, id)
+				}
+				sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+				list := make([]gin.H, 0, len(ids))
+				for _, id := range ids {
+					list = append(list, gin.H{
+						"keyId": id,
+						"key":   base64.RawURLEncoding.EncodeToString(versions[id]),
+					})
+				}
+				resp["keys"] = list
+				if currentID > 0 {
+					resp["keyId"] = currentID
+				}
+			} else if vErr != nil {
+				slog.Warn("e2ee escrow list key versions failed", "conv", convID, "err", vErr.Error())
+			}
+		}
 	}
 	if !lookup.HasLegacy {
 		c.JSON(http.StatusOK, resp)
@@ -285,6 +311,60 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	resp["fromPublicKey"] = lookup.FromPublicKey
 	resp["wrappedKey"] = lookup.WrappedKey
 	c.JSON(http.StatusOK, resp)
+}
+
+// RotateConvKey 手动轮换会话当前密钥（群聊限群主/管理员，单聊成员可调用）：
+// 旧当前密钥封存进历史版本表，新消息用新版本号加密，随后广播 e2ee_state 让客户端重取密钥。
+func (h *E2EEHandler) RotateConvKey(c *gin.Context) {
+	convID, ok := httpx.ParseConvID(c)
+	if !ok {
+		return
+	}
+	member, okMember := h.requireMemberE2EE(c, convID)
+	if !okMember {
+		return
+	}
+	me := middleware.UserFrom(c)
+	conv, err := h.convs.ByID(convID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if conv == nil {
+		httpx.Fail(c, http.StatusNotFound, "会话不存在")
+		return
+	}
+	if conv.Type == 2 && member.Role != "owner" && member.Role != "admin" {
+		httpx.Fail(c, http.StatusForbidden, "仅群主或管理员可轮换会话密钥")
+		return
+	}
+	if h.escrow == nil {
+		httpx.Fail(c, http.StatusServiceUnavailable, "未启用会话密钥托管")
+		return
+	}
+	keyID, _, err := h.escrow.RotateConvKey(convID)
+	if err != nil {
+		slog.Warn("e2ee rotate conv key failed", "conv", convID, "err", err.Error())
+		httpx.Internal(c, err)
+		return
+	}
+	if ids, err := h.convs.MemberUserIDs(convID); err != nil {
+		slog.Warn("e2ee rotate broadcast: load members failed", "conv", convID, "err", err.Error())
+	} else {
+		// 复用 e2ee_state（enabled=true）：客户端收到后清理缓存并重新取回含新版本的密钥列表
+		httpx.NotifyFor(c).ToUsers(ids, gin.H{
+			"type": "e2ee_state", "convId": convID, "enabled": true, "byUserId": me.ID,
+		})
+	}
+	if h.audits != nil {
+		if err := h.audits.Record(store.AuditEntry{
+			AdminID: me.ID, Action: "e2ee_rotate", TargetType: "conversation",
+			TargetID: convID, Detail: fmt.Sprintf("keyId=%d by=%d", keyID, me.ID), IP: c.ClientIP(),
+		}); err != nil {
+			slog.Warn("e2ee rotate audit write failed", "conv", convID, "err", err.Error())
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "keyId": keyID})
 }
 
 // shouldRotateConvKey 重新开启 E2EE 且会话尚无历史密文时才安全轮换 CK；

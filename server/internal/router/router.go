@@ -447,6 +447,7 @@ func New(d Deps) *gin.Engine {
 		authed.GET("/e2ee/conversations/:id/key", e2eeLimit, e2eeH.GetConvKey)
 		authed.PUT("/e2ee/conversations/:id/keys", e2eeLimit, e2eeH.PutConvKeys)
 		authed.PUT("/e2ee/conversations/:id", e2eeLimit, e2eeH.SetEnabled)
+		authed.POST("/e2ee/conversations/:id/rotate", e2eeLimit, e2eeH.RotateConvKey)
 		authed.PUT("/e2ee/conversations/:id/protected-urls", e2eeLimit, e2eeH.PutProtectedURLs)
 
 		// Agent 运行时 P0：身份管理、会话绑定与运行重放（发消息只走 WS agent.invoke）
