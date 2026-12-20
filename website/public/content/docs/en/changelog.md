@@ -26,6 +26,13 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 - **End-to-end encryption decryption hot path**: zero-copy ciphertext slices into Web Crypto, faster base64url for large inputs, cached AAD and per-key-byte `CryptoKey` reuse, decrypt queue with realtime/history priority and message-id dedupe, merged membership/switch query with serialized concurrent misses, no repeated key fetch when opening a conversation with a cached key (#203 / #205)
 
+### Refactoring
+
+- **Oversized backend files split by responsibility (no behaviour change)**: `service/updater.go` (1,833 lines) is now seven files (mode policy / release lookup / run entry / archive and replace / source build / restart / exec helpers), and `ws/dispatch.go` (1,191 lines) is now five (dispatch and rate limits / chat path / lightweight ops / offline push / membership guards); signatures and bodies are untouched and the split stays inside the package, so no contract or data change
+- **Frontend network layer moved home**: `src/api/uploadWithProgress.ts` now lives in `src/core/network/`, removing the inverted dependency of `core` on `api`; `formatDuration` keeps a single implementation in `composables/format` (the call timer previously rendered `00:59.6` for fractional seconds)
+- **Version logic tests added**: table-driven cases for `compareVersion`, `versionParts` and `pickReleaseAsset`, covering the branches that decide update availability and asset selection
+- Roadmap, priorities and the verification/rollback contract for each phase are in [Design §14 Refactoring roadmap](design.md)
+
 ## [0.15.0] - 2026-12-19
 
 ### Fixed

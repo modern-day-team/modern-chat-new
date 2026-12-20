@@ -1107,3 +1107,65 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Contract parity**: all three WS golden samples hash to `726df610…` (2026-12-15 version); desktop `contracts/ws-frames.json` and mobile `test/fixtures/contracts/ws_frames.json` are byte-identical to core.
 - **Capability matrix**: desktop is now Tauri 2 + React 19 + shadcn/ui (Vue 3 fully migrated) with Agent streaming and tool approval; mobile merged the big branch (group admin / favorites / merge-forward / notifications), H5 E2EE uses real WebCrypto (placeholder removed), and QR confirmation supports camera scanning; all three clients converge on the core #181–#184 E2EE retry and pending semantics (see the Client Integration Guide).
 - **Auto merge**: all three repos use "branch + PR → CI/AI review green → native auto-merge squash"; AI never approves or merges manually.
+
+## 14. Refactoring roadmap and phase log (from 2026-12-21)
+
+This section is the single source of truth for structural refactoring: findings, priorities, phases, and the verification/rollback contract for each phase. **Refactoring changes structure only, never external contracts** — REST shapes, WS frames and the database schema stay untouched here; anything that changes a contract follows the normal process in the Backend Requirements Spec.
+
+### 14.1 Findings (reproducible measurements)
+
+| Area | Lines | Note |
+|---|---|---|
+| `server/` | 63,114 | Go incl. tests; `internal` ≈ 59.6k (`service` 17,174 / `api` 14,572 / `store` 7,587 / `ws` 7,293) |
+| `web/src/` | 50,839 | Vue SFC + TS |
+
+Oversized files (one file carrying three or more responsibilities): `AdminView.vue` 4,176, `stores/conversations.ts` 2,227, `SettingsView.vue` 2,046, `core/network/endpoints.ts` 1,204, `service/updater.go` 1,833 (pre-refactor), `ws/dispatch.go` 1,191 (pre-refactor), `store/conversation.go` 1,202, `router/router.go` 731 (231 routes).
+
+Structural problems by priority:
+
+- **P0-1 Inverted layering / duplicated directory semantics**: `core/network/http.ts` imported `'../../api/uploadWithProgress'`, i.e. `core` depended on `api`, while `web/src/api/` held nothing else.
+- **P0-2 Duplicated implementation**: `formatDuration` existed in both `composables/format.ts` and `components/call/logic.ts` with different rounding (`format.ts` rounds and clamps negatives, `logic.ts` took a raw modulo and rendered `00:59.6` for fractional seconds).
+- **P0-3 Oversized files**: the two backend files above had reached "read two thousand lines to change one behaviour"; splitting within the same package changes no behaviour and is immediately low-risk.
+- **P1-1 Docs/code drift**: the Frontend Guide declares `web/src/features/{chat,contacts,settings}` the business layer and asks new files to land there, but the repo has three READMEs and zero implementation files; everything still lives in `components/chat/*`.
+- **P1-2 Four copies of IndexedDB boilerplate**: `stores/messageCache.ts`, `composables/uploadCache.ts`, `composables/videoPosterCache.ts`, `stores/e2ee.ts` — with inconsistent fallbacks.
+- **P1-3 Uneven API test coverage**: `api/plugin` and `api/user` have no test files; the 4,176-line admin view is backed only by `AdminGroupsPanel` and a handful of Go tests.
+- **P2-1 God objects**: `conversations` store and `AdminView.vue` mix state, fetching, merging and rendering hooks with no unit-testable pure layer.
+- **P2-2 Monolithic route registration**: 231 routes in one 731-line file.
+- **P2-3 Mixed response helpers**: 233 raw `c.JSON` sites next to 738 `httpx.*` calls.
+
+### 14.2 Goals and non-goals
+
+Goals: one responsibility per file (target ≤ 800 lines for new code), one implementation per concept, one meaning per directory, no performance regression. Non-goals: no contract or schema changes, no new dependencies or framework swaps, no pure formatting churn, and no forcing handlers that legitimately use `store` directly to detour through `service`.
+
+### 14.3 Priority, verification and rollback
+
+| Change | Priority | Risk | Verification | Rollback |
+|---|---|---|---|---|
+| Same-package file splits (`updater`, `dispatch`) | P0 | Low (bodies preserved verbatim) | `gofmt -l` / `go build` / `go vet` / package tests | per-file `git revert` |
+| Frontend layering fix (`uploadWithProgress`) | P0 | Low | `vue-tsc` / related vitest | `git revert` |
+| Dedupe `formatDuration` | P0 | Low (only fractional seconds change) | new regression assertions + full vitest | `git revert` |
+| Add version-logic tests | P0 | None (tests only) | targeted `go test -run` | delete file |
+| Shared IndexedDB wrapper | P1 | Medium (local caches and key store) | existing cache tests + new unit tests + manual smoke | `git revert` |
+| Converge `features/` | P1 | Medium (many import changes) | `vue-tsc` + full vitest + manual smoke | revert by directory |
+| Split `AdminView` into tab components | P2 | Medium-high (UI behaviour) | per-tab manual regression + screenshot diff | revert per tab |
+| Split `router.go` into registrars | P2 | Low | `go build` + route-list diff (still 231) | `git revert` |
+
+### 14.4 Phases
+
+- **Phase 1 (completed, see 14.5)**: the three P0 items, clearing the two-thousand-line files and the inverted dependency first.
+- **Phase 2 (dedupe and extract)**: shared `web/src/core/storage/idb.ts`; move the remaining pure logic of the `conversations` store into unit-testable modules; add contract tests for `api/plugin` and `api/user`.
+- **Phase 3 (directory convergence + admin split)**: end the `features/` dual-track by either migrating `components/chat/*` into `features/chat/` or revising the guide to drop `features/`; then split `AdminView` per tab following the existing `AdminSettingsPanel` / `AdminGroupsPanel` precedent.
+- **Phase 4 (backend registries and response helpers)**: split `router.go` into per-domain registrars with an unchanged route count; converge raw `c.JSON(gin.H{...})` onto `httpx`.
+
+Each phase ships as its own branch and PR, so a phase can be reverted alone; no opportunistic refactoring across phases.
+
+### 14.5 Phase 1 log (2026-12-21)
+
+- **`service/updater.go` 1,833 → 7 files**: `updater.go` 462 (types, constructor, capability/mode, `Status`, version comparison), `updater_release.go` 246 (`Check`, GitHub requests, asset picking), `updater_run.go` 236 (unified entry for both modes), `updater_archive.go` 419 (extract, replace, directory swap), `updater_source.go` 278 (one-shot clone workspace and source build), `updater_restart.go` 148 (restart and `beforeRestart`), `updater_exec.go` 105 (exec/file helpers). Same package, signatures and bodies untouched.
+- **`ws/dispatch.go` 1,191 → 5 files**: `dispatch.go` 249 (rate limiters, `clientFrame`, `Dispatch`, error/`messageFrame`), `dispatch_chat.go` 341 (chat uplink and content checks), `dispatch_topic.go` 283 (typing/read/recall/delivered/edit/reaction), `dispatch_push.go` 183 (offline push collection and the fixed worker pool), `dispatch_guard.go` 172 (connection re-check and membership guards).
+- **Frontend layering**: `web/src/api/uploadWithProgress.ts` → `web/src/core/network/uploadWithProgress.ts` (test moved too); `core/network/http.ts` now imports it from the same directory, and `web/src/api/` disappears.
+- **Duration formatting**: the second implementation in `components/call/logic.ts` is gone and re-exports `composables/format`; regression assertions added (`59.6` → `01:00`, `-3` → `00:00`).
+- **Version tests**: new `server/internal/service/updater_version_test.go` covers `compareVersion` (11 cases incl. symmetry), `versionParts` (6) and `pickReleaseAsset` (5), which decide "is there an update" and "which asset to download" but had no direct tests.
+- **Completeness check**: the split was validated by comparing the multiset of non-empty lines before and after, confirming nothing but the added `package`/`import` headers changed.
+- **Verification**: `gofmt -l` clean, `go build ./...`, `go vet ./...`, `go test ./internal/ws ./internal/service` and the full `go test ./...` pass; `vue-tsc --build` passes; `oxlint` 0 warnings; Vitest 38 files / 358 tests pass; `contracts/` fingerprints unchanged.
+- **Rollback**: no data or contract changes; any file can be reverted on its own.
