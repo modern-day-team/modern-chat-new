@@ -6,7 +6,7 @@ import type { Message } from '@/types/proto'
  * 只缓存已落库消息（pending 不缓存）；解密中的消息存原密文，下次合并时再解。
  */
 const DB_NAME = 'mc-message-cache'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE = 'messages'
 /** 缓存有效期：超过后视为过期，回退到向服务器拉取，避免旧快照长期盖住服务端状态 */
 export const MESSAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -38,7 +38,9 @@ function openDB(): Promise<IDBDatabase | null> {
       const request = indexedDB.open(DB_NAME, DB_VERSION)
       request.onupgradeneeded = () => {
         const db = request.result
-        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'key' })
+        // v1 曾以 convId 作 keyPath；切到「账号:会话」组合键后重建 store，旧库不迁移（可再拉取）
+        if (db.objectStoreNames.contains(STORE)) db.deleteObjectStore(STORE)
+        db.createObjectStore(STORE, { keyPath: 'key' })
       }
       request.onsuccess = () => {
         const db = request.result
