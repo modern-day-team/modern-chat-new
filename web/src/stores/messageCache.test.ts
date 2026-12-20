@@ -11,16 +11,39 @@ import {
   saveCachedMessages,
 } from './messageCache'
 
+const DB_NAME = 'mc-message-cache'
+const STORE = 'messages'
+
 function makeMsg(id: number, content = `m${id}`): Message {
   return {
     id,
     conversationId: 1,
     senderId: 1,
-    senderNickname: 'a',
+    clientMsgId: `client-${id}`,
     msgType: 'text',
     content,
+    isRecalled: false,
     createdAt: '2026-01-01T00:00:00Z',
-  } as unknown as Message
+  }
+}
+
+function countRecords(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 2)
+    request.onsuccess = () => {
+      const db = request.result
+      const count = db.transaction(STORE, 'readonly').objectStore(STORE).count()
+      count.onsuccess = () => {
+        db.close()
+        resolve(count.result)
+      }
+      count.onerror = () => {
+        db.close()
+        reject(count.error)
+      }
+    }
+    request.onerror = () => reject(request.error)
+  })
 }
 
 describe('消息本地缓存', () => {
@@ -55,10 +78,55 @@ describe('消息本地缓存', () => {
     expect(await loadCachedMessages('u:1', 8)).toBeNull()
   })
 
-  it('clearMessageCache 与在途 save 竞争后不会留下明文', async () => {
-    const saving = saveCachedMessages('u:1', 9, [makeMsg(4)], false)
+  it('clear 与在途 save 竞争后不残留明文', async () => {
+    // 先让 dbPromise 就绪，再让 save 与 clear 并发（两种完成顺序都不得留下明文）
+    await loadCachedMessages('u:1', 10)
+    const saving = saveCachedMessages('u:1', 10, [makeMsg(5)], false)
     const clearing = clearMessageCache()
     await Promise.all([saving, clearing])
-    expect(await loadCachedMessages('u:1', 9)).toBeNull()
+    expect(await countRecords()).toBe(0)
+
+    // clear 完成后正常写入仍生效
+    await saveCachedMessages('u:1', 10, [makeMsg(6)], false)
+    const got = await loadCachedMessages('u:1', 10)
+    expect(got?.messages.map((m) => m.id)).toEqual([6])
+  })
+
+  it('v1（convId keyPath）升级到 v2 后重建 store，读写正常', async () => {
+    // 造一个旧版本库：
+    await new Promise<void>((resolve, reject) => {
+      const del = indexedDB.deleteDatabase(DB_NAME)
+      del.onsuccess = () => {
+        const request = indexedDB.open(DB_NAME, 1)
+        request.onupgradeneeded = () => {
+          request.result
+            .createObjectStore(STORE, { keyPath: 'convId' })
+            .put({ convId: 1, messages: [], hasMore: false, savedAt: Date.now() })
+        }
+        request.onsuccess = () => {
+          request.result.close()
+          resolve()
+        }
+        request.onerror = () => reject(request.error)
+      }
+      del.onerror = () => reject(del.error)
+    })
+    vi.resetModules()
+    const mod = await import('./messageCache')
+    // 旧库数据不继承（v1 无 keyPath 兼容），但新的读写正常
+    expect(await mod.loadCachedMessages('u:1', 1)).toBeNull()
+    await mod.saveCachedMessages('u:1', 1, [makeMsg(9)], false)
+    const got = await mod.loadCachedMessages('u:1', 1)
+    expect(got?.messages.map((m) => m.id)).toEqual([9])
+  })
+
+  it('无 IndexedDB 环境下降级为空操作', async () => {
+    vi.resetModules()
+    vi.stubGlobal('indexedDB', undefined)
+    const mod = await import('./messageCache')
+    await expect(mod.loadCachedMessages('u:1', 1)).resolves.toBeNull()
+    await expect(mod.saveCachedMessages('u:1', 1, [], false)).resolves.toBeUndefined()
+    await expect(mod.clearMessageCache()).resolves.toBeUndefined()
+    vi.unstubAllGlobals()
   })
 })
