@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"sync"
 	"testing"
+	"time"
 )
 
 func newTestEscrow(t *testing.T) *E2EEEscrow {
@@ -77,6 +79,105 @@ func TestE2EEEscrowDecryptMessagesSafeWithoutStore(t *testing.T) {
 		t.Fatalf("contents changed unexpectedly: %q / %q", plain, cipher)
 	}
 	e.DecryptMessageIfNeeded(1, nil)
+}
+
+func TestE2EEEscrowConvKeyCache(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "")
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	e.rememberConvKey(7, ck)
+	got, err := e.EnsureConvKey(7)
+	if err != nil {
+		t.Fatalf("EnsureConvKey cached: %v", err)
+	}
+	if !bytes.Equal(got, ck) {
+		t.Fatal("EnsureConvKey did not return cached key")
+	}
+	got, ok, err := e.ConvKey(7)
+	if err != nil || !ok || !bytes.Equal(got, ck) {
+		t.Fatalf("ConvKey cached: ok=%v err=%v", ok, err)
+	}
+	e.InvalidateConvKey(7)
+	if _, ok, _ := e.ConvKey(7); ok {
+		t.Fatal("ConvKey should miss after invalidation")
+	}
+	if _, err := e.EnsureConvKey(7); err == nil {
+		t.Fatal("EnsureConvKey should fail without store after invalidation")
+	}
+}
+
+func TestE2EEEscrowConvKeyCacheTTL(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "")
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	e.cacheMu.Lock()
+	e.keyCache = map[uint]convKeyCacheEntry{
+		9: {key: ck, expiresAt: time.Now().Add(-time.Second)},
+	}
+	e.cacheMu.Unlock()
+	if _, ok := e.cachedConvKey(9); ok {
+		t.Fatal("expired cache entry should miss")
+	}
+	e.cacheMu.RLock()
+	_, exists := e.keyCache[9]
+	e.cacheMu.RUnlock()
+	if exists {
+		t.Fatal("expired cache entry should be removed")
+	}
+}
+
+func TestE2EEEscrowConvKeyCacheEviction(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "")
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	last := uint(convKeyCacheMax + 10)
+	for id := uint(1); id <= last; id++ {
+		e.rememberConvKey(id, ck)
+	}
+	e.cacheMu.RLock()
+	size := len(e.keyCache)
+	e.cacheMu.RUnlock()
+	if size > convKeyCacheMax {
+		t.Fatalf("cache size %d exceeds max %d", size, convKeyCacheMax)
+	}
+	if _, ok := e.cachedConvKey(last); !ok {
+		t.Fatal("most recently stored key should remain cached")
+	}
+}
+
+func TestE2EEEscrowConvKeyCacheConcurrent(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "")
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(base uint) {
+			defer wg.Done()
+			for i := uint(0); i < 200; i++ {
+				id := base + i
+				e.rememberConvKey(id, ck)
+				_, _ = e.EnsureConvKey(id)
+				_, _, _ = e.ConvKey(id)
+				e.InvalidateConvKey(id)
+			}
+		}(uint(g) * 1000)
+	}
+	wg.Wait()
+	e.cacheMu.RLock()
+	size := len(e.keyCache)
+	e.cacheMu.RUnlock()
+	if size > convKeyCacheMax {
+		t.Fatalf("cache size %d exceeds max %d", size, convKeyCacheMax)
+	}
 }
 
 func TestE2EEEscrowMasterKeyCache(t *testing.T) {
