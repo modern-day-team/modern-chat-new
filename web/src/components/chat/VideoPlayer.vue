@@ -198,6 +198,7 @@ const duration = ref(0)
 /** 已缓冲到的位置（秒） */
 const bufferedEnd = ref(0)
 const muted = ref(false)
+const volume = ref(100)
 const controlsVisible = ref(true)
 const scrubbing = ref(false)
 const isFullscreen = ref(false)
@@ -277,6 +278,31 @@ function toggleMute() {
   if (!v) return
   muted.value = !muted.value
   v.muted = muted.value
+}
+
+/** 音量滑杆 0-100：拖动时立即生效并解除静音（拖到 0 视为静音）。 */
+function onVolumeInput(event: Event) {
+  const value = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(value)) return
+  setVolume(value)
+}
+
+function setVolume(percent: number) {
+  const v = videoEl.value
+  const clamped = Math.min(100, Math.max(0, Math.round(percent)))
+  volume.value = clamped
+  if (clamped === 0) {
+    muted.value = true
+    if (v) {
+      v.muted = true
+    }
+    return
+  }
+  muted.value = false
+  if (v) {
+    v.muted = false
+    v.volume = clamped / 100
+  }
 }
 
 async function toggleFullscreen() {
@@ -416,6 +442,9 @@ function onLoadedMeta() {
   const v = videoEl.value
   if (!v) return
   duration.value = Number.isFinite(v.duration) ? v.duration : 0
+  // 媒体就绪后同步用户设定的音量/静音状态（换源后也保持同一档位）。
+  v.volume = volume.value / 100
+  v.muted = muted.value
   // 不自动播放时，部分 Chrome/Android 只加载元数据，画布会停在黑帧；
   // 轻跳到首帧附近的可解码位置，复用浏览器自身绘制，不额外下载海报。
   if (!playing.value && v.currentTime === 0 && Number.isFinite(v.duration) && v.duration > 0) {
@@ -620,6 +649,22 @@ watch(autoLoadPending, (pending) => {
           />
         </svg>
       </button>
+
+        <div class="mc-video__volume">
+          <input
+            type="range"
+            class="mc-video__volume-range"
+            min="0"
+            max="100"
+            step="1"
+            :value="volume"
+            :aria-label="t('message.videoVolume')"
+            :title="t('message.videoVolume')"
+            :style="{ '--mc-video-volume': `${volume}%` }"
+            @input="onVolumeInput"
+          />
+          <span class="mc-video__volume-value num">{{ volume }}</span>
+        </div>
 
       <button
         type="button"
@@ -854,6 +899,59 @@ watch(autoLoadPending, (pending) => {
 
 .mc-video__btn:hover:not(:disabled) {
   background: var(--mc-video-veil);
+}
+
+.mc-video__volume {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+}
+
+.mc-video__volume-range {
+  width: 72px;
+  height: 4px;
+  margin: 0;
+  appearance: none;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--mc-video-fg) var(--mc-video-volume, 100%),
+    var(--mc-video-veil) var(--mc-video-volume, 100%)
+  );
+  cursor: pointer;
+}
+
+.mc-video__volume-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mc-video-fg);
+}
+
+.mc-video__volume-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mc-video-fg);
+}
+
+.mc-video__volume-range:focus-visible {
+  outline: 2px solid var(--mc-video-fg);
+  outline-offset: 2px;
+}
+
+.mc-video__volume-value {
+  min-width: 20px;
+  font-size: 12px;
+  line-height: 1;
+  text-align: right;
+  color: var(--mc-video-fg);
+  font-variant-numeric: tabular-nums;
 }
 
 .mc-video__btn:disabled {

@@ -260,6 +260,7 @@ export default {
     videoRetry: 'Retry',
     videoMute: 'Mute',
     videoUnmute: 'Unmute',
+  videoVolume: 'Volume',
     videoDownload: 'Download video',
     videoSaved: 'Video saved',
     videoSaveFailed: 'Failed to save video',
