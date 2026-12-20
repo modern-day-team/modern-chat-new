@@ -29,6 +29,10 @@ func NewMessageOutboxStore(db *gorm.DB) *MessageOutboxStore {
 // Claim 以 SKIP LOCKED 领取一批待分发事件，避免多 worker / 多实例重复消费。
 // pending 到期事件与租约过期的 processing 事件都可领取。
 //
+// 租约过期回收视为一次失败尝试：attempts 递增，达到上限转 failed 死信。
+// 否则 worker 在 Claim 后崩溃/被杀时，每次租约到期都原样重领，attempts 永不增长，
+// 毒消息或崩溃循环永远进不了死信列表。
+//
 // 领取时直接 SELECT 全行（而不再先查 id、更新、再按 id 回查一次）：
 // 每批少一条 SQL，50 条一批的分发路径从「3 条领取查询 + 1 条消息预取 + 1 条确认」
 // 降到 4 条。扫描完必须先关闭游标再发 UPDATE（MySQL 驱动不允许同连接未读完结果集）。
@@ -39,7 +43,6 @@ func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
 	now := time.Now()
 	stale := now.Add(-outboxLease)
 	var events []model.MessageOutbox
-	var ids []uint64
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		rows, err := tx.Raw(
 			`SELECT id, message_id, conversation_id, sender_id,
@@ -69,7 +72,6 @@ func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
 				_ = rows.Close()
 				return err
 			}
-			ids = append(ids, ev.ID)
 			events = append(events, ev)
 		}
 		if err := rows.Err(); err != nil {
@@ -80,21 +82,78 @@ func (s *MessageOutboxStore) Claim(limit int) ([]model.MessageOutbox, error) {
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		if len(ids) == 0 {
+		if len(events) == 0 {
 			return nil
 		}
-		return tx.Model(&model.MessageOutbox{}).
-			Where("id IN ?", ids).
-			Updates(map[string]any{
-				"status":     outboxStatusProcessing,
-				"claimed_at": now,
-				"updated_at": now,
-			}).Error
+		keep, pendingIDs, staleIDs, deadIDs := planClaim(events)
+		if len(pendingIDs) > 0 {
+			if err := tx.Model(&model.MessageOutbox{}).
+				Where("id IN ?", pendingIDs).
+				Updates(map[string]any{
+					"status":     outboxStatusProcessing,
+					"claimed_at": now,
+					"updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		if len(staleIDs) > 0 {
+			if err := tx.Model(&model.MessageOutbox{}).
+				Where("id IN ?", staleIDs).
+				Updates(map[string]any{
+					"status":     outboxStatusProcessing,
+					"attempts":   gorm.Expr("attempts + 1"),
+					"claimed_at": now,
+					"updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		if len(deadIDs) > 0 {
+			if err := tx.Model(&model.MessageOutbox{}).
+				Where("id IN ?", deadIDs).
+				Updates(map[string]any{
+					"status":     outboxStatusFailed,
+					"attempts":   gorm.Expr("attempts + 1"),
+					"claimed_at": nil,
+					"last_error": outboxLeaseExpiredError,
+					"updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+		events = keep
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return events, nil
+}
+
+// outboxLeaseExpiredError 记录租约反复过期（worker 反复崩溃或被杀）导致的死信原因。
+const outboxLeaseExpiredError = "租约超时次数达到重试上限（处理 worker 可能反复崩溃）"
+
+// planClaim 把本次领取到的行分成三组：
+//   - pending：首次或退避到期领取，attempts 不变；
+//   - stale：租约过期回收，attempts+1，仍可继续分发；
+//   - dead：租约过期且 attempts+1 已达上限，应转 failed 死信，不再返回给调用方。
+func planClaim(events []model.MessageOutbox) (keep []model.MessageOutbox, pendingIDs, staleIDs, deadIDs []uint64) {
+	keep = make([]model.MessageOutbox, 0, len(events))
+	for _, ev := range events {
+		if ev.Status != outboxStatusProcessing {
+			pendingIDs = append(pendingIDs, ev.ID)
+			keep = append(keep, ev)
+			continue
+		}
+		if ev.Attempts+1 >= outboxMaxAttempts {
+			deadIDs = append(deadIDs, ev.ID)
+			continue
+		}
+		staleIDs = append(staleIDs, ev.ID)
+		keep = append(keep, ev)
+	}
+	return keep, pendingIDs, staleIDs, deadIDs
 }
 
 // Done 删除已完成事件；outbox 只承担投递中转，不保留历史。
@@ -142,6 +201,10 @@ func OutboxMaxAttempts() int { return outboxMaxAttempts }
 // 探针拿它会在 worker 挂掉后一分钟内继续报健康，因此这里单独一条查询。
 // 逾期时长以 next_attempt_at 计：退避中的事件到期时间在未来，按 0 处理，
 // 只有真正该发却迟迟没发的事件才会把「最老积压」推高。
+//
+// processing 行同样计入：worker 领完即崩溃时行不会被自动退回 pending，
+// 只看 pending 会让探针在一直没人送的情况下报健康；processing 的逾期按
+// 「租约到期时刻」（claimed_at + outboxLease）计。
 func (s *MessageOutboxStore) Backlog() (pending int64, oldest time.Duration, err error) {
 	if s == nil || s.db == nil {
 		return 0, 0, nil
@@ -151,8 +214,9 @@ func (s *MessageOutboxStore) Backlog() (pending int64, oldest time.Duration, err
 		Oldest sql.NullTime
 	}
 	err = s.db.Model(&model.MessageOutbox{}).
-		Where("status = ?", outboxStatusPending).
-		Select("COUNT(*) AS total, MIN(next_attempt_at) AS oldest").
+		Where("status IN ?", []string{outboxStatusPending, outboxStatusProcessing}).
+		Select("COUNT(*) AS total, MIN(CASE WHEN status = ? THEN next_attempt_at ELSE TIMESTAMPADD(SECOND, ?, claimed_at) END) AS oldest",
+			outboxStatusPending, int(outboxLease.Seconds())).
 		Scan(&row).Error
 	if err != nil {
 		return 0, 0, err

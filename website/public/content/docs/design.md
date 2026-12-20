@@ -634,7 +634,7 @@ type ServerFrame =
 3. 后台 outbox worker 消费事件：fan-out `message` 帧；未读接收者额外推 `conv_change`；离线成员发 Web Push；触发 `message:new` 插件事件。
 4. 打开会话上报 read 时：清 `unread_count`、写 `last_read_message_id`，并向其他在线成员推 `read` 帧。
 
-> 可靠分发：`message_outbox` 与消息同事务提交，进程崩溃不会丢广播；worker 用 `SKIP LOCKED` 领取、失败指数退避重试、处理中租约 2 分钟可重新领取。事务提交后会非阻塞唤醒 worker（2s 轮询只作兜底），接收端不再固定等一个轮询周期。投递语义为**至少一次**，前端按 message id / clientMsgId 去重。收件箱的 last_message 与未读累加在同一条 `ON DUPLICATE KEY UPDATE` 里完成，避免一条群消息对同一批 `user_conversations` 行加两轮锁。
+> 可靠分发：`message_outbox` 与消息同事务提交，进程崩溃不会丢广播；worker 用 `SKIP LOCKED` 领取、失败指数退避重试、处理中租约 2 分钟可重新领取；租约过期回收同样计一次失败尝试（`attempts+1`，达到上限转 `failed` 死信），避免 worker 领完即崩溃时 attempts 永不增长、毒消息无法进死信。事务提交后会非阻塞唤醒 worker（2s 轮询只作兜底），接收端不再固定等一个轮询周期。投递语义为**至少一次**，前端按 message id / clientMsgId 去重。收件箱的 last_message 与未读累加在同一条 `ON DUPLICATE KEY UPDATE` 里完成，避免一条群消息对同一批 `user_conversations` 行加两轮锁。
 
 > 撤回：仅发送者本人、`chat.recallMinutes` 时限内（默认 2 分钟，0=关闭）；若接收方尚未读（其 `last_read_message_id < 撤回消息 id`），对应 `unread_count` 同步 -1。
 
