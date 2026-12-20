@@ -173,6 +173,10 @@ export interface Message {
   pending?: boolean
   /** 前端本地状态：发送失败 */
   failed?: boolean
+  /** 前端本地状态：E2EE 密文正在解密（content 是占位文案，cipherContent 保留原密文） */
+  decrypting?: boolean
+  /** 前端本地状态：解密期间保留的原密文，写本地缓存时回填 */
+  cipherContent?: string
 }
 
 // ===== 收藏 =====

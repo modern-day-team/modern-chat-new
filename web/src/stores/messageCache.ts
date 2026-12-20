@@ -1,26 +1,35 @@
 import type { Message } from '@/types/proto'
 
 /**
- * 会话消息本地缓存（IndexedDB）：按会话存已落库的消息（含解密后的明文），
+ * 会话消息本地缓存（IndexedDB）：按「账号:会话」存已落库的消息（含解密后的明文），
  * 刷新/重开会话时直接读取本地，不再每次向服务器拉第一页并重复解密。
- * 只缓存已落库消息（pending 不缓存），解密占位文案不缓存。
+ * 只缓存已落库消息（pending 不缓存）；解密中的消息存原密文，下次合并时再解。
  */
 const DB_NAME = 'mc-message-cache'
 const DB_VERSION = 1
 const STORE = 'messages'
+/** 缓存有效期：超过后视为过期，回退到向服务器拉取，避免旧快照长期盖住服务端状态 */
+export const MESSAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+
+/** 缓存是否仍在有效期内（超过 TTL 视为过期，回退服务器拉取） */
+export function isMessageCacheFresh(savedAt: number, now: number = Date.now()): boolean {
+  return Number.isFinite(savedAt) && now - savedAt <= MESSAGE_CACHE_TTL_MS
+}
 
 interface MessageCacheRecord {
-  convId: number
+  key: string
   messages: Message[]
   hasMore: boolean
   savedAt: number
 }
 
 let dbPromise: Promise<IDBDatabase | null> | null = null
+/** 清理/登出时递增：清理之后才落地的写入一律丢弃，避免明文在登出后被写回 */
+let cacheEpoch = 0
 
 function openDB(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise
-  dbPromise = new Promise((resolve) => {
+  const pending = new Promise<IDBDatabase | null>((resolve) => {
     if (typeof indexedDB === 'undefined') {
       resolve(null)
       return
@@ -29,33 +38,54 @@ function openDB(): Promise<IDBDatabase | null> {
       const request = indexedDB.open(DB_NAME, DB_VERSION)
       request.onupgradeneeded = () => {
         const db = request.result
-        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'convId' })
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'key' })
       }
-      request.onsuccess = () => resolve(request.result)
+      request.onsuccess = () => {
+        const db = request.result
+        db.onversionchange = () => {
+          db.close()
+          dbPromise = null
+        }
+        resolve(db)
+      }
       request.onerror = () => resolve(null)
       request.onblocked = () => resolve(null)
     } catch {
       resolve(null)
     }
   })
-  return dbPromise
+  dbPromise = pending
+  // 打开失败不永久缓存，下次调用重试
+  void pending.then((db) => {
+    if (!db && dbPromise === pending) dbPromise = null
+  })
+  return pending
+}
+
+function recordKey(scope: string, convId: number): string {
+  return `${scope}:${convId}`
 }
 
 export async function loadCachedMessages(
+  scope: string,
   convId: number,
 ): Promise<{ messages: Message[]; hasMore: boolean } | null> {
   const db = await openDB()
   if (!db) return null
   return new Promise((resolve) => {
     try {
-      const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(convId)
+      const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(recordKey(scope, convId))
       request.onsuccess = () => {
         const record = request.result as MessageCacheRecord | undefined
-        resolve(
-          record && Array.isArray(record.messages)
-            ? { messages: record.messages, hasMore: !!record.hasMore }
-            : null,
-        )
+        if (!record || !Array.isArray(record.messages)) {
+          resolve(null)
+          return
+        }
+        if (!isMessageCacheFresh(record.savedAt)) {
+          resolve(null)
+          return
+        }
+        resolve({ messages: record.messages, hasMore: !!record.hasMore })
       }
       request.onerror = () => resolve(null)
     } catch {
@@ -65,16 +95,32 @@ export async function loadCachedMessages(
 }
 
 export async function saveCachedMessages(
+  scope: string,
   convId: number,
   messages: Message[],
   hasMore: boolean,
 ): Promise<void> {
+  const epoch = cacheEpoch
   const db = await openDB()
-  if (!db) return
-  // 取纯数据副本：Vue 响应式 Proxy 直接写 IndexedDB 可能克隆失败
-  const plain = JSON.parse(JSON.stringify(messages)) as Message[]
-  const record: MessageCacheRecord = { convId, messages: plain, hasMore, savedAt: Date.now() }
+  if (!db || epoch !== cacheEpoch) return
+  let plain: Message[]
+  try {
+    // 取纯数据副本：Vue 响应式 Proxy 直接写 IndexedDB 可能克隆失败
+    plain = JSON.parse(JSON.stringify(messages)) as Message[]
+  } catch {
+    return
+  }
+  const record: MessageCacheRecord = {
+    key: recordKey(scope, convId),
+    messages: plain,
+    hasMore,
+    savedAt: Date.now(),
+  }
   return new Promise((resolve) => {
+    if (epoch !== cacheEpoch) {
+      resolve()
+      return
+    }
     try {
       const tx = db.transaction(STORE, 'readwrite')
       tx.objectStore(STORE).put(record)
@@ -88,6 +134,7 @@ export async function saveCachedMessages(
 }
 
 export async function clearMessageCache(): Promise<void> {
+  cacheEpoch += 1
   const db = await openDB()
   if (!db) return
   return new Promise((resolve) => {
