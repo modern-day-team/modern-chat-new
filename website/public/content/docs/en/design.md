@@ -1171,6 +1171,18 @@ Each phase lands as a separate commit unit (consecutive commits on one branch, o
 - **Verification**: `gofmt -l` clean, `go build ./...`, `go vet ./...`, `go test ./internal/ws ./internal/service` and the full `go test ./...` pass; `vue-tsc --build` passes; `oxlint` 0 warnings; Vitest 38 files / 358 tests pass; `contracts/` fingerprints unchanged.
 - **Rollback**: no data or contract changes; any file can be reverted on its own.
 
+### 14.7 Performance work log (2026-12-21)
+
+**Frontend message merge (`stores/messageMerge.ts`)**
+
+- **Problem**: every incoming batch of server messages cost four full-table passes — `new Set(list.map(id))`, `new Map(filter(clientMsgId))`, `list.sort()`, and `rebuildMsgIndex()` (a full index rebuild). With an 800-message cache cap and a dozen batches per second in busy groups, all four ran on the main thread and showed up as dropped frames during scrolling; confirming one optimistic message took the same full-table path.
+- **Change**: dedupe / confirm / order / trim moved into the pure `mergeServerMessages`, same semantics (server messages ascending, pending last, confirm by clientMsgId): dedupe and pending matching reuse the store's existing `msgIdx` / `msgByClient` (O(1)); only the handful of newly arrived messages is sorted, then merged with the already sorted run (`O(n + k log k)`); the call returns inserted/confirmed/dropped so the caller can update the index incrementally. The only fallback is out-of-order acknowledgements (server id below the local max), where behaviour matches the old code exactly.
+- **Benchmark** (in `web/src/stores/messageMerge.test.ts`, comparing against the pre-refactor algorithm including its index rebuild, averaged over 300 rounds):
+  - 800 cached + 20 new messages per batch: 0.103ms → 0.012ms, **8.37x**
+  - 800 cached + 1 optimistic confirmation (every send): 0.074ms → 0.008ms, **8.74x**
+- **Unchanged**: E2EE decryption backfill, conversation preview backfill, cache persistence cadence and the `hasMore` decision keep their exact semantics; only ordering and index maintenance changed.
+- **Two old defects fixed on the way**: a duplicated id inside one batch used to be inserted twice; trimming used to rebuild `maxIdByConv` to a smaller value (it is now monotonic, so the read watermark cannot regress).
+
 ### 14.6 Phase 2 log (in progress, 2026-12-21)
 
 Done:
