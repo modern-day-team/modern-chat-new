@@ -39,6 +39,7 @@ import {
 } from './messageCache'
 import { createMessageCacheQueue } from './messageCacheQueue'
 import { mergeServerMessages } from './messageMerge'
+import { contentMatches, searchableMessage } from './localSearch'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
 // 乐观消息本地 id：同毫秒连发时 -Date.now() 会碰撞并污染 msgIdx。
@@ -1280,9 +1281,8 @@ export const useConversationsStore = defineStore('conversations', () => {
     const matched = new Map<number, Message>()
     const add = (list: Message[]) => {
       for (const m of list) {
-        if (m.id <= 0 || m.isRecalled || m.pending || m.msgType !== 'text') continue
-        if (!m.content || m.content.startsWith('enc1.') || m.content.startsWith('enc2.')) continue
-        if (!m.content.toLowerCase().includes(keyword)) continue
+        if (!searchableMessage(m)) continue
+        if (!contentMatches(m, keyword)) continue
         matched.set(m.id, m)
       }
     }
@@ -1291,10 +1291,14 @@ export const useConversationsStore = defineStore('conversations', () => {
       if (convId && cid !== convId) continue
       add(list)
     }
-    const cached = await loadAllCachedMessages(cacheScope())
-    for (const record of cached) {
-      if (convId && record.convId !== convId) continue
-      add(record.messages)
+    // 单会话搜索只读该会话的缓存记录（一次 get）；旧实现无论搜哪个会话都
+    // getAll 整个缓存库再按前缀过滤，几万条消息的副本全读一遍还要反序列化。
+    // 全局搜索仍读全量，命中 messageCache 内部 5 秒 TTL 复用。
+    if (convId) {
+      const one = await loadCachedMessages(cacheScope(), convId)
+      if (one) add(one.messages)
+    } else {
+      for (const record of await loadAllCachedMessages(cacheScope())) add(record.messages)
     }
     return [...matched.values()]
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
