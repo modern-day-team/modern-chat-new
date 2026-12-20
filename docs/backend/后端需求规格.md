@@ -254,7 +254,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 #### 3.2.1 端到端加密（E2EE，默认开启 + 服务端托管会话密钥）
 默认所有会话启用 E2EE（迁移 `0047_e2ee_escrow` 回填既有会话，新会话默认 `e2ee_enabled=1`；管理端全局开关 `e2ee.enabled` 默认开，显式设为 `false` 时全部会话按明文收发）。消息密文以 content 前缀 `enc1.` 自描述，**消息字段名零变更**；会话 E2EE 开关变化广播下行帧 `e2ee_state`，已同步金样本与两端副本。
 
-服务端采用**方案 A 托管会话密钥**：已验证的会话成员调用 `GET /api/e2ee/conversations/:id/key` 直接拿回明文会话密钥 `key`（base64url 32B），换设备/重新登录/群成员变更均无需口令身份或成员间逐人封装；代价是服务端（管理员）凭托管密钥具备解密能力。旧的 X25519 身份密钥与逐成员封装接口继续保留作兼容路径。
+服务端采用**方案 A 托管会话密钥**：已验证的会话成员调用 `GET /api/e2ee/conversations/:id/key` 直接拿回明文会话密钥 `key`（base64url 32B），换设备/重新登录/群成员变更均无需口令身份或成员间逐人封装；代价是服务端（管理员）凭托管密钥具备解密能力。旧的 X25519 身份密钥与逐成员封装接口（`/e2ee/identity*`、`/e2ee/conversations/:id/keys`）已标记废弃，仅保留用于旧数据兼容与历史解密；新客户端只需调用 `GET /api/e2ee/conversations/:id/key` 取托管 CK，确认 desktop/mobile 全部切换后可按版本策略移除。
 
 | 接口 | 鉴权 | 说明 |
 |---|---|---|

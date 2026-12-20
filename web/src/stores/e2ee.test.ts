@@ -17,7 +17,8 @@ vi.mock('@/core/network/endpoints', () => ({
   convApi: { members: vi.fn() },
 }))
 
-import { bytesToBase64Url } from '@/core/crypto/encoding'
+import { base64UrlToBytes, bytesToBase64Url } from '@/core/crypto/encoding'
+import { encryptContent } from '@/core/crypto/message'
 import { extractUploadRefs, LEGACY_IK_KEY, useE2EEStore } from './e2ee'
 
 describe('E2EE 加密内容媒体引用提取', () => {
@@ -172,6 +173,122 @@ describe('E2EE 取钥并发合并', () => {
 
     store.setGlobalEnabled(true)
     expect(store.isEnabled(3)).toBe(true)
+  })
+
+  it('已缓存密钥时 TTL 内重复 refreshEnabled 不再请求取钥', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await expect(store.refreshEnabled(3)).resolves.toBe(true)
+    await expect(store.refreshEnabled(3)).resolves.toBe(true)
+    expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('历史优先级解密路径可用', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    const enc = await store.encrypt(3, 'history path', 'msg')
+    await expect(store.decrypt(3, enc!, 'msg', { priority: 'history' })).resolves.toBe(
+      'history path',
+    )
+  })
+
+  it('密钥已就绪时密文损坏直接失败，不再等待 5 次退避', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    const enc = await store.encrypt(3, 'deterministic fail', 'msg')
+    expect(enc).toBeTruthy()
+    const raw = base64UrlToBytes(enc!.slice('enc1.'.length))
+    raw[raw.length - 1] = raw[raw.length - 1]! ^ 0xff
+    const bad = 'enc1.' + bytesToBase64Url(raw)
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout')
+    try {
+      await expect(store.decrypt(3, bad, 'msg')).resolves.toBeNull()
+      expect(timeoutSpy).not.toHaveBeenCalled()
+    } finally {
+      timeoutSpy.mockRestore()
+    }
+  })
+
+  it('取钥阶段临时失败仍按退避重试并最终解密成功', async () => {
+    const ckBytes = crypto.getRandomValues(new Uint8Array(32))
+    const ck = bytesToBase64Url(ckBytes)
+    const enc = await encryptContent('retry ok', ckBytes, 3, 'msg')
+    mocks.getConvKey
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await expect(store.decrypt(3, enc, 'msg')).resolves.toBe('retry ok')
+    expect(mocks.getConvKey).toHaveBeenCalledTimes(3)
+  })
+
+  it('解密队列 realtime 优先于 history 且 abort 可移出队列', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    const encA = (await store.encrypt(3, 'a', 'msg'))!
+    const encB = (await store.encrypt(3, 'b', 'msg'))!
+    const encC = (await store.encrypt(3, 'c', 'msg'))!
+    const encD = (await store.encrypt(3, 'd', 'msg'))!
+    const realDecrypt = globalThis.crypto.subtle.decrypt.bind(globalThis.crypto.subtle)
+    const releases: Array<() => void> = []
+    let calls = 0
+    const spy = vi
+      .spyOn(globalThis.crypto.subtle, 'decrypt')
+      .mockImplementation((algo, key, data) => {
+        calls += 1
+        if (calls <= 16) {
+          return new Promise((resolve) => {
+            releases.push(() => resolve(realDecrypt(algo, key, data)))
+          })
+        }
+        return realDecrypt(algo, key, data)
+      })
+    const waitFor = async (cond: () => boolean) => {
+      for (let i = 0; i < 100; i += 1) {
+        if (cond()) return
+        await new Promise((r) => setTimeout(r, 1))
+      }
+    }
+    try {
+      const active = Array.from({ length: 16 }, () => store.decrypt(3, encA, 'msg'))
+      await waitFor(() => releases.length === 16)
+      expect(releases.length).toBe(16)
+
+      const order: string[] = []
+      const history = store.decrypt(3, encB, 'msg', { priority: 'history' }).then((v) => {
+        order.push('history')
+        return v
+      })
+      const aborted = new AbortController()
+      const queuedAbort = store.decrypt(3, encC, 'msg', {
+        priority: 'history',
+        signal: aborted.signal,
+      })
+      aborted.abort()
+      await expect(queuedAbort).resolves.toBeNull()
+      const realtime = store.decrypt(3, encD, 'msg').then((v) => {
+        order.push('realtime')
+        return v
+      })
+
+      // 释放一个槽位：应优先启动 realtime，history 继续排队
+      releases.shift()!()
+      await waitFor(() => order.length === 1)
+      expect(order[0]).toBe('realtime')
+
+      while (releases.length) releases.shift()!()
+      await Promise.all([...active, history, realtime])
+      expect(order).toEqual(['realtime', 'history'])
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('登出清空内存身份与加密能力', async () => {

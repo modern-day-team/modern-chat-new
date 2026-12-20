@@ -183,6 +183,9 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // 同一会话的会话信息（开关 + 密钥）请求合并：openConversation 的 refreshEnabled
   // 与随后解密触发的 ensureKey 共用一次 GET，不再重复拉取。
   const infoFlights = new Map<number, Promise<ConvKeyInfo>>()
+  // 开关刷新时间戳：已缓存密钥时短 TTL 内重复打开会话不再拉接口。
+  const enabledCheckedAt = new Map<number, number>()
+  const ENABLED_REFRESH_TTL = 30_000
   // 登出/擦除时递增，丢弃仍在途的取钥结果，避免旧账号的会话密钥在
   // 重新登录后回填到同一 convId 的内存缓存。
   let runtimeEpoch = 0
@@ -194,13 +197,21 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const MAX_ACTIVE_DECRYPTS = 16
   const MAX_DECRYPT_QUEUE = 1024
   let activeDecrypts = 0
-  const decryptQueue: Array<() => void> = []
+  type DecryptPriority = 'realtime' | 'history'
+  // 双优先级队列：实时新消息优先于历史分页/缓存回填，避免历史解密占用全部槽位时
+  // 新消息长时间停在「正在解密…」。
+  const decryptQueueHigh: Array<() => void> = []
+  const decryptQueueLow: Array<() => void> = []
+  const queueLength = () => decryptQueueHigh.length + decryptQueueLow.length
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
   const enabled = ref<Record<number, boolean>>({})
   // 管理端全局开关（/api/site 轮询同步）；关闭后所有会话按明文收发，但已缓存密钥仍可用于解密历史。
   const globalEnabled = ref(true)
   function setGlobalEnabled(next: boolean): void {
-    globalEnabled.value = next !== false
+    const value = next !== false
+    if (value === globalEnabled.value) return
+    globalEnabled.value = value
+    enabledCheckedAt.clear()
   }
 
   const hasIdentity = computed(() => !!identity.value)
@@ -211,6 +222,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return readLegacyIdentity() !== null
   }
 
+  /** @deprecated 兼容旧版 X25519 身份路径（UI 已下线），新功能请使用托管会话密钥。 */
   /** 创建身份（首次使用）：本地生成 X25519，上传公钥与口令加密的备份。 */
   async function createIdentity(passphrase: string): Promise<void> {
     // 服务端已注册过身份时不得覆盖公钥/备份：旧公钥包装的会话密钥将永久不可解
@@ -226,6 +238,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     identity.value = bytesToBase64Url(pair.privateKey)
   }
 
+  /** @deprecated 兼容旧版 X25519 身份路径（UI 已下线）。 */
   /** 跨设备恢复：从服务端取备份 blob，用口令解开私钥并校验服务端公钥。 */
   async function restoreFromBackup(passphrase: string): Promise<boolean> {
     const { restoreIdentity, publicKeyOf } = await loadIdentityCrypto()
@@ -241,6 +254,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return true
   }
 
+  /** @deprecated 兼容旧版 X25519 身份路径（UI 已下线）。 */
   /**
    * 解锁本机当前账号的加密身份 blob；解锁后公钥必须匹配记录值。
    * 旧版全局 localStorage 明文副本不再读取，避免跨账号复用；登出/擦除时统一清理。
@@ -283,11 +297,20 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 检查某会话是否启用 E2EE，并同步本地开关。 */
   async function refreshEnabled(convId: number): Promise<boolean> {
+    // 已缓存密钥且刚刚同步过开关：短 TTL 内直接复用，避免每次打开会话都发请求
+    if (
+      enabled.value[convId] !== undefined &&
+      convKeys.value[convId] &&
+      Date.now() - (enabledCheckedAt.get(convId) ?? 0) < ENABLED_REFRESH_TTL
+    ) {
+      return enabled.value[convId]
+    }
     const epoch = runtimeEpoch
     try {
       const info = await fetchConvInfo(convId)
       if (epoch !== runtimeEpoch) return false
       enabled.value[convId] = info.enabled
+      enabledCheckedAt.set(convId, Date.now())
       // 托管密钥顺手写入缓存：随后解密/发送无需再请求一次 getConvKey。
       if (info.key) rememberKey(convId, info.key)
       return info.enabled
@@ -299,6 +322,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 服务端广播 e2ee_state 后就地同步开关，不重新拉接口。 */
   function applyRemoteState(convId: number, stateEnabled: boolean): void {
     enabled.value[convId] = stateEnabled
+    enabledCheckedAt.set(convId, Date.now())
     if (!stateEnabled) forgetKey(convId)
   }
 
@@ -362,6 +386,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     return flight
   }
 
+  /** @deprecated 兼容旧版逐成员包装路径；托管模式下直接 setEnabled 即可。 */
   /** 开启会话 E2EE：生成 CK、为所有成员包装分发、通知服务端开启。 */
   async function enable(convId: number): Promise<boolean> {
     if (!identity.value) return false
@@ -403,6 +428,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     enabled.value[convId] = false
   }
 
+  /** @deprecated 兼容旧版逐成员包装路径；托管模式下新成员自动取回 CK。 */
   /** 为后来加入/新注册 E2EE 的成员补发会话密钥。 */
   async function redistribute(convId: number): Promise<boolean> {
     const cached = convKeys.value[convId]
@@ -446,8 +472,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
       if (released) return
       released = true
       activeDecrypts = Math.max(0, activeDecrypts - 1)
-      while (activeDecrypts < MAX_ACTIVE_DECRYPTS && decryptQueue.length > 0) {
-        decryptQueue.shift()!()
+      while (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
+        const next = decryptQueueHigh.shift() ?? decryptQueueLow.shift()
+        if (!next) break
+        next()
       }
     }
   }
@@ -456,13 +484,15 @@ export const useE2EEStore = defineStore('e2ee', () => {
   async function takeDecryptSlot(
     runtimeSignal: AbortSignal,
     signal?: AbortSignal,
+    priority: DecryptPriority = 'realtime',
   ): Promise<(() => void) | null | 'busy'> {
-    if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return 'busy'
+    if (queueLength() >= MAX_DECRYPT_QUEUE) return 'busy'
     if (runtimeSignal.aborted || signal?.aborted) return null
     if (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
       activeDecrypts += 1
       return releaseDecryptSlot()
     }
+    const queue = priority === 'history' ? decryptQueueLow : decryptQueueHigh
     return await new Promise<(() => void) | null>((resolve) => {
       let settled = false
       const cleanup = () => {
@@ -473,8 +503,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
         if (settled) return
         settled = true
         cleanup()
-        const index = decryptQueue.indexOf(grant)
-        if (index >= 0) decryptQueue.splice(index, 1)
+        const index = queue.indexOf(grant)
+        if (index >= 0) queue.splice(index, 1)
         resolve(null)
       }
       const grant = () => {
@@ -486,7 +516,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
       }
       runtimeSignal.addEventListener('abort', onAbort, { once: true })
       signal?.addEventListener('abort', onAbort, { once: true })
-      decryptQueue.push(grant)
+      queue.push(grant)
     })
   }
 
@@ -508,9 +538,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convId: number,
     content: string,
     purpose: 'msg' | 'edit',
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; priority?: DecryptPriority },
   ): Promise<string | null> {
     if (!isEncrypted(content)) return null
+    const priority: DecryptPriority = options?.priority ?? 'realtime'
     // 取钥 / 账号解锁可能比消息到达晚几毫秒：短退避重试，
     // 避免首次失败就把「无法解密」闪到消息上。
     const epoch = runtimeEpoch
@@ -519,7 +550,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     const stopped = () => epoch !== runtimeEpoch || !!external?.aborted
     for (let attempt = 0; attempt <= DECRYPT_RETRY_DELAYS.length; attempt += 1) {
       if (stopped()) return null
-      const releaseResult = await takeDecryptSlot(runtimeSignal, external)
+      const releaseResult = await takeDecryptSlot(runtimeSignal, external, priority)
       if (releaseResult === 'busy') {
         await waitForDecryptRetry(50, epoch, external)
         attempt -= 1
@@ -534,18 +565,28 @@ export const useE2EEStore = defineStore('e2ee', () => {
       }
       try {
         // 常见热路径：密钥已在内存中，跳过 ensureKey 的 Promise 包装与中止竞态。
-        let ok = !!convKeys.value[convId]
-        if (!ok) {
-          ok = await ensureKey(convId)
-          if (stopped()) return null
+        let ck: Uint8Array | null = null
+        try {
+          ck = convKeys.value[convId] ? keyBytesFor(convId) : null
+          if (!ck) {
+            const ok = await ensureKey(convId)
+            if (stopped()) return null
+            ck = ok ? keyBytesFor(convId) : null
+          }
+        } catch {
+          // 取钥或存储暂时失败：等待后重试同一把密钥。
+          ck = null
         }
-        const ck = ok ? keyBytesFor(convId) : null
         if (ck) {
-          const plain = await decryptContent(content, ck, convId, purpose)
-          return stopped() ? null : plain
+          try {
+            const plain = await decryptContent(content, ck, convId, purpose)
+            return stopped() ? null : plain
+          } catch {
+            // 密钥已就绪后的 GCM 失败（密文损坏 / 密钥不匹配）是确定性失败，
+            // 继续退避重试同一密钥不会成功，直接落占位。
+            return null
+          }
         }
-      } catch {
-        // 取钥或存储暂时失败：等待后重试同一把密钥。
       } finally {
         release()
       }
@@ -576,6 +617,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convKeys.value = {}
     convKeyBytes.clear()
     enabled.value = {}
+    enabledCheckedAt.clear()
     keyFlights.clear()
     infoFlights.clear()
     clearCryptoKeyCache()

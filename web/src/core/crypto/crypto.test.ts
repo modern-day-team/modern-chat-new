@@ -17,6 +17,13 @@ describe('encoding', () => {
     expect(base64UrlToBytes(bytesToBase64Url(bytes))).toEqual(bytes)
   })
 
+  it('大输入 base64url 往返正确且无填充/加号斜杠', () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(10_000))
+    const encoded = bytesToBase64Url(bytes)
+    expect(encoded).not.toMatch(/[+/=]/)
+    expect(base64UrlToBytes(encoded)).toEqual(bytes)
+  })
+
   it('拒绝非法 base64url 字符', () => {
     expect(() => base64UrlToBytes('abc+def/')).toThrow()
   })
@@ -112,6 +119,9 @@ describe('message envelope', () => {
       expect(await decryptContent(enc, ck, 7, 'msg')).toBe('a')
       await encryptContent('b', ck, 7, 'edit')
       expect(spy).toHaveBeenCalledTimes(1)
+      clearCryptoKeyCache()
+      await encryptContent('c', ck, 7, 'msg')
+      expect(spy).toHaveBeenCalledTimes(2)
     } finally {
       spy.mockRestore()
       clearCryptoKeyCache()

@@ -83,6 +83,8 @@ func (h *E2EEHandler) requireMemberE2EE(c *gin.Context, convID uint) (*model.Con
 }
 
 // PutIdentity 上传身份公钥与口令加密的私钥备份。
+//
+// 已废弃（仅兼容旧数据）：旧版 X25519 身份路径，新功能使用托管会话密钥。
 func (h *E2EEHandler) PutIdentity(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	var req struct {
@@ -141,6 +143,8 @@ func decodePublicKey(s string) ([]byte, bool) {
 }
 
 // GetIdentity 取自己的私钥备份 blob（跨设备恢复用）。
+//
+// 已废弃（仅兼容旧数据）：旧版 X25519 身份路径。
 func (h *E2EEHandler) GetIdentity(c *gin.Context) {
 	me := middleware.UserFrom(c)
 	backup, ok, err := h.e2ee.GetBackup(me.ID)
@@ -162,6 +166,8 @@ func (h *E2EEHandler) GetIdentity(c *gin.Context) {
 }
 
 // GetIdentities 批量取成员公钥。
+//
+// 已废弃（仅兼容旧数据）：旧版 X25519 身份路径。
 func (h *E2EEHandler) GetIdentities(c *gin.Context) {
 	ids, err := httpx.ParseUint32Slice(c.Query("userIds"))
 	if err != nil || len(ids) == 0 || len(ids) > 500 {
@@ -177,6 +183,8 @@ func (h *E2EEHandler) GetIdentities(c *gin.Context) {
 }
 
 // PutConvKeys 分发会话密钥封装（会话成员可调用；校验每个目标成员都真实在会话里）。
+//
+// 已废弃（仅兼容旧数据）：旧版逐成员包装路径，托管模式下无需调用。
 func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
 	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
@@ -240,16 +248,25 @@ func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 // GetConvKey 取当前用户在某会话的会话密钥封装。
 func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
-	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
+	if !ok {
 		return
 	}
 	me := middleware.UserFrom(c)
-	row, err := h.e2ee.GetConvKeyFor(convID, me.ID)
+	if me == nil {
+		httpx.Fail(c, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	// 一次 JOIN 同时拿到成员归属与会话开关（原来 MemberOf + IsEnabled 两次查询）。
+	_, enabled, isMember, err := h.e2ee.MemberRoleAndEnabled(convID, me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
-	enabled, err := h.e2ee.IsEnabled(convID)
+	if !isMember {
+		httpx.Fail(c, http.StatusForbidden, "你不是该会话成员")
+		return
+	}
+	row, err := h.e2ee.GetConvKeyFor(convID, me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return

@@ -43,6 +43,15 @@ type E2EEEscrow struct {
 	// 覆盖托管密钥后未及时失效的极端情况。
 	cacheMu  sync.RWMutex
 	keyCache map[uint]convKeyCacheEntry
+	// 按会话的 singleflight：并发首次取钥共享同一飞行任务，不同会话互不阻塞。
+	flightMu sync.Mutex
+	flights  map[uint]*convKeyFlight
+}
+
+type convKeyFlight struct {
+	done chan struct{}
+	key  []byte
+	err  error
 }
 
 const (
@@ -198,6 +207,33 @@ func (e *E2EEEscrow) EnsureConvKey(convID uint) ([]byte, error) {
 	if e == nil {
 		return nil, errors.New("未初始化会话密钥存储")
 	}
+	if ck, ok := e.cachedConvKey(convID); ok {
+		return ck, nil
+	}
+	// 按会话 singleflight：并发首次未命中共享一次 DB/生成任务，不同会话互不阻塞。
+	e.flightMu.Lock()
+	if f, ok := e.flights[convID]; ok {
+		e.flightMu.Unlock()
+		<-f.done
+		return f.key, f.err
+	}
+	if e.flights == nil {
+		e.flights = make(map[uint]*convKeyFlight)
+	}
+	f := &convKeyFlight{done: make(chan struct{})}
+	e.flights[convID] = f
+	e.flightMu.Unlock()
+
+	ck, err := e.loadOrCreateConvKey(convID)
+	f.key, f.err = ck, err
+	close(f.done)
+	e.flightMu.Lock()
+	delete(e.flights, convID)
+	e.flightMu.Unlock()
+	return ck, err
+}
+
+func (e *E2EEEscrow) loadOrCreateConvKey(convID uint) ([]byte, error) {
 	if ck, ok := e.cachedConvKey(convID); ok {
 		return ck, nil
 	}
