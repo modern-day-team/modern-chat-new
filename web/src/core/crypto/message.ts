@@ -25,34 +25,56 @@ function webcrypto(): Crypto {
 // Web Crypto 异步开销；按 CK 缓存 Promise（并发首条也只导入一次），
 // 有界淘汰避免长会话切换时无限增长。加解密共用同一份（同时授予两种用途）。
 const ckCache = new Map<string, Promise<CryptoKey>>()
+// 同一份 CK 字节数组（store 按会话缓存，身份稳定）直接命中的快路径，
+// 免去每条消息都重新 base64url 编码计算缓存 key。
+let ckByBytes = new WeakMap<Uint8Array, Promise<CryptoKey>>()
 const CK_CACHE_MAX = 64
 
 function importCk(ck: Uint8Array): Promise<CryptoKey> {
+  const direct = ckByBytes.get(ck)
+  if (direct) return direct
   const cacheKey = bytesToBase64Url(ck)
-  const cached = ckCache.get(cacheKey)
-  if (cached) return cached
-  const pending = webcrypto().subtle.importKey('raw', buf(ck), { name: 'AES-GCM' }, false, [
-    'encrypt',
-    'decrypt',
-  ])
-  ckCache.set(cacheKey, pending)
-  if (ckCache.size > CK_CACHE_MAX) {
-    const oldest = ckCache.keys().next().value
-    if (oldest !== undefined && oldest !== cacheKey) ckCache.delete(oldest)
+  let pending = ckCache.get(cacheKey)
+  if (!pending) {
+    pending = webcrypto().subtle.importKey('raw', buf(ck), { name: 'AES-GCM' }, false, [
+      'encrypt',
+      'decrypt',
+    ])
+    ckCache.set(cacheKey, pending)
+    if (ckCache.size > CK_CACHE_MAX) {
+      const oldest = ckCache.keys().next().value
+      if (oldest !== undefined && oldest !== cacheKey) ckCache.delete(oldest)
+    }
+    pending.catch(() => {
+      if (ckCache.get(cacheKey) === pending) ckCache.delete(cacheKey)
+    })
   }
-  pending.catch(() => {
-    if (ckCache.get(cacheKey) === pending) ckCache.delete(cacheKey)
-  })
+  ckByBytes.set(ck, pending)
   return pending
 }
 
-/** 清空已导入的会话密钥缓存（登出/擦除本机密钥时调用）。 */
-export function clearCryptoKeyCache(): void {
-  ckCache.clear()
-}
+// AAD 只需按「会话 + 用途」算一次（每条消息重复 utf8Encode 属于热路径浪费）。
+const aadCache = new Map<string, Uint8Array>()
+const AAD_CACHE_MAX = 256
 
 function aadFor(convId: number, purpose: E2eePurpose): Uint8Array {
-  return utf8Encode('mc-e2ee|' + convId + '|' + purpose)
+  const cacheKey = convId + '|' + purpose
+  const cached = aadCache.get(cacheKey)
+  if (cached) return cached
+  const bytes = utf8Encode('mc-e2ee|' + convId + '|' + purpose)
+  aadCache.set(cacheKey, bytes)
+  if (aadCache.size > AAD_CACHE_MAX) {
+    const oldest = aadCache.keys().next().value
+    if (oldest !== undefined && oldest !== cacheKey) aadCache.delete(oldest)
+  }
+  return bytes
+}
+
+/** 清空已导入的会话密钥与 AAD 缓存（登出/擦除本机密钥时调用）。 */
+export function clearCryptoKeyCache(): void {
+  ckCache.clear()
+  ckByBytes = new WeakMap()
+  aadCache.clear()
 }
 
 // 信封 = 'enc1.' + base64url([ver=1][nonce12][ciphertext+tag])。
