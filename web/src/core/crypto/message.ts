@@ -10,10 +10,26 @@ import {
 } from './encoding'
 
 export const ENC_PREFIX = 'enc1.'
+export const ENC2_PREFIX = 'enc2.'
 export type E2eePurpose = 'msg' | 'edit'
 
 export function isEncrypted(content: unknown): content is string {
-  return typeof content === 'string' && content.startsWith(ENC_PREFIX)
+  return (
+    typeof content === 'string' &&
+    (content.startsWith(ENC_PREFIX) || content.startsWith(ENC2_PREFIX))
+  )
+}
+
+/** enc2. 信封头读取 keyId（大端 4 字节）；enc1. 返回 null。 */
+export function envelopeKeyId(envelope: string): number | null {
+  if (!envelope.startsWith(ENC2_PREFIX)) return null
+  try {
+    const raw = base64UrlToBytes(envelope.slice(ENC2_PREFIX.length))
+    if (raw.length < 1 + 4 + 12 + 16 || raw[0] !== 2) return null
+    return new DataView(raw.buffer, raw.byteOffset + 1, 4).getUint32(0, false)
+  } catch {
+    return null
+  }
 }
 
 function webcrypto(): Crypto {
@@ -81,12 +97,15 @@ export function clearCryptoKeyCache(): void {
   aadCache.clear()
 }
 
-// 信封 = 'enc1.' + base64url([ver=1][nonce12][ciphertext+tag])。
+// 信封：
+// - enc1. + base64url([ver=1][nonce12][ciphertext+tag])
+// - enc2. + base64url([ver=2][keyId 4 字节大端][nonce12][ciphertext+tag])
 export async function encryptContent(
   plain: string,
   ck: Uint8Array,
   convId: number,
   purpose: E2eePurpose,
+  keyId?: number,
 ): Promise<string> {
   const key = await importCk(ck)
   const c = webcrypto()
@@ -102,6 +121,11 @@ export async function encryptContent(
       bufferSource(utf8Encode(plain)),
     ),
   )
+  if (keyId !== undefined && keyId > 0) {
+    const id = new Uint8Array(4)
+    new DataView(id.buffer).setUint32(0, keyId >>> 0, false)
+    return ENC2_PREFIX + bytesToBase64Url(concatBytes(new Uint8Array([2]), id, nonce, ct))
+  }
   return ENC_PREFIX + bytesToBase64Url(concatBytes(new Uint8Array([1]), nonce, ct))
 }
 
@@ -112,10 +136,20 @@ export async function decryptContent(
   purpose: E2eePurpose,
 ): Promise<string> {
   if (!isEncrypted(envelope)) throw new Error('消息不是加密信封')
-  const raw = base64UrlToBytes(envelope.slice(ENC_PREFIX.length))
-  if (raw.length < 1 + 12 + 16 || raw[0] !== 1) throw new Error('加密信封格式无效')
-  const nonce = raw.subarray(1, 13)
-  const ct = raw.subarray(13)
+  const isV2 = envelope.startsWith(ENC2_PREFIX)
+  const prefixLen = isV2 ? ENC2_PREFIX.length : ENC_PREFIX.length
+  const raw = base64UrlToBytes(envelope.slice(prefixLen))
+  let nonce: Uint8Array
+  let ct: Uint8Array
+  if (isV2) {
+    if (raw.length < 1 + 4 + 12 + 16 || raw[0] !== 2) throw new Error('加密信封格式无效')
+    nonce = raw.subarray(5, 17)
+    ct = raw.subarray(17)
+  } else {
+    if (raw.length < 1 + 12 + 16 || raw[0] !== 1) throw new Error('加密信封格式无效')
+    nonce = raw.subarray(1, 13)
+    ct = raw.subarray(13)
+  }
   const key = await importCk(ck)
   const plain = await webcrypto().subtle.decrypt(
     {
