@@ -16,6 +16,15 @@ export function buf(v: Uint8Array): ArrayBuffer {
   return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) as ArrayBuffer
 }
 
+/**
+ * 把字节视图交给 Web Crypto：底层是 ArrayBuffer 时直接传视图（含 offset，零拷贝），
+ * 避免 subarray 场景（密文切片）复制整段数据；SharedArrayBuffer 才回退复制。
+ */
+export function bufferSource(v: Uint8Array): BufferSource {
+  if (v.buffer instanceof ArrayBuffer) return v as unknown as BufferSource
+  return buf(v)
+}
+
 export function bytesToBase64Url(bytes: Uint8Array): string {
   let out = ''
   for (let i = 0; i < bytes.length; i += 3) {

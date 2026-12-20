@@ -6,6 +6,7 @@ import {
   utf8Decode,
   concatBytes,
   buf,
+  bufferSource,
 } from './encoding'
 
 export const ENC_PREFIX = 'enc1.'
@@ -66,9 +67,13 @@ export async function encryptContent(
   const nonce = c.getRandomValues(new Uint8Array(12))
   const ct = new Uint8Array(
     await c.subtle.encrypt(
-      { name: 'AES-GCM', iv: buf(nonce), additionalData: buf(aadFor(convId, purpose)) },
+      {
+        name: 'AES-GCM',
+        iv: bufferSource(nonce),
+        additionalData: bufferSource(aadFor(convId, purpose)),
+      },
       key,
-      buf(utf8Encode(plain)),
+      bufferSource(utf8Encode(plain)),
     ),
   )
   return ENC_PREFIX + bytesToBase64Url(concatBytes(new Uint8Array([1]), nonce, ct))
@@ -87,9 +92,13 @@ export async function decryptContent(
   const ct = raw.subarray(13)
   const key = await importCk(ck)
   const plain = await webcrypto().subtle.decrypt(
-    { name: 'AES-GCM', iv: buf(nonce), additionalData: buf(aadFor(convId, purpose)) },
+    {
+      name: 'AES-GCM',
+      iv: bufferSource(nonce),
+      additionalData: bufferSource(aadFor(convId, purpose)),
+    },
     key,
-    buf(ct),
+    bufferSource(ct),
   )
   return utf8Decode(new Uint8Array(plain))
 }
