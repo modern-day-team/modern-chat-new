@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,7 +69,16 @@ type convKeyCacheEntry struct {
 // settings 为全局设置（nil 时视为开启加密）；masterKey 为 E2EE_MASTER_KEY
 // （可为空，此时由 jwtSecret 派生）。
 func NewE2EEEscrow(convSecret *store.E2EEStore, settings *store.SettingStore, masterKey, jwtSecret string) *E2EEEscrow {
+	if strings.TrimSpace(masterKey) == "" && jwtSecret != "" {
+		slog.Warn("E2EE_MASTER_KEY is not set; deriving escrow master key from JWT_SECRET",
+			"impact", "rotating JWT_SECRET makes all escrowed conversation keys unreadable; set a dedicated 32-byte base64/hex E2EE_MASTER_KEY")
+	}
 	return &E2EEEscrow{convSecret: convSecret, settings: settings, masterRaw: masterKey, jwtSecret: jwtSecret}
+}
+
+// UsesFallbackMasterKey 是否依赖 JWT_SECRET 派生主密钥（未单独配置 E2EE_MASTER_KEY）。
+func (e *E2EEEscrow) UsesFallbackMasterKey() bool {
+	return e != nil && strings.TrimSpace(e.master) == "" && strings.TrimSpace(e.masterRaw) == "" && e.jwtSecret != ""
 }
 
 // GlobalEnabled 管理端全局开关 e2ee.enabled（默认开启）。

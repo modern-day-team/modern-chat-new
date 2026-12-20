@@ -45,6 +45,12 @@ func TestE2EEEscrowSealOpenRoundTrip(t *testing.T) {
 
 func TestE2EEEscrowMasterKeyFallback(t *testing.T) {
 	e := NewE2EEEscrow(nil, nil, "", "0123456789abcdef0123456789abcdef")
+	if !e.UsesFallbackMasterKey() {
+		t.Fatal("expected fallback master key detection")
+	}
+	if explicit := NewE2EEEscrow(nil, nil, "0123456789abcdef0123456789abcdef", "jwt"); explicit.UsesFallbackMasterKey() {
+		t.Fatal("explicit master key should not be reported as fallback")
+	}
 	got, err := e.masterKey()
 	if err != nil || len(got) != 32 {
 		t.Fatalf("jwt-derived master key: len=%d err=%v", len(got), err)
