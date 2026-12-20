@@ -11,6 +11,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
@@ -26,6 +27,15 @@ type E2EEEscrow struct {
 	jwtSecret  string
 	convSecret *store.E2EEStore
 	settings   *store.SettingStore
+
+	// 主密钥与 AEAD 只解析/构造一次：每页消息解密与每次成员取钥都会用到，
+	// 避免重复解码 base64/hex、HMAC 派生与 AES 密钥扩展。
+	masterOnce   sync.Once
+	masterCached []byte
+	masterErr    error
+	aeadOnce     sync.Once
+	aeadCached   cipher.AEAD
+	aeadErr      error
 }
 
 // NewE2EEEscrow 构造托管器。convSecret 为会话密钥存储（nil 时只做加解密）；
@@ -46,6 +56,26 @@ func (e *E2EEEscrow) GlobalEnabled() bool {
 // masterKey 返回 32 字节主密钥：优先环境变量 E2EE_MASTER_KEY（base64 或 hex），
 // 否则由 JWT_SECRET 经 HMAC 派生（标签 mc-e2ee-master）。
 func (e *E2EEEscrow) masterKey() ([]byte, error) {
+	e.masterOnce.Do(func() {
+		e.masterCached, e.masterErr = e.resolveMasterKey()
+	})
+	return e.masterCached, e.masterErr
+}
+
+// aead 返回用主密钥构造的 AES-256-GCM（进程内缓存）。
+func (e *E2EEEscrow) aead() (cipher.AEAD, error) {
+	e.aeadOnce.Do(func() {
+		key, err := e.masterKey()
+		if err != nil {
+			e.aeadErr = err
+			return
+		}
+		e.aeadCached, e.aeadErr = newGCM(key)
+	})
+	return e.aeadCached, e.aeadErr
+}
+
+func (e *E2EEEscrow) resolveMasterKey() ([]byte, error) {
 	if e.master != "" {
 		return decodeMasterKey(e.master)
 	}
@@ -63,11 +93,7 @@ func (e *E2EEEscrow) masterKey() ([]byte, error) {
 
 // sealKey 包装会话密钥：base64(nonce12 || AES-256-GCM(master, ck))。
 func (e *E2EEEscrow) sealKey(convID uint, ck []byte) (string, error) {
-	master, err := e.masterKey()
-	if err != nil {
-		return "", err
-	}
-	aead, err := newGCM(master)
+	aead, err := e.aead()
 	if err != nil {
 		return "", err
 	}
@@ -87,11 +113,7 @@ func (e *E2EEEscrow) openKey(convID uint, wrapped string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	master, err := e.masterKey()
-	if err != nil {
-		return nil, err
-	}
-	aead, err := newGCM(master)
+	aead, err := e.aead()
 	if err != nil {
 		return nil, err
 	}
@@ -185,15 +207,39 @@ func (e *E2EEEscrow) DecryptContent(convID uint, ck []byte, envelope string) (st
 // DecryptMessageIfNeeded 管理端展示消息用：若 content 是 enc1. 密文，尝试用托管
 // 会话密钥解密并替换；解密失败保留密文原文（不使整页报错）。
 func (e *E2EEEscrow) DecryptMessageIfNeeded(convID uint, content *string) {
-	if e == nil || content == nil || !strings.HasPrefix(*content, "enc1.") {
+	if content == nil {
+		return
+	}
+	e.DecryptMessagesIfNeeded(convID, []*string{content})
+}
+
+// DecryptMessagesIfNeeded 批量解密同一会话的消息：整页只读取并解封一次会话密钥，
+// 避免逐条查库 + 解封（后台消息列表最多 100 条/页）。
+func (e *E2EEEscrow) DecryptMessagesIfNeeded(convID uint, contents []*string) {
+	if e == nil || len(contents) == 0 {
+		return
+	}
+	need := false
+	for _, content := range contents {
+		if content != nil && strings.HasPrefix(*content, "enc1.") {
+			need = true
+			break
+		}
+	}
+	if !need {
 		return
 	}
 	ck, ok, err := e.ConvKey(convID)
 	if err != nil || !ok {
 		return
 	}
-	if plain, err := e.DecryptContent(convID, ck, *content); err == nil {
-		*content = plain
+	for _, content := range contents {
+		if content == nil || !strings.HasPrefix(*content, "enc1.") {
+			continue
+		}
+		if plain, err := e.DecryptContent(convID, ck, *content); err == nil {
+			*content = plain
+		}
 	}
 }
 

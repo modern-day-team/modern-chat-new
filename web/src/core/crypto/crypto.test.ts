@@ -1,10 +1,14 @@
-import { describe, it, expect } from 'vitest'
-import {
-  bytesToBase64Url, base64UrlToBytes, utf8Encode, utf8Decode, concatBytes,
-} from './encoding'
+import { describe, it, expect, vi } from 'vitest'
+import { bytesToBase64Url, base64UrlToBytes, utf8Encode, utf8Decode, concatBytes } from './encoding'
 import { generateIdentityKey, publicKeyOf, backupIdentity, restoreIdentity } from './identity'
 import { generateConversationKey, wrapConversationKey, unwrapConversationKey } from './conversation'
-import { encryptContent, decryptContent, isEncrypted, ENC_PREFIX } from './message'
+import {
+  encryptContent,
+  decryptContent,
+  isEncrypted,
+  ENC_PREFIX,
+  clearCryptoKeyCache,
+} from './message'
 
 describe('encoding', () => {
   it('base64url 往返保留任意字节', () => {
@@ -36,7 +40,9 @@ describe('identity', () => {
     const pair = generateIdentityKey()
     const blob = await backupIdentity(pair.privateKey, 'correct horse battery')
     expect(blob).not.toContain('+')
-    expect(Array.from(await restoreIdentity(blob, 'correct horse battery'))).toEqual(Array.from(pair.privateKey))
+    expect(Array.from(await restoreIdentity(blob, 'correct horse battery'))).toEqual(
+      Array.from(pair.privateKey),
+    )
   })
 
   it('错误口令无法恢复', async () => {
@@ -95,5 +101,20 @@ describe('message envelope', () => {
   it('非信封内容被 isEncrypted 拒绝', () => {
     expect(isEncrypted('普通明文')).toBe(false)
     expect(isEncrypted(123)).toBe(false)
+  })
+
+  it('同一会话密钥重复加解密复用已导入的 CryptoKey', async () => {
+    clearCryptoKeyCache()
+    const ck = generateConversationKey()
+    const spy = vi.spyOn(globalThis.crypto.subtle, 'importKey')
+    try {
+      const enc = await encryptContent('a', ck, 7, 'msg')
+      expect(await decryptContent(enc, ck, 7, 'msg')).toBe('a')
+      await encryptContent('b', ck, 7, 'edit')
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally {
+      spy.mockRestore()
+      clearCryptoKeyCache()
+    }
   })
 })

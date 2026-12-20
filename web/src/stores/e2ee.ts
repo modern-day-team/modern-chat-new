@@ -5,7 +5,12 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { bytesToBase64Url, base64UrlToBytes } from '@/core/crypto/encoding'
-import { decryptContent, encryptContent, isEncrypted } from '@/core/crypto/message'
+import {
+  clearCryptoKeyCache,
+  decryptContent,
+  encryptContent,
+  isEncrypted,
+} from '@/core/crypto/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
 
 const IK_KEY = 'mc_e2ee_ik'
@@ -14,6 +19,7 @@ const IDB_STORE = 'identity'
 
 type IdentityCrypto = typeof import('@/core/crypto/identity')
 type ConversationCrypto = typeof import('@/core/crypto/conversation')
+type ConvKeyInfo = Awaited<ReturnType<typeof e2eeApi.getConvKey>>
 
 let identityCryptoPromise: Promise<IdentityCrypto> | null = null
 let conversationCryptoPromise: Promise<ConversationCrypto> | null = null
@@ -34,15 +40,29 @@ interface LocalIdentityRecord {
 }
 
 function readLocal(key: string): string | null {
-  try { return localStorage.getItem(key) } catch { return null }
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
 }
 function writeLocal(key: string, value: string) {
-  try { localStorage.setItem(key, value) } catch { /* 隐私模式忽略 */ }
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* 隐私模式忽略 */
+  }
 }
 function removeLocal(key: string) {
-  try { localStorage.removeItem(key) } catch { /* 忽略 */ }
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    /* 忽略 */
+  }
 }
-function ckKey(convId: number): string { return `mc_e2ee_ck_${convId}` }
+function ckKey(convId: number): string {
+  return `mc_e2ee_ck_${convId}`
+}
 
 // IndexedDB 只存加密后的身份 blob 与对应公钥；公钥用于解锁后校验，不是秘密。
 function openIdentityDB(): Promise<IDBDatabase | null> {
@@ -51,7 +71,8 @@ function openIdentityDB(): Promise<IDBDatabase | null> {
     const req = indexedDB.open(IDB_NAME, 1)
     req.onupgradeneeded = () => {
       const db = req.result
-      if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE, { keyPath: 'id' })
+      if (!db.objectStoreNames.contains(IDB_STORE))
+        db.createObjectStore(IDB_STORE, { keyPath: 'id' })
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
@@ -69,7 +90,10 @@ async function loadLocalIdentity(): Promise<LocalIdentityRecord | null> {
       resolve(row ?? null)
       db.close()
     }
-    req.onerror = () => { reject(req.error); db.close() }
+    req.onerror = () => {
+      reject(req.error)
+      db.close()
+    }
   })
 }
 
@@ -80,8 +104,14 @@ async function saveLocalIdentity(blob: string, publicKey: string): Promise<void>
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite')
     tx.objectStore(IDB_STORE).put(row)
-    tx.oncomplete = () => { db.close(); resolve() }
-    tx.onerror = () => { db.close(); reject(tx.error) }
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
   })
 }
 
@@ -91,8 +121,14 @@ async function deleteLocalIdentity(): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite')
     tx.objectStore(IDB_STORE).delete('self')
-    tx.oncomplete = () => { db.close(); resolve() }
-    tx.onerror = () => { db.close(); reject(tx.error) }
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
   })
 }
 
@@ -105,6 +141,9 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // mergeServerPage 会逐条触发 decrypt，旧实现会并发发出同样数量的
   // getConvKey 请求。in-flight 只保留到 Promise 落定，失败也允许下一条重试。
   const keyFlights = new Map<number, Promise<boolean>>()
+  // 同一会话的会话信息（开关 + 密钥）请求合并：openConversation 的 refreshEnabled
+  // 与随后解密触发的 ensureKey 共用一次 GET，不再重复拉取。
+  const infoFlights = new Map<number, Promise<ConvKeyInfo>>()
   // 登出/擦除时递增，丢弃仍在途的取钥结果，避免旧账号的会话密钥在
   // 重新登录后回填到同一 convId 的内存缓存。
   let runtimeEpoch = 0
@@ -114,7 +153,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const DECRYPT_RETRY_DELAYS = [100, 250, 450, 650]
   // 限制同时进行的密钥读取/解密，避免大量消息或重复事件堆积任务。
   const MAX_ACTIVE_DECRYPTS = 16
-const MAX_DECRYPT_QUEUE = 1024
+  const MAX_DECRYPT_QUEUE = 1024
   let activeDecrypts = 0
   const decryptQueue: Array<() => void> = []
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
@@ -180,13 +219,31 @@ const MAX_DECRYPT_QUEUE = 1024
     return true
   }
 
+  /** 会话信息（开关 + 托管/兼容密钥）请求合并，同会话并发只发一次。 */
+  function fetchConvInfo(convId: number): Promise<ConvKeyInfo> {
+    const existing = infoFlights.get(convId)
+    if (existing) return existing
+    const flight = e2eeApi.getConvKey(convId)
+    infoFlights.set(convId, flight)
+    const cleanup = () => {
+      if (infoFlights.get(convId) === flight) infoFlights.delete(convId)
+    }
+    void flight.then(cleanup, cleanup)
+    return flight
+  }
+
   /** 检查某会话是否启用 E2EE，并同步本地开关。 */
   async function refreshEnabled(convId: number): Promise<boolean> {
     const epoch = runtimeEpoch
     try {
-      const info = await e2eeApi.getConvKey(convId)
+      const info = await fetchConvInfo(convId)
       if (epoch !== runtimeEpoch) return false
       enabled.value[convId] = info.enabled
+      // 托管密钥顺手写入缓存：随后解密/发送无需再请求一次 getConvKey。
+      if (info.key) {
+        convKeys.value[convId] = info.key
+        writeLocal(ckKey(convId), info.key)
+      }
       return info.enabled
     } catch {
       return false
@@ -209,9 +266,9 @@ const MAX_DECRYPT_QUEUE = 1024
   async function loadKey(convId: number): Promise<boolean> {
     const epoch = runtimeEpoch
 
-    let info: Awaited<ReturnType<typeof e2eeApi.getConvKey>>
+    let info: ConvKeyInfo
     try {
-      info = await e2eeApi.getConvKey(convId)
+      info = await fetchConvInfo(convId)
     } catch {
       return false
     }
@@ -334,7 +391,11 @@ const MAX_DECRYPT_QUEUE = 1024
     return true
   }
 
-  async function encrypt(convId: number, content: string, purpose: 'msg' | 'edit'): Promise<string | null> {
+  async function encrypt(
+    convId: number,
+    content: string,
+    purpose: 'msg' | 'edit',
+  ): Promise<string | null> {
     if (!isEnabled(convId)) return null
     const ok = await ensureKey(convId)
     if (!ok || !convKeys.value[convId]) return null
@@ -374,7 +435,7 @@ const MAX_DECRYPT_QUEUE = 1024
   }
 
   async function takeDecryptSlot(signal: AbortSignal): Promise<(() => void) | null | 'busy'> {
-  if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return 'busy'
+    if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return 'busy'
     if (signal.aborted) return null
     if (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
       activeDecrypts += 1
@@ -403,7 +464,7 @@ const MAX_DECRYPT_QUEUE = 1024
   function waitForDecryptRetry(ms: number, epoch: number, signal: AbortSignal): Promise<void> {
     if (epoch !== runtimeEpoch || signal.aborted) return Promise.resolve()
     return new Promise<void>((resolve) => {
-            const finish = () => {
+      const finish = () => {
         clearTimeout(timer)
         signal.removeEventListener('abort', finish)
         resolve()
@@ -413,36 +474,39 @@ const MAX_DECRYPT_QUEUE = 1024
     })
   }
 
-  function withDecryptAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<{ aborted: true; settled: Promise<T> } | { aborted: false; value: T }> {
-  if (signal.aborted) return Promise.resolve({ aborted: true, settled: promise })
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener('abort', onAbort)
-      resolve({ aborted: true, settled: promise })
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    promise.then(
-      (value) => {
+  function withDecryptAbort<T>(
+    promise: Promise<T>,
+    signal: AbortSignal,
+  ): Promise<{ aborted: true; settled: Promise<T> } | { aborted: false; value: T }> {
+    if (signal.aborted) return Promise.resolve({ aborted: true, settled: promise })
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
         signal.removeEventListener('abort', onAbort)
-        resolve({ aborted: false, value })
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort)
-        reject(error)
-      },
-    )
-  })
-}
+        resolve({ aborted: true, settled: promise })
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve({ aborted: false, value })
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        },
+      )
+    })
+  }
 
-async function decrypt(
+  async function decrypt(
     convId: number,
     content: string,
     purpose: 'msg' | 'edit',
     options?: { signal?: AbortSignal },
   ): Promise<string | null> {
     if (!isEncrypted(content)) return null
-    // Key fetch / account unlock can finish a little after a message arrives.
-    // arrives. Retry briefly instead of flashing "无法解密" onto the message.
+    // 取钥 / 账号解锁可能比消息到达晚几毫秒：短退避重试，
+    // 避免首次失败就把「无法解密」闪到消息上。
     const epoch = runtimeEpoch
     const linked = linkDecryptSignal(options?.signal)
     const signal = linked.signal
@@ -450,51 +514,52 @@ async function decrypt(
       for (let attempt = 0; attempt <= DECRYPT_RETRY_DELAYS.length; attempt += 1) {
         if (epoch !== runtimeEpoch || signal.aborted) return null
         const releaseResult = await takeDecryptSlot(signal)
-      if (releaseResult === 'busy') {
-        await waitForDecryptRetry(50, epoch, signal)
-        attempt--
-        continue
-      }
-      if (!releaseResult) return null
-      const release = releaseResult
-      let releaseDeferred = false
+        if (releaseResult === 'busy') {
+          await waitForDecryptRetry(50, epoch, signal)
+          attempt -= 1
+          continue
+        }
+        if (!releaseResult) return null
+        const release = releaseResult
+        let releaseDeferred = false
         try {
           if (epoch !== runtimeEpoch || signal.aborted) return null
           const keyResult = await withDecryptAbort(ensureKey(convId), signal)
-        if (keyResult.aborted) {
-          releaseDeferred = true
-          void keyResult.settled.then(() => release(), () => release())
-          return null
-        }
-        const ok = keyResult.value
+          if (keyResult.aborted) {
+            releaseDeferred = true
+            void keyResult.settled.then(
+              () => release(),
+              () => release(),
+            )
+            return null
+          }
+          const ok = keyResult.value
           if (epoch !== runtimeEpoch || signal.aborted) return null
           if (ok && convKeys.value[convId]) {
             const plainResult = await withDecryptAbort(
-            decryptContent(
-              content,
-              base64UrlToBytes(convKeys.value[convId]),
-              convId,
-              purpose,
-            ),
-            signal,
-          )
-          if (plainResult.aborted) {
-            releaseDeferred = true
-            void plainResult.settled.then(() => release(), () => release())
-            return null
-          }
-          const plain = plainResult.value
+              decryptContent(content, base64UrlToBytes(convKeys.value[convId]), convId, purpose),
+              signal,
+            )
+            if (plainResult.aborted) {
+              releaseDeferred = true
+              void plainResult.settled.then(
+                () => release(),
+                () => release(),
+              )
+              return null
+            }
+            const plain = plainResult.value
             return epoch === runtimeEpoch && !signal.aborted ? plain : null
           }
         } catch {
-          // Transient fetch or storage failure: wait and retry the same key.
+          // 取钥或存储暂时失败：等待后重试同一把密钥。
         } finally {
-        if (!releaseDeferred) release()
-      }
-    const retryDelay = DECRYPT_RETRY_DELAYS[attempt]
-    if (retryDelay !== undefined) {
-      await waitForDecryptRetry(retryDelay, epoch, signal)
-    }
+          if (!releaseDeferred) release()
+        }
+        const retryDelay = DECRYPT_RETRY_DELAYS[attempt]
+        if (retryDelay !== undefined) {
+          await waitForDecryptRetry(retryDelay, epoch, signal)
+        }
       }
       return null
     } finally {
@@ -505,7 +570,11 @@ async function decrypt(
   /** 上报加密会话媒体引用，防 GC 误删。 */
   async function protectURLs(convId: number, urls: string[]): Promise<void> {
     if (!isEnabled(convId) || !urls.length) return
-    try { await e2eeApi.addProtectedURLs(convId, urls) } catch { /* 不影响发送 */ }
+    try {
+      await e2eeApi.addProtectedURLs(convId, urls)
+    } catch {
+      /* 不影响发送 */
+    }
   }
 
   /** 登出清理全部内存密钥（本机加密 blob 保留，下次登录解锁）。 */
@@ -517,6 +586,8 @@ async function decrypt(
     convKeys.value = {}
     enabled.value = {}
     keyFlights.clear()
+    infoFlights.clear()
+    clearCryptoKeyCache()
   }
 
   /** 彻底清除本机身份与所有会话密钥（危险操作）。 */
@@ -529,10 +600,23 @@ async function decrypt(
   }
 
   return {
-    identity, hasIdentity, hasLocalIdentity, isEnabled,
-    createIdentity, restoreFromBackup, unlockLocal,
-    refreshEnabled, applyRemoteState, ensureKey,
-    enable, disable, redistribute, encrypt, decrypt, protectURLs,
-    resetRuntime, wipeLocal,
+    identity,
+    hasIdentity,
+    hasLocalIdentity,
+    isEnabled,
+    createIdentity,
+    restoreFromBackup,
+    unlockLocal,
+    refreshEnabled,
+    applyRemoteState,
+    ensureKey,
+    enable,
+    disable,
+    redistribute,
+    encrypt,
+    decrypt,
+    protectURLs,
+    resetRuntime,
+    wipeLocal,
   }
 })

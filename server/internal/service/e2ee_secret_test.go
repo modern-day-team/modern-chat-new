@@ -66,6 +66,37 @@ func TestE2EEEscrowGlobalEnabledDefaultsTrue(t *testing.T) {
 	}
 }
 
+func TestE2EEEscrowDecryptMessagesSafeWithoutStore(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "")
+	plain := "普通明文"
+	cipher := "enc1.AAAA"
+	contents := []*string{nil, &plain, &cipher}
+	// 未注入存储时 ConvKey 返回 (nil,false,nil)：不应 panic，也不应改写任何内容。
+	e.DecryptMessagesIfNeeded(1, contents)
+	if plain != "普通明文" || cipher != "enc1.AAAA" {
+		t.Fatalf("contents changed unexpectedly: %q / %q", plain, cipher)
+	}
+	e.DecryptMessageIfNeeded(1, nil)
+}
+
+func TestE2EEEscrowMasterKeyCache(t *testing.T) {
+	e := NewE2EEEscrow(nil, nil, "", "0123456789abcdef0123456789abcdef")
+	first, err := e.masterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := e.masterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("masterKey cache returned different keys")
+	}
+	if _, err := e.aead(); err != nil {
+		t.Fatalf("aead cache failed: %v", err)
+	}
+}
+
 func TestE2EEEscrowDecryptContent(t *testing.T) {
 	e := newTestEscrow(t)
 	ck := make([]byte, 32)
