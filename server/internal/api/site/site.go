@@ -159,6 +159,8 @@ func (h *SiteHandler) build() ([]byte, string, error) {
 		"uploadRelayFallback": ops.AllowRelayFallback,
 		// 只暴露开关，TURN 凭据绝不进公开接口（需登录的 /api/call/config 才下发）
 		"call": gin.H{"enabled": ops.CallEnabled},
+		// 端到端加密全局开关：前端轮询据此同步在线会话的收发加密态
+		"e2eeEnabled": ops.E2EEEnabled,
 	})
 	if err != nil {
 		return nil, "", err

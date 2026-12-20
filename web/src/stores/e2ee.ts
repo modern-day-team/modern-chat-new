@@ -183,6 +183,11 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const decryptQueue: Array<() => void> = []
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
   const enabled = ref<Record<number, boolean>>({})
+  // 管理端全局开关（/api/site 轮询同步）；关闭后所有会话按明文收发，但已缓存密钥仍可用于解密历史。
+  const globalEnabled = ref(true)
+  function setGlobalEnabled(next: boolean): void {
+    globalEnabled.value = next !== false
+  }
 
   const hasIdentity = computed(() => !!identity.value)
 
@@ -281,7 +286,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (!stateEnabled) forgetKey(convId)
   }
 
-  const isEnabled = (convId: number) => !!enabled.value[convId]
+  const isEnabled = (convId: number) => globalEnabled.value && !!enabled.value[convId]
 
   /**
    * 为某会话准备密钥：从服务端取我的会话密钥封装并用身份私钥解开；
@@ -585,6 +590,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     hasIdentity,
     hasLocalIdentity,
     isEnabled,
+    setGlobalEnabled,
     createIdentity,
     restoreFromBackup,
     unlockLocal,

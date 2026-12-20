@@ -147,6 +147,25 @@ describe('E2EE 取钥并发合并', () => {
     expect(result).toBe('slot check')
   })
 
+  it('全局开关关闭后 isEnabled 返回 false，重新开启后恢复', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    expect(store.isEnabled(3)).toBe(true)
+    const enc = await store.encrypt(3, 'x', 'msg')
+    expect(enc).toBeTruthy()
+
+    store.setGlobalEnabled(false)
+    expect(store.isEnabled(3)).toBe(false)
+    expect(await store.encrypt(3, 'x', 'msg')).toBeNull()
+    // 已缓存密钥仍保留用于解密历史密文
+    expect(await store.decrypt(3, enc!, 'msg')).toBe('x')
+
+    store.setGlobalEnabled(true)
+    expect(store.isEnabled(3)).toBe(true)
+  })
+
   it('refreshEnabled 与 ensureKey 并发时共用同一请求', async () => {
     let resolveInfo!: (value: { enabled: boolean; found: boolean; key: string }) => void
     mocks.getConvKey.mockReturnValue(

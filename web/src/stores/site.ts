@@ -2,6 +2,7 @@ import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { siteApi, type SiteConfig } from '@/core/network/endpoints'
+import { useE2EEStore } from './e2ee'
 
 /**
  * 站点公开配置（GET /api/site，免登录）。
@@ -32,6 +33,8 @@ export const useSiteStore = defineStore('site', () => {
     uploadRelayFallback: false,
     // 保守默认：站点配置未拉回前不显示通话入口，拉回后按站长设置纠正
     call: { enabled: false },
+    // 与后端默认一致：全局开启 E2EE；拉回配置后按站长开关纠正
+    e2eeEnabled: true,
   })
   const loaded = ref(false)
   /** 上次成功响应的 ETag：轮询带上 If-None-Match，未变化时服务端回 304 */
@@ -59,6 +62,8 @@ export const useSiteStore = defineStore('site', () => {
           (k) => k !== 'call' && next[k] !== prev[k],
         )
       if (changed) config.value = next
+      // 全局加密开关随时同步到 E2EE store，已打开会话不再继续发密文/明文
+      useE2EEStore().setGlobalEnabled(next.e2eeEnabled !== false)
       loaded.value = true
       // 标题统一由 App.vue 维护（要叠加未读数，这里直接写会被 30 秒轮询覆盖）
     } catch {
