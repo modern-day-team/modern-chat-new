@@ -1,5 +1,5 @@
 import { ApiError, http, rawFetch } from '../http'
-import { seg } from './paths'
+import { pathOf } from './paths'
 import type { AdminAuditsPage, AdminBootState, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateSettings, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
 import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } from '@/types/proto'
 
@@ -114,7 +114,7 @@ export const adminApi = {
   updateJobs: (limit = 20) =>
     http.get<{ jobs: AdminUpdateJob[] }>('/admin/update/jobs', { limit }),
   updateJobLog: (id: string, before = 0, limit = 30) =>
-    http.get<AdminUpdateLogWindow>('/admin/update/jobs' + seg(id) + '/log', { before, limit }),
+    http.get<AdminUpdateLogWindow>(pathOf('/admin/update/jobs', [id, 'log']), { before, limit }),
   /** 实时源码编译更新：启用需当前登录密码（仅站长） */
   updateWatchEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
@@ -164,7 +164,7 @@ export const adminApi = {
     toggle: (id: string | number, enabled: boolean) =>
       http.patch<ServerPluginRow>(`/admin/server-plugins/${encodeURIComponent(String(id))}`, { enabled }),
     remove: (id: string | number) =>
-      http.delete<{ ok: true }>('/admin/server-plugins' + seg(id)),
+      http.delete<{ ok: true }>(pathOf('/admin/server-plugins', [id])),
   },
 }
 

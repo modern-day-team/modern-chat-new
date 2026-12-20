@@ -1,5 +1,5 @@
 import { ApiError, http, rawFetch } from '../http'
-import { seg } from './paths'
+import { pathOf } from './paths'
 import type { AIMessage, ServerPluginPage } from './types'
 import type { Plugin } from '@/types/proto'
 
@@ -54,7 +54,7 @@ export const pluginApi = {
       }
     }),
   setEnabled: (id: number, enabled: boolean) => http.patch<Plugin>(`/plugins/${id}`, { enabled }),
-  remove: (id: number) => http.delete<{ ok: true }>('/plugins' + seg(id)),
+  remove: (id: number) => http.delete<{ ok: true }>(pathOf('/plugins', [id])),
 }
 
 /**
@@ -67,7 +67,7 @@ export const pluginDataApi = {
   set: (pluginId: number, key: string, value: string) =>
     http.put<{ ok: true }>(`/plugins/${pluginId}/data`, { key, value }),
   remove: (pluginId: number, key: string) =>
-    http.delete<{ ok: true }>('/plugins' + seg(pluginId) + '/data?key=' + encodeURIComponent(key)),
+    http.delete<{ ok: true }>(pathOf('/plugins', [pluginId, 'data'], { key })),
   keys: (pluginId: number) => http.get<{ keys: string[] }>(`/plugins/${pluginId}/data/keys`),
 }
 

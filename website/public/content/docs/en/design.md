@@ -1158,7 +1158,7 @@ Goals: one responsibility per file (target ≤ 800 lines for new code), one impl
 - **Phase 3 (directory convergence + admin split)**: end the `features/` dual-track by either migrating `components/chat/*` into `features/chat/` or revising the guide to drop `features/`; then split `AdminView` per tab following the existing `AdminSettingsPanel` / `AdminGroupsPanel` precedent.
 - **Phase 4 (backend registries and response helpers)**: split `router.go` into per-domain registrars with an unchanged route count; converge raw `c.JSON(gin.H{...})` onto `httpx`.
 
-Each phase ships as its own branch and PR, so a phase can be reverted alone; no opportunistic refactoring across phases.
+Each phase lands as a separate commit unit (consecutive commits on one branch, or its own branch and PR — the latter while the previous phase's PR is still open), so any phase can be reverted alone; no opportunistic refactoring across phases.
 
 ### 14.5 Phase 1 log (2026-12-21)
 

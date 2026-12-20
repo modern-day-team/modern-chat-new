@@ -1,5 +1,5 @@
 import { http } from '../http'
-import { seg } from './paths'
+import { pathOf } from './paths'
 import type { ConversationFile, InviteInfo, MessagesPage, Sticker } from './types'
 import type { Conversation, ConversationMember, FavoriteItem, SearchHit } from '@/types/proto'
 
@@ -7,7 +7,7 @@ import type { Conversation, ConversationMember, FavoriteItem, SearchHit } from '
 export const stickerApi = {
   list: () => http.get<Sticker[]>('/stickers'),
   add: (url: string) => http.post<Sticker>('/stickers', { url }),
-  remove: (id: number) => http.delete<{ ok: true }>('/stickers' + seg(id)),
+  remove: (id: number) => http.delete<{ ok: true }>(pathOf('/stickers', [id])),
 }
 
 /** 图片 / 语音 / 视频上传：先传文件拿到 URL，再发消息（消息里只存 URL） */
@@ -62,7 +62,7 @@ export const convApi = {
   files: (convId: number) => http.get<ConversationFile[]>(`/conversations/${convId}/files`),
   addFile: (convId: number, f: { name: string; url: string; size: number }) =>
     http.post<ConversationFile>(`/conversations/${convId}/files`, f),
-  removeFile: (id: number) => http.delete<{ ok: true }>('/files' + seg(id)),
+  removeFile: (id: number) => http.delete<{ ok: true }>(pathOf('/files', [id])),
 
   /** 群公告（仅群主）；空串表示撤销 */
   setAnnouncement: (convId: number, content: string) =>
@@ -75,7 +75,7 @@ export const convApi = {
       prefs,
     ),
   /** 从自己的会话列表移除（不退出群、不删除消息） */
-  remove: (convId: number) => http.delete<{ ok: true }>('/conversations' + seg(convId)),
+  remove: (convId: number) => http.delete<{ ok: true }>(pathOf('/conversations', [convId])),
   /** 清空我在该会话的聊天记录 */
   clear: (convId: number, upToId?: number) =>
     http.post<{ ok: true; clearedBeforeId: number }>(`/conversations/${convId}/clear`, { upToId }),
@@ -93,7 +93,7 @@ export const convApi = {
     http.post<{ ok: true }>(`/conversations/${convId}/transfer`, { userId }),
   /** 仅自己删除：只从当前账号的聊天记录移除，对方仍可见 */
   deleteMessage: (convId: number, messageId: number) =>
-    http.delete<{ ok: true }>('/conversations' + seg(convId) + '/messages' + seg(messageId)),
+    http.delete<{ ok: true }>(pathOf('/conversations', [convId, 'messages', messageId])),
 }
 
 // ===== Web Push =====
@@ -104,7 +104,7 @@ export const pushApi = {
   subscribe: (s: { endpoint: string; p256dh: string; auth: string }) =>
     http.post<{ ok: true }>('/push/subscribe', s),
   unsubscribe: (endpoint: string) =>
-    http.delete<{ ok: true }>('/push/subscribe?endpoint=' + encodeURIComponent(endpoint)),
+    http.delete<{ ok: true }>(pathOf('/push/subscribe', { endpoint })),
 }
 
 export const inviteApi = {
@@ -155,7 +155,7 @@ export const favoriteApi = {
   // isFavorited 会恒为 false，右键菜单显示「收藏」其实早已收藏过
   list: (limit = 200) => http.get<FavoriteItem[]>('/favorites', { limit }),
   add: (messageId: number) => http.post<{ ok: true }>(`/messages/${messageId}/favorite`),
-  remove: (messageId: number) => http.delete<{ ok: true }>('/messages' + seg(messageId) + '/favorite'),
+  remove: (messageId: number) => http.delete<{ ok: true }>(pathOf('/messages', [messageId, 'favorite'])),
 }
 
 // ===== 治理（举报 / 管理员删除违规消息） =====
