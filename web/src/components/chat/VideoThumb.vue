@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useAppI18n } from '@/composables/useAppI18n'
 import { captureVideoPoster } from '@/composables/videoPoster'
+import { MAX_POSTER_CACHE, posterCache } from '@/composables/videoPosterCache'
 import { useVideoPreview } from '@/composables/videoPreview'
 
 /**
@@ -21,8 +22,6 @@ const props = withDefaults(
 const { t } = useAppI18n()
 const { openVideoPreview } = useVideoPreview()
 
-const MAX_POSTER_CACHE = 60
-const posterCache = new Map<string, string>()
 
 const root = ref<HTMLButtonElement | null>(null)
 const poster = ref('')
