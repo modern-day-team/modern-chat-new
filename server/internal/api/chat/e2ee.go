@@ -228,11 +228,16 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	}
 	resp := gin.H{"enabled": enabled, "found": false}
 	// 方案 A：服务端托管会话密钥，成员登录后可直接取回（无需口令身份与成员间封装）。
-	if enabled && h.escrow != nil {
-		if ck, err := h.escrow.EnsureConvKey(convID); err == nil {
+	// 关闭会话/全局加密后仍下发已有的托管 CK（只读不生成），供换设备解密历史密文。
+	if h.escrow != nil {
+		if enabled {
+			if ck, err := h.escrow.EnsureConvKey(convID); err == nil {
+				resp["key"] = base64.RawURLEncoding.EncodeToString(ck)
+			} else {
+				slog.Warn("e2ee escrow ensure key failed", "conv", convID, "err", err.Error())
+			}
+		} else if ck, ok, err := h.escrow.ConvKey(convID); err == nil && ok {
 			resp["key"] = base64.RawURLEncoding.EncodeToString(ck)
-		} else {
-			slog.Warn("e2ee escrow ensure key failed", "conv", convID, "err", err.Error())
 		}
 	}
 	if row == nil {
