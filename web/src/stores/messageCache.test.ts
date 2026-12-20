@@ -27,6 +27,25 @@ function makeMsg(id: number, content = `m${id}`): Message {
   }
 }
 
+function readRawRecord(key: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 2)
+    request.onsuccess = () => {
+      const db = request.result
+      const get = db.transaction(STORE, 'readonly').objectStore(STORE).get(key)
+      get.onsuccess = () => {
+        db.close()
+        resolve(get.result)
+      }
+      get.onerror = () => {
+        db.close()
+        reject(get.error)
+      }
+    }
+    request.onerror = () => reject(request.error)
+  })
+}
+
 function countRecords(): Promise<number> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 2)
@@ -84,7 +103,8 @@ describe('消息本地缓存', () => {
     const saving = saveCachedMessages('u:1', 10, [makeMsg(5)], false)
     const clearing = clearMessageCache()
     await Promise.all([saving, clearing])
-    expect(await countRecords()).toBe(0)
+    // 两种完成顺序都不得留下明文：save 先完成会被 clear 清掉，clear 先完成则 save 因 epoch 失配被丢弃
+    expect(await readRawRecord('u:1:10')).toBeUndefined()
 
     // clear 完成后正常写入仍生效
     await saveCachedMessages('u:1', 10, [makeMsg(6)], false)
@@ -115,6 +135,19 @@ describe('消息本地缓存', () => {
     const mod = await import('./messageCache')
     // 旧库数据不继承（v1 无 keyPath 兼容），但新的读写正常
     expect(await mod.loadCachedMessages('u:1', 1)).toBeNull()
+    // 升级后 store 已按新 keyPath 重建，旧 v1 记录不残留
+    expect(await countRecords()).toBe(0)
+    const keyPath = await new Promise<IDBValidKey | string | string[] | null>((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME, 2)
+      request.onsuccess = () => {
+        const db = request.result
+        const tx = db.transaction(STORE, 'readonly')
+        resolve(tx.objectStore(STORE).keyPath)
+        db.close()
+      }
+      request.onerror = () => reject(request.error)
+    })
+    expect(keyPath).toBe('key')
     await mod.saveCachedMessages('u:1', 1, [makeMsg(9)], false)
     const got = await mod.loadCachedMessages('u:1', 1)
     expect(got?.messages.map((m) => m.id)).toEqual([9])

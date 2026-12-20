@@ -45,4 +45,23 @@ describe('消息缓存队列', () => {
     expect(writes).toEqual(['u:1:1', 'u:1:2'])
     vi.useRealTimers()
   })
+
+  it('单个条目写入异常不影响其它条目', () => {
+    vi.useFakeTimers()
+    const writes: string[] = []
+    const queue = createMessageCacheQueue({
+      currentScope: () => 'u:1',
+      write: (_s, id) => {
+        if (id === 1) throw new Error('boom')
+        writes.push(String(id))
+      },
+      delayMs: 10,
+    })
+
+    queue.schedule(1)
+    queue.schedule(2)
+    expect(() => vi.advanceTimersByTime(20)).not.toThrow()
+    expect(writes).toEqual(['2'])
+    vi.useRealTimers()
+  })
 })
