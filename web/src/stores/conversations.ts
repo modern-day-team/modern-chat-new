@@ -134,7 +134,7 @@ export const useConversationsStore = defineStore('conversations', () => {
 
     // 消息本地缓存（IndexedDB）：落库/解密后防抖写入，刷新后直接读本地，不再重复向服务器拉取与解密
   let persistTimer: ReturnType<typeof setTimeout> | undefined
-  const dirtyCacheConvs = new Set<number>()
+  const dirtyCacheConvs = new Map<number, string>()
 
   const DECRYPT_PENDING_TEXT = '正在解密…'
   function cacheScope(): string {
@@ -143,12 +143,11 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   function flushCachedMessages() {
     persistTimer = undefined
-    const scope = cacheScope()
-    for (const id of dirtyCacheConvs) {
+    for (const [id, scope] of dirtyCacheConvs) {
       if (!loadedFirstPageByConv[id]) continue
       const list = messagesByConv[id] ?? []
       const cacheable = list
-        .filter((m) => !m.pending)
+        .filter((m) => !m.pending && !(m.decrypting && !m.cipherContent))
         .map((m) =>
           m.decrypting && m.cipherContent ? { ...m, content: m.cipherContent, decrypting: false } : m,
         )
@@ -158,7 +157,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   function schedulePersistMessages(convId: number) {
-    dirtyCacheConvs.add(convId)
+    dirtyCacheConvs.set(convId, cacheScope())
     if (persistTimer !== undefined) return
     persistTimer = setTimeout(flushCachedMessages, 400)
   }
@@ -1254,8 +1253,10 @@ function indexMsg(convId: number, m: Message | undefined) {
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
   function applyPlainToMessage(msg: Message, plain: string): void {
     if (plain === DECRYPT_PENDING_TEXT) {
-      if (!msg.cipherContent && isCipher(msg.content)) msg.cipherContent = msg.content
-      msg.decrypting = true
+      if (isCipher(msg.content)) {
+        if (!msg.cipherContent) msg.cipherContent = msg.content
+        msg.decrypting = true
+      }
     } else {
       msg.decrypting = false
     }
