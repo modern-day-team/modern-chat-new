@@ -43,3 +43,38 @@ export function insertConversationOrder(ordered: Conversation[], conv: Conversat
   }
   ordered.splice(low, 0, conv)
 }
+
+/**
+ * 会话是否已经在正确位置：数组本身有序，所以只需比较左右邻居。
+ *
+ * 用于跳过「消息到达但顺序没变」的情况——这是绝大多数帧（活跃会话通常已在顶部或
+ * 位置稳定）。旧实现每次都 `slice()` 出新数组再赋值，等于每条消息都让侧栏 v-for
+ * 拿到新数组、整表 diff 一遍。
+ */
+export function isConversationInPlace(ordered: readonly Conversation[], conv: Conversation): boolean {
+  if (conv.type === 3) return true // 系统会话不进侧栏顺序
+  const index = ordered.findIndex((item) => item.id === conv.id)
+  if (index < 0) return false
+
+  const prev = ordered[index - 1]
+  if (prev && compareConversationOrder(prev, conv) > 0) return false
+  const next = ordered[index + 1]
+  if (next && compareConversationOrder(conv, next) > 0) return false
+  return true
+}
+
+/**
+ * 需要移动时返回重排后的新数组，顺序未变返回 `null`。
+ *
+ * 与「每次 slice + insert + 赋值」语义等价，但顺序未变时不产生新数组，
+ * 调用方据此跳过赋值，侧栏也就不必为每条消息做一次整表 diff。
+ */
+export function reorderConversationList(
+  ordered: readonly Conversation[],
+  conv: Conversation,
+): Conversation[] | null {
+  if (isConversationInPlace(ordered, conv)) return null
+  const next = ordered.slice()
+  insertConversationOrder(next, conv)
+  return next
+}

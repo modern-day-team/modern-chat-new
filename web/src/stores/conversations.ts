@@ -29,7 +29,7 @@ import {
   isMediaMsgType,
   recallNoticeVisible,
 } from '@/components/chat/messageRules'
-import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
+import { reorderConversationList, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
 import {
   clearMessageCache,
@@ -237,8 +237,10 @@ export const useConversationsStore = defineStore('conversations', () => {
   function reorderConversation(convId: number) {
     const conv = convById(convId)
     if (!conv) return
-    const next = orderedConversations.value.slice()
-    insertConversationOrder(next, conv)
+    // 顺序没变时返回 null：不复制数组、不触发侧栏整表 diff。
+    // 活跃会话通常已在顶部，绝大多数消息帧都属于这种情况。
+    const next = reorderConversationList(orderedConversations.value, conv)
+    if (!next) return
     orderedConversations.value = next
   }
 

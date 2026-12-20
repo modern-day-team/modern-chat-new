@@ -1183,6 +1183,12 @@ Each phase lands as a separate commit unit (consecutive commits on one branch, o
   - 800 cached + 1 optimistic confirmation (every send): 0.076ms → 0.011ms, **6.84x**
   (8.37x / 8.74x before the invariant guard; the guard spends roughly 1.3x more time so that no write path can lose messages by breaking the order.)
 - **Unchanged**: E2EE decryption backfill, conversation preview backfill, cache persistence cadence and the `hasMore` decision keep their exact semantics; only ordering and index maintenance changed.
+**Frontend sidebar ordering (`stores/conversationOrder.ts`)**
+
+- **Problem**: every message went through `reorderConversation`, which `slice()`d the ordered array, inserted the conversation and assigned it back to the `shallowRef`. An active conversation is usually already at the top or in a stable slot, so each message swapped in a fresh array and made the sidebar v-for re-diff the whole list (500 conversations in a busy account).
+- **Change**: new `isConversationInPlace` / `reorderConversationList` — the array is already sorted, so comparing the two neighbours is enough to know the position did not change; in that case `null` is returned and the store **neither copies nor assigns**, so Vue never sees a new array. Only a real move copies and reorders, keeping untouched conversation references stable so row components can skip updates. System conversations (type 3) count as in place.
+- **Benchmark** (`conversationOrder.test.ts`, 500 conversations, 1000 consecutive frames without a move): 1.8µs → 0.2µs per frame, **8.1x**; a deterministic case also asserts that 100 frames all return `null`, i.e. zero array replacements and zero full-list diffs.
+
 **Frontend local message search (`stores/localSearch.ts`)**
 
 - **Problem**: search runs on every keystroke. The old loop called `content.toLowerCase()` per message — 20k messages × 5 keystrokes means 100k temporary strings on the main thread. Worse, a single-conversation search still called `loadAllCachedMessages()` and `getAll()`-ed the whole IndexedDB cache before filtering by prefix (tens of thousands of messages deserialized, with a `readwrite` transaction blocking cache writes).
