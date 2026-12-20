@@ -17,3 +17,18 @@ func TestDecodePublicKey(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeProtectedURLs(t *testing.T) {
+	got := sanitizeProtectedURLs([]string{
+		"/uploads/a/b.png",
+		"/uploads/a/b.png",
+		"/uploads/../etc/passwd",
+		"/uploads//x.png",
+		"https://evil.example/x.png",
+		"/uploads/c.mp4",
+		"/uploads/" + string(make([]byte, 600)),
+	})
+	if len(got) != 2 || got[0] != "/uploads/a/b.png" || got[1] != "/uploads/c.mp4" {
+		t.Fatalf("unexpected sanitize result: %#v", got)
+	}
+}

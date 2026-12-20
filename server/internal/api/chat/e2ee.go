@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -293,6 +294,26 @@ func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "enabled": req.Enabled})
 }
 
+// protectedURLRe 只接受规范化的 /uploads/ 路径（禁止 ..、双斜杠、外链）。
+var protectedURLRe = regexp.MustCompile(`^/uploads/[A-Za-z0-9._~%/-]+$`)
+
+// sanitizeProtectedURLs 去重并过滤不合法的媒体 URL（单次最多 100 个）。
+func sanitizeProtectedURLs(urls []string) []string {
+	seen := make(map[string]bool, len(urls))
+	clean := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if len(u) > 512 || !protectedURLRe.MatchString(u) || strings.Contains(u, "..") || strings.Contains(u, "//") {
+			continue
+		}
+		if seen[u] {
+			continue
+		}
+		seen[u] = true
+		clean = append(clean, u)
+	}
+	return clean
+}
+
 // PutProtectedURLs 上报加密会话引用的媒体 URL，加入 GC 保护集。
 func (h *E2EEHandler) PutProtectedURLs(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
@@ -309,12 +330,7 @@ func (h *E2EEHandler) PutProtectedURLs(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "urls 数量不合法")
 		return
 	}
-	clean := make([]string, 0, len(req.URLs))
-	for _, u := range req.URLs {
-		if strings.HasPrefix(u, "/uploads/") && !strings.Contains(u, "..") && len(u) <= 512 {
-			clean = append(clean, u)
-		}
-	}
+	clean := sanitizeProtectedURLs(req.URLs)
 	if err := h.e2ee.AddProtectedURLs(convID, clean); err != nil {
 		httpx.Internal(c, err)
 		return

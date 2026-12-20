@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -205,10 +206,35 @@ func (h *OpsHandler) referencedUploads() (map[string]bool, error) {
 		// 保护集读取失败时必须中止引用收集：否则 GC 会把仍在使用的 E2EE 密文媒体当孤儿误删。
 		return nil, err
 	}
+	// 文件已不存在的保护项直接清理，避免表随历史 URL 无限增长（旧上传 URL 不再复用）。
+	root := service.UploadsDir(h.cfg.DataDir)
+	stale := make([]string, 0)
 	for _, u := range protected {
-		out[u] = true
+		if protectedUploadExists(root, u) {
+			out[u] = true
+		} else {
+			stale = append(stale, u)
+		}
+	}
+	if len(stale) > 0 {
+		if err := h.db.Where("url IN ?", stale).Delete(&model.E2EEProtectedURL{}).Error; err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
+}
+
+// protectedUploadExists 校验保护集中的 URL 对应本地文件是否仍存在。
+func protectedUploadExists(root, u string) bool {
+	if !strings.HasPrefix(u, "/uploads/") || strings.Contains(u, "..") {
+		return false
+	}
+	rel := strings.TrimPrefix(u, "/uploads/")
+	if rel == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil && !info.IsDir()
 }
 
 // uploadRefRe 从任意文本（含 chatcard JSON）中抽取 /uploads/ 文件路径。
