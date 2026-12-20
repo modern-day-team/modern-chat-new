@@ -174,6 +174,17 @@ describe('E2EE 取钥并发合并', () => {
     expect(store.isEnabled(3)).toBe(true)
   })
 
+  it('历史优先级解密路径可用', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    const enc = await store.encrypt(3, 'history path', 'msg')
+    await expect(store.decrypt(3, enc!, 'msg', { priority: 'history' })).resolves.toBe(
+      'history path',
+    )
+  })
+
   it('密钥已就绪时密文损坏直接失败，不再等待 5 次退避', async () => {
     const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
     mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })

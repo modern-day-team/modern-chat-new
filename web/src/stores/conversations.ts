@@ -1168,6 +1168,10 @@ export const useConversationsStore = defineStore('conversations', () => {
           target.content,
           (plain) => applyPlainToMessage(target, plain),
           target.content,
+          {
+            priority: 'history',
+            dedupeKey: target.id > 0 ? String(target.id) : target.clientMsgId,
+          },
         )
       }
     }
@@ -1273,9 +1277,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     content: string,
     apply: (plain: string) => void,
     fallback: string,
+    options?: { priority?: 'realtime' | 'history'; dedupeKey?: string },
   ): void {
     if (!isCipher(content)) return
-    const key = `${convId}\u0000${content}`
+    const key = `${convId}\u0000${options?.dedupeKey ?? content}`
     const existing = pendingDecrypts.get(key)
     if (existing) {
       existing.sinks.push({ apply, fallback })
@@ -1292,7 +1297,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     // loaded (for example while another account session is unlocking).
     apply(DECRYPT_PENDING_TEXT)
     void e2ee
-      .decrypt(convId, content, 'msg', { signal: request.controller.signal })
+      .decrypt(convId, content, 'msg', {
+        signal: request.controller.signal,
+        priority: options?.priority,
+      })
       .then((plain) => {
         if (pendingDecrypts.get(key) !== request) return
         pendingDecrypts.delete(key)
@@ -1686,6 +1694,7 @@ export const useConversationsStore = defineStore('conversations', () => {
                   cv.lastMessagePreview = isCipher(plain) ? '' : plain
               },
               frame.content,
+              { dedupeKey: String(frame.id) },
             )
           } else {
             msg.content = frame.content
@@ -1908,6 +1917,9 @@ export const useConversationsStore = defineStore('conversations', () => {
             }
           },
           confirmed.content,
+          {
+            dedupeKey: confirmed.id > 0 ? String(confirmed.id) : confirmed.clientMsgId,
+          },
         )
       }
       // 发送者本端不会收到「纯新消息」的 conv_change，列表摘要只能在这里更新；
@@ -1976,6 +1988,7 @@ export const useConversationsStore = defineStore('conversations', () => {
           }
         },
         newMsg.content,
+        { dedupeKey: newMsg.id > 0 ? String(newMsg.id) : newMsg.clientMsgId },
       )
     }
 

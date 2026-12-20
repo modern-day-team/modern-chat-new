@@ -194,7 +194,12 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const MAX_ACTIVE_DECRYPTS = 16
   const MAX_DECRYPT_QUEUE = 1024
   let activeDecrypts = 0
-  const decryptQueue: Array<() => void> = []
+  type DecryptPriority = 'realtime' | 'history'
+  // 双优先级队列：实时新消息优先于历史分页/缓存回填，避免历史解密占用全部槽位时
+  // 新消息长时间停在「正在解密…」。
+  const decryptQueueHigh: Array<() => void> = []
+  const decryptQueueLow: Array<() => void> = []
+  const queueLength = () => decryptQueueHigh.length + decryptQueueLow.length
   // 会话 E2EE 开关（从服务端 getConvKey / e2ee_state 帧同步）
   const enabled = ref<Record<number, boolean>>({})
   // 管理端全局开关（/api/site 轮询同步）；关闭后所有会话按明文收发，但已缓存密钥仍可用于解密历史。
@@ -446,8 +451,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
       if (released) return
       released = true
       activeDecrypts = Math.max(0, activeDecrypts - 1)
-      while (activeDecrypts < MAX_ACTIVE_DECRYPTS && decryptQueue.length > 0) {
-        decryptQueue.shift()!()
+      while (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
+        const next = decryptQueueHigh.shift() ?? decryptQueueLow.shift()
+        if (!next) break
+        next()
       }
     }
   }
@@ -456,13 +463,15 @@ export const useE2EEStore = defineStore('e2ee', () => {
   async function takeDecryptSlot(
     runtimeSignal: AbortSignal,
     signal?: AbortSignal,
+    priority: DecryptPriority = 'realtime',
   ): Promise<(() => void) | null | 'busy'> {
-    if (decryptQueue.length >= MAX_DECRYPT_QUEUE) return 'busy'
+    if (queueLength() >= MAX_DECRYPT_QUEUE) return 'busy'
     if (runtimeSignal.aborted || signal?.aborted) return null
     if (activeDecrypts < MAX_ACTIVE_DECRYPTS) {
       activeDecrypts += 1
       return releaseDecryptSlot()
     }
+    const queue = priority === 'history' ? decryptQueueLow : decryptQueueHigh
     return await new Promise<(() => void) | null>((resolve) => {
       let settled = false
       const cleanup = () => {
@@ -473,8 +482,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
         if (settled) return
         settled = true
         cleanup()
-        const index = decryptQueue.indexOf(grant)
-        if (index >= 0) decryptQueue.splice(index, 1)
+        const index = queue.indexOf(grant)
+        if (index >= 0) queue.splice(index, 1)
         resolve(null)
       }
       const grant = () => {
@@ -486,7 +495,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
       }
       runtimeSignal.addEventListener('abort', onAbort, { once: true })
       signal?.addEventListener('abort', onAbort, { once: true })
-      decryptQueue.push(grant)
+      queue.push(grant)
     })
   }
 
@@ -508,9 +517,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convId: number,
     content: string,
     purpose: 'msg' | 'edit',
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; priority?: DecryptPriority },
   ): Promise<string | null> {
     if (!isEncrypted(content)) return null
+    const priority: DecryptPriority = options?.priority ?? 'realtime'
     // 取钥 / 账号解锁可能比消息到达晚几毫秒：短退避重试，
     // 避免首次失败就把「无法解密」闪到消息上。
     const epoch = runtimeEpoch
@@ -519,7 +529,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     const stopped = () => epoch !== runtimeEpoch || !!external?.aborted
     for (let attempt = 0; attempt <= DECRYPT_RETRY_DELAYS.length; attempt += 1) {
       if (stopped()) return null
-      const releaseResult = await takeDecryptSlot(runtimeSignal, external)
+      const releaseResult = await takeDecryptSlot(runtimeSignal, external, priority)
       if (releaseResult === 'busy') {
         await waitForDecryptRetry(50, epoch, external)
         attempt -= 1
