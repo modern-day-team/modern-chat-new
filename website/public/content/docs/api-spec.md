@@ -20,7 +20,7 @@
 | 消息 | 历史游标分页、发送（WS）、撤回（默认 2 分钟，后台可配 0–60）、5 分钟内编辑（仅文本）、已读回执、"正在输入"、在线状态、消息内容搜索（FULLTEXT ngram）、合并转发卡片、表情回应 |
 | 可靠分发 | `message_outbox` 同事务写入、`SKIP LOCKED` 后台消费、指数退避、租约 2 分钟、死信列表与重放；单实例拓扑见 ADR-0001 |
 | 实时 | WebSocket 管道（心跳、重连容错、outbox fan-out、presence）、一对一 WebRTC 通话信令中继、Agent 流式帧 |
-| 端到端加密 | 会话级 E2EE（`enc1.` 信封）：身份公钥/加密备份、会话密钥封装、开关（关闭限群主/管理员）与 GC 保护集；服务端只存密文 |
+| 端到端加密 | 会话级 E2EE（`enc1.` 信封）：文字/卡片正文加密，媒体/文件消息（image/audio/sticker/video/file）为明文 URL 直发不参与加密；托管会话密钥、开关（关闭限群主/管理员）与 GC 保护集 |
 | Agent / AI | Agent 管理与会话绑定、OpenAI 兼容 SSE 流式运行、审计哈希链与校验、工具注册表与审批、WASM 沙箱 `agentd`、MCP 外部工具源、跨会话定时任务、端侧 Agent（E2EE 会话，浏览器执行） |
 | 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、启停 / 卸载、代码下发、全局下架、SDK v5 宿主 API；服务端插件：JSON manifest / WASM，提供页面 / 动态 API / 事件 / 定时任务与宿主能力 |
 | 站长 | 用户分页列表、封禁 / 解封 / 重置密码 / 角色 / 会话，插件上下架，公告 / 审计 / 邀请码 / 系统设置 / 备份 / 对象存储 / 在线更新 / 死信重放 / 站长转让 |
@@ -217,7 +217,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/ownership-transfers/staff` | — | `{staff}`；候选管理员（规范端点） |
 | GET `/api/admin/ownership/pending` / POST `transfer` / `respond` / `cancel` / GET `staff` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
-| GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值**。响应带强 `ETag`；请求带匹配的 `If-None-Match` 时返回 `304` 且无响应体（配置未变时前端轮询不再传整份 JSON）；序列化结果做 2 秒上限缓存，且配置版本（`SettingStore.Revision`）变化时**立即失效**；构建失败返回 `500 {"error":"站点配置读取失败"}`，不会把错误体当配置下发 |
+| GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}, e2eeEnabled}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值**。响应带强 `ETag`；请求带匹配的 `If-None-Match` 时返回 `304` 且无响应体（配置未变时前端轮询不再传整份 JSON）；序列化结果做 2 秒上限缓存，且配置版本（`SettingStore.Revision`）变化时**立即失效**；构建失败返回 `500 {"error":"站点配置读取失败"}`，不会把错误体当配置下发 |
 | GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
 | PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；**存在性感知**：请求里没出现的分区不写库，旧值保留；`smtp`（邮件通道 / SES）与 `storage`（对象存储 / CDN）两个分区再做字段级判断——分区内没提交的字段同样不写库（如只渲染 SMTP 表单不会清空已配置的 SES 模板 ID 或 `storage.publicBase`）；显式提交空串仍会写入，可用于主动清空非敏感项；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
 | GET `/api/admin/invites` | — | `InviteCode[]`（`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`，新→旧） |
@@ -261,14 +261,14 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：公钥为 base64url X25519（解码恰 32 字节），backup 为口令加密的私钥 blob（≤8KB） |
 | GET `/api/e2ee/identity` | 登录 | `{backup, publicKey, registered}`：取自己的私钥备份与已注册公钥（跨设备恢复时校验备份解出的身份） |
 | GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`：批量取公钥（≤500），未注册的缺席 |
-| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发托管会话密钥 `key`（base64url 32B，缺失则由服务端生成并封存），同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
+| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发托管会话密钥 `key`（base64url 32B，缺失则由服务端生成并封存）；关闭后仍向成员只读下发已有托管 `key`（不生成新密钥）供解密历史密文；同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
 | PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；`fromPublicKey` 必须等于调用者已注册公钥，逐个校验目标是本会话成员（≤500） |
 | PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
 
 - **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
 - **密钥体系**：会话密钥 32B。方案 A 托管：`AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`，主密钥取 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生）；兼容旧路径：X25519 身份密钥（口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 备份）、`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装。消息加密统一为 `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit`；信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。详见设计文档 §13.28。
-- **客户端接入**：会话收发前先确认开关并取 `key`；发送用 CK 加密后把 `enc1.` 信封放进 `content`（图片/语音/视频/文件消息同样整体加密），加密失败不得降级发明文；接收遇 `enc1.` 解密后再按 `msgType` 渲染，解密失败显示占位；发/收加密媒体消息后把解密出的 `/uploads/` 地址上报 `protected-urls` 防 GC；`e2ee_state` 帧到达时就地更新开关并清理本地会话密钥缓存。
+- **客户端接入**：会话收发前先确认开关并取 `key`；发送用 CK 加密后把 `enc1.` 信封放进 `content`（仅文字/chatcard 等文本类；图片/语音/视频/文件消息正文是明文 URL，不加密直发），加密失败不得降级发明文；接收遇 `enc1.` 解密后再按 `msgType` 渲染，解密失败显示占位；加密内容中引用的 `/uploads/` 地址（如合并转发卡片内媒体）需上报 `protected-urls` 防 GC；`e2ee_state` 帧到达时就地更新开关并清理本地会话密钥缓存。
 - **端侧 Agent（P4）**：E2EE 会话拒绝服务端 Agent；客户端本地解密/生成后，把 `{v:1,kind:"agent",agent,text}` 信封用同一 `enc1.` 格式加密，作为普通 `chat` 消息发送。服务端零明文字节，WS/REST 字段不变；代价是服务端无法审计/审批端侧 Agent，旧客户端会看到 JSON。
 - **限制**：无前向保密；托管模式下服务端/管理员具备解密能力（后台审查依赖此能力）；元数据（成员/时间/msgType/密文长度）对服务端可见。
 
