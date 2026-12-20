@@ -23,6 +23,19 @@ export function canRecallMessage(
   return now - new Date(m.createdAt).getTime() < recallMinutes * 60 * 1000
 }
 
+/** 从解密后的文本中识别 @ 成员 id（服务端对密文清空 mentions 时由客户端还原）。 */
+export function detectMentionIds(
+  text: string,
+  members: Array<{ id: number; nickname: string }>,
+): number[] {
+  if (!text.includes('@')) return []
+  const ids: number[] = []
+  for (const m of members) {
+    if (m.nickname && text.includes('@' + m.nickname)) ids.push(m.id)
+  }
+  return ids
+}
+
 /** 媒体/文件消息的 msgType：正文是本站存储 URL，E2EE 会话下仍按明文直发。 */
 export function isMediaMsgType(msgType: string): boolean {
   return (

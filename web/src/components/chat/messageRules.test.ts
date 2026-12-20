@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Message } from '@/types/proto'
 import {
   canRecallMessage,
+  detectMentionIds,
   isMediaMsgType,
   recallNoticeDeadline,
   recallNoticeVisible,
@@ -24,6 +25,19 @@ function msg(over: Partial<Message> = {}): Message {
 }
 
 const NOW = new Date('2026-01-01T00:01:00.000Z').getTime()
+
+describe('detectMentionIds', () => {
+  it('识别 @昵称 并忽略不匹配的成员', () => {
+    const members = [
+      { id: 1, nickname: '张三' },
+      { id: 2, nickname: 'Alice' },
+      { id: 3, nickname: '' },
+    ]
+    expect(detectMentionIds('你好 @张三 请看', members)).toEqual([1])
+    expect(detectMentionIds('hi @Alice and @Bob', members)).toEqual([2])
+    expect(detectMentionIds('没有提及', members)).toEqual([])
+  })
+})
 
 describe('isMediaMsgType', () => {
   it('媒体/文件类型返回 true，文本与卡片返回 false', () => {

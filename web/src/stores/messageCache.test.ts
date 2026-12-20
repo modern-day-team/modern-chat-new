@@ -7,6 +7,7 @@ import {
   MESSAGE_CACHE_TTL_MS,
   clearMessageCache,
   isMessageCacheFresh,
+  loadAllCachedMessages,
   loadCachedMessages,
   saveCachedMessages,
 } from './messageCache'
@@ -95,6 +96,36 @@ describe('消息本地缓存', () => {
     const realNow = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(realNow + MESSAGE_CACHE_TTL_MS + 1)
     expect(await loadCachedMessages('u:1', 8)).toBeNull()
+  })
+
+  it('过期记录在读取时被实际删除', async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 2)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite')
+      tx.objectStore(STORE).put({
+        key: 'u:1:7',
+        messages: [makeMsg(1)],
+        hasMore: false,
+        savedAt: 0,
+      })
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+    await expect(loadCachedMessages('u:1', 7)).resolves.toBeNull()
+    expect(await readRawRecord('u:1:7')).toBeUndefined()
+  })
+
+  it('loadAllCachedMessages 按账号过滤并忽略过期记录', async () => {
+    await saveCachedMessages('u:1', 1, [makeMsg(1)], false)
+    await saveCachedMessages('u:1', 2, [makeMsg(2)], true)
+    await saveCachedMessages('u:2', 3, [makeMsg(3)], false)
+    const rows = await loadAllCachedMessages('u:1')
+    expect(rows.map((r) => r.convId).sort()).toEqual([1, 2])
   })
 
   it('clear 与在途 save 竞争后不残留明文', async () => {

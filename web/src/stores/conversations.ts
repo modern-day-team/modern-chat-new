@@ -24,7 +24,11 @@ import {
   type AgentEnvelope,
 } from '@/core/ondevice/envelope'
 import { runOnDeviceAgent } from '@/core/ondevice/agent'
-import { isMediaMsgType, recallNoticeVisible } from '@/components/chat/messageRules'
+import {
+  detectMentionIds,
+  isMediaMsgType,
+  recallNoticeVisible,
+} from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
 import {
@@ -1391,14 +1395,11 @@ export const useConversationsStore = defineStore('conversations', () => {
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
   /** 从解密后的正文中识别 @ 成员（服务端对密文清空 mentions，改由客户端本地还原）。 */
   function detectMentionsInText(convId: number, text: string): number[] {
-    if (!text.includes('@')) return []
-    const members = membersByConv[convId] ?? []
-    const ids: number[] = []
-    for (const m of members) {
-      const name = m.user.nickname
-      if (name && text.includes('@' + name)) ids.push(m.user.id)
-    }
-    return ids
+    const members = (membersByConv[convId] ?? []).map((m) => ({
+      id: m.user.id,
+      nickname: m.user.nickname,
+    }))
+    return detectMentionIds(text, members)
   }
 
   function applyDecryptedMentions(convId: number, msg: Message, notify: boolean): void {
