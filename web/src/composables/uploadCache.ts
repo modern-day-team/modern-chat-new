@@ -14,6 +14,7 @@
  */
 
 const DB_NAME = 'modernchat-upload-cache'
+import { createIdbOpener } from '@/core/storage/idb'
 const DB_VERSION = 1
 const STORE = 'files'
 
@@ -37,32 +38,15 @@ interface CacheRecord {
   at: number
 }
 
-let dbPromise: Promise<IDBDatabase | null> | null = null
-
-function openDb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
-  if (dbPromise) return dbPromise
-  dbPromise = new Promise<IDBDatabase | null>((resolve) => {
-    let req: IDBOpenDBRequest
-    try {
-      req = indexedDB.open(DB_NAME, DB_VERSION)
-    } catch {
-      resolve(null)
-      return
-    }
-    req.onupgradeneeded = () => {
-      const db = req.result
-      if (!db.objectStoreNames.contains(STORE)) {
-        const store = db.createObjectStore(STORE, { keyPath: 'url' })
-        store.createIndex('at', 'at')
-      }
-    }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => resolve(null)
-    req.onblocked = () => resolve(null)
-  })
-  return dbPromise
-}
+const openDb = createIdbOpener({
+  name: DB_NAME,
+  version: DB_VERSION,
+  upgrade: (db) => {
+    if (db.objectStoreNames.contains(STORE)) return
+    const store = db.createObjectStore(STORE, { keyPath: 'url' })
+    store.createIndex('at', 'at')
+  },
+})
 
 function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
