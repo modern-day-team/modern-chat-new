@@ -50,6 +50,10 @@ function importCk(ck: Uint8Array): Promise<CryptoKey> {
     })
   }
   ckByBytes.set(ck, pending)
+  // 失败时同步清掉 WeakMap 映射，避免同一密钥字节数组永久命中 rejected Promise
+  pending.catch(() => {
+    if (ckByBytes.get(ck) === pending) ckByBytes.delete(ck)
+  })
   return pending
 }
 

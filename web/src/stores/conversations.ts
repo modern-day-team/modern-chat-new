@@ -1693,8 +1693,8 @@ export const useConversationsStore = defineStore('conversations', () => {
                 if (cv && cv.lastMessageId === frame.id)
                   cv.lastMessagePreview = isCipher(plain) ? '' : plain
               },
+              // 编辑帧同一消息 id 的密文会变化，不能按 id 去重，回退按 content 去重
               frame.content,
-              { dedupeKey: String(frame.id) },
             )
           } else {
             msg.content = frame.content

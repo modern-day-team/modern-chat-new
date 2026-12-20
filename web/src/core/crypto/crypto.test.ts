@@ -119,6 +119,9 @@ describe('message envelope', () => {
       expect(await decryptContent(enc, ck, 7, 'msg')).toBe('a')
       await encryptContent('b', ck, 7, 'edit')
       expect(spy).toHaveBeenCalledTimes(1)
+      clearCryptoKeyCache()
+      await encryptContent('c', ck, 7, 'msg')
+      expect(spy).toHaveBeenCalledTimes(2)
     } finally {
       spy.mockRestore()
       clearCryptoKeyCache()
