@@ -261,14 +261,15 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | PUT `/api/e2ee/identity` | 登录 | `{publicKey, backup}`：公钥为 base64url X25519（解码恰 32 字节），backup 为口令加密的私钥 blob（≤8KB） |
 | GET `/api/e2ee/identity` | 登录 | `{backup, publicKey, registered}`：取自己的私钥备份与已注册公钥（跨设备恢复时校验备份解出的身份） |
 | GET `/api/e2ee/identities?userIds=1,2` | 登录 | `{identities:{userId:publicKey}}`：批量取公钥（≤500），未注册的缺席 |
-| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发托管会话密钥 `key`（base64url 32B，缺失则由服务端生成并封存）；关闭后仍向成员只读下发已有托管 `key`（不生成新密钥）供解密历史密文；同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
+| GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, keyId?, keys?:[{keyId,key}], found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发当前托管会话密钥 `key` 与版本 `keyId`（缺失则由服务端生成并封存，初始 keyId=1）；`keys` 列出当前+历史全部版本供解密旧 `enc1./enc2.` 密文；关闭后仍只读下发已有密钥；同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
+| POST `/api/e2ee/conversations/:id/rotate` | 群聊=群主/管理员；单聊=成员 | `{ok:true, keyId}`：轮换当前会话密钥（旧当前 CK 封存 `e2ee_conv_secret_versions`，新版本号+1；新消息用 `enc2.` 携带新 keyId），广播 `e2ee_state` 让客户端重取密钥列表，写审计 `e2ee_rotate` |
 | PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；`fromPublicKey` 必须等于调用者已注册公钥，逐个校验目标是本会话成员（≤500） |
 | PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
 
-- **密文降级**：`content` 以 `enc1.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`；孤儿 GC 跳过上报的受保护 URL。
-- **密钥体系**：会话密钥 32B。方案 A 托管：`AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`，主密钥取 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生）；兼容旧路径：X25519 身份密钥（口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 备份）、`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装。消息加密统一为 `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit`；信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。详见设计文档 §13.28。
-- **客户端接入**：会话收发前先确认开关并取 `key`；发送用 CK 加密后把 `enc1.` 信封放进 `content`（仅文字/chatcard 等文本类；图片/语音/视频/文件消息正文是明文 URL，不加密直发），加密失败不得降级发明文；接收遇 `enc1.` 解密后再按 `msgType` 渲染，解密失败显示占位；加密内容中引用的 `/uploads/` 地址（如合并转发卡片内媒体）需上报 `protected-urls` 防 GC；`e2ee_state` 帧到达时就地更新开关并清理本地会话密钥缓存。
+- **密文降级**：`content` 以 `enc1.` 或 `enc2.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`/`enc2.%`；孤儿 GC 跳过上报的受保护 URL。
+- **密钥体系**：会话密钥 32B。方案 A 托管：`AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`，主密钥取 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生）；兼容旧路径：X25519 身份密钥（口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 备份）、`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装。消息加密统一为 `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit`；信封支持 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`) 与版本化 `enc2.` + base64url(`[ver=2][keyId4][nonce12][ciphertext+tag]`)（keyId 大端 4 字节；AAD 不变）；轮换时旧当前密钥封存 `e2ee_conv_secret_versions` 历史版本，`e2ee_conv_secrets.key_id` 记录当前版本。详见设计文档 §13.28。
+- **客户端接入**：会话收发前先确认开关并取 `key`；发送用当前版本 CK 加密后把 `enc2.`（或兼容 `enc1.`）信封放进 `content`（仅文字/chatcard 等文本类；图片/语音/视频/文件消息正文是明文 URL，不加密直发），加密失败不得降级发明文；接收遇 `enc1.`/`enc2.` 按 keyId 选择对应版本密钥解密后再按 `msgType` 渲染，解密失败显示占位；加密内容中引用的 `/uploads/` 地址（如合并转发卡片内媒体）需上报 `protected-urls` 防 GC；`e2ee_state` 帧到达时就地更新开关并清理本地会话密钥缓存。
 - **端侧 Agent（P4）**：E2EE 会话拒绝服务端 Agent；客户端本地解密/生成后，把 `{v:1,kind:"agent",agent,text}` 信封用同一 `enc1.` 格式加密，作为普通 `chat` 消息发送。服务端零明文字节，WS/REST 字段不变；代价是服务端无法审计/审批端侧 Agent，旧客户端会看到 JSON。
 - **限制**：无前向保密；托管模式下服务端/管理员具备解密能力（后台审查依赖此能力）；元数据（成员/时间/msgType/密文长度）对服务端可见。
 
