@@ -136,13 +136,23 @@ export const useConversationsStore = defineStore('conversations', () => {
   let persistTimer: ReturnType<typeof setTimeout> | undefined
   const dirtyCacheConvs = new Set<number>()
 
+  const DECRYPT_PENDING_TEXT = '正在解密…'
+  function cacheScope(): string {
+    return `u:${auth.user?.id ?? 0}`
+  }
+
   function flushCachedMessages() {
     persistTimer = undefined
+    const scope = cacheScope()
     for (const id of dirtyCacheConvs) {
       if (!loadedFirstPageByConv[id]) continue
       const list = messagesByConv[id] ?? []
-      const cacheable = list.filter((m) => !m.pending && m.content !== '正在解密…')
-      void saveCachedMessages(id, cacheable, !!hasMoreByConv[id])
+      const cacheable = list
+        .filter((m) => !m.pending)
+        .map((m) =>
+          m.decrypting && m.cipherContent ? { ...m, content: m.cipherContent, decrypting: false } : m,
+        )
+      void saveCachedMessages(scope, id, cacheable, !!hasMoreByConv[id])
     }
     dirtyCacheConvs.clear()
   }
@@ -477,20 +487,27 @@ function indexMsg(convId: number, m: Message | undefined) {
     if (!loadedFirstPageByConv[convId]) {
       loadingMessages.value = true
       try {
-        const cached = await loadCachedMessages(convId)
-      if (cached && cached.messages.length) {
-        // 本地已缓存含明文的会话消息：直接渲染，不再向服务器拉第一页（刷新不再重复下载与解密）
-        hasMoreByConv[convId] = cached.hasMore
-        loadedFirstPageByConv[convId] = true
-        mergeServerPage(convId, cached.messages)
-      } else {
-        const page = await convApi.messages(convId)
-        hasMoreByConv[convId] = page.hasMore
-        loadedFirstPageByConv[convId] = true
-        // 必须走合并而不是整表赋值：await 可能已把新消息推入该会话，
-        // 直接覆盖会让刚收到的消息从当前视图消失（直到重新打开会话）
-        mergeServerPage(convId, (page.messages ?? []).slice().reverse())
-      }
+        let cacheHit = false
+        try {
+          const cached = await loadCachedMessages(cacheScope(), convId)
+          if (cached && cached.messages.length) {
+            // 本地已缓存含明文的会话消息：直接渲染，不再向服务器拉第一页（刷新不再重复下载与解密）
+            hasMoreByConv[convId] = cached.hasMore
+            mergeServerPage(convId, cached.messages)
+            loadedFirstPageByConv[convId] = true
+            cacheHit = true
+          }
+        } catch {
+          // 读缓存失败不影响主流程，回退到服务器拉取
+        }
+        if (!cacheHit) {
+          const page = await convApi.messages(convId)
+          hasMoreByConv[convId] = page.hasMore
+          // 必须走合并而不是整表赋值：await 可能已把新消息推入该会话，
+          // 直接覆盖会让刚收到的消息从当前视图消失（直到重新打开会话）
+          mergeServerPage(convId, (page.messages ?? []).slice().reverse())
+          loadedFirstPageByConv[convId] = true
+        }
       } catch (e) {
         // 会话已失效（被踢 / 已退群）或网络异常：回退选择，避免停在空白会话
         console.warn('[conv] open failed:', e)
@@ -1208,7 +1225,7 @@ function indexMsg(convId: number, m: Message | undefined) {
     const existing = pendingDecrypts.get(key)
     if (existing) {
       existing.sinks.push({ apply, fallback })
-      apply('正在解密…')
+      apply(DECRYPT_PENDING_TEXT)
       return
     }
     const e2ee = useE2EEStore()
@@ -1219,7 +1236,7 @@ function indexMsg(convId: number, m: Message | undefined) {
     pendingDecrypts.set(key, request)
     // Keep encrypted messages in a short pending state while the key is being
     // loaded (for example while another account session is unlocking).
-    apply('正在解密…')
+    apply(DECRYPT_PENDING_TEXT)
     void e2ee
       .decrypt(convId, content, 'msg', { signal: request.controller.signal })
       .then((plain) => {
@@ -1236,6 +1253,12 @@ function indexMsg(convId: number, m: Message | undefined) {
 
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
   function applyPlainToMessage(msg: Message, plain: string): void {
+    if (plain === DECRYPT_PENDING_TEXT) {
+      if (!msg.cipherContent && isCipher(msg.content)) msg.cipherContent = msg.content
+      msg.decrypting = true
+    } else {
+      msg.decrypting = false
+    }
     const env = decodeAgentEnvelope(plain)
     if (!env) {
       msg.content = plain
