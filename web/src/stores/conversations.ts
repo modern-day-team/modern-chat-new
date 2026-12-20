@@ -23,7 +23,7 @@ import {
   type AgentEnvelope,
 } from '@/core/ondevice/envelope'
 import { runOnDeviceAgent } from '@/core/ondevice/agent'
-import { recallNoticeVisible } from '@/components/chat/messageRules'
+import { isMediaMsgType, recallNoticeVisible } from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
 import { clearMessageCache, loadCachedMessages, saveCachedMessages } from './messageCache'
@@ -779,12 +779,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     //E2EE 会话：文本类消息明文留在乐观气泡里展示，WS 帧发加密后的信封。
     // 媒体消息（视频/图片/音频/文件/贴纸）正文就是对象存储 CDN 链接：不加密直接明文发送，
     // 只对文本类内容做 E2EE；否则接收端解不开就拿不到可播放地址。
-    const isMediaPayload =
-      msgType === 'image' ||
-      msgType === 'audio' ||
-      msgType === 'sticker' ||
-      msgType === 'video' ||
-      msgType === 'file'
+    const isMediaPayload = isMediaMsgType(msgType)
     let wire: string
     if (isMediaPayload) {
       wire = content
@@ -1000,12 +995,17 @@ export const useConversationsStore = defineStore('conversations', () => {
     msg.pending = true
     msg.failed = false
     let wire: string
-    try {
-      wire = await wireContent(msg.conversationId, msg.content, 'msg')
-    } catch {
-      msg.pending = false
-      msg.failed = true
-      return
+    if (isMediaMsgType(msg.msgType)) {
+      // 与首次发送保持一致：媒体/文件消息正文是存储 URL，不加密直发
+      wire = msg.content
+    } else {
+      try {
+        wire = await wireContent(msg.conversationId, msg.content, 'msg')
+      } catch {
+        msg.pending = false
+        msg.failed = true
+        return
+      }
     }
     if (isCipher(wire)) {
       void useE2EEStore().protectURLs(msg.conversationId, extractUploadRefs(msg.content))

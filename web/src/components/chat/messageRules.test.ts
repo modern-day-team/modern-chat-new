@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Message } from '@/types/proto'
-import { canRecallMessage, recallNoticeDeadline, recallNoticeVisible, RECALL_NOTICE_TTL } from './messageRules'
+import {
+  canRecallMessage,
+  isMediaMsgType,
+  recallNoticeDeadline,
+  recallNoticeVisible,
+  RECALL_NOTICE_TTL,
+} from './messageRules'
 
 function msg(over: Partial<Message> = {}): Message {
   return {
@@ -18,6 +24,14 @@ function msg(over: Partial<Message> = {}): Message {
 }
 
 const NOW = new Date('2026-01-01T00:01:00.000Z').getTime()
+
+describe('isMediaMsgType', () => {
+  it('媒体/文件类型返回 true，文本与卡片返回 false', () => {
+    for (const t of ['image', 'audio', 'sticker', 'video', 'file'])
+      expect(isMediaMsgType(t)).toBe(true)
+    for (const t of ['text', 'chatcard', 'recalled']) expect(isMediaMsgType(t)).toBe(false)
+  })
+})
 
 describe('canRecallMessage', () => {
   it('自己的、时限内的消息可以撤回', () => {
