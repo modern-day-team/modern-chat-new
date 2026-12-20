@@ -87,12 +87,13 @@ export function endedPresentation(reason: string | undefined): { panel: boolean;
   return { panel: true, toast: reason ? `call.${reason}` : null }
 }
 
-/** 秒 → mm:ss（通话时长）。 */
-export function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60)
-  const s = sec % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
+/**
+ * 秒 → mm:ss（通话时长）。
+ *
+ * 复用 `composables/format` 的唯一实现：旧实现在这里另写了一份 padStart，
+ * 小数秒会渲染成 "00:59.6"，且与消息列表的时长口径不一致。
+ */
+export { formatDuration } from '@/composables/format'
 
 /** 未知 mediaType 归一为 audio（与后端白名单一致）。 */
 export function normalizeMediaType(value: string | undefined): MediaType {
