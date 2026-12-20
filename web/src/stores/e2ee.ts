@@ -13,6 +13,12 @@ import {
 } from '@/core/crypto/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
 
+/** 从明文内容中提取站内上传 URL（加密后服务端无法抽取，用于 GC 保护集上报）。 */
+export function extractUploadRefs(content: string): string[] {
+  const matches = content.match(/\/uploads\/[A-Za-z0-9._~%/-]+/g)
+  return matches ? [...new Set(matches)] : []
+}
+
 const IK_KEY = 'mc_e2ee_ik'
 const IDB_NAME = 'modernchat-e2ee'
 const IDB_STORE = 'identity'

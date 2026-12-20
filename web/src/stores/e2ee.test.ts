@@ -12,7 +12,22 @@ vi.mock('@/core/network/endpoints', () => ({
 }))
 
 import { bytesToBase64Url } from '@/core/crypto/encoding'
-import { useE2EEStore } from './e2ee'
+import { extractUploadRefs, useE2EEStore } from './e2ee'
+
+describe('E2EE 加密内容媒体引用提取', () => {
+  it('提取并去重 /uploads/ 路径', () => {
+    const json = JSON.stringify({
+      items: [{ c: '/uploads/a/b.png' }, { c: '/uploads/c.mp4' }, { c: '/uploads/a/b.png' }],
+      text: '见 /uploads/d/e.webp 和 https://cdn.example.com/x.png',
+    })
+    expect(extractUploadRefs(json)).toEqual([
+      '/uploads/a/b.png',
+      '/uploads/c.mp4',
+      '/uploads/d/e.webp',
+    ])
+    expect(extractUploadRefs('普通文本')).toEqual([])
+  })
+})
 
 describe('E2EE 取钥并发合并', () => {
   beforeEach(() => {
