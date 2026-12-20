@@ -18,7 +18,11 @@ export function createMessageCacheQueue({ currentScope, write, delayMs = 400 }: 
     pending.clear()
     for (const entry of entries) {
       if (entry.scope !== scopeNow) continue
-      write(entry.scope, entry.convId)
+      try {
+        write(entry.scope, entry.convId)
+      } catch {
+        // 单个条目写入异常不应中断其它会话的缓存写入
+      }
     }
   }
 
