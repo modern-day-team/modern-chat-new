@@ -192,3 +192,74 @@ func TestFirstOtherMemberID(t *testing.T) {
 		})
 	}
 }
+
+// resolveMentions 决定谁会被 @ 提醒（以及给谁推送）：越权/自助/重复/超量
+// 都必须在这里挡掉，否则一条消息能把全群拉进提醒列表。
+func TestResolveMentions(t *testing.T) {
+	members := []uint{1, 2, 3, 4}
+	cases := []struct {
+		name  string
+		asked []uint
+		want  []uint
+	}{
+		{name: "空请求返回 nil", asked: nil, want: nil},
+		{name: "过滤非成员", asked: []uint{2, 9}, want: []uint{2}},
+		{name: "过滤发送者自己", asked: []uint{1, 2}, want: []uint{2}},
+		{name: "过滤 0", asked: []uint{0, 2}, want: []uint{2}},
+		{name: "去重并保持入参顺序", asked: []uint{3, 2, 3}, want: []uint{3, 2}},
+		{name: "全部非法返回空切片", asked: []uint{1, 0, 99}, want: []uint{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := resolveMentions(members, 1, tc.asked)
+			if len(got) != len(tc.want) {
+				t.Fatalf("resolveMentions(%v) = %v, want %v", tc.asked, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("resolveMentions(%v) = %v, want %v", tc.asked, got, tc.want)
+				}
+			}
+		})
+	}
+
+	t.Run("上限 20 人", func(t *testing.T) {
+		var all []uint
+		var asked []uint
+		for i := uint(2); i <= 40; i++ {
+			all = append(all, i)
+			asked = append(asked, i)
+		}
+		got := resolveMentions(all, 1, asked)
+		if len(got) != 20 {
+			t.Fatalf("期望截断到 20 人，实际 %d", len(got))
+		}
+		if got[0] != 2 || got[19] != 21 {
+			t.Fatalf("截断后应保留前 20 个且顺序不变，实际 %v", got)
+		}
+	})
+}
+
+// hitBlockedWord 是敏感词闸门：空词表必须放行，空串条目不能「匹配一切」。
+func TestHitBlockedWord(t *testing.T) {
+	cases := []struct {
+		name    string
+		words   []string
+		content string
+		want    bool
+	}{
+		{name: "空词表放行", words: nil, content: "任意内容", want: false},
+		{name: "空串条目不匹配", words: []string{""}, content: "任意内容", want: false},
+		{name: "命中单个敏感词", words: []string{"违禁"}, content: "这里含违禁词", want: true},
+		{name: "命中第二个敏感词", words: []string{"甲", "违禁"}, content: "违禁", want: true},
+		{name: "未命中", words: []string{"违禁"}, content: "正常聊天", want: false},
+		{name: "区分大小写", words: []string{"BadWord"}, content: "badword", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hitBlockedWord(tc.words, tc.content); got != tc.want {
+				t.Fatalf("hitBlockedWord(%v, %q) = %v, want %v", tc.words, tc.content, got, tc.want)
+			}
+		})
+	}
+}
