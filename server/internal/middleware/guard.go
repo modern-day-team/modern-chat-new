@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -19,6 +20,13 @@ func SecurityHeaders() gin.HandlerFunc {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		// 动态接口禁止任何共享缓存（nginx proxy_cache / 宝塔 site_speed / CDN）：
+		// 这些缓存按 URL 命中，不区分 Bearer 与 Cookie，会把别人的会话数据与
+		// 鉴权失败响应发给其他账号（表现为列表为空、头像缺失、无法解析响应）。
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.URL.Path == "/api" {
+			h.Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			h.Set("Pragma", "no-cache")
+		}
 		c.Next()
 	}
 }

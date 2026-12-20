@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useAppI18n } from '@/composables/useAppI18n'
 import { captureVideoPoster } from '@/composables/videoPoster'
-import { MAX_POSTER_CACHE, posterCache } from '@/composables/videoPosterCache'
+import { MAX_POSTER_CACHE, loadPersistedPoster, persistPoster, posterCache } from '@/composables/videoPosterCache'
 import { useVideoPreview } from '@/composables/videoPreview'
 
 /**
@@ -37,6 +37,17 @@ function releaseOwned() {
   ownedUrl = ''
 }
 
+function adoptPoster(blob: Blob) {
+  const url = URL.createObjectURL(blob)
+  if (posterCache.size < MAX_POSTER_CACHE) {
+    posterCache.set(props.src, url)
+  } else {
+    releaseOwned()
+    ownedUrl = url
+  }
+  poster.value = url
+}
+
 function startCapture() {
   if (poster.value || controller) return
   const cached = posterCache.get(props.src)
@@ -46,22 +57,24 @@ function startCapture() {
   }
   const current = new AbortController()
   controller = current
-  captureVideoPoster(props.src, { signal: current.signal })
-    .then((blob) => {
+  void (async () => {
+    try {
+      const persisted = await loadPersistedPoster(props.src)
       if (current.signal.aborted) return
-      const url = URL.createObjectURL(blob)
-      if (posterCache.size < MAX_POSTER_CACHE) {
-        posterCache.set(props.src, url)
-      } else {
-        releaseOwned()
-        ownedUrl = url
+      if (persisted) {
+        adoptPoster(persisted)
+        return
       }
-      poster.value = url
-    })
-    .catch(() => {})
-    .finally(() => {
+      const blob = await captureVideoPoster(props.src, { signal: current.signal })
+      if (current.signal.aborted) return
+      adoptPoster(blob)
+      void persistPoster(props.src, blob)
+    } catch {
+      /* 抓帧失败保持占位 */
+    } finally {
       if (controller === current) controller = null
-    })
+    }
+  })()
 }
 
 function open() {

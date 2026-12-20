@@ -367,5 +367,6 @@ func ClearAuthCookie(c *gin.Context) {
 }
 
 func abort401(c *gin.Context) {
+	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
 	c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "登录已失效，请重新登录"})
 }
