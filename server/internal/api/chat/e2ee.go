@@ -321,22 +321,23 @@ func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
-	if shouldRotateConvKey(wasEnabled, req.Enabled, false) {
-		if hasEncrypted, hErr := h.e2ee.HasEncryptedMessages(convID); hErr != nil {
-			slog.Warn("e2ee rotate check failed", "conv", convID, "err", hErr.Error())
-		} else if !shouldRotateConvKey(wasEnabled, req.Enabled, hasEncrypted) {
-			// 有历史密文，保持旧 CK
-		} else if err := h.e2ee.DeleteConvSecret(convID); err != nil {
-			slog.Warn("e2ee rotate delete secret failed", "conv", convID, "err", err.Error())
-		} else if h.escrow != nil {
-			if inv, ok := h.escrow.(interface{ InvalidateConvKey(uint) }); ok {
-				inv.InvalidateConvKey(convID)
-			}
+	rotate := false
+	if req.Enabled && !wasEnabled {
+		hasEncrypted, hErr := h.e2ee.HasEncryptedMessages(convID)
+		if hErr != nil {
+			httpx.Internal(c, hErr)
+			return
 		}
+		rotate = shouldRotateConvKey(wasEnabled, req.Enabled, hasEncrypted)
 	}
-	if err := h.e2ee.SetEnabled(convID, req.Enabled); err != nil {
+	if err := h.e2ee.SetEnabledWithRotate(convID, req.Enabled, rotate); err != nil {
 		httpx.Internal(c, err)
 		return
+	}
+	if rotate && h.escrow != nil {
+		if inv, ok := h.escrow.(interface{ InvalidateConvKey(uint) }); ok {
+			inv.InvalidateConvKey(convID)
+		}
 	}
 	// 状态变化必须广播：否则其他成员继续按加密态发送，服务端却已开始明文处理。
 	ids, err := h.convs.MemberUserIDs(convID)

@@ -127,6 +127,20 @@ func (s *E2EEStore) SetEnabled(convID uint, enabled bool) error {
 	return s.db.Model(&model.Conversation{}).Where("id = ?", convID).Update("e2ee_enabled", enabled).Error
 }
 
+// SetEnabledWithRotate 在同一事务内更新开关并在需要时删除旧托管 CK，
+// 避免「删了 CK 但开关更新失败」或反向的中间不一致状态。
+func (s *E2EEStore) SetEnabledWithRotate(convID uint, enabled, rotate bool) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Conversation{}).Where("id = ?", convID).Update("e2ee_enabled", enabled).Error; err != nil {
+			return err
+		}
+		if !rotate {
+			return nil
+		}
+		return tx.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error
+	})
+}
+
 // IsEnabled 会话是否启用 E2EE。
 func (s *E2EEStore) IsEnabled(convID uint) (bool, error) {
 	var conv model.Conversation
@@ -192,13 +206,16 @@ func (s *E2EEStore) DeleteConvSecret(convID uint) error {
 	return s.db.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error
 }
 
-// HasEncryptedMessages 会话是否已有 enc1. 密文消息（决定能否安全轮换 CK）。
+// HasEncryptedMessages 会话是否已有加密版本信封消息（enc1./enc2. …，决定能否安全轮换 CK）。
+// 用 LIMIT 1 的存在性查询，避免 COUNT(*) 扫全表。
 func (s *E2EEStore) HasEncryptedMessages(convID uint) (bool, error) {
-	var count int64
+	var exists []int
 	err := s.db.Model(&model.Message{}).
-		Where("conversation_id = ? AND content LIKE ?", convID, "enc1.%").
-		Limit(1).Count(&count).Error
-	return count > 0, err
+		Select("1").
+		Where("conversation_id = ? AND content LIKE ?", convID, "enc%").
+		Limit(1).
+		Find(&exists).Error
+	return len(exists) > 0, err
 }
 
 // AddProtectedURLs 记录加密会话引用的媒体 URL（GC 保护集）。

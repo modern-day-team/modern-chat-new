@@ -36,6 +36,8 @@ describe('detectMentionIds', () => {
     expect(detectMentionIds('你好 @张三 请看', members)).toEqual([1])
     expect(detectMentionIds('hi @Alice and @Bob', members)).toEqual([2])
     expect(detectMentionIds('没有提及', members)).toEqual([])
+    expect(detectMentionIds('@张三丰 不是张三', members)).toEqual([])
+    expect(detectMentionIds('@AliceSmith hi', members)).toEqual([])
   })
 })
 

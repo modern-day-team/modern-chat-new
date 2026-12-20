@@ -78,7 +78,8 @@ func NewE2EEEscrow(convSecret *store.E2EEStore, settings *store.SettingStore, ma
 
 // UsesFallbackMasterKey 是否依赖 JWT_SECRET 派生主密钥（未单独配置 E2EE_MASTER_KEY）。
 func (e *E2EEEscrow) UsesFallbackMasterKey() bool {
-	return e != nil && strings.TrimSpace(e.master) == "" && strings.TrimSpace(e.masterRaw) == "" && e.jwtSecret != ""
+	// 仅看构造入参：e.master 是 masterKey() 派生后的缓存字段，不能参与判断。
+	return e != nil && strings.TrimSpace(e.masterRaw) == "" && e.jwtSecret != ""
 }
 
 // GlobalEnabled 管理端全局开关 e2ee.enabled（默认开启）。

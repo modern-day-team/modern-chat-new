@@ -6,7 +6,8 @@ import type { Message } from '@/types/proto'
  * 只缓存已落库消息（pending 不缓存）；解密中的消息存原密文，下次合并时再解。
  */
 const DB_NAME = 'mc-message-cache'
-const DB_VERSION = 2
+export const MESSAGE_CACHE_DB_VERSION = 2
+const DB_VERSION = MESSAGE_CACHE_DB_VERSION
 const STORE = 'messages'
 /** 缓存有效期：超过后视为过期，回退到向服务器拉取，避免旧快照长期盖住服务端状态 */
 export const MESSAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -26,6 +27,14 @@ interface MessageCacheRecord {
 let dbPromise: Promise<IDBDatabase | null> | null = null
 /** 清理/登出时递增：清理之后才落地的写入一律丢弃，避免明文在登出后被写回 */
 let cacheEpoch = 0
+
+// 本地搜索需要遍历整个缓存；短 TTL 复用结果，避免每次按键都 getAll 反序列化全库。
+const ALL_CACHE_TTL_MS = 5_000
+let allRowsCache: {
+  scope: string
+  at: number
+  rows: Array<{ convId: number; messages: Message[] }>
+} | null = null
 
 function openDB(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise
@@ -106,6 +115,7 @@ export async function saveCachedMessages(
   messages: Message[],
   hasMore: boolean,
 ): Promise<void> {
+  allRowsCache = null
   const epoch = cacheEpoch
   const db = await openDB()
   if (!db || epoch !== cacheEpoch) return
@@ -143,22 +153,38 @@ export async function saveCachedMessages(
 export async function loadAllCachedMessages(
   scope: string,
 ): Promise<Array<{ convId: number; messages: Message[] }>> {
+  if (
+    allRowsCache &&
+    allRowsCache.scope === scope &&
+    Date.now() - allRowsCache.at < ALL_CACHE_TTL_MS
+  ) {
+    return allRowsCache.rows
+  }
   const db = await openDB()
   if (!db) return []
   const prefix = `${scope}:`
+  const epoch = cacheEpoch
   return new Promise((resolve) => {
     try {
-      const request = db.transaction(STORE, 'readonly').objectStore(STORE).getAll()
+      const tx = db.transaction(STORE, 'readwrite')
+      const store = tx.objectStore(STORE)
+      const request = store.getAll()
       request.onsuccess = () => {
         const rows = (request.result ?? []) as MessageCacheRecord[]
         const out: Array<{ convId: number; messages: Message[] }> = []
         for (const row of rows) {
-          if (!row || typeof row.key !== 'string' || !row.key.startsWith(prefix)) continue
-          if (!Array.isArray(row.messages) || !isMessageCacheFresh(row.savedAt)) continue
+          if (!row || typeof row.key !== 'string') continue
+          if (!Array.isArray(row.messages) || !isMessageCacheFresh(row.savedAt)) {
+            // 顺手清理过期记录，避免旧明文长期驻留 IndexedDB
+            if (typeof row.key === 'string') store.delete(row.key)
+            continue
+          }
+          if (!row.key.startsWith(prefix)) continue
           const convId = Number(row.key.slice(prefix.length))
           if (!Number.isFinite(convId)) continue
           out.push({ convId, messages: row.messages })
         }
+        if (epoch === cacheEpoch) allRowsCache = { scope, at: Date.now(), rows: out }
         resolve(out)
       }
       request.onerror = () => resolve([])
@@ -170,6 +196,7 @@ export async function loadAllCachedMessages(
 
 export async function clearMessageCache(): Promise<void> {
   cacheEpoch += 1
+  allRowsCache = null
   const db = await openDB()
   if (!db) return
   return new Promise((resolve) => {

@@ -29,9 +29,23 @@ export function detectMentionIds(
   members: Array<{ id: number; nickname: string }>,
 ): number[] {
   if (!text.includes('@')) return []
+  const boundary = /[\p{L}\p{N}_]/u
   const ids: number[] = []
   for (const m of members) {
-    if (m.nickname && text.includes('@' + m.nickname)) ids.push(m.id)
+    const token = '@' + m.nickname
+    if (!m.nickname) continue
+    let from = 0
+    let index = text.indexOf(token, from)
+    while (index !== -1) {
+      const next = text[index + token.length]
+      // 昵称后必须是行尾或非字母数字边界，避免 @张三 误匹配 @张三丰
+      if (next === undefined || !boundary.test(next)) {
+        ids.push(m.id)
+        break
+      }
+      from = index + 1
+      index = text.indexOf(token, from)
+    }
   }
   return ids
 }

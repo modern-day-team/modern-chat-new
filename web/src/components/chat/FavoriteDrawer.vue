@@ -32,15 +32,21 @@ watch(
     try {
       await favorites.load(true)
       const next: Record<number, string> = {}
-      await Promise.all(
-        favorites.items.map(async (item) => {
-          if (item.isRecalled || !item.content.startsWith('enc1.')) return
-          const plain = await e2ee
-            .decrypt(item.conversationId, item.content, 'msg')
-            .catch(() => null)
-          if (plain) next[item.messageId] = plain
-        }),
+      const queue = favorites.items.filter(
+        (item) => !item.isRecalled && item.content.startsWith('enc1.'),
       )
+      // 限制并发（最多 4 条）：避免收藏较多时同时触发大量取钥请求
+      for (let i = 0; i < queue.length; i += 4) {
+        const batch = queue.slice(i, i + 4)
+        await Promise.all(
+          batch.map(async (item) => {
+            const plain = await e2ee
+              .decrypt(item.conversationId, item.content, 'msg')
+              .catch(() => null)
+            if (plain) next[item.messageId] = plain
+          }),
+        )
+      }
       decrypted.value = next
     } catch (e) {
       void MessagePlugin.error(te(e))
@@ -56,9 +62,7 @@ function convLabel(item: FavoriteItem): string {
   if (item.convName) return item.convName
   const c = convStore.convById(item.conversationId)
   if (!c) return t('favorites.unknownConv')
-  return c.type === 1
-    ? (c.peer?.nickname ?? t('favorites.unknownConv'))
-    : (c.name ?? t('favorites.unknownConv'))
+  return c.type === 1 ? (c.peer?.nickname ?? t('favorites.unknownConv')) : (c.name ?? t('favorites.unknownConv'))
 }
 
 function previewText(item: FavoriteItem): string {
@@ -113,11 +117,7 @@ async function unfavorite(item: FavoriteItem) {
       <template v-else>
         <div v-for="item in favorites.items" :key="item.messageId" class="mc-fav__item">
           <div class="mc-fav__head">
-            <AvatarBadge
-              :name="item.senderNickname || '?'"
-              :color="UNKNOWN_AVATAR_COLOR"
-              :size="28"
-            />
+            <AvatarBadge :name="item.senderNickname || '?'" :color="UNKNOWN_AVATAR_COLOR" :size="28" />
             <span class="mc-fav__sender">{{ item.senderNickname }}</span>
             <span class="mc-fav__conv text-placeholder">{{ convLabel(item) }}</span>
             <span class="mc-fav__time text-placeholder num">{{ fmtTime(item.createdAt) }}</span>
