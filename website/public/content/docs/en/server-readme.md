@@ -41,7 +41,7 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 | `JWT_SECRET` | ≥32 bytes; release mode refuses to start without it; **changing it makes secretbox-encrypted SMTP / SES / Redis / object storage credentials undecryptable** |
 | `FRONTEND_URL` | frontend origins, comma-separated; used for the WS Origin whitelist, CORS and recovery links |
 | `MIN_CLIENT_VERSION` | minimum client version (e.g. `0.2.0`); `GET /api/client/version` uses it to prompt upgrades, empty = no limit |
-| `MIGRATE` | `true` = versioned SQL from `migrations/` (prod, `ExpectedVersion=48`); `false` = AutoMigrate (dev) |
+| `MIGRATE` | `true` = versioned SQL from `migrations/` (prod, `ExpectedVersion=49`); `false` = AutoMigrate (dev) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` / `DB_CONN_MAX_LIFETIME_MINUTES` | DB pool (defaults 200 / 50 / 60min); the sum across instances must stay within MySQL's `max_connections` budget |
 | `PLUGIN_MAX_SIZE` | plugin file cap, default 1MB |
 | `LOG_DIR` | log directory, default `logs` (relative to the working directory); empty = stdout only |
@@ -161,7 +161,7 @@ internal/serverplugin     server plugin runtime (JSON manifest / WASM)
 internal/service          mailer / storage (local + S3) / push / backup / updater
 internal/logx metrics     log rotation / Prometheus metrics
 internal/router           all routes & middleware wiring
-migrations/               versioned SQL (0001_init … 0048_password_hash_length, ExpectedVersion=48)
+migrations/               versioned SQL (0001_init … 0049_e2ee_key_versions, ExpectedVersion=48)
 tests/integration/        integration tests (//go:build integration)
 Dockerfile                multi-stage build (incl. migrations)
 ```

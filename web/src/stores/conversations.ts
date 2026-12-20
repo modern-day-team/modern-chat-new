@@ -1279,7 +1279,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     const add = (list: Message[]) => {
       for (const m of list) {
         if (m.id <= 0 || m.isRecalled || m.pending || m.msgType !== 'text') continue
-        if (!m.content || m.content.startsWith('enc1.')) continue
+        if (!m.content || m.content.startsWith('enc1.') || m.content.startsWith('enc2.')) continue
         if (!m.content.toLowerCase().includes(keyword)) continue
         matched.set(m.id, m)
       }
@@ -1403,7 +1403,7 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   function applyDecryptedMentions(convId: number, msg: Message, notify: boolean): void {
-    if (msg.msgType !== 'text' || !msg.content || msg.content.startsWith('enc1.')) return
+    if (msg.msgType !== 'text' || !msg.content || msg.content.startsWith('enc1.') || msg.content.startsWith('enc2.')) return
     const ids = detectMentionsInText(convId, msg.content)
     if (ids.length && !msg.mentions?.length) msg.mentions = ids
     const me = auth.user?.id

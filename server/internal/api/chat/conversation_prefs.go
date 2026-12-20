@@ -452,7 +452,7 @@ func (h *ConversationHandler) buildSingleView(conv *model.Conversation, target *
 					recalled := "recalled"
 					v.LastMessagePreview = &empty
 					v.LastMessageType = &recalled
-				} else if strings.HasPrefix(msg.Content, "enc1.") {
+				} else if strings.HasPrefix(msg.Content, "enc1.") || strings.HasPrefix(msg.Content, "enc2.") {
 					empty := ""
 					encrypted := "encrypted"
 					v.LastMessagePreview = &empty

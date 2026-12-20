@@ -154,7 +154,7 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + 后端一键环境
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 版本化 SQL（0001…0048，生产用，ExpectedVersion=48）
+│   ├── migrations/                 版本化 SQL（0001…0049，生产用，ExpectedVersion=49）
 │   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
 │   ├── cmd/server/main.go          入口
@@ -392,6 +392,7 @@ modernchat-new/
 | 0046 | `agent_workflows` | Agent 跨会话定时任务 |
 | 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` 默认值 | 服务端托管会话密钥（E2EE 默认开启） |
 | 0048 | `users.password_hash` 放宽为 `VARCHAR(255)` | 容纳 Argon2id PHC 字符串（约 97 字符）；列宽 60 会截断成永远验不过的值 |
+| 0049 | `e2ee_conv_secrets.key_id` + `e2ee_conv_secret_versions` | 会话密钥版本化轮换：`enc2.` 信封携带 keyId，旧密钥封存历史版本用于解旧密文 |
 
 其余新增结构：`messages` 增 `audit_status`/`audit_*`（内容审核异步回调）、`plugin_data`（用户插件账号级 KV）、`templates`/邮件模板等，完整定义以 `server/migrations/` 与 `server/internal/model/` 为准。
 
@@ -963,7 +964,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **方案 A 托管 CK**：每个会话一把 32B 随机 AES-256 密钥，以 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`；主密钥取环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），格式为 32 字节 base64/hex。成员取钥时解封返回 `key`（base64url 无填充）；首次缺失时由服务端生成并封存。
 - **身份密钥 IK（兼容旧路径）**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
 - **会话密钥 CK（兼容旧路径，已标记废弃）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥；CK 不落盘明文 localStorage，仅在当前页面内存缓存，由服务端托管按需下发。旧 X25519 身份/逐成员包装代码保留用于历史数据解密（前端模块仍按需动态加载，不进入首屏），待 desktop/mobile 确认全部切托管后移除。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
-- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
+- **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封支持 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`) 与版本化 `enc2.` + base64url(`[ver=2][keyId4][nonce12][ciphertext+tag]`)；`e2ee_conv_secrets.key_id` 记录当前版本，轮换后旧密钥封存 `e2ee_conv_secret_versions`，客户端取钥响应带 `keyId` 与 `keys:[{keyId,key}]` 以便解密历史。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
 
 **服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
 | 能力 | 行为 |
@@ -980,7 +981,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 **已知限制（明确不做）**
 - **附件不参与加密**：E2EE 仅覆盖文字/卡片正文；图片/语音/视频/文件消息发送明文 URL（文件本体也未加密），服务端与存储可看到 URL；需要端到端加密附件需另设计加密上传与附件密钥。
 - 无前向保密 / 双棘轮：CK 泄露可解该会话全部历史；换设备靠恢复口令重新分发。
-- **CK 轮换**：关闭后重新开启且会话尚无历史密文时自动删除旧托管 CK（下次取钥生成新密钥）；已有历史密文的会话不轮换（否则旧消息无法解密），完整周期轮换需后续引入 `enc2.` 密钥版本信封。
+- **CK 轮换**：关闭后重新开启且会话尚无历史密文时自动删除旧托管 CK；支持成员（群聊限群主/管理员）调用 `POST /api/e2ee/conversations/:id/rotate` 手动轮换：旧当前 CK 封存 `e2ee_conv_secret_versions`，新消息用 `enc2.` + 新 `keyId` 加密，旧 `enc1./enc2.` 消息继续用历史密钥解密，轮换后广播 `e2ee_state` 让在线客户端重取密钥列表。
 - 群成员变更：托管模式下新成员直接从 `GET /api/e2ee/conversations/:id/key` 取托管 CK，无需补发；兼容旧路径需任一在群且持有 CK 的成员为新人补发 wrappedCK。
 - 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
 - 解锁后私钥在内存中，XSS 仍可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。本地持久化已改为口令加密 blob，刷新后需重新解锁。

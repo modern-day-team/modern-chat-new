@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getConvKey: vi.fn(),
   getIdentity: vi.fn(),
   putIdentity: vi.fn(),
+  rotateConvKey: vi.fn(),
 }))
 
 vi.mock('@/core/network/endpoints', () => ({
@@ -14,6 +15,7 @@ vi.mock('@/core/network/endpoints', () => ({
     getConvKey: mocks.getConvKey,
     getIdentity: mocks.getIdentity,
     putIdentity: mocks.putIdentity,
+    rotateConvKey: mocks.rotateConvKey,
   },
   convApi: { members: vi.fn() },
 }))
@@ -46,6 +48,7 @@ describe('E2EE 取钥并发合并', () => {
     mocks.getConvKey.mockReset()
     mocks.getIdentity.mockReset()
     mocks.putIdentity.mockReset()
+    mocks.rotateConvKey.mockReset()
     await new Promise<void>((resolve) => {
       const req = indexedDB.deleteDatabase('modernchat-e2ee')
       req.onsuccess = req.onerror = req.onblocked = () => resolve()
@@ -455,6 +458,50 @@ describe('E2EE 取钥并发合并', () => {
     const store = useE2EEStore()
     store.resetRuntime()
     expect(localStorage.getItem('mc_e2ee_ck_9')).toBeNull()
+  })
+
+  it('enc2 按 keyId 选择历史版本并支持手动轮换后重取密钥', async () => {
+    const oldCk = crypto.getRandomValues(new Uint8Array(32))
+    const newCk = crypto.getRandomValues(new Uint8Array(32))
+    const rotateCk = crypto.getRandomValues(new Uint8Array(32))
+    mocks.getConvKey.mockResolvedValue({
+      enabled: true,
+      found: false,
+      key: bytesToBase64Url(newCk),
+      keyId: 2,
+      keys: [
+        { keyId: 1, key: bytesToBase64Url(oldCk) },
+        { keyId: 2, key: bytesToBase64Url(newCk) },
+      ],
+    })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+
+    // 历史 enc1 用旧版本 CK 加密、enc2 用新版本 keyId=2 加密，都能解密
+    const oldEnc = await encryptContent('old v1', oldCk, 3, 'msg')
+    const newEnc = await store.encrypt(3, 'new v2', 'msg')
+    expect(newEnc!.startsWith('enc2.')).toBe(true)
+    expect(await store.decrypt(3, oldEnc, 'msg')).toBe('old v1')
+    expect(await store.decrypt(3, newEnc!, 'msg')).toBe('new v2')
+
+    // 手动轮换：服务端返回 keyId=3，随后重取 keys 列表
+    mocks.rotateConvKey.mockResolvedValue({ ok: true, keyId: 3 })
+    mocks.getConvKey.mockResolvedValue({
+      enabled: true,
+      found: false,
+      key: bytesToBase64Url(rotateCk),
+      keyId: 3,
+      keys: [
+        { keyId: 1, key: bytesToBase64Url(oldCk) },
+        { keyId: 2, key: bytesToBase64Url(newCk) },
+        { keyId: 3, key: bytesToBase64Url(rotateCk) },
+      ],
+    })
+    await expect(store.rotateKey(3)).resolves.toBe(3)
+    const rotatedEnc = await store.encrypt(3, 'rotated', 'msg')
+    expect(rotatedEnc!.startsWith('enc2.')).toBe(true)
+    expect(await store.decrypt(3, rotatedEnc!, 'msg')).toBe('rotated')
+    expect(await store.decrypt(3, oldEnc, 'msg')).toBe('old v1')
   })
 
   it('refreshEnabled 与 ensureKey 并发时共用同一请求', async () => {

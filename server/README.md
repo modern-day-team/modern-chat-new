@@ -41,7 +41,7 @@ curl http://localhost:8080/api/version   # {"version":"dev","commit":"unknown",.
 | `JWT_SECRET` | ≥32 字节；release 模式缺省即拒绝启动；**更换会导致 secretbox 加密的 SMTP / SES / Redis / 对象存储凭据无法解密** |
 | `FRONTEND_URL` | 前端来源，逗号分隔；用于 WS Origin 白名单、CORS 与找回密码链接 |
 | `MIN_CLIENT_VERSION` | 最低客户端版本（如 `0.2.0`）；`GET /api/client/version` 据此提示升级，留空不限制 |
-| `MIGRATE` | `true` 走 `migrations/` 版本化 SQL（生产，`ExpectedVersion=48`）；`false` 用 AutoMigrate（开发） |
+| `MIGRATE` | `true` 走 `migrations/` 版本化 SQL（生产，`ExpectedVersion=49`）；`false` 用 AutoMigrate（开发） |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` / `DB_CONN_MAX_LIFETIME_MINUTES` | DB 连接池（默认 200 / 50 / 60min）；多实例之和须 ≤ MySQL `max_connections` 预算 |
 | `PLUGIN_MAX_SIZE` | 插件文件上限，默认 1MB |
 | `LOG_DIR` | 日志目录，默认 `logs`（相对运行目录）；留空则只输出 stdout |
@@ -161,7 +161,7 @@ internal/serverplugin     服务端插件运行时（JSON manifest / WASM）
 internal/service          mailer / storage（本地+S3）/ push / backup / updater
 internal/logx metrics     日志轮转 / Prometheus 指标
 internal/router           全部路由与中间件装配
-migrations/               版本化 SQL（0001_init … 0048_password_hash_length，ExpectedVersion=48）
+migrations/               版本化 SQL（0001_init … 0049_e2ee_key_versions，ExpectedVersion=48）
 tests/integration/        集成测试（//go:build integration）
 Dockerfile                多阶段构建（含 migrations）
 ```

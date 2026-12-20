@@ -567,10 +567,10 @@ func (s *MessageStore) searchOnce(userID, convID uint, kw string, limit int, ful
 	// 搜索语义或触发低效的前缀扫描；清洗后为空则回退 LIKE。
 	phrase := fulltextPhrase(kw)
 	if fulltext && phrase != "" {
-		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content NOT LIKE 'enc1.%' AND MATCH(m.content) AGAINST(? IN BOOLEAN MODE)"
+		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content NOT LIKE 'enc1.%' AND m.content NOT LIKE 'enc2.%' AND MATCH(m.content) AGAINST(? IN BOOLEAN MODE)"
 		args = []any{false, phrase}
 	} else {
-		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content NOT LIKE 'enc1.%' AND m.content LIKE ? ESCAPE '!'"
+		cond = "m.is_recalled = ? AND m.admin_deleted_at IS NULL AND m.msg_type <> 'chatcard' AND m.content NOT LIKE 'enc1.%' AND m.content NOT LIKE 'enc2.%' AND m.content LIKE ? ESCAPE '!'"
 		args = []any{false, "%" + likeEscape(kw) + "%"}
 	}
 	q := s.db.Table("messages m").

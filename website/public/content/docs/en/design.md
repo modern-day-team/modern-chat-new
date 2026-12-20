@@ -154,7 +154,7 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + backend one-command environment
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 versioned SQL (0001…0048, production, ExpectedVersion=48)
+│   ├── migrations/                 versioned SQL (0001…0049, production, ExpectedVersion=49)
 │   ├── tests/integration/          integration tests (//go:build integration)
 │   ├── data/uploads/               uploaded media (local storage; gitignored)
 │   ├── cmd/server/main.go / cmd/agentd/ / cmd/wsbench/
@@ -351,7 +351,7 @@ modernchat-new/
 > with the key derived from `JWT_SECRET` (`store/secretbox.go`) — **changing `JWT_SECRET` makes these values undecryptable**.
 > Public APIs never echo secret plaintext and only return `hasPass` / `hasSecretKey`; an empty value on submit means "do not modify".
 
-### New tables and fields in migrations 0033–0048
+### New tables and fields in migrations 0033–0049
 
 | Migration | Table / field | Purpose |
 |---|---|---|
@@ -368,6 +368,7 @@ modernchat-new/
 | 0046 | `agent_workflows` | Agent cross-conversation scheduled workflows |
 | 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` default | server-managed conversation keys (E2EE on by default) |
 | 0048 | `users.password_hash` widened to `VARCHAR(255)` | holds ~97-char Argon2id PHC strings; a width of 60 truncates them into values that never verify |
+| 0049 | `e2ee_conv_secrets.key_id` + `e2ee_conv_secret_versions` | versioned CK rotation: `enc2.` envelope carries keyId; old keys archived for decrypting history |
 
 Full definitions follow `server/migrations/` and `server/internal/model/`.
 
@@ -904,11 +905,11 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Plan A escrowed CK**: one random 32-byte AES-256 key per conversation, sealed with `AES-256-GCM(master key, nonce12, aad="mc-escrow-ck|<convId>")` in `e2ee_conv_secrets`; the master key comes from `E2EE_MASTER_KEY` or a `JWT_SECRET` derivation. Members receive `key` (base64url, no padding) on demand; the server generates and seals it on first access.
 - **Identity key IK (legacy path)**: one long-lived X25519 pair per user. `ik_priv` (32 bytes) lives only in memory after unlock; the persistent copy is `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` in IndexedDB (`modernchat-e2ee/identity`). The server keeps another encrypted copy for cross-device restore and cannot decrypt it without the passphrase. `ik_pub` (base64url) is uploaded for others to wrap keys; restore must compare the decrypted public key with the registered one.
 - **Conversation key CK (legacy path, deprecated)**: one random 32-byte AES-256 key per E2EE conversation; CKs are no longer persisted in plaintext localStorage (memory-only, fetched on demand from escrow). Legacy X25519 identity / per-member wrapping code stays only for old-data decryption (frontend modules remain lazy-loaded off the first screen) and can be removed once desktop/mobile confirm full migration. Distribution: `ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)` per member; the recipient derives the same wrapKey with the sender's public key and unwraps CK.
-- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelope is `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`). The `enc1.` prefix is a self-describing content flag, so message fields are unchanged; the toggle adds a downstream `e2ee_state` frame, which is covered by golden contracts. Third-party clients (desktop/mobile) can send/receive with standard AES-GCM using the escrowed `key`, without X25519/PBKDF2.
+- **Message encryption**: `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`; envelopes support `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`) and versioned `enc2.` + base64url(`[ver=2][keyId4][nonce12][ciphertext+tag]`); `e2ee_conv_secrets.key_id` tracks current version and old keys are archived in `e2ee_conv_secret_versions`; key responses include `keyId` and `keys:[{keyId,key}]`. The `enc1.` prefix is a self-describing content flag, so message fields are unchanged; the toggle adds a downstream `e2ee_state` frame, which is covered by golden contracts. Third-party clients (desktop/mobile) can send/receive with standard AES-GCM using the escrowed `key`, without X25519/PBKDF2.
 
-**Server downgrade matrix** (when `content` starts with `enc1.`): skip profanity / chatcard deep checks / media URL ownership; length checked on ciphertext under the 64KB frame cap; `mentions` cleared; preview fixed to `[Encrypted message]`; search excludes ciphertext; orphan GC skips media URLs reported by the client as protected.
+**Server downgrade matrix** (when `content` starts with `enc1.` or `enc2.`): skip profanity / chatcard deep checks / media URL ownership; length checked on ciphertext under the 64KB frame cap; `mentions` cleared; preview fixed to `[Encrypted message]`; search excludes ciphertext; orphan GC skips media URLs reported by the client as protected.
 
-**Limits**: attachments are not encrypted (images/voice/video/files carry plaintext URLs and file bytes are not E2EE-encrypted); no forward secrecy (a leaked CK exposes the whole conversation; CK rotation only happens when re-enabling a conversation with no historical ciphertext — full periodic rotation requires a future `enc2.` key-version envelope); under escrow new members fetch the escrowed CK directly without re-wrapping (legacy wrapped-key mode needs an existing member to re-wrap); metadata (peers, time, `msgType`, ciphertext length) stays visible; the unlocked key remains in memory and is XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
+**Limits**: attachments are not encrypted (images/voice/video/files carry plaintext URLs and file bytes are not E2EE-encrypted); no forward secrecy (a leaked CK exposes the whole conversation; CK rotation is supported via `POST /api/e2ee/conversations/:id/rotate` with historical key versions and `enc2.` envelopes); under escrow new members fetch the escrowed CK directly without re-wrapping (legacy wrapped-key mode needs an existing member to re-wrap); metadata (peers, time, `msgType`, ciphertext length) stays visible; the unlocked key remains in memory and is XSS-readable; a lost recovery passphrase is unrecoverable (no backdoor).
 
 ### 13.29 E2EE full-stack rollout (2026-12-13)
 - **Principle**: zero protocol-field changes. Ciphertext is self-described by the `enc1.` content prefix; golden contracts and desktop/mobile copies need no sync.

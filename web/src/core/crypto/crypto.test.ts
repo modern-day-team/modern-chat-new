@@ -6,7 +6,9 @@ import {
   encryptContent,
   decryptContent,
   isEncrypted,
+  envelopeKeyId,
   ENC_PREFIX,
+  ENC2_PREFIX,
   clearCryptoKeyCache,
 } from './message'
 
@@ -103,6 +105,22 @@ describe('message envelope', () => {
     body[body.length - 1] = body[body.length - 1]! ^ 0xff
     const tampered = ENC_PREFIX + bytesToBase64Url(body)
     await expect(decryptContent(tampered, ck, 7, 'msg')).rejects.toThrow()
+  })
+
+  it('enc2 信封携带 keyId 且可正常加解密', async () => {
+    const ck = generateConversationKey()
+    const enc = await encryptContent('versioned secret', ck, 7, 'msg', 3)
+    expect(enc.startsWith(ENC2_PREFIX)).toBe(true)
+    expect(isEncrypted(enc)).toBe(true)
+    expect(envelopeKeyId(enc)).toBe(3)
+    expect(envelopeKeyId('enc1.AAAA')).toBeNull()
+    expect(await decryptContent(enc, ck, 7, 'msg')).toBe('versioned secret')
+    await expect(decryptContent(enc, ck, 8, 'msg')).rejects.toThrow()
+    const raw = base64UrlToBytes(enc.slice(ENC2_PREFIX.length))
+    raw[raw.length - 1] = raw[raw.length - 1]! ^ 0xff
+    await expect(
+      decryptContent(ENC2_PREFIX + bytesToBase64Url(raw), ck, 7, 'msg'),
+    ).rejects.toThrow()
   })
 
   it('非信封内容被 isEncrypted 拒绝', () => {

@@ -26,61 +26,105 @@ type fakeEscrow struct {
 	global      bool
 	ensureCalls int
 	convCalls   int
+	rotateCalls int
 	key         []byte
+	keyID       uint
 	hasKey      bool
 	ensureErr   error
 	convErr     error
+	rotateErr   error
+	versions    map[uint][]byte
 }
 
 func (f *fakeEscrow) GlobalEnabled() bool { return f.global }
-func (f *fakeEscrow) EnsureConvKey(uint) ([]byte, error) {
+func (f *fakeEscrow) EnsureConvKeyVersion(uint) ([]byte, uint, error) {
 	f.ensureCalls++
 	if f.ensureErr != nil {
-		return nil, f.ensureErr
+		return nil, 0, f.ensureErr
 	}
-	return f.key, nil
+	if f.keyID == 0 {
+		f.keyID = 1
+	}
+	return f.key, f.keyID, nil
 }
-func (f *fakeEscrow) ConvKey(uint) ([]byte, bool, error) {
+func (f *fakeEscrow) ConvKeyVersion(uint) ([]byte, uint, bool, error) {
 	f.convCalls++
 	if f.convErr != nil {
-		return nil, false, f.convErr
+		return nil, 0, false, f.convErr
 	}
-	return f.key, f.hasKey, nil
+	if f.keyID == 0 {
+		f.keyID = 1
+	}
+	return f.key, f.keyID, f.hasKey, nil
+}
+func (f *fakeEscrow) ConvKeyVersions(uint) (map[uint][]byte, uint, error) {
+	if len(f.versions) > 0 {
+		return f.versions, f.keyID, nil
+	}
+	return map[uint][]byte{f.keyID: f.key}, f.keyID, nil
+}
+func (f *fakeEscrow) RotateConvKey(uint) (uint, []byte, error) {
+	f.rotateCalls++
+	if f.rotateErr != nil {
+		return 0, nil, f.rotateErr
+	}
+	return f.keyID + 1, f.key, nil
 }
 
 func TestConvKeyForResponseEnabledVsDisabled(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	enc := base64.RawURLEncoding.EncodeToString(key)
 
-	enabled := &fakeEscrow{global: true, key: key}
+	enabled := &fakeEscrow{global: true, key: key, keyID: 1}
 	h := &E2EEHandler{escrow: enabled}
-	got, ok := h.convKeyForResponse(7, true)
-	if !ok || got != enc || enabled.ensureCalls != 1 || enabled.convCalls != 0 {
-		t.Fatalf("enabled path: ok=%v key=%q ensure=%d conv=%d", ok, got, enabled.ensureCalls, enabled.convCalls)
+	got, keyID, ok := h.convKeyForResponse(7, true)
+	if !ok || got != enc || keyID != 1 || enabled.ensureCalls != 1 || enabled.convCalls != 0 {
+		t.Fatalf("enabled path: ok=%v key=%q keyID=%d ensure=%d conv=%d", ok, got, keyID, enabled.ensureCalls, enabled.convCalls)
 	}
 
 	disabled := &fakeEscrow{global: false, key: key, hasKey: true}
 	h = &E2EEHandler{escrow: disabled}
-	got, ok = h.convKeyForResponse(7, false)
+	got, _, ok = h.convKeyForResponse(7, false)
 	if !ok || got != enc || disabled.ensureCalls != 0 || disabled.convCalls != 1 {
 		t.Fatalf("disabled path must read existing key only: ok=%v key=%q ensure=%d conv=%d", ok, got, disabled.ensureCalls, disabled.convCalls)
 	}
 
 	missing := &fakeEscrow{key: key, hasKey: false}
 	h = &E2EEHandler{escrow: missing}
-	if _, ok := h.convKeyForResponse(7, false); ok || missing.ensureCalls != 0 {
+	if _, _, ok := h.convKeyForResponse(7, false); ok || missing.ensureCalls != 0 {
 		t.Fatalf("disabled without existing key must not generate: ok=%v ensure=%d", ok, missing.ensureCalls)
 	}
 
 	failing := &fakeEscrow{key: key, hasKey: true, convErr: errors.New("boom")}
 	h = &E2EEHandler{escrow: failing}
-	if _, ok := h.convKeyForResponse(7, false); ok {
+	if _, _, ok := h.convKeyForResponse(7, false); ok {
 		t.Fatal("escrow error should not return key")
 	}
 
 	noEscrow := &E2EEHandler{}
-	if _, ok := noEscrow.convKeyForResponse(7, true); ok {
+	if _, _, ok := noEscrow.convKeyForResponse(7, true); ok {
 		t.Fatal("nil escrow should not return key")
+	}
+}
+
+func TestConvKeyRotateGate(t *testing.T) {
+	cases := []struct {
+		name     string
+		convType int8
+		role     string
+		enabled  bool
+		wantCode int
+	}{
+		{"disabled", 2, "owner", false, 409},
+		{"group member forbidden", 2, "member", true, 403},
+		{"group admin ok", 2, "admin", true, 0},
+		{"group owner ok", 2, "owner", true, 0},
+		{"single member ok", 1, "member", true, 0},
+	}
+	for _, tc := range cases {
+		if code, _ := convKeyRotateGate(tc.convType, tc.role, tc.enabled); code != tc.wantCode {
+			t.Fatalf("%s: code=%d want %d", tc.name, code, tc.wantCode)
+		}
 	}
 }
 

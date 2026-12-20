@@ -9,6 +9,7 @@ import {
   clearCryptoKeyCache,
   decryptContent,
   encryptContent,
+  envelopeKeyId,
   isEncrypted,
 } from '@/core/crypto/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
@@ -155,10 +156,14 @@ export const useE2EEStore = defineStore('e2ee', () => {
   }
   // 明文私钥（base64url 32 字节）只在本 store 内存中；刷新页面需重新解锁。
   const identity = ref<string | null>(null)
-  // 会话密钥缓存：convId -> base64url(CK)
+  // 会话当前密钥缓存：convId -> base64url(CK)（当前版本）
   const convKeys = ref<Record<number, string>>({})
-  // 已解码的会话密钥字节缓存：每条消息加解密不再重复 base64url 解码。
+  // 已解码的会话当前密钥字节缓存：每条消息加解密不再重复 base64url 解码。
   const convKeyBytes = new Map<number, Uint8Array>()
+  // 会话当前密钥版本号（enc2. 信封写入 keyId）
+  const convKeyIds = new Map<number, number>()
+  // 会话全部密钥版本：convId -> (keyId -> CK 字节)，用于按 enc2. keyId 解密历史
+  const convKeyRing = new Map<number, Map<number, Uint8Array>>()
   // 旧版逐成员包装 CK 回退：托管 CK 与旧密文 CK 不同时，解密失败后尝试旧 CK。
   const convLegacyKeys = new Map<number, Uint8Array>()
   // 每会话密钥版本：rememberKey/forgetKey 时递增，用于丢弃在途的旧 CK 回退挂载，
@@ -167,15 +172,42 @@ export const useE2EEStore = defineStore('e2ee', () => {
   function bumpKeyVersion(convId: number): void {
     keyVersions.set(convId, (keyVersions.get(convId) ?? 0) + 1)
   }
-  function rememberKey(convId: number, b64: string): void {
+  function rememberKeyVersion(convId: number, keyId: number, bytes: Uint8Array): void {
+    let ring = convKeyRing.get(convId)
+    if (!ring) {
+      ring = new Map()
+      convKeyRing.set(convId, ring)
+    }
+    ring.set(keyId, bytes)
+  }
+  function rememberKey(convId: number, b64: string, keyId = 1): void {
     bumpKeyVersion(convId)
+    const bytes = base64UrlToBytes(b64)
     convKeys.value[convId] = b64
-    convKeyBytes.set(convId, base64UrlToBytes(b64))
+    convKeyBytes.set(convId, bytes)
+    convKeyIds.set(convId, keyId > 0 ? keyId : 1)
+    rememberKeyVersion(convId, keyId > 0 ? keyId : 1, bytes)
+  }
+  function ingestKeyInfo(convId: number, info: ConvKeyInfo): void {
+    for (const item of info.keys ?? []) {
+      if (!item || !(item.keyId > 0) || !item.key) continue
+      try {
+        rememberKeyVersion(convId, item.keyId, base64UrlToBytes(item.key))
+      } catch {
+        // 单条损坏的版本密钥忽略
+      }
+    }
+    if (info.key) {
+      const currentId = info.keyId && info.keyId > 0 ? info.keyId : 1
+      rememberKey(convId, info.key, currentId)
+    }
   }
   function forgetKey(convId: number): void {
     bumpKeyVersion(convId)
     delete convKeys.value[convId]
     convKeyBytes.delete(convId)
+    convKeyIds.delete(convId)
+    convKeyRing.delete(convId)
     convLegacyKeys.delete(convId)
   }
 
@@ -350,7 +382,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
       // 没有托管密钥但存在旧 wrappedKey 时，后续 ensureKey 的 loadKey 兼容路径会
       // 直接用 wrappedKey 解出 CK 作为主密钥，无需在此挂载回退。
       if (info.key) {
-        rememberKey(convId, info.key)
+        ingestKeyInfo(convId, info)
         await attachLegacyKey(convId, info, epoch)
       }
       return info.enabled
@@ -390,7 +422,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     // 任意已登录设备都能取回同一把密钥，退出重登 / 换新设备 / 多设备登录都不会丢密钥，
     // 也不再要求本地身份与解锁口令。
     if (info.key) {
-      rememberKey(convId, info.key)
+      ingestKeyInfo(convId, info)
       await attachLegacyKey(convId, info, epoch)
       return true
     }
@@ -505,7 +537,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     const ok = await ensureKey(convId)
     const ck = ok ? keyBytesFor(convId) : null
     if (!ck) return null
-    return encryptContent(content, ck, convId, purpose)
+    return encryptContent(content, ck, convId, purpose, convKeyIds.get(convId) ?? 1)
   }
 
   function releaseDecryptSlot(): () => void {
@@ -575,6 +607,50 @@ export const useE2EEStore = defineStore('e2ee', () => {
     })
   }
 
+  /** 准备解密候选密钥列表（当前版本、enc2 指定 keyId、历史版本与旧包装回退）。 */
+  async function prepareDecryptKeys(
+    convId: number,
+    envelope: string,
+    epoch: number,
+  ): Promise<Uint8Array[]> {
+    const wanted = envelopeKeyId(envelope)
+    const ringHas = (id: number | null) => id === null || !!convKeyRing.get(convId)?.get(id)
+    if (!convKeys.value[convId]) {
+      try {
+        await ensureKey(convId)
+      } catch {
+        // 取钥失败留给外层退避重试
+      }
+    }
+    if (epoch === runtimeEpoch && !convKeys.value[convId]) return []
+    if (wanted !== null && !ringHas(wanted)) {
+      // 缺指定 keyId（可能刚被其他端轮换且广播尚未处理/漏帧）：强制刷新一次密钥列表
+      try {
+        const info = await fetchConvInfo(convId)
+        if (epoch === runtimeEpoch) ingestKeyInfo(convId, info)
+      } catch {
+        // ignore
+      }
+    }
+    const list: Uint8Array[] = []
+    const seen = new Set<Uint8Array>()
+    const push = (bytes?: Uint8Array | null) => {
+      if (bytes && !seen.has(bytes)) {
+        seen.add(bytes)
+        list.push(bytes)
+      }
+    }
+    const ring = convKeyRing.get(convId)
+    if (wanted !== null) push(ring?.get(wanted))
+    push(keyBytesFor(convId))
+    if (ring) {
+      const ids = [...ring.keys()].sort((a, b) => b - a)
+      for (const id of ids) push(ring.get(id))
+    }
+    push(convLegacyKeys.get(convId))
+    return list
+  }
+
   /** 解密：失败返回 null（调用方显示「无法解密的加密消息」占位）。 */
   async function decrypt(
     convId: number,
@@ -606,36 +682,25 @@ export const useE2EEStore = defineStore('e2ee', () => {
         return null
       }
       try {
-        // 常见热路径：密钥已在内存中，跳过 ensureKey 的 Promise 包装与中止竞态。
-        let ck: Uint8Array | null = null
+        // 获取候选密钥：enc2 按 keyId 取对应版本，enc1/托管当前版本、历史版本与旧包装 CK 依次回退。
+        let candidates: Uint8Array[] = []
         try {
-          ck = convKeys.value[convId] ? keyBytesFor(convId) : null
-          if (!ck) {
-            const ok = await ensureKey(convId)
-            if (stopped()) return null
-            ck = ok ? keyBytesFor(convId) : null
-          }
+          candidates = await prepareDecryptKeys(convId, content, epoch)
         } catch {
-          // 取钥或存储暂时失败：等待后重试同一把密钥。
-          ck = null
+          candidates = []
         }
-        if (ck) {
-          try {
-            const plain = await decryptContent(content, ck, convId, purpose)
-            return stopped() ? null : plain
-          } catch {
-            // 托管 CK 解不开时尝试旧版逐成员包装 CK（历史密文兼容）；仍失败则落占位。
-            const legacy = convLegacyKeys.get(convId)
-            if (legacy) {
-              try {
-                const plain = await decryptContent(content, legacy, convId, purpose)
-                return stopped() ? null : plain
-              } catch {
-                // fallthrough
-              }
+        if (stopped()) return null
+        if (candidates.length) {
+          for (const ck of candidates) {
+            try {
+              const plain = await decryptContent(content, ck, convId, purpose)
+              return stopped() ? null : plain
+            } catch {
+              // 尝试下一个候选密钥
             }
-            return null
           }
+          // 所有候选密钥都解不开（损坏/密钥不匹配）属于确定性失败，直接落占位
+          return null
         }
       } finally {
         release()
@@ -646,6 +711,19 @@ export const useE2EEStore = defineStore('e2ee', () => {
       }
     }
     return null
+  }
+
+  /** 手动轮换会话密钥：服务端封存旧密钥并返回新 keyId，随后清空本地缓存重取密钥列表。 */
+  async function rotateKey(convId: number): Promise<number> {
+    const res = await e2eeApi.rotateConvKey(convId)
+    forgetKey(convId)
+    enabledCheckedAt.delete(convId)
+    try {
+      await refreshEnabled(convId)
+    } catch {
+      // 轮换已成功，刷新失败不影响后续重试
+    }
+    return res.keyId
   }
 
   /** 上报加密会话媒体引用，防 GC 误删。 */
@@ -666,6 +744,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
     identity.value = null
     convKeys.value = {}
     convKeyBytes.clear()
+    convKeyIds.clear()
+    convKeyRing.clear()
     convLegacyKeys.clear()
     keyVersions.clear()
     enabled.value = {}
@@ -698,6 +778,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     ensureKey,
     enable,
     disable,
+    rotateKey,
     redistribute,
     encrypt,
     decrypt,

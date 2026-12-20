@@ -310,7 +310,17 @@ export const e2eeApi = {
   getIdentities: (userIds: number[]) =>
     http.get<{ identities: Record<string, string> }>(`/e2ee/identities?userIds=${userIds.join(',')}`),
   getConvKey: (convId: number) =>
-    http.get<{ enabled: boolean; found: boolean; fromPublicKey?: string; wrappedKey?: string; key?: string }>(`/e2ee/conversations/${convId}/key`),
+    http.get<{
+      enabled: boolean
+      found: boolean
+      fromPublicKey?: string
+      wrappedKey?: string
+      key?: string
+      keyId?: number
+      keys?: Array<{ keyId: number; key: string }>
+    }>(`/e2ee/conversations/${convId}/key`),
+  rotateConvKey: (convId: number) =>
+    http.post<{ ok: true; keyId: number }>(`/e2ee/conversations/${convId}/rotate`),
   putConvKeys: (convId: number, fromPublicKey: string, keys: { toUserId: number; wrappedKey: string }[]) =>
     http.put<{ ok: true }>(`/e2ee/conversations/${convId}/keys`, { fromPublicKey, keys }),
   setEnabled: (convId: number, enabled: boolean) =>

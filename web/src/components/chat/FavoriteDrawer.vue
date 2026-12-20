@@ -33,7 +33,9 @@ watch(
       await favorites.load(true)
       const next: Record<number, string> = {}
       const queue = favorites.items.filter(
-        (item) => !item.isRecalled && item.content.startsWith('enc1.'),
+        (item) =>
+          !item.isRecalled &&
+          (item.content.startsWith('enc1.') || item.content.startsWith('enc2.')),
       )
       // 限制并发（最多 4 条）：避免收藏较多时同时触发大量取钥请求
       for (let i = 0; i < queue.length; i += 4) {
@@ -71,7 +73,7 @@ function previewText(item: FavoriteItem): string {
   if (plain) {
     return item.msgType === 'chatcard' ? t('message.quoteCard') : plain
   }
-  if (item.content.startsWith('enc1.')) return t('message.encryptedPreview')
+  if (item.content.startsWith('enc1.') || item.content.startsWith('enc2.')) return t('message.encryptedPreview')
   if (item.msgType === 'image') return t('chat.previewImage')
   if (item.msgType === 'audio') return t('chat.previewVoice')
   // 新增 sticker 类型后这里漏了一档，收藏的表情会显示成 /uploads/xxx.png

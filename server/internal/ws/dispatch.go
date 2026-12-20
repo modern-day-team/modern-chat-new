@@ -191,9 +191,11 @@ func validPlainContentLength(raw string, maxLen int) bool {
 
 // handleChat 发消息链路（§9.1）。
 // isEncryptedContent 识别 content 内的 E2EE 信封（协议内自描述前缀，WS/REST 字段零变更）。
-func isEncryptedContent(s string) bool { return strings.HasPrefix(s, "enc1.") }
+func isEncryptedContent(s string) bool {
+	return strings.HasPrefix(s, "enc1.") || strings.HasPrefix(s, "enc2.")
+}
 
-const maxCipherContentBytes = 48 * 1024 // enc1. 信封 base64 上限，仍低于 64KB 帧上限
+const maxCipherContentBytes = 48 * 1024 // enc1./enc2. 信封 base64 上限，仍低于 64KB 帧上限
 
 func (h *Hub) handleChat(c *Client, f *clientFrame) {
 	if h.deps == nil {

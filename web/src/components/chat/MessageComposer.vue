@@ -121,6 +121,30 @@ const convEncrypted = computed(() => {
 })
 const agentDisabled = convEncrypted
 
+/** 群聊仅群主/管理员可轮换密钥，单聊成员均可 */
+const canRotateKey = computed(() => {
+  if (!convEncrypted.value) return false
+  const c = convStore.convById(convStore.currentConvId)
+  if (!c) return false
+  if (c.type !== 2) return true
+  const role = myMember.value?.role || c.myRole
+  return role === 'owner' || role === 'admin'
+})
+const rotatingKey = ref(false)
+async function rotateE2EEKey() {
+  const id = convStore.currentConvId
+  if (!id || !canRotateKey.value || rotatingKey.value) return
+  rotatingKey.value = true
+  try {
+    await e2ee.rotateKey(id)
+    void MessagePlugin.success(t('e2ee.rotateDone'))
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    rotatingKey.value = false
+  }
+}
+
 const activeAgent = computed(
   () => boundAgents.value.find((a) => a.id === activeAgentId.value) ?? null,
 )
@@ -877,12 +901,15 @@ function onKeydown(e: KeyboardEvent) {
       <div class="mc-composer__footer">
         <div class="mc-composer__tools">
           <!-- 加密会话提示：文字消息加密，媒体/文件按明文链接传输 -->
-          <span
+          <button
             v-if="convEncrypted"
+            type="button"
             class="mc-composer__e2ee"
-            role="img"
-            :title="t('e2ee.mediaPlainHint')"
-            :aria-label="t('e2ee.mediaPlainHint')"
+            :class="{ 'is-clickable': canRotateKey }"
+            :disabled="!canRotateKey || rotatingKey"
+            :title="canRotateKey ? t('e2ee.rotateKeyHint') : t('e2ee.mediaPlainHint')"
+            :aria-label="canRotateKey ? t('e2ee.rotateKeyHint') : t('e2ee.mediaPlainHint')"
+            @click="rotateE2EEKey"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <rect
@@ -901,7 +928,7 @@ function onKeydown(e: KeyboardEvent) {
                 stroke-linecap="round"
               />
             </svg>
-          </span>
+          </button>
           <!-- Agent：选择当前会话已绑定的 Agent；未绑定/加密会话时禁用或引导管理 -->
           <UiPopup
             v-model:visible="agentOpen"
@@ -1452,8 +1479,19 @@ function onKeydown(e: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
   color: var(--td-text-color-placeholder);
   cursor: help;
+}
+
+.mc-composer__e2ee.is-clickable {
+  cursor: pointer;
+}
+
+.mc-composer__e2ee.is-clickable:hover {
+  color: var(--td-text-color-primary);
 }
 
 .mc-tool {

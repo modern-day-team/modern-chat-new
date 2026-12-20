@@ -100,7 +100,7 @@ func TestE2EEEscrowConvKeyCache(t *testing.T) {
 	if _, err := rand.Read(ck); err != nil {
 		t.Fatal(err)
 	}
-	e.rememberConvKey(7, ck)
+	e.rememberConvKey(7, ck, 1)
 	got, err := e.EnsureConvKey(7)
 	if err != nil {
 		t.Fatalf("EnsureConvKey cached: %v", err)
@@ -129,10 +129,10 @@ func TestE2EEEscrowConvKeyCacheTTL(t *testing.T) {
 	}
 	e.cacheMu.Lock()
 	e.keyCache = map[uint]convKeyCacheEntry{
-		9: {key: ck, expiresAt: time.Now().Add(-time.Second)},
+		9: {key: ck, keyID: 1, expiresAt: time.Now().Add(-time.Second)},
 	}
 	e.cacheMu.Unlock()
-	if _, ok := e.cachedConvKey(9); ok {
+	if _, _, ok := e.cachedConvKey(9); ok {
 		t.Fatal("expired cache entry should miss")
 	}
 	e.cacheMu.RLock()
@@ -151,7 +151,7 @@ func TestE2EEEscrowConvKeyCacheEviction(t *testing.T) {
 	}
 	last := uint(convKeyCacheMax + 10)
 	for id := uint(1); id <= last; id++ {
-		e.rememberConvKey(id, ck)
+		e.rememberConvKey(id, ck, 1)
 	}
 	e.cacheMu.RLock()
 	size := len(e.keyCache)
@@ -159,7 +159,7 @@ func TestE2EEEscrowConvKeyCacheEviction(t *testing.T) {
 	if size > convKeyCacheMax {
 		t.Fatalf("cache size %d exceeds max %d", size, convKeyCacheMax)
 	}
-	if _, ok := e.cachedConvKey(last); !ok {
+	if _, _, ok := e.cachedConvKey(last); !ok {
 		t.Fatal("most recently stored key should remain cached")
 	}
 }
@@ -177,7 +177,7 @@ func TestE2EEEscrowConvKeyCacheConcurrent(t *testing.T) {
 			defer wg.Done()
 			for i := uint(0); i < 200; i++ {
 				id := base + i
-				e.rememberConvKey(id, ck)
+				e.rememberConvKey(id, ck, 1)
 				_, _ = e.EnsureConvKey(id)
 				_, _, _ = e.ConvKey(id)
 				e.InvalidateConvKey(id)
@@ -250,5 +250,36 @@ func TestE2EEEscrowDecryptContent(t *testing.T) {
 	}
 	if _, err := e.DecryptContent(8, ck, makeEnvelope("hello e2ee", "msg")); err == nil {
 		t.Fatal("expected error for a different conversation id")
+	}
+}
+
+func TestE2EEEscrowDecryptContentEnc2(t *testing.T) {
+	e := newTestEscrow(t)
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	aead, err := newGCM(ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, 12)
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
+	keyID := uint(7)
+	raw := []byte{2, 0, 0, 0, byte(keyID)}
+	raw = append(raw, nonce...)
+	raw = append(raw, aead.Seal(nil, nonce, []byte("enc2 hello"), []byte("mc-e2ee|7|msg"))...)
+	envelope := "enc2." + base64.RawURLEncoding.EncodeToString(raw)
+	if id, ok := EnvelopeKeyID(envelope); !ok || id != keyID {
+		t.Fatalf("EnvelopeKeyID: id=%d ok=%v", id, ok)
+	}
+	got, err := e.DecryptContent(7, ck, envelope)
+	if err != nil || got != "enc2 hello" {
+		t.Fatalf("enc2 decrypt: got=%q err=%v", got, err)
+	}
+	if _, ok := EnvelopeKeyID("enc1.AAAA"); ok {
+		t.Fatal("enc1 must not expose key id")
 	}
 }

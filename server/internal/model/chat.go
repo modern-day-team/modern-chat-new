@@ -328,6 +328,7 @@ func (E2EEProtectedURL) TableName() string { return "e2ee_protected_urls" }
 // 代价是服务端（管理员）具备解密能力，这正是管理后台可审查消息的前提。
 type E2EEConvSecret struct {
 	ConversationID uint      `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	KeyID          uint      `gorm:"column:key_id;not null;default:1" json:"-"`
 	WrappedKey     string    `gorm:"type:text;not null" json:"-"`
 	CreatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
 	UpdatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
@@ -335,3 +336,14 @@ type E2EEConvSecret struct {
 
 // TableName 显式指定表名（迁移 0047 建的是 e2ee_conv_secrets）。
 func (E2EEConvSecret) TableName() string { return "e2ee_conv_secrets" }
+
+// E2EEConvSecretVersion 历史会话密钥版本（轮换后旧 CK 封存副本，用于解密 enc2. 旧密文）。
+type E2EEConvSecretVersion struct {
+	ConversationID uint      `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	KeyID          uint      `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	WrappedKey     string    `gorm:"type:text;not null" json:"-"`
+	CreatedAt      time.Time `gorm:"type:datetime(3)" json:"-"`
+}
+
+// TableName 显式指定表名（迁移 0049 建的是 e2ee_conv_secret_versions）。
+func (E2EEConvSecretVersion) TableName() string { return "e2ee_conv_secret_versions" }

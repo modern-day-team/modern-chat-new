@@ -837,7 +837,7 @@ func (s *ConversationStore) previewMap(ids []uint64, viewerID uint) (map[uint64]
 			continue
 		}
 		// E2EE 密文：绝不把信封下发到会话列表预览。前端按 msgType=encrypted 显示占位。
-		if strings.HasPrefix(r.Content, "enc1.") {
+		if strings.HasPrefix(r.Content, "enc1.") || strings.HasPrefix(r.Content, "enc2.") {
 			out[r.ID] = previewInfo{Content: "", MsgType: "encrypted"}
 			continue
 		}

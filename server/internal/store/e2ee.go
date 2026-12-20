@@ -159,9 +159,9 @@ func (s *E2EEStore) IsEnabled(convID uint) (bool, error) {
 	return conv.E2EEEnabled, nil
 }
 
-// PutConvSecret 写入（覆盖）会话托管密钥。
+// PutConvSecret 写入（覆盖）会话托管密钥（保持 key_id=1，兼容旧调用）。
 func (s *E2EEStore) PutConvSecret(convID uint, wrapped string) error {
-	row := model.E2EEConvSecret{ConversationID: convID, WrappedKey: wrapped}
+	row := model.E2EEConvSecret{ConversationID: convID, KeyID: 1, WrappedKey: wrapped}
 	now := time.Now()
 	row.CreatedAt = now
 	row.UpdatedAt = now
@@ -176,7 +176,7 @@ func (s *E2EEStore) PutConvSecret(convID uint, wrapped string) error {
 func (s *E2EEStore) InsertConvSecretIfAbsent(convID uint, wrapped string) (string, error) {
 	var winner string
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		row := model.E2EEConvSecret{ConversationID: convID, WrappedKey: wrapped}
+		row := model.E2EEConvSecret{ConversationID: convID, KeyID: 1, WrappedKey: wrapped}
 		now := time.Now()
 		row.CreatedAt = now
 		row.UpdatedAt = now
@@ -196,17 +196,73 @@ func (s *E2EEStore) InsertConvSecretIfAbsent(convID uint, wrapped string) (strin
 	return winner, err
 }
 
-// GetConvSecret 读取会话托管密钥；无记录返回 ("", false, nil)。
+// GetConvSecret 读取当前会话托管密钥；无记录返回 ("", false, nil)。
 func (s *E2EEStore) GetConvSecret(convID uint) (string, bool, error) {
+	wrapped, _, ok, err := s.GetConvSecretVersion(convID)
+	return wrapped, ok, err
+}
+
+// GetConvSecretVersion 读取当前会话托管密钥及其 key_id。
+func (s *E2EEStore) GetConvSecretVersion(convID uint) (string, uint, bool, error) {
 	var row model.E2EEConvSecret
 	err := s.db.Where("conversation_id = ?", convID).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", false, nil
+		return "", 0, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
-	return row.WrappedKey, true, nil
+	keyID := row.KeyID
+	if keyID == 0 {
+		keyID = 1
+	}
+	return row.WrappedKey, keyID, true, nil
+}
+
+// ConvSecretVersion 历史密钥版本行。
+type ConvSecretVersion struct {
+	KeyID      uint
+	WrappedKey string
+}
+
+// ListConvSecretVersions 读取会话全部历史密钥版本（不含当前密钥）。
+func (s *E2EEStore) ListConvSecretVersions(convID uint) ([]ConvSecretVersion, error) {
+	var rows []model.E2EEConvSecretVersion
+	if err := s.db.Where("conversation_id = ?", convID).Order("key_id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]ConvSecretVersion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ConvSecretVersion{KeyID: r.KeyID, WrappedKey: r.WrappedKey})
+	}
+	return out, nil
+}
+
+// ErrConvSecretVersionConflict 轮换时当前行 key_id 已被其他实例修改（乐观锁冲突）。
+var ErrConvSecretVersionConflict = errors.New("会话密钥版本冲突")
+
+// RotateConvSecret 在同一事务内把旧当前密钥封存进版本表并条件更新为新密钥：
+// 仅当主行 key_id 仍等于 oldKeyID 时才更新，避免多实例并发轮换互相覆盖丢失密钥。
+func (s *E2EEStore) RotateConvSecret(convID, oldKeyID uint, oldWrapped string, newKeyID uint, newWrapped string) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		old := model.E2EEConvSecretVersion{
+			ConversationID: convID, KeyID: oldKeyID, WrappedKey: oldWrapped, CreatedAt: now,
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&old).Error; err != nil {
+			return err
+		}
+		res := tx.Model(&model.E2EEConvSecret{}).
+			Where("conversation_id = ? AND key_id = ?", convID, oldKeyID).
+			Updates(map[string]any{"key_id": newKeyID, "wrapped_key": newWrapped, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return ErrConvSecretVersionConflict
+		}
+		return nil
+	})
 }
 
 // DeleteConvSecret 删除会话托管密钥（用于重新开启且无历史密文时的安全轮换）。
