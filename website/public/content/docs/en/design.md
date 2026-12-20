@@ -1183,6 +1183,13 @@ Each phase lands as a separate commit unit (consecutive commits on one branch, o
   - 800 cached + 1 optimistic confirmation (every send): 0.076ms → 0.011ms, **6.84x**
   (8.37x / 8.74x before the invariant guard; the guard spends roughly 1.3x more time so that no write path can lose messages by breaking the order.)
 - **Unchanged**: E2EE decryption backfill, conversation preview backfill, cache persistence cadence and the `hasMore` decision keep their exact semantics; only ordering and index maintenance changed.
+**Frontend local message search (`stores/localSearch.ts`)**
+
+- **Problem**: search runs on every keystroke. The old loop called `content.toLowerCase()` per message — 20k messages × 5 keystrokes means 100k temporary strings on the main thread. Worse, a single-conversation search still called `loadAllCachedMessages()` and `getAll()`-ed the whole IndexedDB cache before filtering by prefix (tens of thousands of messages deserialized, with a `readwrite` transaction blocking cache writes).
+- **Change**: new `stores/localSearch.ts`. `contentMatches` caches the lowercased body per message id and invalidates on content string identity (edits, decryption backfill and refetches all swap the string); the cache is capped at 20k entries and cleared past that. `searchableMessage` centralises "stored / not recalled / not pending / text / not ciphertext" (previously duplicated between the in-memory and cached paths). Single-conversation search now reads one record via `loadCachedMessages(scope, convId)`; the global search keeps the full read plus its 5-second TTL.
+- **Benchmark** (`localSearch.test.ts`, 20k messages typing five keywords, averaged over 20 rounds): 12.9–13.3ms → 6.0–6.1ms, **2.15–2.22x**.
+- **Data volume**: a single-conversation search now reads 1 cache record instead of the whole cache store — roughly 40k rows down to 800 with 50 cached conversations at 800 messages each.
+
 - **Three old defects fixed on the way**: a duplicated id inside one batch used to be inserted twice; trimming used to rebuild `maxIdByConv` to a smaller value (it is now monotonic, so the read watermark cannot regress); a positive-id message appended behind a pending bubble used to be rescued by the full sort, whereas merge-only would lose it — now covered by the invariant guard.
 
 ### 14.6 Phase 2 log (in progress, 2026-12-21)
