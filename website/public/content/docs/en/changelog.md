@@ -19,6 +19,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Added
 
+- **Versioned conversation key rotation (enc2 envelope)**: conversation keys support versioned rotation (migration `0049_e2ee_key_versions`: `e2ee_conv_secrets.key_id` plus a historical versions table); new messages use the `enc2.` envelope carrying `keyId`, and clients decrypt old ciphertext through a historical key ring; the composer's encryption button can manually rotate the conversation key, after which `e2ee_state` is broadcast so members fetch the new keys (#208)
 - **End-to-end encryption local experience**: local search over already-decrypted E2EE messages and cache; favorites and conversation-list previews backfilled with locally decrypted plaintext; @ mentions and highlights restored locally after decryption; safe conversation key rotation when re-enabling with no historical ciphertext; startup warning when the master key falls back to `JWT_SECRET` (#206)
 
 ### Performance
