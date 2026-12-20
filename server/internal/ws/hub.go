@@ -196,6 +196,9 @@ type Hub struct {
 	// outboxWake 落库后的即时唤醒（缓冲 1、非阻塞）：消息分发不必等固定轮询，
 	// ticker 只兜住漏通知的事件。
 	outboxWake chan struct{}
+	// pushSem 离线推送的进程级并发名额（容量 pushSendWorkers），防止突发消息时
+	// 「消息 × 收件人」并发起出网请求。
+	pushSem chan struct{}
 	// clusterCancel 取消跨实例事件订阅（Close 时调用，与 done 分开：done 是 Hub 生命周期）。
 	clusterCancel context.CancelFunc
 	closed        bool
@@ -247,6 +250,7 @@ func newShard() *shard { return &shard{conns: make(map[uint]map[*Client]struct{}
 func NewHub(deps *Deps) *Hub {
 	h := &Hub{
 		deps: deps, done: make(chan struct{}), outboxWake: make(chan struct{}, 1),
+		pushSem:          make(chan struct{}, pushSendWorkers),
 		calls:            newCallManager(),
 		memberFlights:    newUintSliceFlight(),
 		relatedFlights:   newUintSliceFlight(),

@@ -2,9 +2,9 @@
   "meta": {
     "name": "modernchat-rest-samples",
     "title": "ModernChat REST 响应契约金样本",
-    "source": "docs/后端需求规格.md §3 ↔ web/src/api/index.ts ↔ web/src/types/proto.ts",
+    "source": "docs/backend/后端需求规格.md §3 ↔ web/src/core/network/endpoints.ts ↔ web/src/types/proto.ts",
     "protocolVersion": 1,
-    "updated": "2026-12-16",
+    "updated": "2026-12-21",
     "notes": [
       "字段一律 camelCase、时间 ISO8601 UTC；错误统一 {\"error\": \"<中文消息>\"}，401 触发跳登录。",
       "列表接口空时返回 [] 而不是 null。",
@@ -58,7 +58,11 @@
         "lastReadMessageId": 1020,
         "unreadCount": 5,
         "pinned": false,
-        "muted": false
+        "muted": false,
+        "mentionUnread": false,
+        "announcement": "",
+        "announcementAt": null,
+        "announcementBy": ""
       }
     ],
     "GET /api/conversations/:id/messages": {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -471,25 +472,101 @@ func (h *Hub) flushPush(items []*pushItem) {
 	if len(byUser) == 0 {
 		return
 	}
+	jobs := make([]pushJob, 0, len(items))
 	for _, it := range items {
 		for _, uid := range it.users {
 			list, ok := byUser[uid]
 			if !ok || len(list) == 0 {
 				continue
 			}
-			go func(payload ginH, subs []model.PushSubscription) {
-				for i := range subs {
-					if err := h.deps.Push.Send(&subs[i], payload); err != nil {
-						if errors.Is(err, service.ErrPushGone) {
-							_ = h.deps.PushSubs.Remove(subs[i].Endpoint)
-						} else {
-							slog.Warn("push send failed", "uid", subs[i].UserID, "err", err.Error())
-						}
-					}
-				}
-			}(it.payload, list)
+			jobs = append(jobs, pushJob{payload: it.payload, subs: list})
 		}
 	}
+	if len(jobs) == 0 {
+		return
+	}
+	// 固定 worker 池 + 进程级并发名额：突发消息叠加大量离线收件人时，
+	// 不再为每个「消息 × 收件人」各起一个 goroutine 各发一条出网请求。
+	sem := h.pushSem
+	go runPushJobs(jobs, pushSendWorkers, sem, h.sendPushJob)
+}
+
+// pushSendWorkers 单实例同时进行的推送任务上限。
+const pushSendWorkers = 8
+
+// pushJob 一次对某个收件人全部订阅的推送任务。
+type pushJob struct {
+	payload ginH
+	subs    []model.PushSubscription
+}
+
+// sendPushJob 逐个订阅发送同一条载荷；失效订阅（410 Gone）直接移除。
+func (h *Hub) sendPushJob(job pushJob) {
+	for i := range job.subs {
+		if err := h.deps.Push.Send(&job.subs[i], job.payload); err != nil {
+			if errors.Is(err, service.ErrPushGone) {
+				_ = h.deps.PushSubs.Remove(job.subs[i].Endpoint)
+			} else {
+				slog.Warn("push send failed", "uid", job.subs[i].UserID, "err", err.Error())
+			}
+		}
+	}
+}
+
+// runPushJobs 用最多 workers 个 worker 消费任务队列，返回时全部任务已执行完。
+// sem 不为 nil 时每个 worker 先占一个进程级并发名额（容量 pushSendWorkers），
+// 占不到（其它批次已占满）则本批退化为串行执行，保证跨批总并发仍有界、
+// 且不会为任务数无界地起 goroutine。
+func runPushJobs(jobs []pushJob, workers int, sem chan struct{}, send func(pushJob)) {
+	if len(jobs) == 0 {
+		return
+	}
+	if workers <= 0 {
+		workers = 1
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	acquired := 0
+	if sem == nil {
+		acquired = workers
+	} else {
+		for acquired < workers {
+			select {
+			case sem <- struct{}{}:
+				acquired++
+			default:
+				goto launch
+			}
+		}
+	}
+
+launch:
+	if acquired == 0 {
+		for _, job := range jobs {
+			send(job)
+		}
+		return
+	}
+	ch := make(chan pushJob)
+	var wg sync.WaitGroup
+	wg.Add(acquired)
+	for i := 0; i < acquired; i++ {
+		go func() {
+			defer wg.Done()
+			if sem != nil {
+				defer func() { <-sem }()
+			}
+			for job := range ch {
+				send(job)
+			}
+		}()
+	}
+	for _, job := range jobs {
+		ch <- job
+	}
+	close(ch)
+	wg.Wait()
 }
 
 // notifyPush 单条消息推送（DispatchNow / 未批量路径）：等价于 collect + flush。

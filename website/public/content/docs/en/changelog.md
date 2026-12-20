@@ -6,6 +6,26 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **Direct chats could not disable end-to-end encryption**: the disable branch checked the owner/admin role, but direct-chat member rows are always `member`, so direct chats always returned 403; now either member of a direct chat may disable while group chats remain owner/admin only. Database errors during the membership lookup are no longer swallowed as 403 and return 500 with a log line
+- **Outbox lease reclaim did not bump the attempt counter**: when a worker crashed after claiming, every lease expiry reclaimed the row unchanged so `attempts` never grew and poison events could not reach the dead-letter list; reclaiming an expired lease now counts as a failed attempt (moving to `failed` at the limit). The readiness backlog check now also counts `processing` rows (overdue from lease expiry) so it no longer reports healthy while workers are stuck
+- **Unbounded offline Web Push concurrency**: replaced per "message x recipient" goroutines with a fixed worker pool (process-wide 8 concurrent slots)
+- **End-to-end encryption P0 correctness and security fixes**: media references of encrypted messages are re-reported to the GC protection set (resends stay plaintext-direct too); the global encryption switch is synced to online clients through site settings; after disabling encryption members still receive the existing escrowed key to decrypt history; GC protection set validation is hardened and zombie entries are cleaned up; conversation keys are no longer written to disk in plaintext, account identities are isolated and stale caches are cleared (#204)
+- **End-to-end encryption legacy ciphertext compatibility**: legacy per-member wrapped ciphertext is supported and legacy identity migration ownership is verified; key fetch is merged into a single JOIN over membership/switch/legacy key rows; legacy CK fallback now checks the per-conversation key version so it no longer backfills after the switch changes or the user logs out (#207)
+- **Video volume zero**: dragging volume to 0 now also sets `video.volume`, so unmuting no longer stays at 0 (#201)
+
+### Added
+
+- **Versioned conversation key rotation (enc2 envelope)**: conversation keys support versioned rotation (migration `0049_e2ee_key_versions`: `e2ee_conv_secrets.key_id` plus a historical versions table); new messages use the `enc2.` envelope carrying `keyId`, and clients decrypt old ciphertext through a historical key ring; the composer's encryption button can manually rotate the conversation key, after which `e2ee_state` is broadcast so members fetch the new keys (#208)
+- **End-to-end encryption local experience**: local search over already-decrypted E2EE messages and cache; favorites and conversation-list previews backfilled with locally decrypted plaintext; @ mentions and highlights restored locally after decryption; safe conversation key rotation when re-enabling with no historical ciphertext; startup warning when the master key falls back to `JWT_SECRET` (#206)
+
+### Performance
+
+- **End-to-end encryption decryption hot path**: zero-copy ciphertext slices into Web Crypto, faster base64url for large inputs, cached AAD and per-key-byte `CryptoKey` reuse, decrypt queue with realtime/history priority and message-id dedupe, merged membership/switch query with serialized concurrent misses, no repeated key fetch when opening a conversation with a cached key (#203 / #205)
+
 ## [0.15.0] - 2026-12-19
 
 ### Fixed

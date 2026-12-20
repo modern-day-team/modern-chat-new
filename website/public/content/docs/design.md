@@ -634,7 +634,7 @@ type ServerFrame =
 3. 后台 outbox worker 消费事件：fan-out `message` 帧；未读接收者额外推 `conv_change`；离线成员发 Web Push；触发 `message:new` 插件事件。
 4. 打开会话上报 read 时：清 `unread_count`、写 `last_read_message_id`，并向其他在线成员推 `read` 帧。
 
-> 可靠分发：`message_outbox` 与消息同事务提交，进程崩溃不会丢广播；worker 用 `SKIP LOCKED` 领取、失败指数退避重试、处理中租约 2 分钟可重新领取。事务提交后会非阻塞唤醒 worker（2s 轮询只作兜底），接收端不再固定等一个轮询周期。投递语义为**至少一次**，前端按 message id / clientMsgId 去重。收件箱的 last_message 与未读累加在同一条 `ON DUPLICATE KEY UPDATE` 里完成，避免一条群消息对同一批 `user_conversations` 行加两轮锁。
+> 可靠分发：`message_outbox` 与消息同事务提交，进程崩溃不会丢广播；worker 用 `SKIP LOCKED` 领取、失败指数退避重试、处理中租约 2 分钟可重新领取；租约过期回收同样计一次失败尝试（`attempts+1`，达到上限转 `failed` 死信），避免 worker 领完即崩溃时 attempts 永不增长、毒消息无法进死信。事务提交后会非阻塞唤醒 worker（2s 轮询只作兜底），接收端不再固定等一个轮询周期。投递语义为**至少一次**，前端按 message id / clientMsgId 去重。收件箱的 last_message 与未读累加在同一条 `ON DUPLICATE KEY UPDATE` 里完成，避免一条群消息对同一批 `user_conversations` 行加两轮锁。
 
 > 撤回：仅发送者本人、`chat.recallMinutes` 时限内（默认 2 分钟，0=关闭）；若接收方尚未读（其 `last_read_message_id < 撤回消息 id`），对应 `unread_count` 同步 -1。
 
@@ -996,7 +996,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 ### 13.30 E2EE 安全加固与消息链路可观测（2026-12-13）
 - **来源绑定**：`PUT /e2ee/conversations/:id/keys` 的 `fromPublicKey` 必须与调用者 `e2ee_identities.public_key` 一致，未注册身份或冒用他人公钥一律 403；不再只校验格式。
-- **关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员，关闭收紧到群主/管理员（`role in {owner,admin}`），防止普通成员把全群静默降级为明文；开关写 `admin_audits`（`e2ee_toggle`）。
+- **关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员；关闭在群聊收紧到群主/管理员（`role in {owner,admin}`），防止普通成员把全群静默降级为明文；单聊两名成员行角色恒为 `member`（`EnsureSingle` 不会产生 owner/admin），因此单聊任一成员可关闭；开关写 `admin_audits`（`e2ee_toggle`）。
 - **状态广播**：新增下行帧 `e2ee_state {convId, enabled, byUserId}`，与 `proto.ts`、金样本及 desktop/mobile 副本同步；其他端就地切换开关并清理对应会话密钥缓存，避免继续按旧加密态收发。
 - **恢复校验**：`GET /e2ee/identity` 一并返回 `publicKey`；前端从备份解出私钥后必须比对公钥一致才落本机，防止备份被替换后用户无感知。
 - **本机存储**：身份私钥存 IndexedDB 口令加密 blob（记录 id 按 `u:<userId>` 隔离，同浏览器多账号互不共用）；会话密钥 CK 只在内存缓存，不再写入 localStorage，登出/擦除时清理旧版 `mc_e2ee_ck_*` 与明文身份残留。消息本地缓存 `mc-message-cache` 以账号为作用域存明文（含 E2EE 解密结果），登出清空、超过 24h 在读取时删除；该缓存仍是明文落盘，评估后保留（加密需引入会话密钥生命周期耦合），敏感部署可通过清缓存立即清除。

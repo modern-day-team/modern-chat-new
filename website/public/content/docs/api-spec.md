@@ -247,7 +247,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/outbox/:id/replay` | 站长 / 管理员 | `{ok:true,replayed:true}`；仅 `failed` 行可重放：清零 attempts、清空 last_error、`next_attempt_at=now` 回到 `pending`，下一轮 worker 重新投递（至少一次语义，前端按 message id / clientMsgId 幂等）。非 failed 行或不存在返回 `{ok:false,replayed:false}`；写审计 `outbox_replay` |
 | GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活；等价于 `livez`，保留兼容） |
 | GET `/api/livez` | 免鉴权 | `{"status":"ok"}`；**存活探针**，不访问数据库等任何外部依赖。数据库抖一下只应摘流，不应让编排器重启进程 |
-| GET `/api/readyz` | 免鉴权 | 就绪探针。`200 {"status":"ok","checks":{...}}`；数据库 ping 失败 / outbox 积压逾期超过 5 分钟 / 积压查询失败时 `503 {"status":"unavailable","checks":{...},"error":"服务未就绪"}`。`checks.database` 取 `ok` / `unreachable` / `unconfigured`；`checks.outbox` 为 `{state,pending,oldestSeconds}`，`state` 取 `ok` / `lagging` / `unreadable`，未启用 outbox（同步分发环境）时该检查项整体省略。维护模式不影响本接口 |
+| GET `/api/readyz` | 免鉴权 | 就绪探针。`200 {"status":"ok","checks":{...}}`；数据库 ping 失败 / outbox 积压逾期超过 5 分钟 / 积压查询失败时 `503 {"status":"unavailable","checks":{...},"error":"服务未就绪"}`。`checks.database` 取 `ok` / `unreachable` / `unconfigured`；`checks.outbox` 为 `{state,pending,oldestSeconds}`，`state` 取 `ok` / `lagging` / `unreadable`，未启用 outbox（同步分发环境）时该检查项整体省略；`pending` 统计 pending + processing，processing 行的逾期按租约到期时刻（`claimed_at` + 2 分钟）计。维护模式不影响本接口 |
 | GET `/api/version` | 免鉴权 | `{version, commit, buildTime}`（编译期 ldflags 注入；`go run` 时为 `dev/unknown`） |
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
@@ -264,7 +264,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, keyId?, keys?:[{keyId,key}], found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发当前托管会话密钥 `key` 与版本 `keyId`（缺失则由服务端生成并封存，初始 keyId=1）；`keys` 列出当前+历史全部版本供解密旧 `enc1./enc2.` 密文；关闭后仍只读下发已有密钥；同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
 | POST `/api/e2ee/conversations/:id/rotate` | 群聊=群主/管理员；单聊=成员 | `{ok:true, keyId}`：轮换当前会话密钥（旧当前 CK 封存 `e2ee_conv_secret_versions`，新版本号+1；新消息用 `enc2.` 携带新 keyId），广播 `e2ee_state` 让客户端重取密钥列表，写审计 `e2ee_rotate` |
 | PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；`fromPublicKey` 必须等于调用者已注册公钥，逐个校验目标是本会话成员（≤500） |
-| PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
+| PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=单聊成员 / 群聊群主或管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
 
 - **密文降级**：`content` 以 `enc1.` 或 `enc2.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`/`enc2.%`；孤儿 GC 跳过上报的受保护 URL。
@@ -456,8 +456,8 @@ HTTP 状态码 + `{"error": "<中文消息>"}`。消息直接展示给用户，�
 - **WS 成员/受众缓存 singleflight**：`MemberUserIDsCached` 与 `relatedUsers` 在缓存 miss 时合并同 key 的在途查询（查询结束即删，不缓存结果）；大群同帧扇出或缓存刚失效时，多连接不再重复打同一张成员表/好友表
 - **上传静态文件零冗余 stat**：`/uploads` 由 `os.Open` + `Stat` 一次后直接交给 `http.ServeContent`，由标准库处理 Range/206、If-Modified-Since、If-None-Match/304 与 HEAD；HEAD 额外用丢弃 body 的 writer 兜底，确保任何包装层都不会把文件内容写给 HEAD 客户端。旧实现每个请求约 3 次 `stat` + 1 次 `open`（handler 算 ETag、`onlyFilesFS.Open`、`http.FileServer` 各一次）
 - **会话列表删除检测合并**：本人「仅自己删除」与管理员删除的标记随预览内容一次 `LEFT JOIN message_deletions` 查回；正常路径会话列表从 6 次查询降到 **4 次**（只有最后一条确实被删、需要回退时才补一次预览查询）
-- **Outbox 批量投递**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（不再先查 id、更新、再按 id 回查事件）、一次 `IN` 预取全部消息、一次装配引用摘要、一条 `DELETE ... IN` 批量确认；单批数据库往返约 **4–5 次**。失败仍逐条退避，顺序保持 Claim 的 id 升序，语义仍为至少一次。`DispatchNow`（无 outbox 的降级/集成测试路径）复用调用方已落库的消息对象，不再按 id 回查；仅在消息带引用时补一次摘要查询
-- **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询
+- **Outbox 批量投递**：worker 每批（50 条）用一条 `SELECT ... FOR UPDATE SKIP LOCKED` 直接领取全行（不再先查 id、更新、再按 id 回查事件）、一次 `IN` 预取全部消息、一次装配引用摘要、一条 `DELETE ... IN` 批量确认；单批数据库往返约 **4–5 次**。失败仍逐条退避，顺序保持 Claim 的 id 升序，语义仍为至少一次；租约过期回收按一次失败尝试计（`attempts+1`，达到上限转 `failed` 死信，不再无限重领）。`DispatchNow`（无 outbox 的降级/集成测试路径）复用调用方已落库的消息对象，不再按 id 回查；仅在消息带引用时补一次摘要查询
+- **离线推送订阅批量查询**：一批 outbox 的离线收件人先去重，再按 1000 个/块查询订阅，从「每条消息一次 `IN`」降为「每批若干块」；未配置 Web Push 或收件人全在线时零查询。发送端用固定 worker 池（进程级 8 路并发名额）而非「消息 × 收件人」各起一个 goroutine，突发离线推送不再制造 goroutine 尖峰
 - **配置读取**：`SettingStore.Ops()` 返回解析后的缓存快照（`atomic.Pointer`），`Save/Invalidate` 必须同时失效该缓存，否则配置改动不即时生效
 - **上传流式 + 配额缓存**：multipart 分段直接流到存储层（本地：临时文件 + 原子改名；S3：先落临时文件再以已知长度 PutObject）；本地配额检查走 **60s TTL 缓存 + 上传成功增量累加**，不再每次上传 `filepath.Walk` 全目录
 - Hub 按 **userID** 64 分片锁（`shards[uid%64]`）；`userID -> []*Client` 多端在线，引用计数下线。按用户分片让同一用户的多端落在同一片，每次投递只锁一片
