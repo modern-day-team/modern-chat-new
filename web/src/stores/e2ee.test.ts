@@ -174,6 +174,15 @@ describe('E2EE 取钥并发合并', () => {
     expect(store.isEnabled(3)).toBe(true)
   })
 
+  it('已缓存密钥时 TTL 内重复 refreshEnabled 不再请求取钥', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await expect(store.refreshEnabled(3)).resolves.toBe(true)
+    await expect(store.refreshEnabled(3)).resolves.toBe(true)
+    expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
+  })
+
   it('历史优先级解密路径可用', async () => {
     const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
     mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })

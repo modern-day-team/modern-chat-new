@@ -183,6 +183,9 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // 同一会话的会话信息（开关 + 密钥）请求合并：openConversation 的 refreshEnabled
   // 与随后解密触发的 ensureKey 共用一次 GET，不再重复拉取。
   const infoFlights = new Map<number, Promise<ConvKeyInfo>>()
+  // 开关刷新时间戳：已缓存密钥时短 TTL 内重复打开会话不再拉接口。
+  const enabledCheckedAt = new Map<number, number>()
+  const ENABLED_REFRESH_TTL = 30_000
   // 登出/擦除时递增，丢弃仍在途的取钥结果，避免旧账号的会话密钥在
   // 重新登录后回填到同一 convId 的内存缓存。
   let runtimeEpoch = 0
@@ -205,7 +208,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // 管理端全局开关（/api/site 轮询同步）；关闭后所有会话按明文收发，但已缓存密钥仍可用于解密历史。
   const globalEnabled = ref(true)
   function setGlobalEnabled(next: boolean): void {
-    globalEnabled.value = next !== false
+    const value = next !== false
+    if (value === globalEnabled.value) return
+    globalEnabled.value = value
+    enabledCheckedAt.clear()
   }
 
   const hasIdentity = computed(() => !!identity.value)
@@ -288,11 +294,20 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   /** 检查某会话是否启用 E2EE，并同步本地开关。 */
   async function refreshEnabled(convId: number): Promise<boolean> {
+    // 已缓存密钥且刚刚同步过开关：短 TTL 内直接复用，避免每次打开会话都发请求
+    if (
+      enabled.value[convId] !== undefined &&
+      convKeys.value[convId] &&
+      Date.now() - (enabledCheckedAt.get(convId) ?? 0) < ENABLED_REFRESH_TTL
+    ) {
+      return enabled.value[convId]
+    }
     const epoch = runtimeEpoch
     try {
       const info = await fetchConvInfo(convId)
       if (epoch !== runtimeEpoch) return false
       enabled.value[convId] = info.enabled
+      enabledCheckedAt.set(convId, Date.now())
       // 托管密钥顺手写入缓存：随后解密/发送无需再请求一次 getConvKey。
       if (info.key) rememberKey(convId, info.key)
       return info.enabled
@@ -304,6 +319,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 服务端广播 e2ee_state 后就地同步开关，不重新拉接口。 */
   function applyRemoteState(convId: number, stateEnabled: boolean): void {
     enabled.value[convId] = stateEnabled
+    enabledCheckedAt.set(convId, Date.now())
     if (!stateEnabled) forgetKey(convId)
   }
 
@@ -596,6 +612,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convKeys.value = {}
     convKeyBytes.clear()
     enabled.value = {}
+    enabledCheckedAt.clear()
     keyFlights.clear()
     infoFlights.clear()
     clearCryptoKeyCache()
