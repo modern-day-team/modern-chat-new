@@ -68,8 +68,7 @@ export const authApi = {
    * 扫码登录：桌面端生成一次性会话（免鉴权），把返回 token 渲染成二维码。
    * 会话 5 分钟有效，过期需重新生成。
    */
-  qrStart: () =>
-    http.post<{ token: string; expiresAt: string }>('/auth/qr/start', {}, { skipAuth: true }),
+  qrStart: () => http.post<{ token: string; expiresAt: string }>('/auth/qr/start', {}, { skipAuth: true }),
   /**
    * 扫码登录：桌面端轮询结果（免鉴权）。confirmed 时 token/user 一次性下发——
    * 首个成功轮询取走登录态，重试只会拿到 expired。
@@ -79,7 +78,11 @@ export const authApi = {
       | { status: 'pending' | 'expired' }
       | { status: 'confirmed'; twofa?: false; token: string; user: User }
       | { status: 'confirmed'; twofa: true; ticket: string; method: '' | 'app' | 'email' }
-    >('/auth/qr/status', { token }, { skipAuth: true }),
+    >(
+      '/auth/qr/status',
+      { token },
+      { skipAuth: true },
+    ),
   /** 扫码登录：手机端（已登录）确认授权桌面登录；二维码无效/过期→400 */
   qrConfirm: (token: string) => http.post<{ ok: true }>('/auth/qr/confirm', { token }),
 
@@ -88,11 +91,7 @@ export const authApi = {
     http.post<AuthPayload>('/auth/2fa/verify', { ticket, code }, { skipAuth: true }),
   /** 两步验证：登录期向本人邮箱发送验证码（免鉴权，靠票据；60s 冷却） */
   twofaEmailCodeForLogin: (ticket: string) =>
-    http.post<{ ok: true; cooldownSeconds: number }>(
-      '/auth/2fa/email-code',
-      { ticket },
-      { skipAuth: true },
-    ),
+    http.post<{ ok: true; cooldownSeconds: number }>('/auth/2fa/email-code', { ticket }, { skipAuth: true }),
 
   /** 两步验证：本人状态（设置页） */
   twofaStatus: () => http.get<TwofaStatus>('/me/2fa'),
@@ -152,8 +151,7 @@ export const friendApi = {
   requests: () => http.get<FriendRequestItem[]>('/friends/requests'),
   outgoing: () => http.get<FriendOutgoingItem[]>('/friends/outgoing'),
   apply: (toUsername: string) => http.post<{ ok: true }>('/friends/apply', { toUsername }),
-  handle: (requestId: number, accept: boolean) =>
-    http.post<{ ok: true }>('/friends/handle', { requestId, accept }),
+  handle: (requestId: number, accept: boolean) => http.post<{ ok: true }>('/friends/handle', { requestId, accept }),
   withdraw: (requestId: number) => http.post<{ ok: true }>('/friends/withdraw', { requestId }),
   remove: (friendId: number) => http.delete<{ ok: true }>(`/friends/${friendId}`),
 }
@@ -207,20 +205,15 @@ export const mediaApi = {
 /** 直传确认：PUT 预签名不绑定长度，由服务端 HEAD 校验大小/类型并清理超限对象（需登录）。 */
 export const uploadApi = {
   /** 服务端代查对象存储大小（只接受本站存储的 URL）；浏览器 HEAD 受对象存储 CORS 限制时使用。 */
-  meta: (url: string, signal?: AbortSignal) =>
-    http.getAbortable<{ size: number }>('/upload/meta', { url }, signal),
+  meta: (url: string, signal?: AbortSignal) => http.getAbortable<{ size: number }>('/upload/meta', { url }, signal),
   confirm: (body: { kind: string; key: string; size: number }) =>
-    http.post<{ ok: boolean; url: string; size: number; contentType?: string }>(
-      '/upload/confirm',
-      body,
-    ),
+    http.post<{ ok: boolean; url: string; size: number; contentType?: string }>('/upload/confirm', body),
 }
 
 export const convApi = {
   list: () => http.get<Conversation[]>('/conversations'),
   searchGroups: (kw: string) => http.get<Conversation[]>('/conversations/search', { kw }),
-  createSingle: (toUserId: number) =>
-    http.post<Conversation>('/conversations/single', { toUserId }),
+  createSingle: (toUserId: number) => http.post<Conversation>('/conversations/single', { toUserId }),
   createGroup: (name: string) => http.post<Conversation>('/conversations/group', { name }),
   messages: (convId: number, beforeId?: number, limit = 30) =>
     http.get<MessagesPage>(`/conversations/${convId}/messages`, { beforeId, limit }),
@@ -239,10 +232,8 @@ export const convApi = {
       { expiresDays },
     ),
   leave: (convId: number) => http.post<{ ok: true }>(`/conversations/${convId}/leave`),
-  read: (convId: number, upToId: number) =>
-    http.post<{ ok: true }>(`/conversations/${convId}/read`, { upToId }),
-  rename: (convId: number, name: string) =>
-    http.patch<{ ok: true }>(`/conversations/${convId}`, { name }),
+  read: (convId: number, upToId: number) => http.post<{ ok: true }>(`/conversations/${convId}/read`, { upToId }),
+  rename: (convId: number, name: string) => http.patch<{ ok: true }>(`/conversations/${convId}`, { name }),
   /** 修改群头像；空串恢复默认头像 */
   setAvatar: (convId: number, avatar: string) =>
     http.put<{ ok: true }>(`/conversations/${convId}/avatar`, { avatar }),
@@ -270,17 +261,13 @@ export const convApi = {
   /** 群全员禁言开关 */
   setMuteAll: (convId: number, muted: boolean) =>
     http.post<{ ok: true }>(`/conversations/${convId}/mute-all`, { muted }),
-  kick: (convId: number, userId: number) =>
-    http.post<{ ok: true }>(`/conversations/${convId}/kick`, { userId }),
+  kick: (convId: number, userId: number) => http.post<{ ok: true }>(`/conversations/${convId}/kick`, { userId }),
   /** 群主设置 / 取消管理员 */
   setAdmin: (convId: number, userId: number, admin: boolean) =>
     http.post<{ ok: true }>(`/conversations/${convId}/admin`, { userId, admin }),
   /** 禁言 / 解除禁言（minutes=0） */
   mute: (convId: number, userId: number, minutes: number) =>
-    http.post<{ ok: true; mutedUntil?: string }>(`/conversations/${convId}/mute`, {
-      userId,
-      minutes,
-    }),
+    http.post<{ ok: true; mutedUntil?: string }>(`/conversations/${convId}/mute`, { userId, minutes }),
   transfer: (convId: number, userId: number) =>
     http.post<{ ok: true }>(`/conversations/${convId}/transfer`, { userId }),
   /** 仅自己删除：只从当前账号的聊天记录移除，对方仍可见 */
@@ -319,25 +306,13 @@ export const inviteApi = {
 export const e2eeApi = {
   putIdentity: (publicKey: string, backup: string) =>
     http.put<{ ok: true }>('/e2ee/identity', { publicKey, backup }),
-  getIdentity: () =>
-    http.get<{ backup: string; publicKey: string; registered: boolean }>('/e2ee/identity'),
+  getIdentity: () => http.get<{ backup: string; publicKey: string; registered: boolean }>('/e2ee/identity'),
   getIdentities: (userIds: number[]) =>
-    http.get<{ identities: Record<string, string> }>(
-      `/e2ee/identities?userIds=${userIds.join(',')}`,
-    ),
+    http.get<{ identities: Record<string, string> }>(`/e2ee/identities?userIds=${userIds.join(',')}`),
   getConvKey: (convId: number) =>
-    http.get<{
-      enabled: boolean
-      found: boolean
-      fromPublicKey?: string
-      wrappedKey?: string
-      key?: string
-    }>(`/e2ee/conversations/${convId}/key`),
-  putConvKeys: (
-    convId: number,
-    fromPublicKey: string,
-    keys: { toUserId: number; wrappedKey: string }[],
-  ) => http.put<{ ok: true }>(`/e2ee/conversations/${convId}/keys`, { fromPublicKey, keys }),
+    http.get<{ enabled: boolean; found: boolean; fromPublicKey?: string; wrappedKey?: string; key?: string }>(`/e2ee/conversations/${convId}/key`),
+  putConvKeys: (convId: number, fromPublicKey: string, keys: { toUserId: number; wrappedKey: string }[]) =>
+    http.put<{ ok: true }>(`/e2ee/conversations/${convId}/keys`, { fromPublicKey, keys }),
   setEnabled: (convId: number, enabled: boolean) =>
     http.put<{ ok: true; enabled: boolean }>(`/e2ee/conversations/${convId}`, { enabled }),
   addProtectedURLs: (convId: number, urls: string[]) =>
@@ -403,8 +378,7 @@ export const agentApi = {
   convAgents: (convId: number) => http.get<AgentBrief[]>(`/conversations/${convId}/agents`),
   bind: (convId: number, agentId: number) =>
     http.post<{ ok: true }>(`/conversations/${convId}/agents`, { agentId }),
-  unbind: (convId: number, agentId: number) =>
-    http.delete<{ ok: true }>(convAgentPath(convId, agentId)),
+  unbind: (convId: number, agentId: number) => http.delete<{ ok: true }>(convAgentPath(convId, agentId)),
   runs: (convId: number, limit = 20) =>
     http.get<AgentRun[]>(`/conversations/${convId}/agent-runs`, { limit }),
   run: (convId: number, runId: number, afterSeq = 0) =>
@@ -430,10 +404,8 @@ export const workflowApi = {
   list: (convId?: number) =>
     http.get<AgentWorkflow[]>('/agent-workflows', convId ? { convId } : undefined),
   create: (body: AgentWorkflowInput) => http.post<AgentWorkflow>('/agent-workflows', body),
-  update: (
-    id: number,
-    body: { name?: string; prompt?: string; intervalMinutes?: number; enabled?: boolean },
-  ) => http.patch<AgentWorkflow>(workflowPath(id), body),
+  update: (id: number, body: { name?: string; prompt?: string; intervalMinutes?: number; enabled?: boolean }) =>
+    http.patch<AgentWorkflow>(workflowPath(id), body),
   remove: (id: number) => http.delete<{ ok: true }>(workflowPath(id)),
 }
 
@@ -462,8 +434,7 @@ export const pluginApi = {
       60_000,
     ).then(async (res) => {
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-      if (!res.ok)
-        throw new ApiError(res.status, typeof data.error === 'string' ? data.error : '上传失败')
+      if (!res.ok) throw new ApiError(res.status, typeof data.error === 'string' ? data.error : '上传失败')
       return {
         plugin: data as unknown as Plugin,
         updated: res.headers.get('X-Plugin-Updated') === 'true',
@@ -482,8 +453,7 @@ export const pluginApi = {
       body: JSON.stringify({ url }),
     }).then(async (res) => {
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-      if (!res.ok)
-        throw new ApiError(res.status, typeof data.error === 'string' ? data.error : '安装失败')
+      if (!res.ok) throw new ApiError(res.status, typeof data.error === 'string' ? data.error : '安装失败')
       return {
         plugin: data as unknown as Plugin,
         updated: res.headers.get('X-Plugin-Updated') === 'true',
@@ -591,8 +561,7 @@ export const adminApi = {
   kick: (id: number) => http.post<{ ok: true; wasOnline: boolean }>(`/admin/users/${id}/kick`),
   resetPassword: (id: number) =>
     http.post<{ newPassword: string }>(`/admin/users/${id}/reset-password`),
-  plugins: (page = 1, pageSize = 20) =>
-    http.get<AdminPluginsPage>('/admin/plugins', { page, pageSize }),
+  plugins: (page = 1, pageSize = 20) => http.get<AdminPluginsPage>('/admin/plugins', { page, pageSize }),
   setPluginGlobalDisabled: (name: string, disabled: boolean) =>
     http.post<{ ok: true; affected: number }>('/admin/plugins/global-disable', { name, disabled }),
   /** 按插件名强制卸载（userId=0 表示所有用户） */
@@ -603,12 +572,9 @@ export const adminApi = {
     http.post<{ ok: true; changed: boolean }>(`/admin/users/${id}/role`, { role }),
   /** 全站公告：写入系统会话并推送给所有用户 */
   announce: (content: string) =>
-    http.post<{ ok: true; convId: number; messageId: number; recipients: number }>(
-      '/admin/announce',
-      {
-        content,
-      },
-    ),
+    http.post<{ ok: true; convId: number; messageId: number; recipients: number }>('/admin/announce', {
+      content,
+    }),
   audits: (page = 1, pageSize = 20) =>
     http.get<AdminAuditsPage>('/admin/audits', { page, pageSize }),
 
@@ -636,7 +602,10 @@ export const adminApi = {
       redisNeedsRestart: boolean
       storageNeedsRestart: boolean
       storageApplied: boolean
-    }>('/admin/settings', payload),
+    }>(
+      '/admin/settings',
+      payload,
+    ),
   testSMTP: (to: string) => http.post<{ ok: true }>('/admin/settings/smtp/test', { to }),
   /** 邮件模板（SMTP 通道的本地 HTML）：查看本地状态 / 下载缺失模板 */
   mailTemplates: () => http.get<{ items: MailTemplateItem[] }>('/admin/mail-templates'),
@@ -649,8 +618,7 @@ export const adminApi = {
   storageProviders: () =>
     http.get<{ providers: S3ProviderView[] }>('/admin/settings/storage/providers'),
   /** 对象存储只读自检（HEAD Bucket），不写对象 */
-  testStorage: () =>
-    http.post<{ ok: true; provider: string; endpoint: string }>('/admin/settings/storage/test'),
+  testStorage: () => http.post<{ ok: true; provider: string; endpoint: string }>('/admin/settings/storage/test'),
 
   /** 运维：附件统计 / 孤儿文件清理 / 数据库备份 */
   storageStats: () => http.get<StorageStats>('/admin/storage/stats'),
@@ -676,7 +644,8 @@ export const adminApi = {
   updateStart: (mode?: string) =>
     http.post<{ started: true }>('/admin/update/start', mode ? { mode } : {}),
   /** 更新方式偏好（release=二进制更新 / source=源码更新，仅站长） */
-  updateSetMode: (mode: string) => http.post<{ mode: string }>('/admin/update/mode', { mode }),
+  updateSetMode: (mode: string) =>
+    http.post<{ mode: string }>('/admin/update/mode', { mode }),
   /** 自动更新启停（二进制方式；启用需当前登录密码） */
   updateAutoEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/auto/enable', { password }),
@@ -687,9 +656,7 @@ export const adminApi = {
   updateJobs: (limit = 20) =>
     http.get<{ jobs: AdminUpdateJob[] }>(`/admin/update/jobs?limit=${limit}`),
   updateJobLog: (id: string, before = 0, limit = 30) =>
-    http.get<AdminUpdateLogWindow>(
-      `/admin/update/jobs/${encodeURIComponent(id)}/log?before=${before}&limit=${limit}`,
-    ),
+    http.get<AdminUpdateLogWindow>(`/admin/update/jobs/${encodeURIComponent(id)}/log?before=${before}&limit=${limit}`),
   /** 实时源码编译更新：启用需当前登录密码（仅站长） */
   updateWatchEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
@@ -704,8 +671,7 @@ export const adminApi = {
   updateBootstrap: (password: string) =>
     http.post<{ ok: boolean }>('/admin/update/bootstrap', { password }),
   /** GitHub 登录：返回授权页地址，前端 window.open 跳转 */
-  updateGithubLogin: () =>
-    http.get<{ url: string; redirect: string }>('/admin/update/github/login'),
+  updateGithubLogin: () => http.get<{ url: string; redirect: string }>('/admin/update/github/login'),
   updateGithubLogout: () => http.delete<AdminGitHubState>('/admin/update/github'),
   // 直接在后台配置 GitHub 账号：保存 OAuth App 凭据 / 用个人访问令牌（PAT）直连
   updateGithubSetApp: (body: { clientId: string; clientSecret: string }) =>
@@ -723,8 +689,7 @@ export const adminApi = {
         body: manifest,
       }).then(async (res) => {
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-        if (!res.ok)
-          throw new ApiError(res.status, typeof data.error === 'string' ? data.error : '安装失败')
+        if (!res.ok) throw new ApiError(res.status, typeof data.error === 'string' ? data.error : '安装失败')
         return data as unknown as ServerPluginRow
       }),
     /** 上传 WASM 二进制（先 install manifest，再用返回 id 上传） */
@@ -735,17 +700,11 @@ export const adminApi = {
         body: file,
       }).then(async (res) => {
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
-        if (!res.ok)
-          throw new ApiError(
-            res.status,
-            typeof data.error === 'string' ? data.error : 'WASM 上传失败',
-          )
+        if (!res.ok) throw new ApiError(res.status, typeof data.error === 'string' ? data.error : 'WASM 上传失败')
         return data as unknown as ServerPluginRow
       }),
     toggle: (id: string | number, enabled: boolean) =>
-      http.patch<ServerPluginRow>(`/admin/server-plugins/${encodeURIComponent(String(id))}`, {
-        enabled,
-      }),
+      http.patch<ServerPluginRow>(`/admin/server-plugins/${encodeURIComponent(String(id))}`, { enabled }),
     remove: (id: string | number) =>
       http.delete<{ ok: true }>(`/admin/server-plugins/${encodeURIComponent(String(id))}`),
   },
@@ -939,11 +898,7 @@ export interface AdminSettings {
     sesNoticeTemplateId: string
     /** 公告模板（变量） */
     sesAnnounceTemplateId: string
-    host: string
-    port: string
-    user: string
-    from: string
-    hasPass: boolean
+    host: string; port: string; user: string; from: string; hasPass: boolean
     /** 发信风控（0 = 关闭该策略） */
     noticeDedupMinutes: number
     dailyLimit: number
@@ -1057,11 +1012,7 @@ export interface AdminSettingsPayload {
     sesLoginTemplateId: string
     sesNoticeTemplateId: string
     sesAnnounceTemplateId: string
-    host: string
-    port: string
-    user: string
-    from: string
-    pass?: string
+    host: string; port: string; user: string; from: string; pass?: string
     noticeDedupMinutes: number
     dailyLimit: number
     intervalSeconds: number

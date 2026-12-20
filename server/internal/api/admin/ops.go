@@ -47,7 +47,7 @@ type storageStatsView struct {
 
 // StorageStats 本地上传目录用量与孤儿文件统计。
 func (h *OpsHandler) StorageStats(c *gin.Context) {
-	ref, err := h.referencedUploads()
+	ref, _, err := h.referencedUploads()
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -102,7 +102,7 @@ func (h *OpsHandler) GCOrphans(c *gin.Context) {
 }
 
 func (h *OpsHandler) gcOrphansCore(c *gin.Context, dryRun bool) {
-	ref, err := h.referencedUploads()
+	ref, staleProtected, err := h.referencedUploads()
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -112,6 +112,12 @@ func (h *OpsHandler) gcOrphansCore(c *gin.Context, dryRun bool) {
 	if err != nil {
 		httpx.Internal(c, err)
 		return
+	}
+	// 只实操 GC 时清理已确认失效的保护项（dryRun / 统计读取路径不产生写副作用）。
+	if !dryRun && len(staleProtected) > 0 {
+		if err := h.db.Where("url IN ?", staleProtected).Delete(&model.E2EEProtectedURL{}).Error; err != nil {
+			slog.Warn("prune e2ee protected urls failed", "count", len(staleProtected), "err", err.Error())
+		}
 	}
 	slog.Info("orphan uploads gc", "dryRun", dryRun, "deleted", deleted, "freed", freed)
 	c.JSON(http.StatusOK, gin.H{"ok": true, "dryRun": dryRun, "deleted": deleted, "freedBytes": freed})
@@ -156,37 +162,37 @@ func gcOrphans(root string, ref map[string]bool, minAge time.Duration, now time.
 // 不按 msg_type 枚举：任何消息内容以 /uploads/ 开头都算引用。
 // 之前只认 image/audio/sticker，前端已支持发送视频（content 就是上传地址），
 // 结果每次 GC 都会把仍在使用的视频当孤儿删掉。
-func (h *OpsHandler) referencedUploads() (map[string]bool, error) {
+func (h *OpsHandler) referencedUploads() (map[string]bool, []string, error) {
 	var msgURLs []string
 	if err := h.db.Model(&model.Message{}).
 		// 合并转发卡片是 JSON，媒体地址在 items[].c 里，内容不以 /uploads/ 开头。
 		// 只按前缀匹配会在 24 小时后把仍被卡片引用的图片当孤儿删掉（卡片破图）。
 		Where("content LIKE ?", "%/uploads/%").
 		Pluck("content", &msgURLs).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var stickerURLs []string
 	if err := h.db.Model(&model.Sticker{}).Pluck("url", &stickerURLs).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var fileURLs []string
 	if err := h.db.Model(&model.ConversationFile{}).Pluck("url", &fileURLs).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var convAvatars []string
 	if err := h.db.Model(&model.Conversation{}).
 		Where("avatar LIKE '/uploads/%'").Pluck("avatar", &convAvatars).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var userAvatars []string
 	if err := h.db.Model(&model.User{}).
 		Where("avatar LIKE '/uploads/%'").Pluck("avatar", &userAvatars).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var userAvatarThumbs []string
 	if err := h.db.Model(&model.User{}).
 		Where("avatar_thumb LIKE '/uploads/%'").Pluck("avatar_thumb", &userAvatarThumbs).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	out := make(map[string]bool, len(msgURLs)+len(stickerURLs)+len(fileURLs)+len(convAvatars)+len(userAvatars)+len(userAvatarThumbs))
@@ -204,37 +210,61 @@ func (h *OpsHandler) referencedUploads() (map[string]bool, error) {
 	var protected []string
 	if err := h.db.Model(&model.E2EEProtectedURL{}).Pluck("url", &protected).Error; err != nil {
 		// 保护集读取失败时必须中止引用收集：否则 GC 会把仍在使用的 E2EE 密文媒体当孤儿误删。
-		return nil, err
+		return nil, nil, err
 	}
-	// 文件已不存在的保护项直接清理，避免表随历史 URL 无限增长（旧上传 URL 不再复用）。
-	root := service.UploadsDir(h.cfg.DataDir)
-	stale := make([]string, 0)
-	for _, u := range protected {
-		if protectedUploadExists(root, u) {
-			out[u] = true
+	var stale []string
+	if len(protected) > 0 {
+		root := service.UploadsDir(h.cfg.DataDir)
+		if !uploadsRootUsable(root) {
+			// 上传根目录不可用（未创建/挂载失败/配置错误）时无法判断文件是否存在：
+			// 全部保留，绝不把保护项当失效清理，避免误删仍被密文引用的媒体保护。
+			slog.Warn("protected url prune skipped: uploads root unusable", "root", root)
+			for _, u := range protected {
+				out[u] = true
+			}
 		} else {
-			stale = append(stale, u)
+			for _, u := range protected {
+				keep, isStale := protectedUploadState(root, u)
+				if keep {
+					out[u] = true
+				} else if isStale {
+					stale = append(stale, u)
+				}
+			}
 		}
 	}
-	if len(stale) > 0 {
-		if err := h.db.Where("url IN ?", stale).Delete(&model.E2EEProtectedURL{}).Error; err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return out, stale, nil
 }
 
-// protectedUploadExists 校验保护集中的 URL 对应本地文件是否仍存在。
-func protectedUploadExists(root, u string) bool {
-	if !strings.HasPrefix(u, "/uploads/") || strings.Contains(u, "..") {
-		return false
+// uploadsRootUsable 上传根目录存在且确实是目录（对象存储部署下本地目录可能为空/不存在）。
+func uploadsRootUsable(root string) bool {
+	info, err := os.Stat(root)
+	return err == nil && info.IsDir()
+}
+
+// protectedUploadState 校验保护集中的 URL 对应本地文件状态：
+// keep=true 表示保守保留；stale=true 仅当确定文件不存在或路径非法。
+func protectedUploadState(root, u string) (keep bool, stale bool) {
+	if !strings.HasPrefix(u, "/uploads/") || strings.Contains(u, "..") || strings.Contains(u, "//") {
+		return false, true
 	}
 	rel := strings.TrimPrefix(u, "/uploads/")
 	if rel == "" {
-		return false
+		return false, true
 	}
 	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
-	return err == nil && !info.IsDir()
+	if err == nil {
+		if info.IsDir() {
+			return false, true
+		}
+		return true, false
+	}
+	if os.IsNotExist(err) {
+		return false, true
+	}
+	// 权限不足 / IO 错误等无法确定：保守保留，避免误删保护项
+	slog.Warn("protected url stat uncertain, keeping entry", "url", u, "err", err.Error())
+	return true, false
 }
 
 // uploadRefRe 从任意文本（含 chatcard JSON）中抽取 /uploads/ 文件路径。

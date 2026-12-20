@@ -13,9 +13,15 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
-	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
+
+// escrowKeySource 会话密钥托管能力（方便 handler 单测注入 fake）。
+type escrowKeySource interface {
+	GlobalEnabled() bool
+	EnsureConvKey(convID uint) ([]byte, error)
+	ConvKey(convID uint) ([]byte, bool, error)
+}
 
 // E2EEHandler 端到端加密元数据接口。启用托管后服务端持有会话密钥托管副本，
 // 成员从 GetConvKey 直接取回明文会话密钥，管理后台可用同一密钥解密群消息。
@@ -23,7 +29,7 @@ type E2EEHandler struct {
 	e2ee   *store.E2EEStore
 	convs  *store.ConversationStore
 	audits *store.AuditStore
-	escrow *service.E2EEEscrow
+	escrow escrowKeySource
 }
 
 func NewE2EEHandler(e2ee *store.E2EEStore, convs *store.ConversationStore, audits *store.AuditStore) *E2EEHandler {
@@ -31,9 +37,34 @@ func NewE2EEHandler(e2ee *store.E2EEStore, convs *store.ConversationStore, audit
 }
 
 // WithEscrow 注入会话密钥托管器（方案 A）。
-func (h *E2EEHandler) WithEscrow(escrow *service.E2EEEscrow) *E2EEHandler {
+func (h *E2EEHandler) WithEscrow(escrow escrowKeySource) *E2EEHandler {
 	h.escrow = escrow
 	return h
+}
+
+// convKeyForResponse 决定下发的托管密钥：开启时允许生成并封存，关闭时只读已有密钥
+// （换设备解密历史用），不得生成新密钥；错误只记日志不阻断响应。
+func (h *E2EEHandler) convKeyForResponse(convID uint, enabled bool) (string, bool) {
+	if h.escrow == nil {
+		return "", false
+	}
+	if enabled {
+		ck, err := h.escrow.EnsureConvKey(convID)
+		if err != nil {
+			slog.Warn("e2ee escrow ensure key failed", "conv", convID, "err", err.Error())
+			return "", false
+		}
+		return base64.RawURLEncoding.EncodeToString(ck), true
+	}
+	ck, ok, err := h.escrow.ConvKey(convID)
+	if err != nil {
+		slog.Warn("e2ee escrow read history key failed", "conv", convID, "err", err.Error())
+		return "", false
+	}
+	if !ok {
+		return "", false
+	}
+	return base64.RawURLEncoding.EncodeToString(ck), true
 }
 
 // requireMemberE2EE 校验当前用户是会话成员，并返回成员记录（含角色）。
@@ -230,16 +261,8 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	resp := gin.H{"enabled": enabled, "found": false}
 	// 方案 A：服务端托管会话密钥，成员登录后可直接取回（无需口令身份与成员间封装）。
 	// 关闭会话/全局加密后仍下发已有的托管 CK（只读不生成），供换设备解密历史密文。
-	if h.escrow != nil {
-		if enabled {
-			if ck, err := h.escrow.EnsureConvKey(convID); err == nil {
-				resp["key"] = base64.RawURLEncoding.EncodeToString(ck)
-			} else {
-				slog.Warn("e2ee escrow ensure key failed", "conv", convID, "err", err.Error())
-			}
-		} else if ck, ok, err := h.escrow.ConvKey(convID); err == nil && ok {
-			resp["key"] = base64.RawURLEncoding.EncodeToString(ck)
-		}
+	if key, ok := h.convKeyForResponse(convID, enabled); ok {
+		resp["key"] = key
 	}
 	if row == nil {
 		c.JSON(http.StatusOK, resp)

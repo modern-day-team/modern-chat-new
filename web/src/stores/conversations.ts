@@ -794,7 +794,9 @@ export const useConversationsStore = defineStore('conversations', () => {
     }
     if (isCipher(wire)) {
       // 加密后服务端抽不到正文里的 /uploads/ 路径，上报保护集防孤儿 GC 误删
-      void useE2EEStore().protectURLs(convId, extractUploadRefs(content))
+      void useE2EEStore()
+        .protectURLs(convId, extractUploadRefs(content))
+        .catch(() => {})
     }
     const sent = sendFrame(
       agentId
@@ -1008,7 +1010,9 @@ export const useConversationsStore = defineStore('conversations', () => {
       }
     }
     if (isCipher(wire)) {
-      void useE2EEStore().protectURLs(msg.conversationId, extractUploadRefs(msg.content))
+      void useE2EEStore()
+        .protectURLs(msg.conversationId, extractUploadRefs(msg.content))
+        .catch(() => {})
     }
     const sent = sendFrame({
       type: 'chat',

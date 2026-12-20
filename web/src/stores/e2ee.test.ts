@@ -4,15 +4,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   getConvKey: vi.fn(),
+  getIdentity: vi.fn(),
+  putIdentity: vi.fn(),
 }))
 
 vi.mock('@/core/network/endpoints', () => ({
-  e2eeApi: { getConvKey: mocks.getConvKey },
+  e2eeApi: {
+    getConvKey: mocks.getConvKey,
+    getIdentity: mocks.getIdentity,
+    putIdentity: mocks.putIdentity,
+  },
   convApi: { members: vi.fn() },
 }))
 
 import { bytesToBase64Url } from '@/core/crypto/encoding'
-import { extractUploadRefs, useE2EEStore } from './e2ee'
+import { extractUploadRefs, LEGACY_IK_KEY, useE2EEStore } from './e2ee'
 
 describe('E2EE 加密内容媒体引用提取', () => {
   it('提取并去重 /uploads/ 路径', () => {
@@ -34,6 +40,8 @@ describe('E2EE 取钥并发合并', () => {
     setActivePinia(createPinia())
     localStorage.clear()
     mocks.getConvKey.mockReset()
+    mocks.getIdentity.mockReset()
+    mocks.putIdentity.mockReset()
   })
 
   it('同一会话的 30 个并发 ensureKey 只发一次请求，落定后可重新取钥', async () => {
@@ -164,6 +172,31 @@ describe('E2EE 取钥并发合并', () => {
 
     store.setGlobalEnabled(true)
     expect(store.isEnabled(3)).toBe(true)
+  })
+
+  it('登出清空内存身份与加密能力', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    store.identity = 'A'.repeat(43)
+    store.resetRuntime()
+    expect(store.hasIdentity).toBe(false)
+    expect(store.isEnabled(3)).toBe(false)
+    expect(await store.encrypt(3, 'x', 'msg')).toBeNull()
+  })
+
+  it('检测到旧版 localStorage 明文身份时引导解锁而非创建新身份', async () => {
+    localStorage.setItem(LEGACY_IK_KEY, 'legacy-plaintext-identity')
+    const store = useE2EEStore()
+    await expect(store.hasLocalIdentity()).resolves.toBe(true)
+  })
+
+  it('服务端已注册身份时拒绝创建新身份覆盖', async () => {
+    mocks.getIdentity.mockResolvedValue({ registered: true, backup: 'x', publicKey: 'y' })
+    const store = useE2EEStore()
+    await expect(store.createIdentity('password123')).rejects.toThrow()
+    expect(mocks.putIdentity).not.toHaveBeenCalled()
   })
 
   it('登出清理旧版 localStorage 明文会话密钥残留', () => {

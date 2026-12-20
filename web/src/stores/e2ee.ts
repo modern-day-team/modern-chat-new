@@ -45,9 +45,26 @@ interface LocalIdentityRecord {
   updatedAt: number
 }
 
-// 旧版曾把明文身份私钥与会话密钥写在 localStorage；登出/擦除时一并清理。
-const LEGACY_IK_KEY = 'mc_e2ee_ik'
+// 旧版曾把明文身份私钥与会话密钥写在 localStorage；启动时仍支持把旧身份迁移到
+// 当前账号的 IndexedDB 记录，登出/擦除时一并清理。
+export const LEGACY_IK_KEY = 'mc_e2ee_ik'
 const LEGACY_CK_PREFIX = 'mc_e2ee_ck_'
+
+function readLegacyIdentity(): string | null {
+  try {
+    return localStorage.getItem(LEGACY_IK_KEY)
+  } catch {
+    return null
+  }
+}
+
+function removeLegacyIdentity(): void {
+  try {
+    localStorage.removeItem(LEGACY_IK_KEY)
+  } catch {
+    /* 忽略 */
+  }
+}
 
 function clearLegacyLocalKeys(): void {
   try {
@@ -188,13 +205,19 @@ export const useE2EEStore = defineStore('e2ee', () => {
 
   const hasIdentity = computed(() => !!identity.value)
 
-  /** 本机当前账号是否已有加密身份 blob。 */
+  /** 本机当前账号是否已有加密身份 blob（含待迁移的旧版 localStorage 明文副本）。 */
   async function hasLocalIdentity(): Promise<boolean> {
-    return (await loadLocalIdentity(identityId())) !== null
+    if ((await loadLocalIdentity(identityId())) !== null) return true
+    return readLegacyIdentity() !== null
   }
 
   /** 创建身份（首次使用）：本地生成 X25519，上传公钥与口令加密的备份。 */
   async function createIdentity(passphrase: string): Promise<void> {
+    // 服务端已注册过身份时不得覆盖公钥/备份：旧公钥包装的会话密钥将永久不可解
+    const existing = await e2eeApi.getIdentity()
+    if (existing.registered) {
+      throw new Error('该账号已注册加密身份，请使用恢复口令恢复')
+    }
     const { generateIdentityKey, backupIdentity } = await loadIdentityCrypto()
     const pair = generateIdentityKey()
     const backup = await backupIdentity(pair.privateKey, passphrase)
@@ -223,14 +246,25 @@ export const useE2EEStore = defineStore('e2ee', () => {
    * 旧版全局 localStorage 明文副本不再读取，避免跨账号复用；登出/擦除时统一清理。
    */
   async function unlockLocal(passphrase: string): Promise<boolean> {
-    const { restoreIdentity, publicKeyOf } = await loadIdentityCrypto()
+    const { restoreIdentity, publicKeyOf, backupIdentity } = await loadIdentityCrypto()
     const record = await loadLocalIdentity(identityId())
-    if (!record) return false
-    const priv = await restoreIdentity(record.blob, passphrase)
-    if (publicKeyOf(priv) !== record.publicKey) {
-      throw new Error('本机加密身份校验失败')
+    if (record) {
+      const priv = await restoreIdentity(record.blob, passphrase)
+      if (publicKeyOf(priv) !== record.publicKey) {
+        throw new Error('本机加密身份校验失败')
+      }
+      identity.value = bytesToBase64Url(priv)
+      return true
     }
-    identity.value = bytesToBase64Url(priv)
+    // 旧版全局 localStorage 明文身份：迁移到当前账号的口令加密 blob 并清理明文
+    const legacy = readLegacyIdentity()
+    if (!legacy) return false
+    const priv = base64UrlToBytes(legacy)
+    const pub = publicKeyOf(priv)
+    const backup = await backupIdentity(priv, passphrase)
+    await saveLocalIdentity(identityId(), backup, pub)
+    removeLegacyIdentity()
+    identity.value = legacy
     return true
   }
 
