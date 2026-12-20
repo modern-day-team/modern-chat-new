@@ -1389,7 +1389,30 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
-  function applyPlainToMessage(msg: Message, plain: string): void {
+  /** 从解密后的正文中识别 @ 成员（服务端对密文清空 mentions，改由客户端本地还原）。 */
+  function detectMentionsInText(convId: number, text: string): number[] {
+    if (!text.includes('@')) return []
+    const members = membersByConv[convId] ?? []
+    const ids: number[] = []
+    for (const m of members) {
+      const name = m.user.nickname
+      if (name && text.includes('@' + name)) ids.push(m.user.id)
+    }
+    return ids
+  }
+
+  function applyDecryptedMentions(convId: number, msg: Message, notify: boolean): void {
+    if (msg.msgType !== 'text' || !msg.content || msg.content.startsWith('enc1.')) return
+    const ids = detectMentionsInText(convId, msg.content)
+    if (ids.length && !msg.mentions?.length) msg.mentions = ids
+    const me = auth.user?.id
+    if (notify && me && ids.includes(me) && msg.senderId !== me && msg.senderKind !== 'agent') {
+      const c = convById(convId)
+      if (c && c.type === 2) c.mentionUnread = true
+    }
+  }
+
+  function applyPlainToMessage(msg: Message, plain: string, notifyMention = false): void {
     if (plain === DECRYPT_PENDING_TEXT) {
       if (isCipher(msg.content)) {
         if (!msg.cipherContent) msg.cipherContent = msg.content
@@ -1401,6 +1424,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     const env = decodeAgentEnvelope(plain)
     if (!env) {
       msg.content = plain
+      applyDecryptedMentions(msg.conversationId, msg, notifyMention)
       return
     }
     msg.content = env.text
@@ -1760,7 +1784,7 @@ export const useConversationsStore = defineStore('conversations', () => {
               frame.convId,
               frame.content,
               (plain) => {
-                if (msg) applyPlainToMessage(msg, plain)
+                if (msg) applyPlainToMessage(msg, plain, true)
                 for (const m of list ?? []) {
                   if (m.replyTo?.id === frame.id) m.replyTo.content = plain
                 }
@@ -1985,6 +2009,7 @@ export const useConversationsStore = defineStore('conversations', () => {
           confirmed.content,
           (plain) => {
             confirmed.content = plain
+            applyDecryptedMentions(convId, confirmed, true)
             const cc = convById(convId)
             if (cc && cc.lastMessageId === frame.id) {
               cc.lastMessagePreview = isCipher(plain) ? '' : plain
@@ -2055,7 +2080,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         convId,
         newMsg.content,
         (plain) => {
-          applyPlainToMessage(newMsg, plain)
+          applyPlainToMessage(newMsg, plain, true)
           const c2 = convById(convId)
           if (c2 && c2.lastMessageId === frame.id) {
             c2.lastMessagePreview = isCipher(plain) ? '' : plain
