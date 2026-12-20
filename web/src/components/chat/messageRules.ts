@@ -23,6 +23,33 @@ export function canRecallMessage(
   return now - new Date(m.createdAt).getTime() < recallMinutes * 60 * 1000
 }
 
+/** 从解密后的文本中识别 @ 成员 id（服务端对密文清空 mentions 时由客户端还原）。 */
+export function detectMentionIds(
+  text: string,
+  members: Array<{ id: number; nickname: string }>,
+): number[] {
+  if (!text.includes('@')) return []
+  const boundary = /[\p{L}\p{N}_]/u
+  const ids: number[] = []
+  for (const m of members) {
+    const token = '@' + m.nickname
+    if (!m.nickname) continue
+    let from = 0
+    let index = text.indexOf(token, from)
+    while (index !== -1) {
+      const next = text[index + token.length]
+      // 昵称后必须是行尾或非字母数字边界，避免 @张三 误匹配 @张三丰
+      if (next === undefined || !boundary.test(next)) {
+        ids.push(m.id)
+        break
+      }
+      from = index + 1
+      index = text.indexOf(token, from)
+    }
+  }
+  return ids
+}
+
 /** 媒体/文件消息的 msgType：正文是本站存储 URL，E2EE 会话下仍按明文直发。 */
 export function isMediaMsgType(msgType: string): boolean {
   return (

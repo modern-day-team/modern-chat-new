@@ -54,16 +54,23 @@ async function onSearch() {
   const seq = ++searchSeq
   searching.value = true
   try {
-    const [users, groups, messages] = await Promise.all([
+    const [users, groups, messages, localMessages] = await Promise.all([
       userApi.search(k),
       convApi.searchGroups(k),
       searchApi.messages(k, undefined, 20),
+      convStore.searchLocalEncryptedMessages(k, undefined, 20),
     ])
     // 已有更新的请求发出，丢弃本次过期结果（否则旧关键词覆盖新结果）
     if (seq !== searchSeq) return
     userResults.value = users.filter((u) => u.id !== auth.user?.id)
     groupResults.value = groups
-    messageResults.value = Array.isArray(messages) ? messages : []
+    const merged = new Map<string, SearchHit>()
+    for (const hit of [...(Array.isArray(messages) ? messages : []), ...localMessages]) {
+      merged.set(`${hit.conversationId}:${hit.messageId}`, hit)
+    }
+    messageResults.value = [...merged.values()]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 20)
   } catch (e) {
     void MessagePlugin.error(te(e))
   } finally {

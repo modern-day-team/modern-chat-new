@@ -291,6 +291,12 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// shouldRotateConvKey 重新开启 E2EE 且会话尚无历史密文时才安全轮换 CK；
+// 已有密文时必须保留旧 CK，否则历史消息将无法解密（完整周期轮换需 enc2. 密钥版本信封）。
+func shouldRotateConvKey(wasEnabled, willEnable, hasEncrypted bool) bool {
+	return willEnable && !wasEnabled && !hasEncrypted
+}
+
 // SetEnabled 开启/关闭会话 E2EE（开启限成员，关闭限群主/管理员；关闭不删除已存密钥）。
 func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
@@ -310,9 +316,28 @@ func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 		return
 	}
 	me := middleware.UserFrom(c)
-	if err := h.e2ee.SetEnabled(convID, req.Enabled); err != nil {
+	wasEnabled, err := h.e2ee.IsEnabled(convID)
+	if err != nil {
 		httpx.Internal(c, err)
 		return
+	}
+	rotate := false
+	if req.Enabled && !wasEnabled {
+		hasEncrypted, hErr := h.e2ee.HasEncryptedMessages(convID)
+		if hErr != nil {
+			httpx.Internal(c, hErr)
+			return
+		}
+		rotate = shouldRotateConvKey(wasEnabled, req.Enabled, hasEncrypted)
+	}
+	if err := h.e2ee.SetEnabledWithRotate(convID, req.Enabled, rotate); err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	if rotate && h.escrow != nil {
+		if inv, ok := h.escrow.(interface{ InvalidateConvKey(uint) }); ok {
+			inv.InvalidateConvKey(convID)
+		}
 	}
 	// 状态变化必须广播：否则其他成员继续按加密态发送，服务端却已开始明文处理。
 	ids, err := h.convs.MemberUserIDs(convID)

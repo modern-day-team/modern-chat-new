@@ -9,12 +9,16 @@ import { UNKNOWN_AVATAR_COLOR } from '@/config/avatar'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatFullHm } from '@/composables/format'
 import { useConversationsStore } from '@/stores/conversations'
+import { useE2EEStore } from '@/stores/e2ee'
 import { useFavoritesStore } from '@/stores/favorites'
 import type { FavoriteItem } from '@/types/proto'
 
 const visible = defineModel<boolean>({ default: false })
 const favorites = useFavoritesStore()
 const convStore = useConversationsStore()
+const e2ee = useE2EEStore()
+// 收藏的 E2EE 消息正文按 messageId 缓存本地解密结果
+const decrypted = ref<Record<number, string>>({})
 const { t, te } = useAppI18n()
 
 const loading = ref(false)
@@ -27,6 +31,23 @@ watch(
     loading.value = true
     try {
       await favorites.load(true)
+      const next: Record<number, string> = {}
+      const queue = favorites.items.filter(
+        (item) => !item.isRecalled && item.content.startsWith('enc1.'),
+      )
+      // 限制并发（最多 4 条）：避免收藏较多时同时触发大量取钥请求
+      for (let i = 0; i < queue.length; i += 4) {
+        const batch = queue.slice(i, i + 4)
+        await Promise.all(
+          batch.map(async (item) => {
+            const plain = await e2ee
+              .decrypt(item.conversationId, item.content, 'msg')
+              .catch(() => null)
+            if (plain) next[item.messageId] = plain
+          }),
+        )
+      }
+      decrypted.value = next
     } catch (e) {
       void MessagePlugin.error(te(e))
     } finally {
@@ -46,6 +67,10 @@ function convLabel(item: FavoriteItem): string {
 
 function previewText(item: FavoriteItem): string {
   if (item.isRecalled) return t('message.recalledPreview')
+  const plain = decrypted.value[item.messageId]
+  if (plain) {
+    return item.msgType === 'chatcard' ? t('message.quoteCard') : plain
+  }
   if (item.content.startsWith('enc1.')) return t('message.encryptedPreview')
   if (item.msgType === 'image') return t('chat.previewImage')
   if (item.msgType === 'audio') return t('chat.previewVoice')

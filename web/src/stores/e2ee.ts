@@ -323,7 +323,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
   function applyRemoteState(convId: number, stateEnabled: boolean): void {
     enabled.value[convId] = stateEnabled
     enabledCheckedAt.set(convId, Date.now())
-    if (!stateEnabled) forgetKey(convId)
+    // 开关变化后旧密钥可能已被轮换（重新开启时服务端会删除旧 CK）：强制下次重取。
+    forgetKey(convId)
   }
 
   const isEnabled = (convId: number) => globalEnabled.value && !!enabled.value[convId]

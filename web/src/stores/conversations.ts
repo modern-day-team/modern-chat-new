@@ -10,6 +10,7 @@ import type {
   ConversationMember,
   Message,
   ReplyBrief,
+  SearchHit,
 } from '@/types/proto'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAuthStore } from './auth'
@@ -23,10 +24,19 @@ import {
   type AgentEnvelope,
 } from '@/core/ondevice/envelope'
 import { runOnDeviceAgent } from '@/core/ondevice/agent'
-import { isMediaMsgType, recallNoticeVisible } from '@/components/chat/messageRules'
+import {
+  detectMentionIds,
+  isMediaMsgType,
+  recallNoticeVisible,
+} from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
-import { clearMessageCache, loadCachedMessages, saveCachedMessages } from './messageCache'
+import {
+  clearMessageCache,
+  loadAllCachedMessages,
+  loadCachedMessages,
+  saveCachedMessages,
+} from './messageCache'
 import { createMessageCacheQueue } from './messageCacheQueue'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
@@ -1166,13 +1176,33 @@ export const useConversationsStore = defineStore('conversations', () => {
         decryptIncoming(
           convId,
           target.content,
-          (plain) => applyPlainToMessage(target, plain),
+          (plain) => {
+            applyPlainToMessage(target, plain)
+            // 解密完成后同步会话列表预览（含本地缓存命中的最后一页）
+            const cv = convById(convId)
+            if (
+              cv &&
+              cv.lastMessageId === target.id &&
+              plain !== DECRYPT_PENDING_TEXT &&
+              !isCipher(target.content)
+            ) {
+              cv.lastMessagePreview = target.content
+              cv.lastMessageType = target.msgType
+            }
+          },
           target.content,
           {
             priority: 'history',
             dedupeKey: target.id > 0 ? String(target.id) : target.clientMsgId,
           },
         )
+      } else if (target.id > 0 && target.msgType === 'text') {
+        // 本地缓存已解密且会话列表仍为服务端加密占位：回填明文预览
+        const cv = convById(convId)
+        if (cv && cv.lastMessageId === target.id && cv.lastMessageType === 'encrypted') {
+          cv.lastMessagePreview = target.content
+          cv.lastMessageType = target.msgType
+        }
       }
     }
     sortMessages(list)
@@ -1232,6 +1262,55 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   function bindSender(sender: (frame: ClientFrame) => boolean) {
     frameSender = sender
+  }
+
+  /**
+   * E2EE 本地搜索：服务端排除了 enc1. 密文，改为在本地已解密的消息与消息缓存中搜索。
+   * 仅返回文本类、已解密、未撤回的消息；结果形状与 /api/search/messages 一致。
+   */
+  async function searchLocalEncryptedMessages(
+    kw: string,
+    convId?: number,
+    limit = 20,
+  ): Promise<SearchHit[]> {
+    const keyword = kw.trim().toLowerCase()
+    if (!keyword) return []
+    const matched = new Map<number, Message>()
+    const add = (list: Message[]) => {
+      for (const m of list) {
+        if (m.id <= 0 || m.isRecalled || m.pending || m.msgType !== 'text') continue
+        if (!m.content || m.content.startsWith('enc1.')) continue
+        if (!m.content.toLowerCase().includes(keyword)) continue
+        matched.set(m.id, m)
+      }
+    }
+    for (const [key, list] of Object.entries(messagesByConv)) {
+      const cid = Number(key)
+      if (convId && cid !== convId) continue
+      add(list)
+    }
+    const cached = await loadAllCachedMessages(cacheScope())
+    for (const record of cached) {
+      if (convId && record.convId !== convId) continue
+      add(record.messages)
+    }
+    return [...matched.values()]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, limit)
+      .map((m) => {
+        const c = convById(m.conversationId)
+        return {
+          messageId: m.id,
+          conversationId: m.conversationId,
+          convType: c?.type ?? 2,
+          convName: c?.name ?? c?.peer?.nickname ?? '',
+          senderId: m.senderId,
+          senderNickname: memberNickname(m.conversationId, m.senderId),
+          msgType: m.msgType,
+          content: m.content,
+          createdAt: m.createdAt,
+        }
+      })
   }
 
   function sendFrame(frame: ClientFrame): boolean {
@@ -1314,7 +1393,27 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
-  function applyPlainToMessage(msg: Message, plain: string): void {
+  /** 从解密后的正文中识别 @ 成员（服务端对密文清空 mentions，改由客户端本地还原）。 */
+  function detectMentionsInText(convId: number, text: string): number[] {
+    const members = (membersByConv[convId] ?? []).map((m) => ({
+      id: m.user.id,
+      nickname: m.user.nickname,
+    }))
+    return detectMentionIds(text, members)
+  }
+
+  function applyDecryptedMentions(convId: number, msg: Message, notify: boolean): void {
+    if (msg.msgType !== 'text' || !msg.content || msg.content.startsWith('enc1.')) return
+    const ids = detectMentionsInText(convId, msg.content)
+    if (ids.length && !msg.mentions?.length) msg.mentions = ids
+    const me = auth.user?.id
+    if (notify && me && ids.includes(me) && msg.senderId !== me && msg.senderKind !== 'agent') {
+      const c = convById(convId)
+      if (c && c.type === 2) c.mentionUnread = true
+    }
+  }
+
+  function applyPlainToMessage(msg: Message, plain: string, notifyMention = false): void {
     if (plain === DECRYPT_PENDING_TEXT) {
       if (isCipher(msg.content)) {
         if (!msg.cipherContent) msg.cipherContent = msg.content
@@ -1326,6 +1425,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     const env = decodeAgentEnvelope(plain)
     if (!env) {
       msg.content = plain
+      applyDecryptedMentions(msg.conversationId, msg, notifyMention)
       return
     }
     msg.content = env.text
@@ -1685,7 +1785,7 @@ export const useConversationsStore = defineStore('conversations', () => {
               frame.convId,
               frame.content,
               (plain) => {
-                if (msg) applyPlainToMessage(msg, plain)
+                if (msg) applyPlainToMessage(msg, plain, true)
                 for (const m of list ?? []) {
                   if (m.replyTo?.id === frame.id) m.replyTo.content = plain
                 }
@@ -1910,6 +2010,7 @@ export const useConversationsStore = defineStore('conversations', () => {
           confirmed.content,
           (plain) => {
             confirmed.content = plain
+            applyDecryptedMentions(convId, confirmed, true)
             const cc = convById(convId)
             if (cc && cc.lastMessageId === frame.id) {
               cc.lastMessagePreview = isCipher(plain) ? '' : plain
@@ -1980,7 +2081,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         convId,
         newMsg.content,
         (plain) => {
-          applyPlainToMessage(newMsg, plain)
+          applyPlainToMessage(newMsg, plain, true)
           const c2 = convById(convId)
           if (c2 && c2.lastMessageId === frame.id) {
             c2.lastMessagePreview = isCipher(plain) ? '' : plain
@@ -2119,6 +2220,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     toggleReaction,
     removeMessageLocal,
     bindSender,
+    searchLocalEncryptedMessages,
     handleServerFrame,
     reset,
   }

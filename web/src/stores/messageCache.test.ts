@@ -4,9 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Message } from '@/types/proto'
 import {
+  MESSAGE_CACHE_DB_VERSION,
   MESSAGE_CACHE_TTL_MS,
   clearMessageCache,
   isMessageCacheFresh,
+  loadAllCachedMessages,
   loadCachedMessages,
   saveCachedMessages,
 } from './messageCache'
@@ -29,7 +31,7 @@ function makeMsg(id: number, content = `m${id}`): Message {
 
 function readRawRecord(key: string): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2)
+    const request = indexedDB.open(DB_NAME, MESSAGE_CACHE_DB_VERSION)
     request.onsuccess = () => {
       const db = request.result
       const get = db.transaction(STORE, 'readonly').objectStore(STORE).get(key)
@@ -48,7 +50,7 @@ function readRawRecord(key: string): Promise<unknown> {
 
 function countRecords(): Promise<number> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2)
+    const request = indexedDB.open(DB_NAME, MESSAGE_CACHE_DB_VERSION)
     request.onsuccess = () => {
       const db = request.result
       const count = db.transaction(STORE, 'readonly').objectStore(STORE).count()
@@ -97,6 +99,54 @@ describe('消息本地缓存', () => {
     expect(await loadCachedMessages('u:1', 8)).toBeNull()
   })
 
+  it('过期记录在读取时被实际删除', async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, MESSAGE_CACHE_DB_VERSION)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite')
+      tx.objectStore(STORE).put({
+        key: 'u:1:7',
+        messages: [makeMsg(1)],
+        hasMore: false,
+        savedAt: 0,
+      })
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+    await expect(loadCachedMessages('u:1', 7)).resolves.toBeNull()
+    expect(await readRawRecord('u:1:7')).toBeUndefined()
+  })
+
+  it('loadAllCachedMessages 按账号过滤并忽略过期记录', async () => {
+    await saveCachedMessages('u:1', 1, [makeMsg(1)], false)
+    await saveCachedMessages('u:1', 2, [makeMsg(2)], true)
+    await saveCachedMessages('u:2', 3, [makeMsg(3)], false)
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, MESSAGE_CACHE_DB_VERSION)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite')
+      tx.objectStore(STORE).put({
+        key: 'u:1:9',
+        messages: [makeMsg(9)],
+        hasMore: false,
+        savedAt: 0,
+      })
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    db.close()
+    const rows = await loadAllCachedMessages('u:1')
+    expect(rows.map((r) => r.convId).sort()).toEqual([1, 2])
+    expect(rows.some((r) => r.convId === 9)).toBe(false)
+  })
+
   it('clear 与在途 save 竞争后不残留明文', async () => {
     // 先让 dbPromise 就绪，再让 save 与 clear 并发（两种完成顺序都不得留下明文）
     await loadCachedMessages('u:1', 10)
@@ -138,7 +188,7 @@ describe('消息本地缓存', () => {
     // 升级后 store 已按新 keyPath 重建，旧 v1 记录不残留
     expect(await countRecords()).toBe(0)
     const keyPath = await new Promise<IDBValidKey | string | string[] | null>((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, 2)
+      const request = indexedDB.open(DB_NAME, MESSAGE_CACHE_DB_VERSION)
       request.onsuccess = () => {
         const db = request.result
         const tx = db.transaction(STORE, 'readonly')

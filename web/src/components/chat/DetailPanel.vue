@@ -87,10 +87,19 @@ function onSearchInput() {
   searchTimer = window.setTimeout(async () => {
     searching.value = true
     try {
-      const rows = await searchApi.messages(kw, c.id, 30)
+      const [rows, localRows] = await Promise.all([
+        searchApi.messages(kw, c.id, 30),
+        convStore.searchLocalEncryptedMessages(kw, c.id, 30),
+      ])
       // 输入可能已经变了：只接受与当前关键词/会话匹配的结果
       if (conv.value?.id === c.id && searchKw.value.trim() === kw) {
-        searchResults.value = rows ?? []
+        const merged = new Map<string, SearchHit>()
+        for (const hit of [...(rows ?? []), ...localRows]) {
+          merged.set(`${hit.conversationId}:${hit.messageId}`, hit)
+        }
+        searchResults.value = [...merged.values()]
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 30)
       }
     } catch (e) {
       void MessagePlugin.error(te(e))
