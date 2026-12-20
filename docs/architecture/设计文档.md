@@ -996,7 +996,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 ### 13.30 E2EE 安全加固与消息链路可观测（2026-12-13）
 - **来源绑定**：`PUT /e2ee/conversations/:id/keys` 的 `fromPublicKey` 必须与调用者 `e2ee_identities.public_key` 一致，未注册身份或冒用他人公钥一律 403；不再只校验格式。
-- **关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员，关闭收紧到群主/管理员（`role in {owner,admin}`），防止普通成员把全群静默降级为明文；开关写 `admin_audits`（`e2ee_toggle`）。
+- **关闭门禁**：`PUT /e2ee/conversations/:id` 开启仍限会话成员；关闭在群聊收紧到群主/管理员（`role in {owner,admin}`），防止普通成员把全群静默降级为明文；单聊两名成员行角色恒为 `member`（`EnsureSingle` 不会产生 owner/admin），因此单聊任一成员可关闭；开关写 `admin_audits`（`e2ee_toggle`）。
 - **状态广播**：新增下行帧 `e2ee_state {convId, enabled, byUserId}`，与 `proto.ts`、金样本及 desktop/mobile 副本同步；其他端就地切换开关并清理对应会话密钥缓存，避免继续按旧加密态收发。
 - **恢复校验**：`GET /e2ee/identity` 一并返回 `publicKey`；前端从备份解出私钥后必须比对公钥一致才落本机，防止备份被替换后用户无感知。
 - **本机存储**：身份私钥存 IndexedDB 口令加密 blob（记录 id 按 `u:<userId>` 隔离，同浏览器多账号互不共用）；会话密钥 CK 只在内存缓存，不再写入 localStorage，登出/擦除时清理旧版 `mc_e2ee_ck_*` 与明文身份残留。消息本地缓存 `mc-message-cache` 以账号为作用域存明文（含 E2EE 解密结果），登出清空、超过 24h 在读取时删除；该缓存仍是明文落盘，评估后保留（加密需引入会话密钥生命周期耦合），敏感部署可通过清缓存立即清除。

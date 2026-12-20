@@ -264,7 +264,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/e2ee/conversations/:id/key` | 会话成员 | `{enabled, key?, keyId?, keys?:[{keyId,key}], found, fromPublicKey?, wrappedKey?}`：`enabled` 时直接下发当前托管会话密钥 `key` 与版本 `keyId`（缺失则由服务端生成并封存，初始 keyId=1）；`keys` 列出当前+历史全部版本供解密旧 `enc1./enc2.` 密文；关闭后仍只读下发已有密钥；同时保留旧 `fromPublicKey/wrappedKey` 兼容字段 |
 | POST `/api/e2ee/conversations/:id/rotate` | 群聊=群主/管理员；单聊=成员 | `{ok:true, keyId}`：轮换当前会话密钥（旧当前 CK 封存 `e2ee_conv_secret_versions`，新版本号+1；新消息用 `enc2.` 携带新 keyId），广播 `e2ee_state` 让客户端重取密钥列表，写审计 `e2ee_rotate` |
 | PUT `/api/e2ee/conversations/:id/keys` | 会话成员 | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`：分发会话密钥；`fromPublicKey` 必须等于调用者已注册公钥，逐个校验目标是本会话成员（≤500） |
-| PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
+| PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=单聊成员 / 群聊群主或管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥，历史密文仍可解；开关均写审计并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：上报加密会话引用的 `/uploads/` 地址（≤100），加入孤儿 GC 保护集 |
 
 - **密文降级**：`content` 以 `enc1.` 或 `enc2.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`/`enc2.%`；孤儿 GC 跳过上报的受保护 URL。

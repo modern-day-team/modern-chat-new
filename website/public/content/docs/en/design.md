@@ -920,7 +920,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 
 ### 13.30 E2EE hardening and message-pipeline observability (2026-12-13)
 - **Sender binding**: `fromPublicKey` on `PUT /e2ee/conversations/:id/keys` must equal the caller's `e2ee_identities.public_key`; unregistered or impersonated keys are rejected with 403.
-- **Disable gate**: enabling still requires membership, but disabling is restricted to `role in {owner,admin}` so a single member cannot silently downgrade the group to plaintext. Toggles write `admin_audits` (`e2ee_toggle`).
+- **Disable gate**: enabling still requires membership. Disabling is restricted to `role in {owner,admin}` in group chats so a single member cannot silently downgrade the group to plaintext; direct-chat member rows always have role `member` (`EnsureSingle` never creates owner/admin), so either member may disable in a direct chat. Toggles write `admin_audits` (`e2ee_toggle`).
 - **State broadcast**: new downstream frame `e2ee_state {convId, enabled, byUserId}`, synced with `proto.ts`, golden contracts and desktop copies. Peers switch state in place and drop the cached conversation key.
 - **Restore verification**: `GET /e2ee/identity` now returns `publicKey`; the frontend must verify the key restored from the backup blob before storing it locally.
 - **Local storage**: the identity private key moved from plaintext `localStorage` to a passphrase-encrypted IndexedDB blob, unlocked per session; legacy plaintext copies are migrated and removed on unlock.

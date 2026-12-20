@@ -160,3 +160,25 @@ func TestSanitizeProtectedURLs(t *testing.T) {
 		t.Fatalf("unexpected sanitize result: %#v", got)
 	}
 }
+
+// 单聊成员行角色恒为 member（EnsureSingle），关闭 E2EE 不能按群角色拦成 403；
+// 群聊仍只允许群主/管理员关闭。
+func TestCanDisableE2EE(t *testing.T) {
+	cases := []struct {
+		convType int8
+		role     string
+		want     bool
+	}{
+		{1, "member", true},
+		{1, "owner", true},
+		{2, "owner", true},
+		{2, "admin", true},
+		{2, "member", false},
+		{2, "", false},
+	}
+	for _, tc := range cases {
+		if got := canDisableE2EE(tc.convType, tc.role); got != tc.want {
+			t.Fatalf("canDisableE2EE(%d,%q)=%v want %v", tc.convType, tc.role, got, tc.want)
+		}
+	}
+}

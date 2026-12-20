@@ -78,7 +78,13 @@ func (h *E2EEHandler) requireMemberE2EE(c *gin.Context, convID uint) (*model.Con
 		return nil, false
 	}
 	member, err := h.convs.MemberOf(convID, me.ID)
-	if err != nil || member == nil {
+	if err != nil {
+		// 数据库故障不能当成「不是成员」返回 403，否则权限判断被真实故障掩盖。
+		slog.Error("e2ee membership lookup failed", "conv", convID, "uid", me.ID, "err", err.Error())
+		httpx.Internal(c, err)
+		return nil, false
+	}
+	if member == nil {
 		httpx.Fail(c, http.StatusForbidden, "你不是该会话成员")
 		return nil, false
 	}
@@ -392,7 +398,18 @@ func shouldRotateConvKey(wasEnabled, willEnable, hasEncrypted bool) bool {
 	return willEnable && !wasEnabled && !hasEncrypted
 }
 
-// SetEnabled 开启/关闭会话 E2EE（开启限成员，关闭限群主/管理员；关闭不删除已存密钥）。
+// canDisableE2EE 关闭会话 E2EE 的权限：单聊两名成员对等（成员行角色恒为 member，
+// 永远不会出现 owner/admin），任一成员可关闭；群聊关闭会让全体成员回落到明文，
+// 仅群主/管理员可触发。
+func canDisableE2EE(convType int8, role string) bool {
+	if convType == 1 {
+		return true
+	}
+	return role == "owner" || role == "admin"
+}
+
+// SetEnabled 开启/关闭会话 E2EE（开启限成员；关闭单聊限成员、群聊限群主/管理员；
+// 关闭不删除已存密钥）。
 func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
 	member, okMember := h.requireMemberE2EE(c, convID)
@@ -405,10 +422,21 @@ func (h *E2EEHandler) SetEnabled(c *gin.Context) {
 	if !httpx.Bind(c, &req) {
 		return
 	}
-	// 关闭会让全会话回落到明文，不能由普通成员单方面触发。
-	if !req.Enabled && member.Role != "owner" && member.Role != "admin" {
-		httpx.Fail(c, http.StatusForbidden, "仅群主或管理员可关闭端到端加密")
-		return
+	if !req.Enabled {
+		// 关闭会让全会话回落到明文：群聊限群主/管理员，单聊任一成员可关。
+		conv, err := h.convs.ByID(convID)
+		if err != nil {
+			httpx.Internal(c, err)
+			return
+		}
+		if conv == nil {
+			httpx.Fail(c, http.StatusNotFound, "会话不存在")
+			return
+		}
+		if !canDisableE2EE(conv.Type, member.Role) {
+			httpx.Fail(c, http.StatusForbidden, "仅群主或管理员可关闭端到端加密")
+			return
+		}
 	}
 	me := middleware.UserFrom(c)
 	wasEnabled, err := h.e2ee.IsEnabled(convID)
