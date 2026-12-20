@@ -256,21 +256,17 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 		httpx.Fail(c, http.StatusUnauthorized, "请先登录")
 		return
 	}
-	// 一次 JOIN 同时拿到成员归属与会话开关（原来 MemberOf + IsEnabled 两次查询）。
-	_, enabled, isMember, err := h.e2ee.MemberRoleAndEnabled(convID, me.ID)
+	// 一次 JOIN 同时拿到成员归属、会话开关与旧版 wrapped key（原三次查询）。
+	lookup, err := h.e2ee.LookupConvKey(convID, me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
-	if !isMember {
+	if lookup == nil {
 		httpx.Fail(c, http.StatusForbidden, "你不是该会话成员")
 		return
 	}
-	row, err := h.e2ee.GetConvKeyFor(convID, me.ID)
-	if err != nil {
-		httpx.Internal(c, err)
-		return
-	}
+	enabled := lookup.Enabled
 	// 有效开关 = 会话标记 && 管理端全局开关 e2ee.enabled
 	if h.escrow != nil && !h.escrow.GlobalEnabled() {
 		enabled = false
@@ -281,13 +277,13 @@ func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	if key, ok := h.convKeyForResponse(convID, enabled); ok {
 		resp["key"] = key
 	}
-	if row == nil {
+	if !lookup.HasLegacy {
 		c.JSON(http.StatusOK, resp)
 		return
 	}
 	resp["found"] = true
-	resp["fromPublicKey"] = row.FromPublicKey
-	resp["wrappedKey"] = row.WrappedKey
+	resp["fromPublicKey"] = lookup.FromPublicKey
+	resp["wrappedKey"] = lookup.WrappedKey
 	c.JSON(http.StatusOK, resp)
 }
 

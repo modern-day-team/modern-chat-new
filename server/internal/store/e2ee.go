@@ -56,25 +56,46 @@ func (s *E2EEStore) GetBackup(userID uint) (string, bool, error) {
 	return row.Backup, true, nil
 }
 
-// MemberRoleAndEnabled 一次 JOIN 查询同时取成员角色与会话 E2EE 开关，
-// 避免 GetConvKey 每次请求依次查 MemberOf + IsEnabled 两次数据库。
-func (s *E2EEStore) MemberRoleAndEnabled(convID, userID uint) (role string, enabled bool, ok bool, err error) {
+// ConvKeyLookup 一次 JOIN 查询得到的取钥上下文：成员角色、会话开关与旧版 wrapped key。
+type ConvKeyLookup struct {
+	Role          string
+	Enabled       bool
+	HasLegacy     bool
+	FromPublicKey string
+	WrappedKey    string
+}
+
+// LookupConvKey 一次 JOIN 同时取成员归属、会话开关与旧版会话密钥行，
+// 避免 GetConvKey 每次请求依次查 MemberOf + IsEnabled + GetConvKeyFor 三次数据库。
+func (s *E2EEStore) LookupConvKey(convID, userID uint) (*ConvKeyLookup, error) {
 	var row struct {
-		Role        string
-		E2EEEnabled bool
+		Role          string  `gorm:"column:role"`
+		Enabled       bool    `gorm:"column:e2ee_enabled"`
+		FromPublicKey *string `gorm:"column:from_public_key"`
+		WrappedKey    *string `gorm:"column:wrapped_key"`
 	}
-	err = s.db.Table("conversation_members AS m").
-		Select("m.role, c.e2ee_enabled").
+	res := s.db.Table("conversation_members AS m").
+		Select("m.role, c.e2ee_enabled, k.from_public_key, k.wrapped_key").
 		Joins("JOIN conversations AS c ON c.id = m.conversation_id").
+		Joins("LEFT JOIN e2ee_conv_keys AS k ON k.conversation_id = m.conversation_id AND k.to_user_id = m.user_id").
 		Where("m.conversation_id = ? AND m.user_id = ?", convID, userID).
-		Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", false, false, nil
+		Limit(1).
+		Find(&row)
+	if res.Error != nil {
+		return nil, res.Error
 	}
-	if err != nil {
-		return "", false, false, err
+	if res.RowsAffected == 0 {
+		return nil, nil
 	}
-	return row.Role, row.E2EEEnabled, true, nil
+	out := &ConvKeyLookup{Role: row.Role, Enabled: row.Enabled}
+	if row.WrappedKey != nil && *row.WrappedKey != "" {
+		out.HasLegacy = true
+		out.WrappedKey = *row.WrappedKey
+		if row.FromPublicKey != nil {
+			out.FromPublicKey = *row.FromPublicKey
+		}
+	}
+	return out, nil
 }
 
 // PutConvKeys 写入/替换某会话对某成员的会话密钥封装（先删后插，保证唯一）。
@@ -107,19 +128,6 @@ func (s *E2EEStore) PutConvKeys(convID uint, fromPublic string, entries []E2EEKe
 type E2EEKeyEntry struct {
 	ToUserID   uint
 	WrappedKey string
-}
-
-// GetConvKeyFor 取当前用户在某会话的会话密钥封装。
-func (s *E2EEStore) GetConvKeyFor(convID, userID uint) (*model.E2EEConvKey, error) {
-	var row model.E2EEConvKey
-	err := s.db.Where("conversation_id = ? AND to_user_id = ?", convID, userID).First(&row).Error
-	if err == gorm.ErrRecordNotFound {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
 }
 
 // SetEnabled 开启/关闭会话 E2EE。
