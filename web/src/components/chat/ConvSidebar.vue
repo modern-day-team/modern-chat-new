@@ -54,16 +54,23 @@ async function onSearch() {
   const seq = ++searchSeq
   searching.value = true
   try {
-    const [users, groups, messages] = await Promise.all([
+    const [users, groups, messages, localMessages] = await Promise.all([
       userApi.search(k),
       convApi.searchGroups(k),
       searchApi.messages(k, undefined, 20),
+      convStore.searchLocalEncryptedMessages(k, undefined, 20),
     ])
     // 已有更新的请求发出，丢弃本次过期结果（否则旧关键词覆盖新结果）
     if (seq !== searchSeq) return
     userResults.value = users.filter((u) => u.id !== auth.user?.id)
     groupResults.value = groups
-    messageResults.value = Array.isArray(messages) ? messages : []
+    const merged = new Map<string, SearchHit>()
+    for (const hit of [...(Array.isArray(messages) ? messages : []), ...localMessages]) {
+      merged.set(`${hit.conversationId}:${hit.messageId}`, hit)
+    }
+    messageResults.value = [...merged.values()]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 20)
   } catch (e) {
     void MessagePlugin.error(te(e))
   } finally {
@@ -280,7 +287,11 @@ function onConvMenuSelect(key: string) {
   if (key === 'archive') {
     void convStore
       .toggleArchive(c.id)
-      .then(() => MessagePlugin.success(convStore.isArchived(c.id) ? t('chat.archived') : t('chat.unarchived')))
+      .then(() =>
+        MessagePlugin.success(
+          convStore.isArchived(c.id) ? t('chat.archived') : t('chat.unarchived'),
+        ),
+      )
       .catch((e) => MessagePlugin.error(te(e)))
   }
   if (key === 'read') void markConvRead(c)
@@ -372,13 +383,18 @@ function revealActiveConversation(force = false) {
   })
 }
 
-watch(() => convStore.currentConvId, () => revealActiveConversation())
-watch(() => props.view, () => {
-  visibleStart = 0
-  visibleEnd = 20
-  revealActiveConversation(true)
-})
-
+watch(
+  () => convStore.currentConvId,
+  () => revealActiveConversation(),
+)
+watch(
+  () => props.view,
+  () => {
+    visibleStart = 0
+    visibleEnd = 20
+    revealActiveConversation(true)
+  },
+)
 </script>
 
 <template>
@@ -422,7 +438,9 @@ watch(() => props.view, () => {
     </div>
 
     <div v-if="kw.trim()" class="mc-sidebar__results">
-      <div v-if="userResults.length" class="mc-sidebar__group-label">{{ t('chat.groupUsers') }}</div>
+      <div v-if="userResults.length" class="mc-sidebar__group-label">
+        {{ t('chat.groupUsers') }}
+      </div>
       <div v-if="userResults.length" class="mc-sidebar__result-list">
         <button
           v-for="u in userResults"
@@ -432,12 +450,19 @@ watch(() => props.view, () => {
           :class="{ 'is-busy': busyKey === `single-${u.id}` }"
           @click="startSingle(u)"
         >
-          <AvatarBadge :name="u.nickname" :src="u.avatarThumb || u.avatar" :color="u.avatarColor" :size="32" />
+          <AvatarBadge
+            :name="u.nickname"
+            :src="u.avatarThumb || u.avatar"
+            :color="u.avatarColor"
+            :size="32"
+          />
           <span class="mc-sidebar__result-name">{{ u.nickname }}</span>
           <span class="text-placeholder">@{{ u.username }}</span>
         </button>
       </div>
-      <div v-if="groupResults.length" class="mc-sidebar__group-label">{{ t('chat.groupChats') }}</div>
+      <div v-if="groupResults.length" class="mc-sidebar__group-label">
+        {{ t('chat.groupChats') }}
+      </div>
       <div v-if="groupResults.length" class="mc-sidebar__result-list">
         <button
           v-for="g in groupResults"
@@ -454,10 +479,14 @@ watch(() => props.view, () => {
             :size="32"
           />
           <span class="mc-sidebar__result-name">{{ g.name }}</span>
-          <span class="text-placeholder num">{{ t('chat.membersCount', { n: g.memberCount }) }}</span>
+          <span class="text-placeholder num">{{
+            t('chat.membersCount', { n: g.memberCount })
+          }}</span>
         </button>
       </div>
-      <div v-if="messageResults.length" class="mc-sidebar__group-label">{{ t('chat.groupMessages') }}</div>
+      <div v-if="messageResults.length" class="mc-sidebar__group-label">
+        {{ t('chat.groupMessages') }}
+      </div>
       <button
         v-for="hit in messageResults"
         :key="hit.messageId"
@@ -467,7 +496,9 @@ watch(() => props.view, () => {
       >
         <span class="mc-sidebar__msg-hit-top">
           <span class="mc-sidebar__msg-hit-conv">{{ hit.convName }}</span>
-          <span class="text-placeholder mc-sidebar__msg-hit-meta num">{{ hit.senderNickname }}</span>
+          <span class="text-placeholder mc-sidebar__msg-hit-meta num">{{
+            hit.senderNickname
+          }}</span>
         </span>
         <span class="mc-sidebar__msg-hit-text text-secondary">{{ searchPreview(hit) }}</span>
       </button>
@@ -513,13 +544,20 @@ watch(() => props.view, () => {
     <!-- 联系人 -->
     <div v-else class="mc-sidebar__list">
       <div class="mc-sidebar__add-friend">
-        <UiButton block variant="outline" @click="emit('open-add-friend')">{{ t('friends.addTitle') }}</UiButton>
+        <UiButton block variant="outline" @click="emit('open-add-friend')">{{
+          t('friends.addTitle')
+        }}</UiButton>
       </div>
 
       <template v-if="friendsStore.pendingRequests.length">
         <div class="mc-sidebar__group-label">{{ t('friends.requests') }}</div>
         <div v-for="r in friendsStore.pendingRequests" :key="r.id" class="mc-friend-item">
-          <AvatarBadge :name="r.from.nickname" :src="r.from.avatarThumb || r.from.avatar" :color="r.from.avatarColor" :size="32" />
+          <AvatarBadge
+            :name="r.from.nickname"
+            :src="r.from.avatarThumb || r.from.avatar"
+            :color="r.from.avatarColor"
+            :size="32"
+          />
           <span class="mc-sidebar__friend-name">{{ r.from.nickname }}</span>
           <div class="mc-friend-item__actions">
             <UiButton
@@ -544,7 +582,9 @@ watch(() => props.view, () => {
         </div>
       </template>
 
-      <div class="mc-sidebar__group-label">{{ t('friends.mine', { n: friendsStore.accepted.length }) }}</div>
+      <div class="mc-sidebar__group-label">
+        {{ t('friends.mine', { n: friendsStore.accepted.length }) }}
+      </div>
       <div v-for="f in friendsStore.accepted" :key="f.id" class="mc-friend-item">
         <AvatarBadge
           :name="f.friend.nickname"
@@ -555,8 +595,15 @@ watch(() => props.view, () => {
         />
         <span class="mc-sidebar__friend-name">{{ f.friend.nickname }}</span>
         <div class="mc-friend-item__actions">
-          <UiButton size="small" variant="text" @click="openFriendChat(f.friend.id)">{{ t('friends.send') }}</UiButton>
-          <UiButton size="small" variant="text" theme="danger" @click="removeFriend(f.friend.id, f.friend.nickname)">
+          <UiButton size="small" variant="text" @click="openFriendChat(f.friend.id)">{{
+            t('friends.send')
+          }}</UiButton>
+          <UiButton
+            size="small"
+            variant="text"
+            theme="danger"
+            @click="removeFriend(f.friend.id, f.friend.nickname)"
+          >
             {{ t('friends.remove') }}
           </UiButton>
         </div>
@@ -584,7 +631,12 @@ watch(() => props.view, () => {
       :confirm-btn-loading="creatingGroup"
       @confirm="doCreateGroup"
     >
-      <UiInput v-model="groupName" :placeholder="t('chat.groupName')" clearable @enter="doCreateGroup" />
+      <UiInput
+        v-model="groupName"
+        :placeholder="t('chat.groupName')"
+        clearable
+        @enter="doCreateGroup"
+      />
     </UiDialog>
   </aside>
 </template>

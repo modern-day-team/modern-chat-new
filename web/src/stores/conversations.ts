@@ -10,6 +10,7 @@ import type {
   ConversationMember,
   Message,
   ReplyBrief,
+  SearchHit,
 } from '@/types/proto'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAuthStore } from './auth'
@@ -26,7 +27,12 @@ import { runOnDeviceAgent } from '@/core/ondevice/agent'
 import { isMediaMsgType, recallNoticeVisible } from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
-import { clearMessageCache, loadCachedMessages, saveCachedMessages } from './messageCache'
+import {
+  clearMessageCache,
+  loadAllCachedMessages,
+  loadCachedMessages,
+  saveCachedMessages,
+} from './messageCache'
 import { createMessageCacheQueue } from './messageCacheQueue'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
@@ -1234,6 +1240,55 @@ export const useConversationsStore = defineStore('conversations', () => {
     frameSender = sender
   }
 
+  /**
+   * E2EE 本地搜索：服务端排除了 enc1. 密文，改为在本地已解密的消息与消息缓存中搜索。
+   * 仅返回文本类、已解密、未撤回的消息；结果形状与 /api/search/messages 一致。
+   */
+  async function searchLocalEncryptedMessages(
+    kw: string,
+    convId?: number,
+    limit = 20,
+  ): Promise<SearchHit[]> {
+    const keyword = kw.trim().toLowerCase()
+    if (!keyword) return []
+    const matched = new Map<number, Message>()
+    const add = (list: Message[]) => {
+      for (const m of list) {
+        if (m.id <= 0 || m.isRecalled || m.pending || m.msgType !== 'text') continue
+        if (!m.content || m.content.startsWith('enc1.')) continue
+        if (!m.content.toLowerCase().includes(keyword)) continue
+        matched.set(m.id, m)
+      }
+    }
+    for (const [key, list] of Object.entries(messagesByConv)) {
+      const cid = Number(key)
+      if (convId && cid !== convId) continue
+      add(list)
+    }
+    const cached = await loadAllCachedMessages(cacheScope())
+    for (const record of cached) {
+      if (convId && record.convId !== convId) continue
+      add(record.messages)
+    }
+    return [...matched.values()]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, limit)
+      .map((m) => {
+        const c = convById(m.conversationId)
+        return {
+          messageId: m.id,
+          conversationId: m.conversationId,
+          convType: c?.type ?? 2,
+          convName: c?.name ?? c?.peer?.nickname ?? '',
+          senderId: m.senderId,
+          senderNickname: memberNickname(m.conversationId, m.senderId),
+          msgType: m.msgType,
+          content: m.content,
+          createdAt: m.createdAt,
+        }
+      })
+  }
+
   function sendFrame(frame: ClientFrame): boolean {
     return frameSender?.(frame) ?? false
   }
@@ -2119,6 +2174,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     toggleReaction,
     removeMessageLocal,
     bindSender,
+    searchLocalEncryptedMessages,
     handleServerFrame,
     reset,
   }

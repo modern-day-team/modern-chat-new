@@ -139,6 +139,35 @@ export async function saveCachedMessages(
   })
 }
 
+/** 读取当前账号作用域下所有仍新鲜的缓存消息（用于 E2EE 本地搜索）。 */
+export async function loadAllCachedMessages(
+  scope: string,
+): Promise<Array<{ convId: number; messages: Message[] }>> {
+  const db = await openDB()
+  if (!db) return []
+  const prefix = `${scope}:`
+  return new Promise((resolve) => {
+    try {
+      const request = db.transaction(STORE, 'readonly').objectStore(STORE).getAll()
+      request.onsuccess = () => {
+        const rows = (request.result ?? []) as MessageCacheRecord[]
+        const out: Array<{ convId: number; messages: Message[] }> = []
+        for (const row of rows) {
+          if (!row || typeof row.key !== 'string' || !row.key.startsWith(prefix)) continue
+          if (!Array.isArray(row.messages) || !isMessageCacheFresh(row.savedAt)) continue
+          const convId = Number(row.key.slice(prefix.length))
+          if (!Number.isFinite(convId)) continue
+          out.push({ convId, messages: row.messages })
+        }
+        resolve(out)
+      }
+      request.onerror = () => resolve([])
+    } catch {
+      resolve([])
+    }
+  })
+}
+
 export async function clearMessageCache(): Promise<void> {
   cacheEpoch += 1
   const db = await openDB()

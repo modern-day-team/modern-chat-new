@@ -16,7 +16,13 @@ import { formatMonthDayHm } from '@/composables/format'
 import { copyText } from '@/composables/clipboard'
 import { downloadFile } from '@/composables/download'
 import { GROUP_AVATAR_COLOR } from '@/config/avatar'
-import { convApi, mediaApi, searchApi, userApi, type ConversationFile } from '@/core/network/endpoints'
+import {
+  convApi,
+  mediaApi,
+  searchApi,
+  userApi,
+  type ConversationFile,
+} from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'
@@ -42,9 +48,13 @@ const { t, te } = useAppI18n()
 const conv = computed(() => convStore.currentConv)
 const isGroup = computed(() => conv.value?.type === 2)
 /** 公共聊天室没有真正的群主：权限按系统角色（站长 / 管理员）判定（识别标志是默认群名，与后端 IsPublicGroup 一致） */
-const isPublicRoom = computed(() => !!conv.value && conv.value.type === 2 && conv.value.name === '公共聊天室')
+const isPublicRoom = computed(
+  () => !!conv.value && conv.value.type === 2 && conv.value.name === '公共聊天室',
+)
 const sysManager = computed(() => auth.user?.owner === true || auth.user?.role === 'admin')
-const isOwner = computed(() => (isPublicRoom.value ? sysManager.value : conv.value?.ownerId === auth.user?.id))
+const isOwner = computed(() =>
+  isPublicRoom.value ? sysManager.value : conv.value?.ownerId === auth.user?.id,
+)
 const myMember = computed(() => members.value.find((m) => m.userId === auth.user?.id))
 const isAdmin = computed(() => (isPublicRoom.value ? false : myMember.value?.role === 'admin'))
 /** 群主与管理员都能踢人 / 禁言；具体边界在操作处再判断 */
@@ -87,10 +97,19 @@ function onSearchInput() {
   searchTimer = window.setTimeout(async () => {
     searching.value = true
     try {
-      const rows = await searchApi.messages(kw, c.id, 30)
+      const [rows, localRows] = await Promise.all([
+        searchApi.messages(kw, c.id, 30),
+        convStore.searchLocalEncryptedMessages(kw, c.id, 30),
+      ])
       // 输入可能已经变了：只接受与当前关键词/会话匹配的结果
       if (conv.value?.id === c.id && searchKw.value.trim() === kw) {
-        searchResults.value = rows ?? []
+        const merged = new Map<string, SearchHit>()
+        for (const hit of [...(rows ?? []), ...localRows]) {
+          merged.set(`${hit.conversationId}:${hit.messageId}`, hit)
+        }
+        searchResults.value = [...merged.values()]
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+          .slice(0, 30)
       }
     } catch (e) {
       void MessagePlugin.error(te(e))
@@ -700,7 +719,9 @@ async function setMute(m: ConversationMember, minutes: number) {
     await convApi.mute(conv.value.id, m.userId, minutes)
     muteVisible.value = false
     await Promise.all([convStore.loadConversations(), refreshMembers()])
-    void MessagePlugin.success(minutes > 0 ? t('group.muteOk', { name: m.user.nickname }) : t('group.unmuteOk'))
+    void MessagePlugin.success(
+      minutes > 0 ? t('group.muteOk', { name: m.user.nickname }) : t('group.unmuteOk'),
+    )
   } catch (e) {
     void MessagePlugin.error(te(e))
   } finally {
@@ -931,7 +952,9 @@ async function leave() {
             </UiButton>
           </div>
         </template>
-        <p v-else-if="conv.announcement" class="mc-detail__announce-text">{{ conv.announcement }}</p>
+        <p v-else-if="conv.announcement" class="mc-detail__announce-text">
+          {{ conv.announcement }}
+        </p>
         <p v-else class="mc-detail__announce-empty text-placeholder">
           {{ t('group.announcementEmpty') }}
         </p>
@@ -976,7 +999,12 @@ async function leave() {
               @click="removeFile(f)"
             >
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                <path
+                  d="M6 6l12 12M18 6L6 18"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
               </svg>
             </button>
           </div>
@@ -998,7 +1026,13 @@ async function leave() {
             <a @click="openInvite">{{ t('group.invite') }}</a>
             <a @click="copyInviteLink">{{ t('group.inviteLink') }}</a>
             <template v-if="isOwner">
-              <a @click="newName = conv.name ?? ''; renameVisible = true">{{ t('group.rename') }}</a>
+              <a
+                @click="
+                  newName = conv.name ?? ''
+                  renameVisible = true
+                "
+                >{{ t('group.rename') }}</a
+              >
               <a v-if="!isPublicRoom" @click="transferVisible = true">{{ t('group.transfer') }}</a>
             </template>
             <a v-if="canManage" @click="toggleMuteAll">
@@ -1030,10 +1064,16 @@ async function leave() {
           />
           <span class="mc-detail__member-name">
             <span class="mc-detail__member-nick">{{ m.user.nickname }}</span>
-            <span v-if="m.role === 'owner'" class="mc-detail__badge is-owner">{{ t('group.owner') }}</span>
-            <span v-if="m.role === 'admin'" class="mc-detail__badge is-admin">{{ t('group.admin') }}</span>
+            <span v-if="m.role === 'owner'" class="mc-detail__badge is-owner">{{
+              t('group.owner')
+            }}</span>
+            <span v-if="m.role === 'admin'" class="mc-detail__badge is-admin">{{
+              t('group.admin')
+            }}</span>
             <span v-if="isMuted(m)" class="mc-detail__badge is-muted">{{ t('group.muted') }}</span>
-            <span v-if="m.userId === auth.user?.id" class="mc-detail__badge">{{ t('group.me') }}</span>
+            <span v-if="m.userId === auth.user?.id" class="mc-detail__badge">{{
+              t('group.me')
+            }}</span>
           </span>
           <span
             v-if="
@@ -1072,7 +1112,9 @@ async function leave() {
             <div class="text-placeholder">@{{ conv.peer?.username }}</div>
           </div>
         </div>
-        <p v-if="peerBlocked" class="mc-detail__hint text-placeholder">{{ t('group.blockedHint') }}</p>
+        <p v-if="peerBlocked" class="mc-detail__hint text-placeholder">
+          {{ t('group.blockedHint') }}
+        </p>
         <div class="mc-detail__footer">
           <UiButton
             variant="outline"
@@ -1118,7 +1160,12 @@ async function leave() {
     :confirm-btn-loading="transferring"
     @confirm="doTransfer"
   >
-    <UiSelect v-model="transferTarget" :options="memberOptions" :placeholder="t('group.transferPlaceholder')" clearable />
+    <UiSelect
+      v-model="transferTarget"
+      :options="memberOptions"
+      :placeholder="t('group.transferPlaceholder')"
+      clearable
+    />
   </UiDialog>
 
   <!-- 禁言时长 -->
