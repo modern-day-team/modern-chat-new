@@ -1,3 +1,5 @@
+import { createIdbOpener } from '@/core/storage/idb'
+
 /**
  * 发送端本地文件缓存（IndexedDB）。
  *
@@ -14,7 +16,6 @@
  */
 
 const DB_NAME = 'modernchat-upload-cache'
-import { createIdbOpener } from '@/core/storage/idb'
 const DB_VERSION = 1
 const STORE = 'files'
 
