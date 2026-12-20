@@ -166,6 +166,13 @@ describe('E2EE 取钥并发合并', () => {
     expect(store.isEnabled(3)).toBe(true)
   })
 
+  it('登出清理旧版 localStorage 明文会话密钥残留', () => {
+    localStorage.setItem('mc_e2ee_ck_9', 'stale-plaintext-key')
+    const store = useE2EEStore()
+    store.resetRuntime()
+    expect(localStorage.getItem('mc_e2ee_ck_9')).toBeNull()
+  })
+
   it('refreshEnabled 与 ensureKey 并发时共用同一请求', async () => {
     let resolveInfo!: (value: { enabled: boolean; found: boolean; key: string }) => void
     mocks.getConvKey.mockReturnValue(
