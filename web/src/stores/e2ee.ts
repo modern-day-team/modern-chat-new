@@ -509,8 +509,13 @@ export const useE2EEStore = defineStore('e2ee', () => {
         attempt -= 1
         continue
       }
-      if (!releaseResult || stopped()) return null
+      if (!releaseResult) return null
       const release = releaseResult
+      if (stopped()) {
+        // 槽位已拿到但调用已被取消/登出：必须先释放，否则 activeDecrypts 泄漏。
+        release()
+        return null
+      }
       try {
         // 常见热路径：密钥已在内存中，跳过 ensureKey 的 Promise 包装与中止竞态。
         let ok = !!convKeys.value[convId]

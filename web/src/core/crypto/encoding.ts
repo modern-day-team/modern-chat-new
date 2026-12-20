@@ -2,7 +2,8 @@
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
 // TS 6 的 Uint8Array 默认为 Uint8Array<ArrayBufferLike>，而 Web Crypto 的
-// BufferSource 要求底层是 ArrayBuffer。统一复制成 ArrayBuffer 以兼容两者。
+// BufferSource 要求底层是 ArrayBuffer。整块视图直接复用底层 buffer（零拷贝，
+// 调用方不得原地写入返回值）；非整块视图才切片复制成独立 ArrayBuffer。
 export function buf(v: Uint8Array): ArrayBuffer {
   // 整块视图直接复用底层 ArrayBuffer，避免每次加解密都复制一整份明文/密文。
   if (

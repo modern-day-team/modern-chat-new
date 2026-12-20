@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
@@ -37,13 +38,22 @@ type E2EEEscrow struct {
 	aeadCached   cipher.AEAD
 	aeadErr      error
 
-	// 已解封会话密钥的内存缓存（有界）：成员每次打开会话、后台每次翻页都会取钥，
-	// 命中后不再查库 + AES-GCM 解封。CK 在托管模式下只生成一次，不会变化。
+	// 已解封会话密钥的内存缓存（有界 + TTL）：成员每次打开会话、后台每次翻页都会取钥，
+	// 命中后不再查库 + AES-GCM 解封。TTL 限制明文 CK 驻留时间，同时兜底外部
+	// 覆盖托管密钥后未及时失效的极端情况。
 	cacheMu  sync.RWMutex
-	keyCache map[uint][]byte
+	keyCache map[uint]convKeyCacheEntry
 }
 
-const convKeyCacheMax = 4096
+const (
+	convKeyCacheMax = 4096
+	convKeyCacheTTL = 5 * time.Minute
+)
+
+type convKeyCacheEntry struct {
+	key       []byte
+	expiresAt time.Time
+}
 
 // NewE2EEEscrow 构造托管器。convSecret 为会话密钥存储（nil 时只做加解密）；
 // settings 为全局设置（nil 时视为开启加密）；masterKey 为 E2EE_MASTER_KEY
@@ -138,16 +148,28 @@ func (e *E2EEEscrow) openKey(convID uint, wrapped string) ([]byte, error) {
 
 func (e *E2EEEscrow) cachedConvKey(convID uint) ([]byte, bool) {
 	e.cacheMu.RLock()
-	ck, ok := e.keyCache[convID]
+	entry, ok := e.keyCache[convID]
 	e.cacheMu.RUnlock()
-	return ck, ok
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(entry.expiresAt) {
+		e.cacheMu.Lock()
+		// 只删自己看到的过期条目，避免误删并发刷新后的新值。
+		if cur, exists := e.keyCache[convID]; exists && cur.expiresAt.Equal(entry.expiresAt) {
+			delete(e.keyCache, convID)
+		}
+		e.cacheMu.Unlock()
+		return nil, false
+	}
+	return entry.key, true
 }
 
 func (e *E2EEEscrow) rememberConvKey(convID uint, ck []byte) {
 	e.cacheMu.Lock()
 	defer e.cacheMu.Unlock()
 	if e.keyCache == nil {
-		e.keyCache = make(map[uint][]byte, 64)
+		e.keyCache = make(map[uint]convKeyCacheEntry, 64)
 	}
 	if _, exists := e.keyCache[convID]; !exists && len(e.keyCache) >= convKeyCacheMax {
 		for k := range e.keyCache {
@@ -157,10 +179,11 @@ func (e *E2EEEscrow) rememberConvKey(convID uint, ck []byte) {
 	}
 	cp := make([]byte, len(ck))
 	copy(cp, ck)
-	e.keyCache[convID] = cp
+	e.keyCache[convID] = convKeyCacheEntry{key: cp, expiresAt: time.Now().Add(convKeyCacheTTL)}
 }
 
-// InvalidateConvKey 清除某会话的密钥缓存（托管密钥被覆盖时调用）。
+// InvalidateConvKey 立即清除某会话的密钥缓存（托管密钥被覆盖时调用；
+// 即使调用方遗漏，TTL 也会在 convKeyCacheTTL 后自动回源数据库）。
 func (e *E2EEEscrow) InvalidateConvKey(convID uint) {
 	if e == nil {
 		return

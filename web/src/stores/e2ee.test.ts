@@ -109,6 +109,29 @@ describe('E2EE 取钥并发合并', () => {
     expect(mocks.getConvKey).toHaveBeenCalledTimes(1)
   })
 
+  it('取得解密槽后被取消不会泄漏槽位', async () => {
+    const ck = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: ck })
+    const store = useE2EEStore()
+    await store.refreshEnabled(3)
+    const enc = await store.encrypt(3, 'slot check', 'msg')
+    expect(enc).toBeTruthy()
+
+    // 连续多次在取得槽位后立即取消：每次都必须归还槽位，否则超过并发上限后
+    // 后续解密会永久排队。
+    for (let i = 0; i < 32; i += 1) {
+      const controller = new AbortController()
+      const pending = store.decrypt(3, enc!, 'msg', { signal: controller.signal })
+      controller.abort()
+      await expect(pending).resolves.toBeNull()
+    }
+    const result = await Promise.race([
+      store.decrypt(3, enc!, 'msg'),
+      new Promise<string | null>((resolve) => setTimeout(() => resolve(null), 1000)),
+    ])
+    expect(result).toBe('slot check')
+  })
+
   it('refreshEnabled 与 ensureKey 并发时共用同一请求', async () => {
     let resolveInfo!: (value: { enabled: boolean; found: boolean; key: string }) => void
     mocks.getConvKey.mockReturnValue(
