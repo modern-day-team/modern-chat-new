@@ -1274,6 +1274,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **`web/src/core/network/endpoints.ts` 1,204 行 → `endpoints/` 目录**：`types.ts`（552 行，全部接口与类型集中一处）、`auth.ts`（106）、`user.ts`（24）、`chat.ts`（171）、`agent.ts`（37）、`plugin.ts`（83）、`admin.ts`（179）、`site.ts`（39），`index.ts` 作为 barrel 统一再导出，业务侧 `@/core/network/endpoints` 导入路径不变。跨域私有辅助函数（`agentPath` / `convAgentPath` / `workflowPath`）随其调用方归入 `agent.ts`，类型文件只留声明。
 - **补 `ws` 纯函数用例**：`resolveMentions`（非成员/自己/0/重复/20 人上限）与 `hitBlockedWord`（空词表、空串条目、大小写）此前无直接测试，二者分别决定 @ 提醒的收件人与敏感词拦截结果。
 - **本地校验对齐 CI 严格档**：`gofmt -l .` 改为整仓检查、补跑 `staticcheck`（与 CI 同为 0.8.2）与 `go test -race`，均无问题。
+- **补 `api/plugin` 纯函数用例**：`decodeStringList`（空/空白/非法 JSON/类型不符）、`jsonSetEqual`（顺序无关、数量与元素差异、重复元素）、`validPluginDataKey`（空/边界/汉字按字符计）。该包此前没有任何测试文件，而三者分别决定依赖列表解析、权限变更是否写审计、插件数据键是否合法。
 - **根 `.gitignore` 补 `*.tsbuildinfo`**：`web/.gitignore` 有该规则、官网侧没有，跑 `vue-tsc --build` 会留下未跟踪产物。
 - **IndexedDB 打开逻辑收敛到 `web/src/core/storage/idb.ts`**：`messageCache` / `uploadCache` / `videoPosterCache` 原先各写一份 open + 升级 + 降级，且行为不一致——`uploadCache` 把「打开失败」的 null 永久缓存住（一次瞬时失败整场缓存失效）、也不处理版本变更，另两处则有。统一为 `createIdbOpener`：无 `indexedDB` / open 抛错 / `onerror` / `onblocked` 一律降级为 null 且**不缓存失败**（下次重试）；`onversionchange` 主动关库并清空连接；升级回调由各缓存提供，只负责建 store。新增 `idb.test.ts` 6 例覆盖这些分支。密钥库 `stores/e2ee.ts` 刻意不接入——它与缓存按库名隔离，清空缓存不能碰密钥。
 
@@ -1281,5 +1282,5 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 待做（按 14.3 的风险口径逐步推进）：
 
-- `api/plugin`、`api/user` 的 handler 契约测试（复用 `api/admin` 的 `database/sql/driver` 打桩手法）。
+- `api/plugin`、`api/user` 的 handler 契约测试（复用 `api/admin` 的 `database/sql/driver` 打桩手法）。打桩实现目前是 `api/admin` 的包内私有代码，直接复制会制造新的重复——先把它提到 `internal/dbkit`（或同类测试辅助包）再复用，是本阶段的前置动作。
 - `conversations` store 的纯逻辑继续外移到可单测模块。
