@@ -24,7 +24,7 @@
 | [ADR-0001 部署拓扑与消息投递](architecture/adr/0001-部署拓扑与消息投递.md) | 单实例拓扑与消息投递语义的架构决策（状态、理由、后果、重估条件） |
 | [项目组架构与集成](architecture/项目组架构与集成.md) | 核心仓库与 Hub / mobile / desktop 的边界与协作 |
 | [旧站迁移方案](architecture/旧站迁移方案.md) | 旧站字段与 HTTP 契约（历史口径，建表以 `server/migrations/` 为准） |
-| [内容审计](architecture/content-audit.md) | 文档与代码一致性审计记录 |
+| [内容审计](architecture/content-audit.md) | 历史设计：图片内容审核接入（对应功能已下线，仅作设计记录保留） |
 
 ### `backend/` 后端契约与实现约束
 

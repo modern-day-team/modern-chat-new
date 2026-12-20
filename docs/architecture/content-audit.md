@@ -1,7 +1,11 @@
 # 图片内容审核接入（七牛 image-censor）
 
+> **历史文档（功能已下线）**：本文描述的七牛内容审核回调链路（`audit_callback.go`、
+> `httpx/audit.go`、`/api/audit/callback`、`messages.audit_status`）在当前代码库中
+> **已不存在**，仅作历史设计记录保留；按本文配置回调不会有任何效果。
+>
 > 面向站长：怎么把七牛的内容审核接上，违规图会怎样表现，出问题怎么查。
-> 代码位置：`server/internal/service/audit_callback.go`（报文解析）、
+> 代码位置（历史）：`server/internal/service/audit_callback.go`（报文解析）、
 > `server/internal/httpx/audit.go`（回调接口与状态落库）。
 
 ---

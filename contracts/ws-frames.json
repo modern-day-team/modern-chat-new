@@ -3,7 +3,7 @@
     "name": "modernchat-ws-frames",
     "title": "ModernChat WS 帧契约金样本",
     "source": "web/src/types/proto.ts (ClientFrame / ServerFrame)",
-    "protocolDoc": "docs/设计文档.md §7、docs/后端需求规格.md",
+    "protocolDoc": "docs/architecture/设计文档.md §7、docs/backend/后端需求规格.md",
     "protocolVersion": 1,
     "updated": "2026-12-15",
     "notes": [
@@ -85,6 +85,7 @@
     "agent_tool_call": { "type": "agent_tool_call", "convId": 1, "runId": 9, "approvalId": 12, "tool": "conv_send", "risk": "write", "argsSummary": "帮我提醒大家明天开会", "seq": 6 },
     "agent_approval": { "type": "agent_approval", "convId": 1, "runId": 9, "approvalId": 12, "status": "pending", "expiresAt": "2026-12-15T08:02:00Z", "seq": 7 },
     "kicked": { "type": "kicked", "reason": "账号在其他设备登录" },
+    "server_restart": { "type": "server_restart", "message": "服务即将重启，稍后自动重连" },
     "call.incoming": { "type": "call.incoming", "callId": "c-3f2504e0", "fromUserId": 7, "fromSid": "sid-7-1", "nickname": "小明", "avatar": "", "mediaType": "audio" },
     "call.accepted": { "type": "call.accepted", "callId": "c-3f2504e0", "fromSid": "sid-7-1" },
     "call.rejected": { "type": "call.rejected", "callId": "c-3f2504e0", "reason": "" },

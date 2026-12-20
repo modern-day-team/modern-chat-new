@@ -78,6 +78,8 @@ desktop.ini
 .agent/
 .zcode/
 .codebuddy/
+# Percho 桌面端目标/会话状态（本地元数据，勿入库）
+.pi/
 AGENTS.md
 # ===== 运行时数据（如后续启用上传）=====
 uploads/

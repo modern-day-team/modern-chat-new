@@ -6,6 +6,22 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **End-to-end encryption P0 correctness and security fixes**: media references of encrypted messages are re-reported to the GC protection set (resends stay plaintext-direct too); the global encryption switch is synced to online clients through site settings; after disabling encryption members still receive the existing escrowed key to decrypt history; GC protection set validation is hardened and zombie entries are cleaned up; conversation keys are no longer written to disk in plaintext, account identities are isolated and stale caches are cleared (#204)
+- **End-to-end encryption legacy ciphertext compatibility**: legacy per-member wrapped ciphertext is supported and legacy identity migration ownership is verified; key fetch is merged into a single JOIN over membership/switch/legacy key rows; legacy CK fallback now checks the per-conversation key version so it no longer backfills after the switch changes or the user logs out (#207)
+- **Video volume zero**: dragging volume to 0 now also sets `video.volume`, so unmuting no longer stays at 0 (#201)
+
+### Added
+
+- **End-to-end encryption local experience**: local search over already-decrypted E2EE messages and cache; favorites and conversation-list previews backfilled with locally decrypted plaintext; @ mentions and highlights restored locally after decryption; safe conversation key rotation when re-enabling with no historical ciphertext; startup warning when the master key falls back to `JWT_SECRET` (#206)
+
+### Performance
+
+- **End-to-end encryption decryption hot path**: zero-copy ciphertext slices into Web Crypto, faster base64url for large inputs, cached AAD and per-key-byte `CryptoKey` reuse, decrypt queue with realtime/history priority and message-id dedupe, merged membership/switch query with serialized concurrent misses, no repeated key fetch when opening a conversation with a cached key (#203 / #205)
+
 ## [0.15.0] - 2026-12-19
 
 ### Fixed

@@ -218,7 +218,8 @@ cd website && npm run dev  # http://localhost:5174；开发态「进入聊天室
 
 ```bash
 # 前端
-cd web && npm run type-check && npm run lint && npm run build
+cd web && npm run type-check && npx oxlint . && npx eslint . && npm run build
+# 注意：不要用 npm run lint，它的两个子脚本带 --fix，会直接改写源码
 
 # 后端
 cd server && go build ./... && go vet ./... && go test ./...
