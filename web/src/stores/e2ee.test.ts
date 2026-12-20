@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import 'fake-indexeddb/auto'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,12 +40,16 @@ describe('E2EE 加密内容媒体引用提取', () => {
 })
 
 describe('E2EE 取钥并发合并', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     setActivePinia(createPinia())
     localStorage.clear()
     mocks.getConvKey.mockReset()
     mocks.getIdentity.mockReset()
     mocks.putIdentity.mockReset()
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('modernchat-e2ee')
+      req.onsuccess = req.onerror = req.onblocked = () => resolve()
+    })
   })
 
   it('同一会话的 30 个并发 ensureKey 只发一次请求，落定后可重新取钥', async () => {
@@ -247,9 +252,100 @@ describe('E2EE 取钥并发合并', () => {
       publicKey: bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32))),
       backup: 'x',
     })
+    const deriveSpy = vi.spyOn(globalThis.crypto.subtle, 'deriveKey')
     const store = useE2EEStore()
-    await expect(store.unlockLocal('password123')).rejects.toThrow()
+    try {
+      await expect(store.unlockLocal('password123')).rejects.toThrow(
+        '旧身份与服务端已注册公钥不一致',
+      )
+      // 拒绝时不得清理旧身份，也不得写入本地加密身份或派生口令备份
+      expect(localStorage.getItem(LEGACY_IK_KEY)).not.toBeNull()
+      expect(store.hasIdentity).toBe(false)
+      expect(deriveSpy).not.toHaveBeenCalled()
+      localStorage.removeItem(LEGACY_IK_KEY)
+      await expect(store.hasLocalIdentity()).resolves.toBe(false)
+    } finally {
+      deriveSpy.mockRestore()
+    }
+  })
+
+  it('服务端已注册但公钥为空时同样拒绝迁移旧身份', async () => {
+    const me = generateIdentityKey()
+    localStorage.setItem(LEGACY_IK_KEY, bytesToBase64Url(me.privateKey))
+    mocks.getIdentity.mockResolvedValue({ registered: true, publicKey: '', backup: 'x' })
+    const store = useE2EEStore()
+    await expect(store.unlockLocal('password123')).rejects.toThrow('旧身份与服务端已注册公钥不一致')
     expect(localStorage.getItem(LEGACY_IK_KEY)).not.toBeNull()
+  })
+
+  it('服务端公钥匹配时旧身份正常迁移并清理明文', async () => {
+    const me = generateIdentityKey()
+    localStorage.setItem(LEGACY_IK_KEY, bytesToBase64Url(me.privateKey))
+    mocks.getIdentity.mockResolvedValue({ registered: true, publicKey: me.publicKey, backup: 'x' })
+    const store = useE2EEStore()
+    await expect(store.unlockLocal('password123')).resolves.toBe(true)
+    expect(store.identity).toBe(bytesToBase64Url(me.privateKey))
+    expect(localStorage.getItem(LEGACY_IK_KEY)).toBeNull()
+    // 本地加密身份已写入 IndexedDB
+    await expect(store.hasLocalIdentity()).resolves.toBe(true)
+  })
+
+  it('服务端未注册身份时允许迁移旧身份', async () => {
+    const me = generateIdentityKey()
+    localStorage.setItem(LEGACY_IK_KEY, bytesToBase64Url(me.privateKey))
+    mocks.getIdentity.mockResolvedValue({ registered: false, publicKey: '', backup: '' })
+    const store = useE2EEStore()
+    await expect(store.unlockLocal('password123')).resolves.toBe(true)
+    expect(localStorage.getItem(LEGACY_IK_KEY)).toBeNull()
+  })
+
+  it('旧 CK 回退挂载在开关变化后不会回填', async () => {
+    const sender = generateIdentityKey()
+    const me = generateIdentityKey()
+    const legacyCk = crypto.getRandomValues(new Uint8Array(32))
+    const wrapped = await wrapConversationKey(legacyCk, sender.privateKey, me.publicKey, 3)
+    const escrowCk = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    mocks.getConvKey.mockResolvedValue({
+      enabled: true,
+      found: true,
+      fromPublicKey: sender.publicKey,
+      wrappedKey: wrapped,
+      key: escrowCk,
+    })
+    const store = useE2EEStore()
+    store.identity = bytesToBase64Url(me.privateKey)
+    const oldEnc = await encryptContent('old history', legacyCk, 3, 'msg')
+
+    // 拦截旧包装密钥解密：在旧 CK 挂载完成前插入一次开关变化
+    const realDecrypt = globalThis.crypto.subtle.decrypt.bind(globalThis.crypto.subtle)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    const spy = vi
+      .spyOn(globalThis.crypto.subtle, 'decrypt')
+      .mockImplementation(async (algo, key, data) => {
+        calls += 1
+        if (calls === 1) await gate
+        return realDecrypt(algo, key, data)
+      })
+    try {
+      const pending = store.refreshEnabled(3)
+      for (let i = 0; i < 100 && calls === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 1))
+      }
+      expect(calls).toBe(1)
+      // 开关变化：forgetKey 清理缓存并递增会话密钥版本
+      store.applyRemoteState(3, false)
+      release()
+      await pending
+      // 重新取到同一托管 CK：旧 CK 未被回填，旧密文不应再能解密
+      mocks.getConvKey.mockResolvedValue({ enabled: true, found: false, key: escrowCk })
+      await expect(store.decrypt(3, oldEnc, 'msg')).resolves.toBeNull()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('取钥阶段临时失败仍按退避重试并最终解密成功', async () => {

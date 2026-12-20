@@ -161,11 +161,19 @@ export const useE2EEStore = defineStore('e2ee', () => {
   const convKeyBytes = new Map<number, Uint8Array>()
   // 旧版逐成员包装 CK 回退：托管 CK 与旧密文 CK 不同时，解密失败后尝试旧 CK。
   const convLegacyKeys = new Map<number, Uint8Array>()
+  // 每会话密钥版本：rememberKey/forgetKey 时递增，用于丢弃在途的旧 CK 回退挂载，
+  // 避免登出/开关变化后旧 CK 被写回缓存。
+  const keyVersions = new Map<number, number>()
+  function bumpKeyVersion(convId: number): void {
+    keyVersions.set(convId, (keyVersions.get(convId) ?? 0) + 1)
+  }
   function rememberKey(convId: number, b64: string): void {
+    bumpKeyVersion(convId)
     convKeys.value[convId] = b64
     convKeyBytes.set(convId, base64UrlToBytes(b64))
   }
   function forgetKey(convId: number): void {
+    bumpKeyVersion(convId)
     delete convKeys.value[convId]
     convKeyBytes.delete(convId)
     convLegacyKeys.delete(convId)
@@ -174,11 +182,13 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 尝试用身份私钥解开旧版 wrappedKey，作为历史密文解密回退（不用于新消息加密）。 */
   async function attachLegacyKey(convId: number, info: ConvKeyInfo, epoch: number): Promise<void> {
     if (!info.found || !info.fromPublicKey || !info.wrappedKey || !identity.value) return
+    const version = keyVersions.get(convId) ?? 0
     try {
       const myPriv = base64UrlToBytes(identity.value)
       const { unwrapConversationKey } = await loadConversationCrypto()
       const ck = await unwrapConversationKey(info.wrappedKey, myPriv, info.fromPublicKey, convId)
-      if (epoch !== runtimeEpoch) return
+      // 在途期间登出（epoch 变化）或该会话密钥被清理/替换（版本变化）时丢弃结果
+      if (epoch !== runtimeEpoch || version !== (keyVersions.get(convId) ?? 0)) return
       const b64 = bytesToBase64Url(ck)
       if (info.key && b64 === info.key) return
       convLegacyKeys.set(convId, ck)
@@ -294,9 +304,10 @@ export const useE2EEStore = defineStore('e2ee', () => {
     if (!legacy) return false
     const priv = base64UrlToBytes(legacy)
     const pub = publicKeyOf(priv)
-    // 迁移前校验服务端已注册公钥：避免把其他账号残留的旧身份误绑到当前账号
+    // 迁移前校验服务端已注册公钥：避免把其他账号残留的旧身份误绑到当前账号；
+    // 服务端已注册但公钥为空属于异常状态，同样拒绝迁移。
     const info = await e2eeApi.getIdentity()
-    if (info.registered && info.publicKey && info.publicKey !== pub) {
+    if (info.registered && info.publicKey !== pub) {
       throw new Error('旧身份与服务端已注册公钥不一致')
     }
     const backup = await backupIdentity(priv, passphrase)
@@ -336,6 +347,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
       enabled.value[convId] = info.enabled
       enabledCheckedAt.set(convId, Date.now())
       // 托管密钥顺手写入缓存：随后解密/发送无需再请求一次 getConvKey。
+      // 没有托管密钥但存在旧 wrappedKey 时，后续 ensureKey 的 loadKey 兼容路径会
+      // 直接用 wrappedKey 解出 CK 作为主密钥，无需在此挂载回退。
       if (info.key) {
         rememberKey(convId, info.key)
         await attachLegacyKey(convId, info, epoch)
@@ -654,6 +667,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convKeys.value = {}
     convKeyBytes.clear()
     convLegacyKeys.clear()
+    keyVersions.clear()
     enabled.value = {}
     enabledCheckedAt.clear()
     keyFlights.clear()
