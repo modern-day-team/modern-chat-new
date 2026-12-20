@@ -16,6 +16,7 @@ import { recallNoticeVisible } from '@/components/chat/messageRules'
 import { insertConversationOrder, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
 import { clearMessageCache, loadCachedMessages, saveCachedMessages } from './messageCache'
+import { createMessageCacheQueue } from './messageCacheQueue'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 
 // 乐观消息本地 id：同毫秒连发时 -Date.now() 会碰撞并污染 msgIdx。
@@ -133,18 +134,16 @@ export const useConversationsStore = defineStore('conversations', () => {
   }
 
     // 消息本地缓存（IndexedDB）：落库/解密后防抖写入，刷新后直接读本地，不再重复向服务器拉取与解密
-  let persistTimer: ReturnType<typeof setTimeout> | undefined
-  const dirtyCacheConvs = new Map<number, string>()
-
   const DECRYPT_PENDING_TEXT = '正在解密…'
+
   function cacheScope(): string {
     return `u:${auth.user?.id ?? 0}`
   }
 
-  function flushCachedMessages() {
-    persistTimer = undefined
-    for (const [id, scope] of dirtyCacheConvs) {
-      if (!loadedFirstPageByConv[id]) continue
+  const messageCacheQueue = createMessageCacheQueue({
+    currentScope: cacheScope,
+    write: (scope, id) => {
+      if (!loadedFirstPageByConv[id]) return
       const list = messagesByConv[id] ?? []
       const cacheable = list
         .filter((m) => !m.pending && !(m.decrypting && !m.cipherContent))
@@ -152,14 +151,11 @@ export const useConversationsStore = defineStore('conversations', () => {
           m.decrypting && m.cipherContent ? { ...m, content: m.cipherContent, decrypting: false } : m,
         )
       void saveCachedMessages(scope, id, cacheable, !!hasMoreByConv[id])
-    }
-    dirtyCacheConvs.clear()
-  }
+    },
+  })
 
   function schedulePersistMessages(convId: number) {
-    dirtyCacheConvs.set(convId, cacheScope())
-    if (persistTimer !== undefined) return
-    persistTimer = setTimeout(flushCachedMessages, 400)
+    messageCacheQueue.schedule(convId)
   }
 
 function indexMsg(convId: number, m: Message | undefined) {
@@ -1928,11 +1924,7 @@ function indexMsg(convId: number, m: Message | undefined) {
   // ===== 清空（登出/被踢） =====
 
   function reset() {
-    if (persistTimer !== undefined) {
-      clearTimeout(persistTimer)
-      persistTimer = undefined
-    }
-    dirtyCacheConvs.clear()
+    messageCacheQueue.reset()
     void clearMessageCache()
     cancelPendingDecrypts()
     useE2EEStore().resetRuntime()
