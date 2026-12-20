@@ -56,6 +56,27 @@ func (s *E2EEStore) GetBackup(userID uint) (string, bool, error) {
 	return row.Backup, true, nil
 }
 
+// MemberRoleAndEnabled 一次 JOIN 查询同时取成员角色与会话 E2EE 开关，
+// 避免 GetConvKey 每次请求依次查 MemberOf + IsEnabled 两次数据库。
+func (s *E2EEStore) MemberRoleAndEnabled(convID, userID uint) (role string, enabled bool, ok bool, err error) {
+	var row struct {
+		Role        string
+		E2EEEnabled bool
+	}
+	err = s.db.Table("conversation_members AS m").
+		Select("m.role, c.e2ee_enabled").
+		Joins("JOIN conversations AS c ON c.id = m.conversation_id").
+		Where("m.conversation_id = ? AND m.user_id = ?", convID, userID).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", false, false, nil
+	}
+	if err != nil {
+		return "", false, false, err
+	}
+	return row.Role, row.E2EEEnabled, true, nil
+}
+
 // PutConvKeys 写入/替换某会话对某成员的会话密钥封装（先删后插，保证唯一）。
 func (s *E2EEStore) PutConvKeys(convID uint, fromPublic string, entries []E2EEKeyEntry) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {

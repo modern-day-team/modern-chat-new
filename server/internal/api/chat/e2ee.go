@@ -240,16 +240,25 @@ func (h *E2EEHandler) PutConvKeys(c *gin.Context) {
 // GetConvKey 取当前用户在某会话的会话密钥封装。
 func (h *E2EEHandler) GetConvKey(c *gin.Context) {
 	convID, ok := httpx.ParseConvID(c)
-	if _, okMember := h.requireMemberE2EE(c, convID); !ok || !okMember {
+	if !ok {
 		return
 	}
 	me := middleware.UserFrom(c)
-	row, err := h.e2ee.GetConvKeyFor(convID, me.ID)
+	if me == nil {
+		httpx.Fail(c, http.StatusUnauthorized, "请先登录")
+		return
+	}
+	// 一次 JOIN 同时拿到成员归属与会话开关（原来 MemberOf + IsEnabled 两次查询）。
+	_, enabled, isMember, err := h.e2ee.MemberRoleAndEnabled(convID, me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return
 	}
-	enabled, err := h.e2ee.IsEnabled(convID)
+	if !isMember {
+		httpx.Fail(c, http.StatusForbidden, "你不是该会话成员")
+		return
+	}
+	row, err := h.e2ee.GetConvKeyFor(convID, me.ID)
 	if err != nil {
 		httpx.Internal(c, err)
 		return

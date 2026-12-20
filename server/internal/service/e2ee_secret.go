@@ -43,6 +43,8 @@ type E2EEEscrow struct {
 	// 覆盖托管密钥后未及时失效的极端情况。
 	cacheMu  sync.RWMutex
 	keyCache map[uint]convKeyCacheEntry
+	// missMu 串行化首次生成/解封：并发首次取钥只打一次数据库并只生成一把 CK。
+	missMu sync.Mutex
 }
 
 const (
@@ -198,6 +200,12 @@ func (e *E2EEEscrow) EnsureConvKey(convID uint) ([]byte, error) {
 	if e == nil {
 		return nil, errors.New("未初始化会话密钥存储")
 	}
+	if ck, ok := e.cachedConvKey(convID); ok {
+		return ck, nil
+	}
+	// 未命中缓存时串行化：拿到锁后先复查缓存，避免并发首次请求重复查库/生成。
+	e.missMu.Lock()
+	defer e.missMu.Unlock()
 	if ck, ok := e.cachedConvKey(convID); ok {
 		return ck, nil
 	}
