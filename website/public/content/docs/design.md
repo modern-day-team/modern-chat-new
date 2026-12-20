@@ -962,7 +962,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 **密钥体系（实用版，非 Signal 双棘轮）**
 - **方案 A 托管 CK**：每个会话一把 32B 随机 AES-256 密钥，以 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`；主密钥取环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），格式为 32 字节 base64/hex。成员取钥时解封返回 `key`（base64url 无填充）；首次缺失时由服务端生成并封存。
 - **身份密钥 IK（兼容旧路径）**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
-- **会话密钥 CK（兼容旧路径）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥；CK 不落盘明文 localStorage，仅在当前页面内存缓存，由服务端托管按需下发。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
+- **会话密钥 CK（兼容旧路径，已标记废弃）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥；CK 不落盘明文 localStorage，仅在当前页面内存缓存，由服务端托管按需下发。旧 X25519 身份/逐成员包装代码保留用于历史数据解密（前端模块仍按需动态加载，不进入首屏），待 desktop/mobile 确认全部切托管后移除。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
 - **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`)。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
 
 **服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
