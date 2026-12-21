@@ -128,6 +128,45 @@ pre {
   transform: translateY(1px);
 }
 
+/* 按钮的禁用 / 加载态：保留排版尺寸，只降交互与对比，避免布局跳动 */
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  transform: none;
+  box-shadow: none;
+}
+
+.btn.is-loading {
+  pointer-events: none;
+}
+
+.btn--primary:disabled:hover {
+  background: var(--brand-solid);
+  color: var(--brand-fg);
+}
+
+.btn--ghost:disabled:hover,
+.btn--quiet:disabled:hover {
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.is-spin {
+  animation: spin 900ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-spin {
+    animation-duration: 2.4s;
+  }
+}
+
 .btn--primary {
   background: var(--brand-solid);
   color: var(--brand-fg);
@@ -344,6 +383,10 @@ pre {
 
 .code__copy.is-done {
   color: var(--tok-str);
+}
+
+.code__copy.is-error {
+  color: var(--danger);
 }
 
 .code pre {

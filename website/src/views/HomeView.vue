@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 
@@ -22,18 +22,24 @@ const plain = (html: string) => {
 /* ---------------- 首屏 ---------------- */
 const INSTALL = 'curl -fsSL https://github.com/modern-day-team/modern-chat-new/raw/main/scripts/install.sh | bash'
 
-const copied = ref(false)
+type CopyState = 'idle' | 'done' | 'error'
+const copyState = ref<CopyState>('idle')
 let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+const copyHint = computed(() =>
+  copyState.value === 'done' ? t('copy.done') : copyState.value === 'error' ? t('copy.error') : '',
+)
 
 async function copyInstall() {
   try {
     await navigator.clipboard.writeText(INSTALL)
-    copied.value = true
-    clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => (copied.value = false), 1600)
+    copyState.value = 'done'
   } catch {
-    /* 非安全上下文：忽略，用户可手动选中 */
+    // 非安全上下文 / 无剪贴板权限：明确告诉用户手动选中，不静默失败
+    copyState.value = 'error'
   }
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => (copyState.value = 'idle'), 2200)
 }
 
 const facts = computed(() => [t('hero.f1'), t('hero.f2'), t('hero.f3'), t('hero.f4')])
@@ -65,6 +71,13 @@ const capGroups = computed(() => [
       { icon: 'cpu', title: t('cap.10t'), desc: t('cap.10d') },
     ],
   },
+])
+
+/** 快速开始：把长安装命令拆成三步，降低首次部署的心理门槛 */
+const steps = computed(() => [
+  { icon: 'terminal', title: t('start.1t'), desc: t('start.1d'), hint: t('start.1h') },
+  { icon: 'server', title: t('start.2t'), desc: t('start.2d'), hint: t('start.2h') },
+  { icon: 'users', title: t('start.3t'), desc: t('start.3d'), hint: t('start.3h') },
 ])
 
 /* ---------------- 插件 ---------------- */
@@ -158,6 +171,26 @@ const tabs = computed(() => [
   { key: 'manual' as const, label: t('dep.tabManual') },
 ])
 
+/** 部署标签支持左右方向键 / Home / End，符合 tablist 的键盘约定 */
+function onTabKey(e: KeyboardEvent, index: number) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+  e.preventDefault()
+  const last = tabs.value.length - 1
+  const next =
+    e.key === 'ArrowLeft'
+      ? (index - 1 + tabs.value.length) % tabs.value.length
+      : e.key === 'ArrowRight'
+        ? (index + 1) % tabs.value.length
+        : e.key === 'Home'
+          ? 0
+          : last
+  tab.value = tabs.value[next].key
+  const buttons = (e.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>(
+    '[role="tab"]',
+  )
+  buttons?.[next]?.focus()
+}
+
 const ops = computed(() => [
   { icon: 'shield', title: t('dep.o1t'), desc: t('dep.o1d') },
   { icon: 'refresh', title: t('dep.o2t'), desc: t('dep.o2d') },
@@ -196,6 +229,80 @@ const eco = computed(() => [
     external: true,
   },
 ])
+/* ---------------- 部署清单生成器 ---------------- */
+const domain = ref('')
+const dbMode = ref<'new' | 'existing'>('new')
+const keepBackup = ref(true)
+const checking = ref(false)
+const domainError = ref('')
+const formError = ref('')
+const result = ref<{ domain: string; items: { text: string; ok: boolean }[] } | null>(null)
+let checkTimer: ReturnType<typeof setTimeout> | undefined
+
+const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/
+const IPV4_RE = /^(\d{1,3}\.){3}\d{1,3}$/
+
+function validateDomain(value: string) {
+  if (!value) return t('check.errRequired')
+  if (DOMAIN_RE.test(value)) return ''
+  if (IPV4_RE.test(value) && value.split('.').every((n) => Number(n) <= 255)) return ''
+  return t('check.errDomain')
+}
+
+function clearResult() {
+  if (!result.value && !formError.value) return
+  result.value = null
+  formError.value = ''
+  domainError.value = ''
+}
+
+function resetChecklist() {
+  clearTimeout(checkTimer)
+  domain.value = ''
+  dbMode.value = 'new'
+  keepBackup.value = true
+  checking.value = false
+  clearResult()
+}
+
+function generateChecklist() {
+  domainError.value = validateDomain(domain.value)
+  if (domainError.value) {
+    formError.value = t('check.errSubmit')
+    result.value = null
+    return
+  }
+  formError.value = ''
+  result.value = null
+  checking.value = true
+  clearTimeout(checkTimer)
+  checkTimer = setTimeout(() => {
+    checking.value = false
+    result.value = {
+      domain: domain.value,
+      items: [
+        { text: t('check.r1'), ok: true },
+        { text: t(dbMode.value === 'new' ? 'check.r2new' : 'check.r2existing'), ok: true },
+        { text: t('check.r3'), ok: true },
+        { text: t(keepBackup.value ? 'check.r4on' : 'check.r4off'), ok: keepBackup.value },
+        { text: t('check.r5'), ok: true },
+      ],
+    }
+  }, 650)
+}
+
+/* ---------------- 常见问题 ---------------- */
+const faqs = computed(() => [
+  { q: t('faq.1q'), a: t('faq.1a') },
+  { q: t('faq.2q'), a: t('faq.2a') },
+  { q: t('faq.3q'), a: t('faq.3a') },
+  { q: t('faq.4q'), a: t('faq.4a') },
+])
+
+onBeforeUnmount(() => {
+  clearTimeout(copyTimer)
+  clearTimeout(checkTimer)
+})
 </script>
 
 <template>
@@ -226,12 +333,14 @@ const eco = computed(() => [
             <button
               class="hero__copy"
               type="button"
-              :class="{ 'is-done': copied }"
+              :class="{ 'is-done': copyState === 'done', 'is-error': copyState === 'error' }"
               :aria-label="t('copy.action')"
+              :title="copyHint || t('copy.action')"
               @click="copyInstall"
             >
-              <UiIcon :name="copied ? 'check' : 'copy'" :size="14" />
+              <UiIcon :name="copyState === 'done' ? 'check' : 'copy'" :size="14" />
             </button>
+            <span v-if="copyHint" class="sr-only" role="status">{{ copyHint }}</span>
           </div>
 
           <div class="hero__facts">
@@ -272,6 +381,29 @@ const eco = computed(() => [
             </ul>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ 快速开始 ============ -->
+    <section id="start" class="section section--tint">
+      <div class="mc-container">
+        <div class="sec-head">
+          <p class="eyebrow">{{ t('start.eyebrow') }}</p>
+          <h2>{{ t('start.title') }}</h2>
+          <p>{{ t('start.sub') }}</p>
+        </div>
+
+        <ol class="start">
+          <li v-for="(s, i) in steps" :key="s.title" class="start__step">
+            <span class="start__n mono">0{{ i + 1 }}</span>
+            <span class="start__icon"><UiIcon :name="s.icon" :size="18" /></span>
+            <div class="start__text">
+              <h3>{{ s.title }}</h3>
+              <p>{{ s.desc }}</p>
+            </div>
+            <span class="start__hint">{{ s.hint }}</span>
+          </li>
+        </ol>
       </div>
     </section>
 
@@ -343,23 +475,34 @@ const eco = computed(() => [
           <div>
             <div class="tabs" role="tablist">
               <button
-                v-for="x in tabs"
+                v-for="(x, i) in tabs"
                 :key="x.key"
+                :id="`dep-tab-${x.key}`"
                 class="tabs__btn"
                 :class="{ 'is-on': tab === x.key }"
                 type="button"
                 role="tab"
                 :aria-selected="tab === x.key"
+                :aria-controls="`dep-panel-${x.key}`"
+                :tabindex="tab === x.key ? 0 : -1"
                 @click="tab = x.key"
+                @keydown="onTabKey($event, i)"
               >
                 {{ x.label }}
               </button>
             </div>
-            <CodeCard
-              :name="tabCode[tab].name"
-              :html="tabCode[tab].html"
-              :raw="plain(tabCode[tab].html)"
-            />
+            <div
+              :id="`dep-panel-${tab}`"
+              role="tabpanel"
+              :aria-labelledby="`dep-tab-${tab}`"
+              tabindex="0"
+            >
+              <CodeCard
+                :name="tabCode[tab].name"
+                :html="tabCode[tab].html"
+                :raw="plain(tabCode[tab].html)"
+              />
+            </div>
             <p class="dep__note">{{ t('dep.note') }}</p>
           </div>
 
@@ -372,6 +515,100 @@ const eco = computed(() => [
               </div>
             </li>
           </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 部署清单 ============ -->
+    <section id="checklist" class="section section--tint">
+      <div class="mc-container check">
+        <div class="check__intro">
+          <p class="eyebrow">{{ t('check.eyebrow') }}</p>
+          <h2>{{ t('check.title') }}</h2>
+          <p>{{ t('check.sub') }}</p>
+          <ul class="check__notes">
+            <li><UiIcon name="check" :size="14" />{{ t('check.note1') }}</li>
+            <li><UiIcon name="check" :size="14" />{{ t('check.note2') }}</li>
+          </ul>
+        </div>
+
+        <form class="check__form" novalidate @submit.prevent="generateChecklist">
+          <label class="field" :class="{ 'is-error': domainError }">
+            <span class="field__label">{{ t('check.domainLabel') }}</span>
+            <input
+              v-model.trim="domain"
+              type="text"
+              autocomplete="url"
+              spellcheck="false"
+              :placeholder="t('check.domainPlaceholder')"
+              :aria-invalid="!!domainError"
+              aria-describedby="check-domain-hint"
+              @input="clearResult"
+            />
+            <span v-if="domainError" id="check-domain-hint" class="field__error">{{ domainError }}</span>
+            <span v-else id="check-domain-hint" class="field__hint">{{ t('check.domainHint') }}</span>
+          </label>
+
+          <label class="field">
+            <span class="field__label">{{ t('check.dbLabel') }}</span>
+            <select v-model="dbMode" @change="clearResult">
+              <option value="new">{{ t('check.dbNew') }}</option>
+              <option value="existing">{{ t('check.dbExisting') }}</option>
+            </select>
+          </label>
+
+          <label class="check__toggle">
+            <input v-model="keepBackup" type="checkbox" @change="clearResult" />
+            <span>{{ t('check.backup') }}</span>
+          </label>
+
+          <div class="check__actions">
+            <button
+              class="btn btn--primary"
+              type="submit"
+              :class="{ 'is-loading': checking }"
+              :disabled="checking"
+            >
+              <UiIcon v-if="checking" name="refresh" :size="15" class="is-spin" />
+              {{ checking ? t('check.generating') : t('check.generate') }}
+            </button>
+            <button class="btn btn--quiet" type="button" :disabled="checking" @click="resetChecklist">
+              {{ t('check.reset') }}
+            </button>
+          </div>
+
+          <p v-if="formError" class="check__form-error" role="alert">{{ formError }}</p>
+        </form>
+
+        <div class="check__result" aria-live="polite">
+          <div v-if="checking" class="state state--loading">
+            <span class="state__spinner"><UiIcon name="refresh" :size="18" class="is-spin" /></span>
+            <p>{{ t('check.loading') }}</p>
+            <div class="skeleton" aria-hidden="true"><i /><i /><i /><i /></div>
+          </div>
+
+          <div v-else-if="result" class="result">
+            <div class="result__head">
+              <span class="pill pill--brand"><UiIcon name="check" :size="13" />{{ t('check.ready') }}</span>
+              <span class="mono result__domain">{{ result.domain }}</span>
+            </div>
+            <ul class="result__list">
+              <li v-for="item in result.items" :key="item.text" :class="{ 'is-off': !item.ok }">
+                <UiIcon :name="item.ok ? 'check' : 'close'" :size="14" />
+                <span>{{ item.text }}</span>
+              </li>
+            </ul>
+            <RouterLink class="link-arrow" to="/docs/getting-started.md">
+              {{ t('check.openDocs') }}
+              <UiIcon name="arrow-right" :size="15" />
+            </RouterLink>
+          </div>
+
+          <div v-else class="state state--empty">
+            <span class="state__icon"><UiIcon name="file" :size="22" /></span>
+            <p class="state__title">{{ t('check.emptyTitle') }}</p>
+            <p class="state__desc">{{ t('check.emptyDesc') }}</p>
+          </div>
         </div>
       </div>
     </section>
@@ -402,6 +639,26 @@ const eco = computed(() => [
             </span>
             <UiIcon class="eco__arrow" :name="e.external ? 'arrow-up-right' : 'arrow-right'" :size="16" />
           </component>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 常见问题 ============ -->
+    <section id="faq" class="section">
+      <div class="mc-container faq">
+        <div class="sec-head">
+          <p class="eyebrow">{{ t('faq.eyebrow') }}</p>
+          <h2>{{ t('faq.title') }}</h2>
+          <p>{{ t('faq.sub') }}</p>
+        </div>
+        <div class="faq__list">
+          <details v-for="f in faqs" :key="f.q" class="faq__item">
+            <summary>
+              <span>{{ f.q }}</span>
+              <UiIcon name="plus" :size="16" class="faq__chevron" />
+            </summary>
+            <p>{{ f.a }}</p>
+          </details>
         </div>
       </div>
     </section>
