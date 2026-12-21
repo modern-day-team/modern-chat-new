@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DOMPurify from 'dompurify'
 
@@ -21,8 +21,13 @@ const props = withDefaults(
 )
 
 const { t } = useI18n()
-const done = ref(false)
+type CopyState = 'idle' | 'done' | 'error'
+const state = ref<CopyState>('idle')
 let timer: ReturnType<typeof setTimeout> | undefined
+
+const copyLabel = computed(() =>
+  state.value === 'done' ? t('copy.done') : state.value === 'error' ? t('copy.error') : t('copy.action'),
+)
 
 // 净化 HTML，去除 <script>、事件处理器、javascript: 链接等危险内容
 const safeHtml = computed(() => DOMPurify.sanitize(props.html, { USE_PROFILES: { html: true } }))
@@ -31,23 +36,34 @@ async function copy() {
   if (!props.raw) return
   try {
     await navigator.clipboard.writeText(props.raw)
-    done.value = true
-    clearTimeout(timer)
-    timer = setTimeout(() => (done.value = false), 1600)
+    state.value = 'done'
   } catch {
-    /* 非安全上下文 / 无权限：静默失败，用户可手动选中 */
+    // 非安全上下文 / 无权限：给出明确反馈，用户可手动选中
+    state.value = 'error'
   }
+  clearTimeout(timer)
+  timer = setTimeout(() => (state.value = 'idle'), 2200)
 }
+
+onBeforeUnmount(() => clearTimeout(timer))
 </script>
 
 <template>
   <div class="code">
     <div v-if="name || raw" class="code__head">
       <span class="code__name">{{ name }}</span>
-      <button v-if="raw" class="code__copy" type="button" @click="copy">
-        <UiIcon :name="done ? 'check' : 'copy'" :size="13" />
-        {{ done ? t('copy.done') : t('copy.action') }}
+      <button
+        v-if="raw"
+        class="code__copy"
+        :class="{ 'is-done': state === 'done', 'is-error': state === 'error' }"
+        type="button"
+        :aria-label="copyLabel"
+        @click="copy"
+      >
+        <UiIcon :name="state === 'done' ? 'check' : 'copy'" :size="13" />
+        {{ copyLabel }}
       </button>
+      <span v-if="state !== 'idle'" class="sr-only" role="status">{{ copyLabel }}</span>
     </div>
     <!-- eslint-disable-next-line vue/no-v-html -->
     <pre><code v-html="safeHtml" /></pre>
