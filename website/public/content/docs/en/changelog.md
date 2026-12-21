@@ -16,6 +16,7 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **End-to-end encryption P0 correctness and security fixes**: media references of encrypted messages are re-reported to the GC protection set (resends stay plaintext-direct too); the global encryption switch is synced to online clients through site settings; after disabling encryption members still receive the existing escrowed key to decrypt history; GC protection set validation is hardened and zombie entries are cleaned up; conversation keys are no longer written to disk in plaintext, account identities are isolated and stale caches are cleared (#204)
 - **End-to-end encryption legacy ciphertext compatibility**: legacy per-member wrapped ciphertext is supported and legacy identity migration ownership is verified; key fetch is merged into a single JOIN over membership/switch/legacy key rows; legacy CK fallback now checks the per-conversation key version so it no longer backfills after the switch changes or the user logs out (#207)
 - **Video volume zero**: dragging volume to 0 now also sets `video.volume`, so unmuting no longer stays at 0 (#201)
+- **Dependency security upgrades**: `vite` upgraded to 8.4.5, fixing remote code execution via network-exposed dev server (GHSA-p4f5-76q4-ffq7, critical); transitive dependency `semver` upgraded to 6.3.2 / 7.8.6, fixing ReDoS in range parsing (GHSA-rfgr-cjwv-66j6, moderate). Official-source `npm audit` now reports zero vulnerabilities for both web and website
 
 ### Added
 
