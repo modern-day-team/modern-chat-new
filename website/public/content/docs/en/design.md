@@ -1243,7 +1243,7 @@ Phases 1 and 2 were about structure (splitting files, moving layers); this phase
 
 - **Problem**: chat / edit / delivered all have to check membership first and conversation attributes second (system channel / mute-all / direct chat), which used to be a `MemberOf` + `ByID` pair of point lookups. `delivered` fires **per message per reader**, so every receiver paid an extra round trip for every message.
 - **Change**: new `ConversationStore.MemberWithConversation` fetches the member row plus the conversation locator fields (type / name / mute_all / owner_id / e2ee_enabled, **without** avatar or announcement) in a single `conversation_members JOIN conversations`; `memberForFrame` now returns `(member, conversation, ok)` and the three inbound paths plus `requireMember` all go through it. Only locator fields are filled in, so callers cannot `Save` that row back.
-- **Benchmark** (`tests/integration/perf_bench_test.go`, `-tags integration`, real MySQL, 200-member group): two lookups 5.28ms / 212 allocs → one JOIN 2.99ms / 108 allocs, **1.76x** (the absolute numbers are local MySQL + GORM overhead; the ratio is the result).
+- **Benchmark** (`tests/integration/perf_bench_test.go`, `-tags integration`, real MySQL 8.0.19, 200-member group): two lookups 5.02ms / 218 allocs → one JOIN 1.97ms / 111 allocs, **2.55x** (the absolute numbers include local MySQL + GORM overhead; the ratio is the result. A temporary local instance measured a lower ratio, about 1.76x).
 - **Verification**: all 17 `tests/integration` cases pass (including `TestFullChatFlow`, `TestGroupAdminAndMute`, `TestMessageEditReactionSearch`, `TestUnreadReadAndDeleteFlow`), covering the chat / edit / mute-all / delivery-receipt paths.
 
 **Regression guards**

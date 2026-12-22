@@ -1340,7 +1340,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 - **问题**：chat / edit / delivered 都必须先判成员、再判会话属性（是否系统会话 / 全员禁言 / 是否单聊），原实现是 `MemberOf` + `ByID` 两次点查。`delivered` 是**逐消息逐读者**触发的高频帧，每条消息的每个接收者都要多付一次往返。
 - **改法**：新增 `ConversationStore.MemberWithConversation`，用一次 `conversation_members JOIN conversations` 取回成员行 + 会话定位字段（type / name / mute_all / owner_id / e2ee_enabled，**不含** avatar 与 announcement）；`memberForFrame` 改为返回 `(成员行, 会话, ok)`，三条上行链路与 `requireMember` 统一走它。会话行只回填定位字段，调用方不能拿它 `Save` 落库。
-- **基准**（`tests/integration/perf_bench_test.go`，`-tags integration`，真实 MySQL，200 人群）：两次点查 5.28ms / 212 allocs → 一次 JOIN 2.99ms / 108 allocs，**1.76x**（绝对值是本机 MySQL + GORM 的开销，比例才是结论）。
+- **基准**（`tests/integration/perf_bench_test.go`，`-tags integration`，真实 MySQL 8.0.19，200 人群）：两次点查 5.02ms / 218 allocs → 一次 JOIN 1.97ms / 111 allocs，**2.55x**（绝对值包含本机 MySQL + GORM 的开销，比例才是结论；本机临时实例上测得的比例略低，约 1.76x）。
 - **验证**：`tests/integration` 全套 17 个用例通过（含 `TestFullChatFlow`、`TestGroupAdminAndMute`、`TestMessageEditReactionSearch`、`TestUnreadReadAndDeleteFlow`），覆盖 chat / edit / 全员禁言 / 送达回执路径。
 
 **回归护栏**
