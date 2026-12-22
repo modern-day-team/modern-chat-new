@@ -630,7 +630,7 @@ type ServerFrame =
 ## 9. 后端核心：发消息链路、性能与扩展
 
 ### 9.1 发消息链路
-1. 校验：会话成员、封禁状态、限流。`client_msg_id` 的幂等由唯一索引兜底：正常新消息直接进入写事务，只有命中唯一键冲突（并发重发 / 断线重试）时才回查并回放原消息，避免每条正常消息先做一次无效 SELECT。
+1. 校验：会话成员、封禁状态、限流。成员行与会话属性（是否系统会话 / 全员禁言 / 是否单聊）由**一次 `conversation_members JOIN conversations` 取回**（`MemberWithConversation`），不再拆成 `MemberOf` + `ByID` 两次点查；chat / edit / delivered 三条上行链路共用同一个 `memberForFrame`。`client_msg_id` 的幂等由唯一索引兜底：正常新消息直接进入写事务，只有命中唯一键冲突（并发重发 / 断线重试）时才回查并回放原消息，避免每条正常消息先做一次无效 SELECT。
 2. 同一事务写 `messages`（拿 id）、批量 upsert 成员的 `user_conversations`（last_message；非发送者 `unread_count+1`）与一条 `message_outbox` 事件。
 3. 后台 outbox worker 消费事件：fan-out `message` 帧；未读接收者额外推 `conv_change`；离线成员发 Web Push；触发 `message:new` 插件事件。
 4. 打开会话上报 read 时：清 `unread_count`、写 `last_read_message_id`，并向其他在线成员推 `read` 帧。
@@ -649,7 +649,9 @@ type ServerFrame =
 - **鉴权不拉大字段**：REST Auth 走 `ByIDNoAvatar()`（省略 256KB 的 avatar MEDIUMTEXT，但保留 password_hash / 2FA 列以支持 `Save(me)` 与密码再认证），需要显示头像的 `GET /me`、`UpdateMe` 单独取完整行；`/uploads` 媒体鉴权与 WS 状态复核用更小的 `ByIDBasic()`。
 - **短 TTL 缓存与即时失效**：会话成员列表（30s，`ws/membercache.go`）与 presence / user_change 受众集合（20s，`ws/presence.go`）走短 TTL，REST 侧成员增减 / 好友增删经 `InvalidateMembers` / `InvalidateRelated` 即时失效，TTL 只兜未接线的直改库路径；两者都随 `Hub.Run` 每 5 分钟清扫过期条目，避免长运行站点内存单调增长。
 - **连接复核对同会话合并**：`checkConnState` 的复核结果按 `uid + sid + token_version` 在 Hub 级缓存 5 秒，并用同键 singleflight 合并缓存过期瞬间的并发 miss。同账号 8 个标签页此前每轮各自查询一次用户 + 会话 JOIN，现在最多共享一次；`checkedAt` 记录真实查库时刻，缓存命中不会把失效窗口续成近 10 秒。按 1 万连接、8 连接/账号的上限模型，复核查询约 2000 QPS → 250 QPS（-87.5%）。缓存随 45 秒连接巡检清扫过期键。
-- **发消息只取一次成员列表**：单聊拉黑检查与后续 @ 校验、收件箱扇出共用 `MemberUserIDsCached` 返回的成员 id；单聊对端直接在内存中找，不再为拉黑额外查一次 `OtherMemberID`。配合唯一索引幂等，成功发送一条单聊消息比旧实现少 2 次数据库往返，群聊少 1 次。
+- **发消息只取一次成员列表**：单聊拉黑检查与后续 @ 校验、收件箱扇出共用 `MemberUserIDsCached` 返回的成员 id；单聊对端直接在内存中找，不再为拉黑额外查一次 `OtherMemberID`。叠加「成员 + 会话属性一次 JOIN」，成功发送一条单聊消息比最初的实现少 3 次数据库往返，群聊少 2 次；`delivered`（逐消息逐读者触发）从 2 次点查降为 1 次。
+- **鉴权不反射**：`middleware.ParseToken` 对规范 HS256 头的 token 走自建快路径（头部段逐字节比对 → base64 解码 → `hmac.Equal` 常数时间比较 → 一次结构化 JSON 解码），头部非规范形态才回退 `golang-jwt` 通用解析器。`/uploads` 媒体鉴权与 REST Auth 是每请求路径，实测单次 8.2µs / 2824B / 59 allocs → 4.0µs / 1600B / 17 allocs（≈2.1x）；同时只接受 HS256，排除了 `alg` 混淆的发挥空间。
+- **限流键表无锁读**：`LimiterStore` 改用 `sync.Map` + 条目内原子时间戳，读路径（命中已有桶）完全不取全局锁，只有「首次建桶」与「有界淘汰」走 `insertMu`。此前所有限流点共用一把 `sync.Mutex`，键表越大、并发越高越慢；实测 256 个 key 并发：1 核 101 → 115ns（略差），8 核 190 → 29ns 且随核数继续下降（≈6.5x）。
 - **索引补齐**：`messages(sender_id)`（后台按发送者统计，迁移 `0021`）、`messages(conversation_id)`（游标分页，InnoDB 二级索引叶子含主键即等效 `(conversation_id, id)`）、`(conversation_id, client_msg_id)` 唯一（幂等）、`friends (friend_id, status)`（好友反查 / presence，迁移 `0031`）。
 - **消息 outbox 与 fan-out 解耦**：发送者 readPump 只负责校验与事务落库，不再同步遍历成员广播；worker 顺序消费同一会话事件，避免大群 fan-out 阻塞后续帧。
 - 每连接 send channel（256）+ 写超时，慢消费者踢出；读/写 pump 分离。
@@ -1315,3 +1317,37 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 
 - `api/plugin`、`api/user` 的 handler 契约测试（复用 `api/admin` 的 `database/sql/driver` 打桩手法）。打桩实现目前是 `api/admin` 的包内私有代码，直接复制会制造新的重复——先把它提到 `internal/dbkit`（或同类测试辅助包）再复用，是本阶段的前置动作。
 - `conversations` store 的纯逻辑继续外移到可单测模块。
+
+### 14.8 后端请求面性能记录（2026-12-23）
+
+阶段一/二处理的是结构（拆文件、归位分层），本阶段处理**每请求固定开销**：不发新请求也省不掉的那部分 CPU，乘以 QPS 就是实打实的成本。全部改动零契约变更、零迁移，可用 `git revert` 单独回滚。
+
+**1. JWT 校验快路径（`middleware/jwt_fast.go`）**
+
+- **问题**：`ParseToken` 在**每一条已认证请求**上执行（REST Auth、`/uploads` 媒体鉴权、WS 握手），此前统一走 `golang-jwt` 的通用解析器：头部按 JSON 解码后按 `alg` 反射选算法，claims 解到 `map[string]any`（每字段一次装箱 + `float64` 转换）。`/uploads` 本身只有几十微秒，这部分是纯粹的固定开销。
+- **改法**：本项目只签发一种 token（`HS256` + 固定五字段）。以「头部段与规范头 `{"alg":"HS256","typ":"JWT"}` 逐字节相等」作为适用范围判定，命中后自己完成 base64 解码 → `hmac.Equal` 常数时间比较 → 一次结构化 JSON 解码；头部不是规范形态（如其它工具签发的带 `kid` 的 token）原样回退通用解析器，兼容性零损失。
+- **安全性**：只接受 `HS256`，头部段逐字节比对直接排除 `alg:none` / `alg:RS256` 混淆；`uid` / `exp` 用值类型并显式拒零值、`tv` 用指针区分「缺失」与「值为 0」，缺字段即判非法（通用解析器对缺失字段会静默取零值）；`exp` 语义与库一致（`now >= exp` 过期）。
+- **基准**（`BenchmarkParseToken` vs `BenchmarkParseTokenViaLib`，`-cpu=1 -count=3`）：8.0–8.3µs / 2824B / 59 allocs → 3.9–4.4µs / 1600B / 17 allocs，**约 2.1x**。
+
+**2. 限流键表去掉全局互斥锁（`middleware/limiter.go`）**
+
+- **问题**：`LimiterStore` 用「一把 `sync.Mutex` + 普通 map」，而所有限流点（登录/注册/找回按 IP、发消息按用户、插件安装按用户、Web Push 等）共用这把锁——同一时刻只有一个 goroutine 能查桶。键表越大、并发越高越慢，8 核下 256 个不同 key 的 `ns/op` 反而比单核高 1.9 倍（互斥锁在核间往返）。
+- **改法**：`items` 换 `sync.Map`，条目的最后访问时间换成原子纳秒时间戳，读路径完全不取锁；只有「首次建桶」和「有界淘汰」走 `insertMu`。额外用原子 `count` 维护条目数（`sync.Map` 没有 `Len`），并在测试里断言「计数与实际条数不漂移」——淘汰判定依赖它。
+- **不变式**：有界（10 万键）与淘汰语义不变——先清 30 分钟空闲，仍超限才按最后访问时间淘汰最旧 10%，绝不随机删（否则攻击者可靠键洪水重置自己的配额）；并发首次请求仍只建一个桶（双重检查在 `insertMu` 内）。
+- **基准**（`BenchmarkLimiterAllow` 与重构前实现在同一进程内 A/B，256 个 key，`-cpu=1,4,8`）：旧 101 / 151 / 190 ns，新 115 / 50 / 29 ns——单核略差约 14ns（`sync.Map` 的代价），4 核 3.0x、8 核 **6.5x**，且随核数继续下降。
+
+**3. 上行链路少一次数据库往返（`store.MemberWithConversation`）**
+
+- **问题**：chat / edit / delivered 都必须先判成员、再判会话属性（是否系统会话 / 全员禁言 / 是否单聊），原实现是 `MemberOf` + `ByID` 两次点查。`delivered` 是**逐消息逐读者**触发的高频帧，每条消息的每个接收者都要多付一次往返。
+- **改法**：新增 `ConversationStore.MemberWithConversation`，用一次 `conversation_members JOIN conversations` 取回成员行 + 会话定位字段（type / name / mute_all / owner_id / e2ee_enabled，**不含** avatar 与 announcement）；`memberForFrame` 改为返回 `(成员行, 会话, ok)`，三条上行链路与 `requireMember` 统一走它。会话行只回填定位字段，调用方不能拿它 `Save` 落库。
+- **基准**（`tests/integration/perf_bench_test.go`，`-tags integration`，真实 MySQL，200 人群）：两次点查 5.28ms / 212 allocs → 一次 JOIN 2.99ms / 108 allocs，**1.76x**（绝对值是本机 MySQL + GORM 的开销，比例才是结论）。
+- **验证**：`tests/integration` 全套 17 个用例通过（含 `TestFullChatFlow`、`TestGroupAdminAndMute`、`TestMessageEditReactionSearch`、`TestUnreadReadAndDeleteFlow`），覆盖 chat / edit / 全员禁言 / 送达回执路径。
+
+**回归护栏**
+
+- `BenchmarkParseToken` / `BenchmarkParseTokenViaLib`（`internal/middleware/jwt_fast_test.go`）
+- `BenchmarkLimiterAllow` 的 `same-key` / `distinct-keys` 两个子基准（`internal/middleware/limiter_bench_test.go`，用 `-cpu=1,4,8` 看是否又回到全局串行）
+- `BenchmarkMemberLookup`（`tests/integration/perf_bench_test.go`，需真实 MySQL）
+- 安全口径的测试同步扩写：`TestParseTokenFastPathIsApplicable`（规范头一旦变化会失败并提示更新常量）、`TestParseTokenFastPathMatchesLib`（快慢路径差分）、`TestParseTokenFastPathRejects`（空 token / 段数不对 / 篡改载荷 / `alg:none` / 过期 / 缺 `uid`·`tv`·`exp` / `nbf` 未到 / 错误密钥 / 空密钥）、`TestParseTokenFallsBackForNonCanonicalHeader`；限流侧保留「淘汰最久未访问」「键表有界」「并发只放行突发数」三条。
+
+**未做（有意）**：`metrics` 的每请求 `RWMutex` 计数、`Logger` 中间件的 `slog` 属性切片、`ws.Dispatch` 的 `json.Unmarshal` 都还能再压，但单次成本都在 100ns 量级，相对一次数据库往返可以忽略，且改动面与其收益不成比例；等有真实 CPU profile 指向它们时再动，避免凭猜测改写正确性敏感的代码。

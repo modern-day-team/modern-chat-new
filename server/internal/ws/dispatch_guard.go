@@ -147,26 +147,31 @@ func (h *Hub) memberMuted(m *model.ConversationMember) bool {
 	return m != nil && m.MuteUntil != nil && m.MuteUntil.After(time.Now())
 }
 
-// memberForFrame 上行帧的「取成员行 + 校验」二合一：只需要成员判空时用
-// requireMember，需要成员行做禁言 / 角色判定时用本函数，避免同一帧查两次 MemberOf。
+// memberForFrame 上行帧的「取成员行 + 取会话校验字段 + 校验」三合一：
+// 只需要判空时用 requireMember，需要成员行做禁言 / 角色判定、或需要 conv 做
+// 系统会话 / 全员禁言 / 单聊判定时用本函数。
+//
+// 这里用一次 INNER JOIN 同时取回成员行与会话定位字段：此前 chat / edit / delivered
+// 都是 MemberOf 之后再单独 ByID 一次会话行，一帧两次数据库往返，而发消息是全站
+// 最热的写路径、delivered 更是逐消息逐读者触发。
 // clientMsgID 可选：chat 发送被拒时回传被拒帧的 clientMsgId（F33）。
-func (h *Hub) memberForFrame(c *Client, convID uint, clientMsgID ...string) (*model.ConversationMember, bool) {
-	if convID == 0 || h.deps == nil || h.deps.Convs == nil {
+func (h *Hub) memberForFrame(c *Client, convID uint, clientMsgID ...string) (*model.ConversationMember, *model.Conversation, bool) {
+	if convID == 0 || c == nil || h.deps == nil || h.deps.Convs == nil {
 		h.sendError(c, "无权访问该会话", clientMsgID...)
-		return nil, false
+		return nil, nil, false
 	}
-	m, err := h.deps.Convs.MemberOf(convID, c.UserID)
+	m, conv, err := h.deps.Convs.MemberWithConversation(convID, c.UserID)
 	if err != nil || m == nil {
 		// 非成员上行帧可能来自被踢后的残留客户端，也可能是越权探测：记 info 便于排查
 		slog.Info("ws frame rejected: not a member", "uid", c.UserID, "conv", convID, "err", errStr(err))
 		h.sendError(c, "无权访问该会话", clientMsgID...)
-		return nil, false
+		return nil, nil, false
 	}
-	return m, true
+	return m, conv, true
 }
 
 // requireMember 上行帧的会话成员校验（只要判空、不复用成员行时用）。
 func (h *Hub) requireMember(c *Client, convID uint, clientMsgID ...string) bool {
-	_, ok := h.memberForFrame(c, convID, clientMsgID...)
+	_, _, ok := h.memberForFrame(c, convID, clientMsgID...)
 	return ok
 }

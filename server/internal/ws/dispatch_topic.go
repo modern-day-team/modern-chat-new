@@ -130,11 +130,10 @@ func (h *Hub) handleDelivered(c *Client, f *clientFrame) {
 	if err != nil || msg == nil || msg.SenderID == c.UserID {
 		return
 	}
-	if !h.requireMember(c, msg.ConversationID) {
-		return
-	}
-	conv, err := h.deps.Convs.ByID(msg.ConversationID)
-	if err != nil || conv == nil || conv.Type != 1 {
+	// 成员校验与会话类型（只有单聊才有送达回执）由同一次 JOIN 取回：
+	// delivered 是逐消息逐读者触发的高频帧，不再单独查一次会话行。
+	_, conv, ok := h.memberForFrame(c, msg.ConversationID)
+	if !ok || conv == nil || conv.Type != 1 {
 		return
 	}
 	h.ToUsers([]uint{msg.SenderID}, ginH{
@@ -176,8 +175,8 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		h.sendError(c, "超过 5 分钟，无法编辑")
 		return
 	}
-	// 成员行一次取足：此前 requireMember + 下方 MemberOf 各查一次，重复两次。
-	member, ok := h.memberForFrame(c, msg.ConversationID)
+	// 成员行 + 会话校验字段一次取回：禁言与全员禁言判定复用同一次查询的结果。
+	member, conv, ok := h.memberForFrame(c, msg.ConversationID)
 	if !ok {
 		return
 	}
@@ -185,8 +184,7 @@ func (h *Hub) handleEdit(c *Client, f *clientFrame) {
 		h.sendError(c, "你已被禁言，暂时不能编辑消息")
 		return
 	}
-	if conv, cErr := h.deps.Convs.ByID(msg.ConversationID); cErr == nil && conv != nil && conv.MuteAll &&
-		!h.deps.Convs.CanBypassMuteAll(conv, member) {
+	if conv != nil && conv.MuteAll && !h.deps.Convs.CanBypassMuteAll(conv, member) {
 		h.sendError(c, "群已开启全员禁言，只有群主和管理员可以编辑消息")
 		return
 	}
