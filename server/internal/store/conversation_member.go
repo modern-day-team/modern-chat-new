@@ -238,6 +238,75 @@ func addMembersIgnoreDuplicate(db *gorm.DB, rows []model.ConversationMember) err
 // MaxGroupMembers 群成员上限（控制 fan-out 写放大）。
 const MaxGroupMembers int64 = 200
 
+// memberWithConvRow 是「成员行 + 会话热路径字段」的平面行。
+//
+// 会话侧只取上行校验真正用到的列（类型 / 群名 / 全员禁言 / 群主 / E2EE）：
+// avatar 与 announcement 不在其中——公告是使用者每次发消息都要跟着传输的无用载荷。
+// 字段都显式标 column，避免依赖命名策略把 E2EE 之类缩写猜错。
+type memberWithConvRow struct {
+	ID                uint       `gorm:"column:id"`
+	ConversationID    uint       `gorm:"column:conversation_id"`
+	UserID            uint       `gorm:"column:user_id"`
+	Role              string     `gorm:"column:role"`
+	MuteUntil         *time.Time `gorm:"column:mute_until"`
+	LastReadMessageID uint64     `gorm:"column:last_read_message_id"`
+	JoinedAt          time.Time  `gorm:"column:joined_at"`
+
+	ConvType    int8    `gorm:"column:conv_type"`
+	ConvName    *string `gorm:"column:conv_name"`
+	ConvMuteAll bool    `gorm:"column:conv_mute_all"`
+	ConvOwnerID *uint   `gorm:"column:conv_owner_id"`
+	ConvE2EE    bool    `gorm:"column:conv_e2ee_enabled"`
+}
+
+// MemberWithConversation 一次查询取回「成员行 + 会话校验字段」。
+//
+// 上行帧（chat / edit / delivered）都必须先判成员再判会话属性（是否系统会话 /
+// 全员禁言 / 是否单聊），分成 MemberOf + ByID 就是两次数据库往返。发消息是全站
+// 最热的写路径，delivered 更是逐消息逐读者触发，每次多一次往返纯属浪费。
+// 这里用一次 INNER JOIN 把两次点查合成一次；成员行不存在（含会话不存在）时
+// 两个返回值都是 nil，语义与原两次查询完全一致。
+func (s *ConversationStore) MemberWithConversation(convID, userID uint) (*model.ConversationMember, *model.Conversation, error) {
+	if convID == 0 || userID == 0 {
+		return nil, nil, nil
+	}
+	var row memberWithConvRow
+	err := s.db.Raw(`
+		SELECT m.id, m.conversation_id, m.user_id, m.role, m.mute_until,
+		       m.last_read_message_id, m.joined_at,
+		       c.type AS conv_type, c.name AS conv_name, c.mute_all AS conv_mute_all,
+		       c.owner_id AS conv_owner_id, c.e2ee_enabled AS conv_e2ee_enabled
+		FROM conversation_members m
+		JOIN conversations c ON c.id = m.conversation_id
+		WHERE m.conversation_id = ? AND m.user_id = ?
+		LIMIT 1`, convID, userID).Scan(&row).Error
+	if err != nil {
+		return nil, nil, err
+	}
+	if row.ID == 0 {
+		return nil, nil, nil
+	}
+	member := &model.ConversationMember{
+		ID:                row.ID,
+		ConversationID:    row.ConversationID,
+		UserID:            row.UserID,
+		Role:              row.Role,
+		MuteUntil:         row.MuteUntil,
+		LastReadMessageID: row.LastReadMessageID,
+		JoinedAt:          row.JoinedAt,
+	}
+	// 只回填定位字段：调用方只能读这些属性做判定，不能拿它 Save 落库。
+	conv := &model.Conversation{
+		ID:          row.ConversationID,
+		Type:        row.ConvType,
+		Name:        row.ConvName,
+		MuteAll:     row.ConvMuteAll,
+		OwnerID:     row.ConvOwnerID,
+		E2EEEnabled: row.ConvE2EE,
+	}
+	return member, conv, nil
+}
+
 // CanBypassMuteAll 全员禁言豁免判定。
 // 普通群：群主 / 管理员（conversation_members.role）；
 // 公共聊天室没有真实群主，权限按系统角色划分（users.role：owner=站长 / admin=管理员）。

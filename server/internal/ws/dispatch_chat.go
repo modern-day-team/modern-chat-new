@@ -39,9 +39,9 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, "操作过于频繁，请稍后再试", f.ClientMsgID)
 		return
 	}
-	// 成员行一次取足：成员校验、禁言检查与全员禁言的角色判定都复用它。
-	// 此前 requireMember + 下方各查一次 MemberOf，一条消息重复两次成员查询。
-	member, ok := h.memberForFrame(c, f.ConvID, f.ClientMsgID)
+	// 成员行 + 会话校验字段一次取足（单次 JOIN）：成员校验、禁言检查、
+	// 全员禁言的角色判定、系统会话与单聊判定都复用它，整条发消息链路只查一次库。
+	member, conv, ok := h.memberForFrame(c, f.ConvID, f.ClientMsgID)
 	if !ok {
 		return
 	}
@@ -50,13 +50,7 @@ func (h *Hub) handleChat(c *Client, f *clientFrame) {
 		h.sendError(c, "你已被禁言，暂时不能发送消息", f.ClientMsgID)
 		return
 	}
-	// 全员禁言：群主与管理员不受影响
-	conv, err := h.deps.Convs.ByID(f.ConvID)
-	if err != nil {
-		slog.Error("ws conversation lookup", "err", err.Error(), "conv", f.ConvID)
-		h.sendError(c, "服务器开小差了，请稍后再试", f.ClientMsgID)
-		return
-	}
+	// 系统会话与全员禁言都用上一步 JOIN 带回来的会话字段，不再单独查一次会话行。
 	if conv != nil && conv.Type == 3 {
 		h.sendError(c, "系统通知会话只能由站长公告写入", f.ClientMsgID)
 		return
