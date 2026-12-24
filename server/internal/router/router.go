@@ -719,6 +719,12 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 }
 
 func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
+	// 在函数内部再做一次白名单归一：切断「请求参数 → 磁盘路径」的污点链，
+	// 任何不含白名单字符的路径直接 404（CodeQL go/path-injection）。
+	if !isSafeAvatarRel(rel) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
 	full := filepath.Join(base, filepath.FromSlash(rel))
 	if r, err := filepath.Rel(base, full); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		c.AbortWithStatus(http.StatusNotFound)
