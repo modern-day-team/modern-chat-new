@@ -69,6 +69,8 @@
 - 静态 AK/SK，不支持 STS 临时凭证 / AssumeRole。
 - 私有桶不生成服务端签名 URL。S3 模式下新文件返回 `publicBase` 绝对地址，
   访问控制由桶策略 / CDN 承担；只有本地存储的历史文件走 `/uploads` 登录鉴权。
+
+**头像例外**：头像不是敏感内容。本地存储时落到 `dataDir/avatars`，由免鉴权的 `/avatars/` 路由提供（`Cache-Control: public`，可被 CDN 与任意账号读取）；对象存储模式仍返回 `publicBase` CDN 地址。启动时会幂等把历史 `/uploads/` 头像引用迁移到 `/avatars/`。
 - 切换存储不会搬运历史文件，需自行用 `mc` / `rclone` 迁移并批量改 `messages.content`。
 - S3 孤儿对象不在「清理孤儿附件」范围内。
 - 多后端并存 / 按文件类型分流未实现。

@@ -201,8 +201,21 @@ func New(d Deps) *gin.Engine {
 	authH := authapi.NewAuthHandler(d.Cfg, users, resets, d.Mailer, convs, msgs, settings, invites, loginAttempts, emailCodes, twofaCodes, migrateSvc)
 	// 登录签发按设备指纹激活会话，避免重复登录刷出多条相同设备。
 	authH.SetSessions(sessions)
-	// 头像转存：跟随当前存储实现（本地磁盘 / 对象存储），与上传接口共用一套。
-	authH.SetStorage(d.Storage)
+	// 头像转存：本地部署必须走 /avatars 公开存储（/uploads 需登录态，其它账号与
+	// CDN 回源读不到）；对象存储本身返回公网 CDN 地址，继续用同一实例。
+	avatarStorage := d.Storage
+	if d.Storage != nil && d.Storage.Kind() == "local" {
+		s, err := service.NewAvatarStorage(d.Cfg.DataDir)
+		if err != nil {
+			// 不能静默回退到 /uploads：那条路径要登录态，其它账号与 CDN 读到 401
+			// 会回落默认头像，正是本次要修的问题。这里必须留下明确告警。
+			slog.Error("avatar storage init failed, avatar uploads fall back to /uploads which requires login (other accounts and CDN will get 401)",
+				"dataDir", d.Cfg.DataDir, "err", err)
+		} else {
+			avatarStorage = s
+		}
+	}
+	authH.SetStorage(avatarStorage)
 	authH.SetMailGuard(d.MailSends)
 	inviteSvc := service.NewInviteService(invites)
 	inviteH := adminapi.NewInviteHandler(inviteSvc)
@@ -267,6 +280,8 @@ func New(d Deps) *gin.Engine {
 		uploads.GET("/*filepath", serveUpload)
 		uploads.HEAD("/*filepath", serveUpload)
 	}
+
+	registerAvatarRoutes(r, d.Cfg.DataDir)
 
 	api := r.Group("/api")
 	api.GET("/health", siteapi.Health)
@@ -666,7 +681,7 @@ func New(d Deps) *gin.Engine {
 			p := c.Request.URL.Path
 			// 接口命名空间下的未匹配路径保持 404：不能回退成 index.html，
 			// 否则前端会把 HTML 当 JSON 解析，报出与真实原因无关的错误。
-			if p == "/ws" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") {
+			if p == "/ws" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") || strings.HasPrefix(p, "/avatars/") {
 				c.AbortWithStatus(http.StatusNotFound)
 				return
 			}
@@ -694,7 +709,23 @@ func (w headOnlyWriter) Write(p []byte) (int, error) { return len(p), nil }
 // rel 是已 Clean 的站内相对路径；这里再做一次 Rel 越界校验，
 // 防止 Windows 盘符/绝对路径绕过前面的前缀处理。
 func serveUploadFile(c *gin.Context, base, rel string) {
-	full := filepath.Join(base, filepath.FromSlash(rel))
+	serveFileWithPolicy(c, base, rel, false)
+}
+
+func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
+	// 公开头像再走一层字符白名单：头像文件名固定为 16 位 hex + 扩展名，
+	// 多一层收紧不伤历史文件。uploads 路由不套（历史附件可能带中文名/空格）。
+	if public && !isSafeAvatarRel(rel) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	// filepath.IsLocal + Clean：CodeQL 与标准库都认可这条拒绝路径穿越的断言。
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if !filepath.IsLocal(cleanRel) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	full := filepath.Join(base, cleanRel)
 	if r, err := filepath.Rel(base, full); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
@@ -713,8 +744,14 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 	// 文件名随机且内容不可变（上传后从不覆盖），可安全长期缓存；
 	// 仍用 private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
 	// immutable 让浏览器命中缓存时不再发条件请求，减少往返。
-	c.Header("Cache-Control", "private, max-age=31536000, immutable")
-	c.Header("Vary", "Cookie, Authorization")
+	if public {
+		// 头像等公开资源：可被 CDN 与任何账号共享缓存。
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		// private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
+		c.Header("Cache-Control", "private, max-age=31536000, immutable")
+		c.Header("Vary", "Cookie, Authorization")
+	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	// 强 ETag（mtime+size）：ServeContent 据此处理 If-None-Match 304。
 	c.Header("ETag", `"`+strconv.FormatInt(st.ModTime().UnixNano(), 36)+`-`+strconv.FormatInt(st.Size(), 36)+`"`)
@@ -728,4 +765,21 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 	// Gin 的 ResponseWriter 把状态码延迟到 Write/WriteHeaderNow 才下发，
 	// 这里显式冲刷，确保 304 不会在 handler 返回后丢失（正常 200/206 已是 no-op）。
 	c.Writer.WriteHeaderNow()
+}
+
+// registerAvatarRoutes 注册 /avatars 公开路由：头像不是敏感内容，必须能被未携带
+// Cookie 的其它账号与 CDN 回源读到，所以不挂 UploadAuth 中间件。
+// 抽成独立函数以便测试直接验证真实注册逻辑。
+func registerAvatarRoutes(r *gin.Engine, dataDir string) {
+	base := service.AvatarsDir(dataDir)
+	serve := func(c *gin.Context) {
+		rel := strings.TrimPrefix(c.Param("filepath"), "/")
+		if !isSafeAvatarRel(rel) {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		servePublicFile(c, base, rel)
+	}
+	r.GET("/avatars/*filepath", serve)
+	r.HEAD("/avatars/*filepath", serve)
 }

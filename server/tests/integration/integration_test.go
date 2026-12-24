@@ -475,8 +475,8 @@ func TestFullChatFlow(t *testing.T) {
 			}
 		}
 	}
-	// 头像改为服务端转存后的 /uploads URL，不再回显 data URL；只断言已同步非空 URL。
-	if peerAvatar == "" || !strings.HasPrefix(peerAvatar, "/uploads/") {
+	// 头像改为服务端转存后的 /avatars URL（公开头像路由），不再回显 data URL；只断言已同步非空 URL。
+	if peerAvatar == "" || !strings.HasPrefix(peerAvatar, "/avatars/") {
 		t.Fatalf("会话列表 peer.avatar 未同步为存储 URL，got %q", peerAvatar)
 	}
 
@@ -489,7 +489,7 @@ func TestFullChatFlow(t *testing.T) {
 				continue
 			}
 			u, _ := mm["user"].(map[string]any)
-			if av, _ := u["avatar"].(string); strings.HasPrefix(av, "/uploads/") {
+			if av, _ := u["avatar"].(string); strings.HasPrefix(av, "/avatars/") {
 				foundMemberAvatar = true
 			}
 		}
