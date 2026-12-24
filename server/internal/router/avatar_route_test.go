@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/avatar"
 )
 
 // TestAvatarsRouteIsPublic 直接调用生产注册函数 registerAvatarRoutes，
@@ -59,6 +61,9 @@ func TestAvatarsRouteIsPublic(t *testing.T) {
 		"/avatars/../../etc/passwd",
 		"/avatars/2026/12/.hidden",
 		"/avatars/2026/12/a%00.png",
+		"/avatars/2026/12/evil.html",
+		"/avatars/2026/12/evil.svg",
+		"/avatars/2026/12/note.txt",
 		"/avatars/",
 	} {
 		w := httptest.NewRecorder()
@@ -72,16 +77,16 @@ func TestAvatarsRouteIsPublic(t *testing.T) {
 // TestIsSafeAvatarRel 白名单必须只放行安全字符，避免把任意请求路径拼进磁盘路径。
 func TestIsSafeAvatarRel(t *testing.T) {
 	for _, ok := range []string{"a.png", "2026/12/a_b-c.webp", "2026/12/abc123.jpg"} {
-		if !isSafeAvatarRel(ok) {
-			t.Fatalf("isSafeAvatarRel(%q) = false, want true", ok)
+		if !avatar.IsSafeRel(ok) {
+			t.Fatalf("avatar.IsSafeRel(%q) = false, want true", ok)
 		}
 	}
 	for _, bad := range []string{
 		"", "/a.png", "a/../b.png", "a//b.png", "a/./b.png", ".hidden", "a/b/",
 		"a b.png", "a\\b.png", "c:/a.png", "a%2e%2e/b", "a\x00b",
 	} {
-		if isSafeAvatarRel(bad) {
-			t.Fatalf("isSafeAvatarRel(%q) = true, want false", bad)
+		if avatar.IsSafeRel(bad) {
+			t.Fatalf("avatar.IsSafeRel(%q) = true, want false", bad)
 		}
 	}
 }
