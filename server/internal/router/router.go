@@ -205,7 +205,13 @@ func New(d Deps) *gin.Engine {
 	// CDN 回源读不到）；对象存储本身返回公网 CDN 地址，继续用同一实例。
 	avatarStorage := d.Storage
 	if d.Storage != nil && d.Storage.Kind() == "local" {
-		if s, err := service.NewAvatarStorage(d.Cfg.DataDir); err == nil {
+		s, err := service.NewAvatarStorage(d.Cfg.DataDir)
+		if err != nil {
+			// 不能静默回退到 /uploads：那条路径要登录态，其它账号与 CDN 读到 401
+			// 会回落默认头像，正是本次要修的问题。这里必须留下明确告警。
+			slog.Error("avatar storage init failed, avatar uploads fall back to /uploads which requires login (other accounts and CDN will get 401)",
+				"dataDir", d.Cfg.DataDir, "err", err)
+		} else {
 			avatarStorage = s
 		}
 	}
@@ -275,19 +281,7 @@ func New(d Deps) *gin.Engine {
 		uploads.HEAD("/*filepath", serveUpload)
 	}
 
-	// /avatars 公开路由：头像不是敏感内容，但必须能被未携带 Cookie 的其它账号
-	// 与 CDN 回源读到，所以不挂 UploadAuth。穿越与点文件防护与上传路由一致。
-	avatarsBase := service.AvatarsDir(d.Cfg.DataDir)
-	serveAvatar := func(c *gin.Context) {
-		rel := strings.TrimPrefix(c.Param("filepath"), "/")
-		if !isSafeAvatarRel(rel) {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		servePublicFile(c, avatarsBase, rel)
-	}
-	r.GET("/avatars/*filepath", serveAvatar)
-	r.HEAD("/avatars/*filepath", serveAvatar)
+	registerAvatarRoutes(r, d.Cfg.DataDir)
 
 	api := r.Group("/api")
 	api.GET("/health", siteapi.Health)
@@ -719,9 +713,9 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 }
 
 func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
-	// 在函数内部再做一次白名单归一：切断「请求参数 → 磁盘路径」的污点链，
-	// 任何不含白名单字符的路径直接 404（CodeQL go/path-injection）。
-	if !isSafeAvatarRel(rel) {
+	// 公开头像再走一层字符白名单：头像文件名固定为 16 位 hex + 扩展名，
+	// 多一层收紧不伤历史文件。uploads 路由不套（历史附件可能带中文名/空格）。
+	if public && !isSafeAvatarRel(rel) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -771,4 +765,21 @@ func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
 	// Gin 的 ResponseWriter 把状态码延迟到 Write/WriteHeaderNow 才下发，
 	// 这里显式冲刷，确保 304 不会在 handler 返回后丢失（正常 200/206 已是 no-op）。
 	c.Writer.WriteHeaderNow()
+}
+
+// registerAvatarRoutes 注册 /avatars 公开路由：头像不是敏感内容，必须能被未携带
+// Cookie 的其它账号与 CDN 回源读到，所以不挂 UploadAuth 中间件。
+// 抽成独立函数以便测试直接验证真实注册逻辑。
+func registerAvatarRoutes(r *gin.Engine, dataDir string) {
+	base := service.AvatarsDir(dataDir)
+	serve := func(c *gin.Context) {
+		rel := strings.TrimPrefix(c.Param("filepath"), "/")
+		if !isSafeAvatarRel(rel) {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		servePublicFile(c, base, rel)
+	}
+	r.GET("/avatars/*filepath", serve)
+	r.HEAD("/avatars/*filepath", serve)
 }

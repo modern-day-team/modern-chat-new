@@ -11,30 +11,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// TestAvatarsRouteIsPublic 头像路由必须不依赖登录态：其它账号与 CDN 回源都不带
-// Cookie/JWT，被拦成 401 就会全部回落默认头像。
+// TestAvatarsRouteIsPublic 直接调用生产注册函数 registerAvatarRoutes，
+// 确保真实路由没有被加上鉴权中间件、没漏 HEAD，且缓存头为 public。
 func TestAvatarsRouteIsPublic(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	base := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(base, "2026", "12"), 0o755); err != nil {
+	dataDir := t.TempDir()
+	base := filepath.Join(dataDir, "avatars", "2026", "12")
+	if err := os.MkdirAll(base, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	want := []byte("\x89PNG\r\n\x1a\navatar-bytes")
-	if err := os.WriteFile(filepath.Join(base, "2026", "12", "a.png"), want, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, "a.png"), want, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	r := gin.New()
-	serve := func(c *gin.Context) {
-		rel := strings.TrimPrefix(c.Param("filepath"), "/")
-		if !isSafeAvatarRel(rel) {
-			c.Status(http.StatusNotFound)
-			return
-		}
-		servePublicFile(c, base, rel)
-	}
-	r.GET("/avatars/*filepath", serve)
-	r.HEAD("/avatars/*filepath", serve)
+	registerAvatarRoutes(r, dataDir)
 
 	// 不带任何 Cookie / Authorization，必须直接 200
 	w := httptest.NewRecorder()
@@ -44,6 +36,13 @@ func TestAvatarsRouteIsPublic(t *testing.T) {
 	}
 	if w.Body.Len() != len(want) {
 		t.Fatalf("avatar body length = %d, want %d", w.Body.Len(), len(want))
+	}
+
+	// HEAD 必须被注册
+	wh := httptest.NewRecorder()
+	r.ServeHTTP(wh, httptest.NewRequest(http.MethodHead, "/avatars/2026/12/a.png", nil))
+	if wh.Code != http.StatusOK {
+		t.Fatalf("anonymous avatar HEAD = %d, want 200", wh.Code)
 	}
 
 	// 缓存头要允许 CDN / 浏览器直接复用
