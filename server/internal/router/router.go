@@ -23,6 +23,7 @@ import (
 	siteapi "github.com/modern-day-team/modern-chat-new/server/internal/api/site"
 	uploadapi "github.com/modern-day-team/modern-chat-new/server/internal/api/upload"
 	userapi "github.com/modern-day-team/modern-chat-new/server/internal/api/user"
+	avatar "github.com/modern-day-team/modern-chat-new/server/internal/avatar"
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"github.com/modern-day-team/modern-chat-new/server/internal/metrics"
@@ -715,7 +716,7 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
 	// 公开头像再走一层字符白名单：头像文件名固定为 16 位 hex + 扩展名，
 	// 多一层收紧不伤历史文件。uploads 路由不套（历史附件可能带中文名/空格）。
-	if public && !isSafeAvatarRel(rel) {
+	if public && !avatar.IsSafeRel(rel) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
@@ -774,7 +775,7 @@ func registerAvatarRoutes(r *gin.Engine, dataDir string) {
 	base := service.AvatarsDir(dataDir)
 	serve := func(c *gin.Context) {
 		rel := strings.TrimPrefix(c.Param("filepath"), "/")
-		if !isSafeAvatarRel(rel) {
+		if !avatar.IsSafeRel(rel) {
 			c.Status(http.StatusNotFound)
 			return
 		}

@@ -8,13 +8,11 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/avatar"
 )
 
 // avatarExts 允许被搬进公开目录的头像扩展名（与上传接口的头像格式白名单一致）。
-var avatarExts = map[string]bool{
-	".webp": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
-}
-
 // avatarMagic 与扩展名对应的文件头校验：防止把 .html/.txt 等内容借助头像
 // 字段搬进免鉴权的公开目录（公开路由只按扩展名给 Content-Type）。
 func avatarMagic(ext string, b []byte) bool {
@@ -42,8 +40,14 @@ func avatarMover(uploadsRoot, avatarsRoot string) func(string) (string, bool) {
 		if rel == "" || strings.Contains(rel, "..") {
 			return "", false
 		}
-		ext := strings.ToLower(filepath.Ext(rel))
-		if !avatarExts[ext] {
+		ext := avatar.Ext(rel)
+		if !avatar.IsSafeRel(rel) {
+			// 公开路由按同一套规则取文件：这里不改写，避免把引用写成
+			// 路由其实提供不了的地址，旧 /uploads 引用继续可用。
+			slog.Warn("skip avatar migration: 不符合公开头像路径规则", "url", raw)
+			return "", false
+		}
+		if !avatar.IsExt(ext) {
 			slog.Warn("skip avatar migration: 不是头像扩展名", "url", raw)
 			return "", false
 		}
