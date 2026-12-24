@@ -26,9 +26,10 @@ func TestAvatarsRouteIsPublic(t *testing.T) {
 
 	r := gin.New()
 	serve := func(c *gin.Context) {
-		rel := c.Param("filepath")
-		for len(rel) > 0 && rel[0] == '/' {
-			rel = rel[1:]
+		rel := strings.TrimPrefix(c.Param("filepath"), "/")
+		if !isSafeAvatarRel(rel) {
+			c.Status(http.StatusNotFound)
+			return
 		}
 		servePublicFile(c, base, rel)
 	}
@@ -37,8 +38,7 @@ func TestAvatarsRouteIsPublic(t *testing.T) {
 
 	// 不带任何 Cookie / Authorization，必须直接 200
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/avatars/2026/12/a.png", nil)
-	r.ServeHTTP(w, req)
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/avatars/2026/12/a.png", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("anonymous avatar GET = %d, want 200", w.Code)
 	}
@@ -47,16 +47,42 @@ func TestAvatarsRouteIsPublic(t *testing.T) {
 	}
 
 	// 缓存头要允许 CDN / 浏览器直接复用
-	if cc := w.Header().Get("Cache-Control"); cc == "" || !strings.Contains(cc, "public") {
-		t.Fatal("missing Cache-Control on avatar response")
+	cc := w.Header().Get("Cache-Control")
+	if cc == "" || !strings.Contains(cc, "public") {
+		t.Fatalf("Cache-Control = %q, want public", cc)
+	}
+	if v := w.Header().Get("Vary"); strings.Contains(v, "Cookie") {
+		t.Fatalf("Vary = %q, must not vary on Cookie for public avatars", v)
 	}
 
-	// 目录穿越必须被挡住
-	for _, p := range []string{"/avatars/../../etc/passwd", "/avatars/2026/12/.hidden"} {
+	// 目录穿越、点文件与非法字符必须被挡住
+	for _, p := range []string{
+		"/avatars/../../etc/passwd",
+		"/avatars/2026/12/.hidden",
+		"/avatars/2026/12/a%00.png",
+		"/avatars/",
+	} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
 		if w.Code == http.StatusOK {
 			t.Fatalf("unsafe avatar path %q returned 200", p)
+		}
+	}
+}
+
+// TestIsSafeAvatarRel 白名单必须只放行安全字符，避免把任意请求路径拼进磁盘路径。
+func TestIsSafeAvatarRel(t *testing.T) {
+	for _, ok := range []string{"a.png", "2026/12/a_b-c.webp", "2026/12/abc123.jpg"} {
+		if !isSafeAvatarRel(ok) {
+			t.Fatalf("isSafeAvatarRel(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{
+		"", "/a.png", "a/../b.png", "a//b.png", "a/./b.png", ".hidden", "a/b/",
+		"a b.png", "a\\b.png", "c:/a.png", "a%2e%2e/b", "a\x00b",
+	} {
+		if isSafeAvatarRel(bad) {
+			t.Fatalf("isSafeAvatarRel(%q) = true, want false", bad)
 		}
 	}
 }

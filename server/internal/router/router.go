@@ -279,16 +279,10 @@ func New(d Deps) *gin.Engine {
 	// 与 CDN 回源读到，所以不挂 UploadAuth。穿越与点文件防护与上传路由一致。
 	avatarsBase := service.AvatarsDir(d.Cfg.DataDir)
 	serveAvatar := func(c *gin.Context) {
-		rel := strings.TrimPrefix(strings.ReplaceAll(c.Param("filepath"), "\\", "/"), "/")
-		if rel == "" {
+		rel := strings.TrimPrefix(c.Param("filepath"), "/")
+		if !isSafeAvatarRel(rel) {
 			c.Status(http.StatusNotFound)
 			return
-		}
-		for _, seg := range strings.Split(rel, "/") {
-			if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
-				c.Status(http.StatusNotFound)
-				return
-			}
 		}
 		servePublicFile(c, avatarsBase, rel)
 	}
