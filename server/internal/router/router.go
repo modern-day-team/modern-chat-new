@@ -725,7 +725,13 @@ func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
 	}
-	full := filepath.Join(base, filepath.FromSlash(rel))
+	// filepath.IsLocal + Clean：CodeQL 与标准库都认可这条拒绝路径穿越的断言。
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if !filepath.IsLocal(cleanRel) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	full := filepath.Join(base, cleanRel)
 	if r, err := filepath.Rel(base, full); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		c.AbortWithStatus(http.StatusNotFound)
 		return
