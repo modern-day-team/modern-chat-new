@@ -201,8 +201,15 @@ func New(d Deps) *gin.Engine {
 	authH := authapi.NewAuthHandler(d.Cfg, users, resets, d.Mailer, convs, msgs, settings, invites, loginAttempts, emailCodes, twofaCodes, migrateSvc)
 	// 登录签发按设备指纹激活会话，避免重复登录刷出多条相同设备。
 	authH.SetSessions(sessions)
-	// 头像转存：跟随当前存储实现（本地磁盘 / 对象存储），与上传接口共用一套。
-	authH.SetStorage(d.Storage)
+	// 头像转存：本地部署必须走 /avatars 公开存储（/uploads 需登录态，其它账号与
+	// CDN 回源读不到）；对象存储本身返回公网 CDN 地址，继续用同一实例。
+	avatarStorage := d.Storage
+	if d.Storage != nil && d.Storage.Kind() == "local" {
+		if s, err := service.NewAvatarStorage(d.Cfg.DataDir); err == nil {
+			avatarStorage = s
+		}
+	}
+	authH.SetStorage(avatarStorage)
 	authH.SetMailGuard(d.MailSends)
 	inviteSvc := service.NewInviteService(invites)
 	inviteH := adminapi.NewInviteHandler(inviteSvc)
@@ -267,6 +274,26 @@ func New(d Deps) *gin.Engine {
 		uploads.GET("/*filepath", serveUpload)
 		uploads.HEAD("/*filepath", serveUpload)
 	}
+
+	// /avatars 公开路由：头像不是敏感内容，但必须能被未携带 Cookie 的其它账号
+	// 与 CDN 回源读到，所以不挂 UploadAuth。穿越与点文件防护与上传路由一致。
+	avatarsBase := service.AvatarsDir(d.Cfg.DataDir)
+	serveAvatar := func(c *gin.Context) {
+		rel := strings.TrimPrefix(strings.ReplaceAll(c.Param("filepath"), "\\", "/"), "/")
+		if rel == "" {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		for _, seg := range strings.Split(rel, "/") {
+			if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") {
+				c.Status(http.StatusNotFound)
+				return
+			}
+		}
+		servePublicFile(c, avatarsBase, rel)
+	}
+	r.GET("/avatars/*filepath", serveAvatar)
+	r.HEAD("/avatars/*filepath", serveAvatar)
 
 	api := r.Group("/api")
 	api.GET("/health", siteapi.Health)
@@ -666,7 +693,7 @@ func New(d Deps) *gin.Engine {
 			p := c.Request.URL.Path
 			// 接口命名空间下的未匹配路径保持 404：不能回退成 index.html，
 			// 否则前端会把 HTML 当 JSON 解析，报出与真实原因无关的错误。
-			if p == "/ws" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") {
+			if p == "/ws" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") || strings.HasPrefix(p, "/avatars/") {
 				c.AbortWithStatus(http.StatusNotFound)
 				return
 			}
@@ -694,6 +721,10 @@ func (w headOnlyWriter) Write(p []byte) (int, error) { return len(p), nil }
 // rel 是已 Clean 的站内相对路径；这里再做一次 Rel 越界校验，
 // 防止 Windows 盘符/绝对路径绕过前面的前缀处理。
 func serveUploadFile(c *gin.Context, base, rel string) {
+	serveFileWithPolicy(c, base, rel, false)
+}
+
+func serveFileWithPolicy(c *gin.Context, base, rel string, public bool) {
 	full := filepath.Join(base, filepath.FromSlash(rel))
 	if r, err := filepath.Rel(base, full); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		c.AbortWithStatus(http.StatusNotFound)
@@ -713,8 +744,14 @@ func serveUploadFile(c *gin.Context, base, rel string) {
 	// 文件名随机且内容不可变（上传后从不覆盖），可安全长期缓存；
 	// 仍用 private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
 	// immutable 让浏览器命中缓存时不再发条件请求，减少往返。
-	c.Header("Cache-Control", "private, max-age=31536000, immutable")
-	c.Header("Vary", "Cookie, Authorization")
+	if public {
+		// 头像等公开资源：可被 CDN 与任何账号共享缓存。
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		// private：资源受 cookie 保护，禁止代理/CDN 共享缓存。
+		c.Header("Cache-Control", "private, max-age=31536000, immutable")
+		c.Header("Vary", "Cookie, Authorization")
+	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	// 强 ETag（mtime+size）：ServeContent 据此处理 If-None-Match 304。
 	c.Header("ETag", `"`+strconv.FormatInt(st.ModTime().UnixNano(), 36)+`-`+strconv.FormatInt(st.Size(), 36)+`"`)

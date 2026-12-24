@@ -75,6 +75,11 @@ func main() {
 		slog.Warn("ensure message fulltext index", "err", err)
 	}
 
+	// 头像历史迁移：/uploads 下的头像搬到公开 /avatars（否则其它账号与 CDN 回源读到 401）
+	if err := store.MigrateAvatars(db, cfg.DataDir); err != nil {
+		slog.Warn("migrate avatars", "err", err)
+	}
+
 	// 初始公开群：首次启动时创建并把现有用户加入；之后注册的新用户自动加入
 	if err := store.BootstrapDefaultGroup(db); err != nil {
 		slog.Warn("bootstrap default group failed", "err", err.Error())

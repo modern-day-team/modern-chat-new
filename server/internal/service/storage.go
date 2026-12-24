@@ -182,12 +182,30 @@ type LocalStorage struct {
 // 老的 /uploads/... 消息仍要能打开，static 服务也仍然挂在这里。
 func UploadsDir(dataDir string) string { return filepath.Join(dataDir, "uploads") }
 
+// AvatarsDir 公开头像目录。
+//
+// 头像不是敏感内容，但必须跨账号、跨设备稳定可见：它要脱离受登录态
+// 保护的 /uploads 路由，走独立的 /avatars 公开路由。
+func AvatarsDir(dataDir string) string { return filepath.Join(dataDir, "avatars") }
+
 func NewLocalStorage(dataDir string) (*LocalStorage, error) {
 	root := UploadsDir(dataDir)
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, fmt.Errorf("创建上传目录失败: %w", err)
 	}
 	return &LocalStorage{root: root, baseURL: "/uploads"}, nil
+}
+
+// NewAvatarStorage 头像专用本地存储：落盘到 dataDir/avatars，对外 URL 为 /avatars/...
+//
+// 与 /uploads 分开是因为后者挂在登录态中间件后面：头像需要被未携带
+// Cookie 的其它账号与 CDN 回源公开读到。
+func NewAvatarStorage(dataDir string) (*LocalStorage, error) {
+	root := AvatarsDir(dataDir)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, fmt.Errorf("创建头像目录失败: %w", err)
+	}
+	return &LocalStorage{root: root, baseURL: "/avatars"}, nil
 }
 
 func (s *LocalStorage) Kind() string { return "local" }
