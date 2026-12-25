@@ -64,6 +64,9 @@ func (c *DBConfig) EffectiveTimeout() time.Duration {
 
 // tableSet 返回小写的表白名单集合。
 func (c *DBConfig) tableSet() map[string]bool {
+	if c == nil {
+		return map[string]bool{}
+	}
 	out := make(map[string]bool, len(c.Tables))
 	for _, t := range c.Tables {
 		t = strings.TrimSpace(t)

@@ -181,6 +181,7 @@ func (r *Runtime) SetAIConfig(ai AIConfig) { r.ai = ai }
 
 // SetHost 注入宿主业务能力（WASM 宿主 message.send / conv.* / user.* / notification.push）。
 // 组合根应在 Reload/Start 之前调用；未注入的回调在 mc_call 里返回「未配置」错误。
+
 // SetDBAuthorization 注入站长对 db.read 的授权（只读连接池与表白名单）。
 // 未注入时所有声明 db.read 的插件都会被加载阶段拒绝。
 func (r *Runtime) SetDBAuthorization(auth *DBAuthorization) {
