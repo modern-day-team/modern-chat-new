@@ -66,6 +66,7 @@ type wasmPlugin struct {
 	kv          *store.ServerPluginKVStore
 	ai          AIConfig
 	permissions map[string]bool
+	dbProxy     *DBProxy
 }
 
 type snapshot struct {
@@ -151,6 +152,7 @@ type HostServices struct {
 // 所有出站均为异步，失败只记日志，不影响主流程。
 type Runtime struct {
 	secret string
+	dbGate dbGateConfig
 	store  *store.ServerPluginStore
 	kv     *store.ServerPluginKVStore
 	ai     AIConfig
@@ -177,8 +179,17 @@ func (r *Runtime) SetKVStore(kv *store.ServerPluginKVStore) { r.kv = kv }
 // SetAIConfig 注入服务端统一 AI 代理配置（WASM 宿主 ai.chat）。
 func (r *Runtime) SetAIConfig(ai AIConfig) { r.ai = ai }
 
+// SetDBAuthorization 注入站长对 db.read 的授权（只读连接池与表白名单）。
+// 未注入时所有声明 db.read 的插件都会被加载阶段拒绝。
+func (r *Runtime) SetDBAuthorization(auth *DBAuthorization) {
+	r.dbGate.mu.Lock()
+	r.dbGate.auth = auth
+	r.dbGate.mu.Unlock()
+}
+
 // SetHost 注入宿主业务能力（WASM 宿主 message.send / conv.* / user.* / notification.push）。
 // 组合根应在 Reload/Start 之前调用；未注入的回调在 mc_call 里返回「未配置」错误。
+
 func (r *Runtime) SetHost(services HostServices) { r.host = services }
 
 // ClearKV 删除插件全部 KV（卸载时调用）。
@@ -235,6 +246,12 @@ func (r *Runtime) Reload() error {
 			for _, p := range m.Permissions {
 				wp.permissions[p] = true
 			}
+			if err := r.gateDBRead(m); err != nil {
+				slog.Warn("server plugin db.read denied", "id", row.ID, "name", row.Name, "err", err.Error())
+				r.auditDBDenied(context.Background(), row.Name, err.Error())
+				continue
+			}
+			wp.dbProxy = r.buildDBProxy(m)
 			if m.Runtime == "wasm" {
 				if len(row.WasmData) == 0 {
 					slog.Warn("server plugin wasm missing, skipped", "id", row.ID, "name", row.Name)

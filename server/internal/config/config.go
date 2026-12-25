@@ -13,6 +13,10 @@ type Config struct {
 	Port    string
 	GinMode string
 	DBDSN   string
+	// DBReadDSN 是服务端插件 db.read 能力使用的只读账号 DSN（仅 SELECT 权限）。留空=未授权该能力。
+	DBReadDSN string
+	// DBReadAllowTables 是站长授权给服务端插件 db.read 的表白名单（逗号分隔的表名，按字面匹配）。留空=不授权。
+	DBReadAllowTables string
 	// DB 连接池参数可按部署预算调节：多实例部署时须保证「所有实例 MaxOpenConns 之和
 	// ≤ MySQL max_connections 预算」，不要把单实例的 200 直接复制到每个副本。
 	DBMaxOpenConns           int
@@ -291,6 +295,8 @@ func Load() (Config, error) {
 		Port:                     getv("PORT", "8080"),
 		GinMode:                  getv("GIN_MODE", "release"),
 		DBDSN:                    getv("DB_DSN", ""),
+		DBReadDSN:                getv("DB_READ_DSN", ""),
+		DBReadAllowTables:        getv("DB_READ_ALLOW_TABLES", ""),
 		DBMaxOpenConns:           getInt("DB_MAX_OPEN_CONNS", 200),
 		DBMaxIdleConns:           getInt("DB_MAX_IDLE_CONNS", 50),
 		DBConnMaxLifetimeMinutes: getInt("DB_CONN_MAX_LIFETIME_MINUTES", 60),

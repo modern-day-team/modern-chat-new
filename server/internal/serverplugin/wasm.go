@@ -56,6 +56,16 @@ var (
 	qrStartLimiters sync.Map // pluginID -> *rate.Limiter
 )
 
+// dbQueryLimiters 按插件限制 db.query 的调用速率：数据库是共享资源，
+// 不设限时一个插件靠高频查询就能拖垮整站。
+var dbQueryLimiters sync.Map // pluginID*rate.Limiter
+
+// allowDBQuery 每个插件 60 次/分钟、突发 10 的查询预算。
+func allowDBQuery(pluginID uint) bool {
+	v, _ := dbQueryLimiters.LoadOrStore(pluginID, rate.NewLimiter(rate.Limit(1), 10))
+	return v.(*rate.Limiter).Allow()
+}
+
 // allowQRStart 每个插件 10 次/分钟、突发 5 的票据签发预算。
 func allowQRStart(pluginID uint) bool {
 	v, _ := qrStartLimiters.LoadOrStore(pluginID, rate.NewLimiter(rate.Limit(10.0/60.0), 5))
@@ -68,7 +78,7 @@ var hostOps = []string{
 	"kv.get", "kv.set", "kv.delete", "kv.keys",
 	"http.request", "ai.chat",
 	"auth.qr.start", "auth.qr.confirm", "auth.qr.invalidate",
-	"message.send", "conv.list", "conv.members", "user.get", "user.search", "notification.push",
+	"message.send", "conv.list", "conv.members", "user.get", "user.search", "notification.push", "db.query",
 }
 
 // WASMUser 请求上下文里的当前登录用户；公开路由为 nil。
@@ -546,6 +556,33 @@ func (r *Runtime) dispatchHostCall(ctx context.Context, wp *wasmPlugin, op strin
 			rows = []UserBrief{}
 		}
 		return json.Marshal(map[string]any{"users": rows})
+	case "db.query":
+		if !allowDBQuery(wp.id) {
+			r.auditDBDenied(ctx, wp.manifest.Name, "rate limited")
+			return nil, fmt.Errorf("db.query rate limit exceeded")
+		}
+		if !wp.permissions["db.read"] || wp.dbProxy == nil {
+			r.auditDBDenied(ctx, wp.manifest.Name, "capability not granted")
+			return nil, fmt.Errorf("db.query capability not granted")
+		}
+		var req DBQueryRequest
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&req); err != nil {
+			return nil, fmt.Errorf("db.query invalid params: %w", err)
+		}
+		resp, err := wp.dbProxy.Query(ctx, req)
+		if err != nil {
+			// 审计里不写原始错误信息：解析器报错会回显 SQL 片段（含字面量）。
+			r.auditDBDenied(ctx, wp.manifest.Name, redactSQL(err.Error()))
+			return nil, err
+		}
+		r.auditDBQuery(ctx, wp.manifest.Name, req.SQL, resp.Count)
+		encoded, err := json.Marshal(resp)
+		if err != nil {
+			return nil, err
+		}
+		return encoded, nil
 	case "notification.push":
 		if !wp.permissions["server:message"] {
 			return nil, fmt.Errorf("缺少 server:message 权限")

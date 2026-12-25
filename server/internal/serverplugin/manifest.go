@@ -46,7 +46,8 @@ type Manifest struct {
 	// Dependencies 依赖的其它服务端插件（名字 + 版本范围），与用户插件共用
 	// plugin.ParseDependencies 的语法。安装不阻断，管理员启用时才检查：
 	// 一次导入多个插件时，被依赖者可能后装。
-	Dependencies []string `json:"dependencies"`
+	Dependencies []string  `json:"dependencies"`
+	DB           *DBConfig `json:"db,omitempty"`
 }
 
 // Page 注入宿主界面的页面。scope=admin 的页面由 Pages 接口按角色过滤，
@@ -127,10 +128,13 @@ func (m *Manifest) Validate() error {
 	}
 	for _, p := range m.Permissions {
 		switch p {
-		case "auth:qr", "ai:chat", "server:message", "server:conv", "server:user":
+		case "auth:qr", "ai:chat", "server:message", "server:conv", "server:user", "db.read":
 		default:
 			return fmt.Errorf("%w: 未知服务端宿主权限 %q", ErrInvalid, p)
 		}
+	}
+	if hasPermission(m, "db.read") && (m.DB == nil || len(m.DB.tableSet()) == 0) {
+		return fmt.Errorf("%w: db.read 需要在 db.tables 声明可读表白名单", ErrInvalid)
 	}
 	if len(m.Pages) > maxItems || len(m.Routes) > maxItems ||
 		len(m.Events) > maxItems || len(m.Jobs) > maxItems {
