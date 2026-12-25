@@ -31,8 +31,9 @@ type fakeConn struct {
 	drv *fakeDriver
 }
 
+// Prepare 不支持：database/sql 会直接走 fakeConn.QueryContext（它实现了 QueryerContext）。
 func (c *fakeConn) Prepare(query string) (driver.Stmt, error) {
-	return &fakeStmt{conn: c, query: query}, nil
+	return nil, driver.ErrSkip
 }
 
 func (c *fakeConn) Close() error { return nil }
@@ -58,33 +59,6 @@ func (c *fakeConn) QueryContext(ctx context.Context, query string, args []driver
 		}
 	}
 	return &fakeRows{cols: cols, data: c.drv.rows}, nil
-}
-
-type fakeStmt struct {
-	conn  *fakeConn
-	query string
-}
-
-func (s *fakeStmt) Close() error { return nil }
-
-func (s *fakeStmt) NumInput() int { return -1 }
-
-func (s *fakeStmt) Exec(args []driver.Value) (driver.Result, error) {
-	return nil, driver.ErrSkip
-}
-
-func (s *fakeStmt) Query(args []driver.Value) (driver.Rows, error) {
-	s.conn.drv.lastSQL = s.query
-	if s.conn.drv.delay > 0 {
-		time.Sleep(time.Duration(s.conn.drv.delay) * time.Millisecond)
-	}
-	cols := []string{}
-	if len(s.conn.drv.rows) > 0 {
-		for k := range s.conn.drv.rows[0] {
-			cols = append(cols, k)
-		}
-	}
-	return &fakeRows{cols: cols, data: s.conn.drv.rows}, nil
 }
 
 type fakeRows struct {

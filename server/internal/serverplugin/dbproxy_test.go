@@ -239,15 +239,17 @@ func TestRedactSQL(t *testing.T) {
 }
 
 func TestRedactSQLUTF8Safe(t *testing.T) {
-	long := "SELECT '" + strings.Repeat("中文", 200) + "'"
+	const chineseRunes = "中文"
+	const hanRunes = "汉"
+	long := "SELECT '" + strings.Repeat(chineseRunes, 200) + "'"
 	got := redactSQL(long)
-	if strings.Contains(got, "中文") {
+	if strings.Contains(got, chineseRunes) {
 		t.Errorf("字面量应被脱敏: %q", got)
 	}
 	if !utf8.ValidString(got) {
 		t.Error("脱敏后的 SQL 必须是合法 UTF-8")
 	}
-	long2 := "SELECT " + strings.Repeat("汉", 300)
+	long2 := "SELECT " + strings.Repeat(hanRunes, 300)
 	got2 := redactSQL(long2)
 	if !utf8.ValidString(got2) {
 		t.Error("截断后必须是合法 UTF-8")

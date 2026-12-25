@@ -149,26 +149,38 @@ func (c *tableCollector) collectSelect(st *sqlparser.Select) {
 	if c.rejected == nil {
 		c.rejected = checkSelectReadOnly(st)
 	}
-	// 本层作用域：只有这里定义的 CTE 名字才对本层及其子层可见。
-	scope := map[string]bool{}
+	// 逐条处理 CTE：定义体内只能看见「之前已声明的 CTE」（外加仅当
+	// WITH RECURSIVE 时才看得见自己）。否则 `WITH secrets AS (SELECT *
+	// FROM secrets) SELECT * FROM secrets` 里定义体内的 secrets 会被误当作
+	// 派生表而跳过，真实表就被漏收集、白名单被绕过。
 	if st.With != nil {
+		prefix := map[string]bool{}
 		for _, cte := range st.With.CTEs {
-			scope[strings.ToLower(cte.ID.String())] = true
-		}
-	}
-	c.cteStack = append(c.cteStack, scope)
-	defer func() { c.cteStack = c.cteStack[:len(c.cteStack)-1] }()
-
-	// CTE 定义体内部的表同样要收集。
-	if st.With != nil {
-		for _, cte := range st.With.CTEs {
+			name := strings.ToLower(cte.ID.String())
+			bodyScope := make(map[string]bool, len(prefix)+1)
+			for k, v := range prefix {
+				bodyScope[k] = v
+			}
+			if st.With.Recursive {
+				bodyScope[name] = true
+			}
+			c.cteStack = append(c.cteStack, bodyScope)
 			switch sub := cte.Subquery.(type) {
 			case *sqlparser.Select:
 				c.collectSelect(sub)
 			case *sqlparser.Union:
 				c.collectUnion(sub)
 			}
+			c.cteStack = c.cteStack[:len(c.cteStack)-1]
+			prefix[name] = true
 		}
+		// 主查询作用域：本层声明的全部 CTE 都可见。
+		full := make(map[string]bool, len(prefix))
+		for k, v := range prefix {
+			full[k] = v
+		}
+		c.cteStack = append(c.cteStack, full)
+		defer func() { c.cteStack = c.cteStack[:len(c.cteStack)-1] }()
 	}
 	c.collectTableExprs(st.From)
 	if st.SelectExprs != nil {
@@ -196,27 +208,35 @@ func (c *tableCollector) collectUnion(u *sqlparser.Union) {
 			c.rejected = errors.New("db.query rejects locking reads")
 		}
 	}
-	// UNION 顶层的 WITH 也构成一层 CTE 作用域：UNION 各分支里引用的
-	// CTE 名都在这个作用域内可见。
-	scope := map[string]bool{}
+	// UNION 顶层的 WITH 同样按「定义体只能看见之前声明的 CTE」处理，
+	// 非递归 CTE 定义体内的同名表必须被当作真实表收集。
 	if u.With != nil {
+		prefix := map[string]bool{}
 		for _, cte := range u.With.CTEs {
-			scope[strings.ToLower(cte.ID.String())] = true
-		}
-	}
-	c.cteStack = append(c.cteStack, scope)
-	defer func() { c.cteStack = c.cteStack[:len(c.cteStack)-1] }()
-
-	// CTE 定义体内部的表同样要收集。
-	if u.With != nil {
-		for _, cte := range u.With.CTEs {
+			name := strings.ToLower(cte.ID.String())
+			bodyScope := make(map[string]bool, len(prefix)+1)
+			for k, v := range prefix {
+				bodyScope[k] = v
+			}
+			if u.With.Recursive {
+				bodyScope[name] = true
+			}
+			c.cteStack = append(c.cteStack, bodyScope)
 			switch sub := cte.Subquery.(type) {
 			case *sqlparser.Select:
 				c.collectSelect(sub)
 			case *sqlparser.Union:
 				c.collectUnion(sub)
 			}
+			c.cteStack = c.cteStack[:len(c.cteStack)-1]
+			prefix[name] = true
 		}
+		full := make(map[string]bool, len(prefix))
+		for k, v := range prefix {
+			full[k] = v
+		}
+		c.cteStack = append(c.cteStack, full)
+		defer func() { c.cteStack = c.cteStack[:len(c.cteStack)-1] }()
 	}
 	collectBranch := func(b sqlparser.TableStatement) {
 		switch x := b.(type) {
