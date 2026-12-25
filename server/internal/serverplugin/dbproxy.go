@@ -3,6 +3,7 @@ package serverplugin
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -185,6 +186,15 @@ func (c *tableCollector) collectSelect(st *sqlparser.Select) {
 func (c *tableCollector) collectUnion(u *sqlparser.Union) {
 	if u == nil {
 		return
+	}
+	// Union 节点自身也可能带 INTO / 锁定读（例如嵌在派生表里的 UNION），
+	// 顶层 parseReadOnlySQL 只检查了最外层的 Union，这里补齐每一层。
+	if c.rejected == nil {
+		if u.Into != nil {
+			c.rejected = errors.New("db.query rejects SELECT ... INTO")
+		} else if u.Lock != sqlparser.NoLock {
+			c.rejected = errors.New("db.query rejects locking reads")
+		}
 	}
 	// UNION 顶层的 WITH 也构成一层 CTE 作用域：UNION 各分支里引用的
 	// CTE 名都在这个作用域内可见。
@@ -539,12 +549,13 @@ func (p *DBProxy) Query(ctx context.Context, req DBQueryRequest) (DBQueryRespons
 			return DBQueryResponse{}, err
 		}
 		row := make(map[string]interface{}, len(columns))
-		rowBytes := 0
 		for i, c := range columns {
-			v := normalizeDBValue(values[i])
-			row[keyOrDefault(keys[i], c)] = v
-			rowBytes += valueBytes(v) + len(c)
+			row[keyOrDefault(keys[i], c)] = normalizeDBValue(values[i])
 		}
+		// 字节上限必须按「实际 JSON 编码后」的长度计量：字段名的引号与冒号、
+		// 每一行重复的字段名、以及字符串里引号/反斜杠/控制字符的转义膨胀，
+		// 都会让编码后体积明显大于原始值，只按原始长度算会显著超出上限。
+		rowBytes := jsonRowBytes(row)
 		if totalBytes+rowBytes > DBMaxResultBytes {
 			out.Truncated = true
 			break
@@ -599,22 +610,14 @@ func keyOrDefault(key, col string) string {
 	return col
 }
 
-// valueBytes 估算一个值在 JSON 里占用的字节数，用于结果集体积封顶。
-func valueBytes(v interface{}) int {
-	switch t := v.(type) {
-	case nil:
-		return 4
-	case string:
-		return len(t)
-	case []byte:
-		return len(t)
-	case []interface{}, map[string]interface{}:
-		return 64
-	case time.Time:
-		return 24
-	default:
-		return 16
+// jsonRowBytes 返回一行数据 JSON 编码后的字节数。
+// 编码失败时按一个保守的固定值计，保证不会因为估算失败而放过超限数据。
+func jsonRowBytes(row map[string]interface{}) int {
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		return DBMaxResultBytes
 	}
+	return len(encoded)
 }
 
 // normalizeDBValue 把驱动返回的字节切片转成字符串，避免 JSON 编码成 base64。

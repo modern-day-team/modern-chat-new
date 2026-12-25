@@ -402,6 +402,9 @@ GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .
 - 拒绝写语句（INSERT/UPDATE/DELETE/DDL/SET/PRAGMA/ATTACH 等）、SELECT … INTO、锁定读（FOR UPDATE / LOCK IN SHARE MODE）、注释与分号多语句。
 - 查询引用的每张表都必须在插件 tables 与站长白名单内（含子查询 / JOIN 中的表）。
 - 超过 maxRows 截断并返回 truncated: true；超时返回超时错误。
+  **注意**：maxRows 只限制「返回给插件的行数」，不减少数据库侧的计算与扫描开销。
+  请在 SQL 里自己带上合适的 `LIMIT`（例如 `LIMIT 50`），并建议站长把 `DB_READ_DSN`
+  指向只读从库，避免统计类查询拖慢主库。
 - 底层 DB_READ_DSN 账号必须只有 SELECT 权限：SQL 校验只是第一道防线。
 
 ### 未授权时的行为
