@@ -359,6 +359,56 @@ GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .
 - WASM 服务端插件：`mc_call("ai.chat", {messages})`，需 `ai:chat` 权限。
 - 当前为非流式，单用户 20 次/分钟；密钥不会下发到浏览器。
 
+## S6. 只读数据库能力 db.read
+
+服务端插件可在**站长授权**下读取数据库，全部走独立只读连接池，默认拒绝。
+
+### 站点配置（.env）
+
+    DB_READ_DSN=只读账号DSN（仅 SELECT 权限）
+    DB_READ_ALLOW_TABLES=messages,conversations
+
+两项都不配置时视为未授权：任何声明 db.read 的插件都会被拒绝加载。
+
+### manifest 声明（JSON）
+
+    {
+      "name": "conv-stats",
+      "version": "1.0.0",
+      "runtime": "wasm",
+      "permissions": ["db.read"],
+      "db": {
+        "tables": ["messages", "conversations"],
+        "maxRows": 200,
+        "timeoutMs": 3000
+      }
+    }
+
+- tables 必填，且必须同时在站点白名单 DB_READ_ALLOW_TABLES 内，否则加载阶段直接拒绝。
+- maxRows 缺省 200，硬上限 500；timeoutMs 缺省 3000，硬上限 5000。
+- 表名大小写不敏感。
+
+### 插件内调用（JS）
+
+    const res = await mc_call("db.query", {
+      sql: "SELECT id, body FROM messages WHERE conv_id = ? LIMIT 10",
+      params: [convId]
+    });
+    // res = { columns: [...], rows: [...], count: 10, truncated?: true }
+
+### 限制（纵深防御）
+
+- 只接受**单条只读 SELECT**（含 WITH…SELECT / UNION / EXPLAIN SELECT），由真实 SQL 解析器（vitess sqlparser）判定；SHOW / DESCRIBE / EXPLAIN <表名> 与写语句一律拒绝。
+- 拒绝写语句（INSERT/UPDATE/DELETE/DDL/SET/PRAGMA/ATTACH 等）、SELECT … INTO、锁定读（FOR UPDATE / LOCK IN SHARE MODE）、注释与分号多语句。
+- 查询引用的每张表都必须在插件 tables 与站长白名单内（含子查询 / JOIN 中的表）。
+- 超过 maxRows 截断并返回 truncated: true；超时返回超时错误。
+- 底层 DB_READ_DSN 账号必须只有 SELECT 权限：SQL 校验只是第一道防线。
+
+### 未授权时的行为
+
+- 未获授权（未配置只读 DSN / 白名单，或表不在白名单）：插件在加载阶段被拒绝，不会启动。
+- 运行时调用 db.query 但没有授权或 dbProxy：返回 capability not granted。
+
 ## 8. 发布与升级
 
 1. 把单文件放到任意可访问的 URL（或直接在插件面板上传）

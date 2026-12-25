@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	_ "github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/agentd"
@@ -270,6 +272,46 @@ func main() {
 			BaseURL: cfg.AIBaseURL, APIKey: cfg.AIAPIKey, Model: cfg.AIModel,
 			Timeout: time.Duration(cfg.AITimeoutSeconds) * time.Second, AllowPrivate: cfg.AIAllowPrivate,
 		})
+	}
+
+	//服务端插件 db.read：使用独立只读账号的连接池（账号仅 SELECT 权限）。
+	//未配置 DB_READ_DSN 或 DB_READ_ALLOW_TABLES 时视为未授权，声明 db.read 的插件会被拒绝加载。
+	// db.read 审计不依赖只读连接池是否可用，先注入。
+	if auditStore != nil {
+		serverPluginRuntime.SetDBAudit(func(ctx context.Context, action, pluginName, detail string) {
+			err := auditStore.Record(store.AuditEntry{
+				Action:     action,
+				TargetType: "plugin",
+				TargetName: pluginName,
+				Detail:     detail,
+			})
+			if err != nil {
+				slog.Warn("server plugin db audit record failed", "err", err.Error())
+			}
+		})
+	}
+	if cfg.DBReadDSN != "" && cfg.DBReadAllowTables != "" {
+		readDB, readErr := sql.Open("mysql", cfg.DBReadDSN)
+		if readErr != nil {
+			slog.Error("server plugin db.read readonly pool open failed", "err", readErr.Error())
+		} else {
+			// Ping 一次，只读账号配错时尽早暴露（而不是等到插件第一次查询）。
+			pingCtx, pingCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			pingErr := readDB.PingContext(pingCtx)
+			pingCancel()
+			if pingErr != nil {
+				slog.Error("server plugin db.read readonly pool ping failed", "err", pingErr.Error())
+				_ = readDB.Close()
+			} else {
+				readDB.SetMaxOpenConns(4)
+				readDB.SetMaxIdleConns(2)
+				defer readDB.Close()
+				serverPluginRuntime.SetDBAuthorization(&serverplugin.DBAuthorization{
+					DB:          readDB,
+					AllowTables: strings.Split(cfg.DBReadAllowTables, ","),
+				})
+			}
+		}
 	}
 
 	// 宿主能力依赖：与 Hub 共用同一组 store，避免多实例口径漂移。

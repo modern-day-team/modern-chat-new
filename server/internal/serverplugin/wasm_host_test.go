@@ -25,7 +25,7 @@ func TestHostOpsRegistered(t *testing.T) {
 		"kv.get", "kv.set", "kv.delete", "kv.keys",
 		"http.request", "ai.chat",
 		"auth.qr.start", "auth.qr.confirm", "auth.qr.invalidate",
-		"message.send", "conv.list", "conv.members", "user.get", "user.search", "notification.push",
+		"message.send", "conv.list", "conv.members", "user.get", "user.search", "notification.push", "db.query",
 	}
 	seen := make(map[string]bool, len(hostOps))
 	for _, op := range hostOps {
