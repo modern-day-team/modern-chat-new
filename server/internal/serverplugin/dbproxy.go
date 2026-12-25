@@ -183,19 +183,18 @@ func (c *tableCollector) collectUnion(u *sqlparser.Union) {
 	if u == nil {
 		return
 	}
-	collectBranch := func(b sqlparser.TableStatement) {
-		switch x := b.(type) {
-		case *sqlparser.Select:
-			c.collectSelect(x)
-		case *sqlparser.Union:
-			c.collectUnion(x)
+	// UNION 顶层的 WITH 也构成一层 CTE 作用域：UNION 各分支里引用的
+	// CTE 名都在这个作用域内可见。
+	scope := map[string]bool{}
+	if u.With != nil {
+		for _, cte := range u.With.CTEs {
+			scope[strings.ToLower(cte.ID.String())] = true
 		}
 	}
-	collectBranch(u.Left)
-	collectBranch(u.Right)
-	// UNION 顶层的 WITH（CTE）也要处理：
-	// WITH x AS (SELECT * FROM secrets) SELECT ... UNION SELECT ...
-	// 里 CTE 定义体的表既不会被收集，也不会做只读校验。
+	c.cteStack = append(c.cteStack, scope)
+	defer func() { c.cteStack = c.cteStack[:len(c.cteStack)-1] }()
+
+	// CTE 定义体内部的表同样要收集。
 	if u.With != nil {
 		for _, cte := range u.With.CTEs {
 			switch sub := cte.Subquery.(type) {
@@ -206,6 +205,16 @@ func (c *tableCollector) collectUnion(u *sqlparser.Union) {
 			}
 		}
 	}
+	collectBranch := func(b sqlparser.TableStatement) {
+		switch x := b.(type) {
+		case *sqlparser.Select:
+			c.collectSelect(x)
+		case *sqlparser.Union:
+			c.collectUnion(x)
+		}
+	}
+	collectBranch(u.Left)
+	collectBranch(u.Right)
 	// UNION 的 ORDER BY 里也能藏子查询。
 	for _, ob := range u.OrderBy {
 		c.collectExpr(ob.Expr)
@@ -316,6 +325,35 @@ func (c *tableCollector) collectSelects(groupBy sqlparser.GroupBy, having *sqlpa
 	for _, ob := range orderBy {
 		c.collectExpr(ob.Expr)
 	}
+}
+
+// stripSQLStringLiterals 把 SQL 里单引号/双引号包裹的字符串内容替换成空串，
+// 用于检测注释符/分号等「结构性」标记：字符串字面量里出现 -- 或 ; 不应被误判。
+func stripSQLStringLiterals(sqlText string) string {
+	var b strings.Builder
+	b.Grow(len(sqlText))
+	var quote byte
+	for i := 0; i < len(sqlText); i++ {
+		c := sqlText[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(sqlText) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+				b.WriteByte(c)
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 // 危险函数黑名单：这些函数不需要任何表就能读文件或写文件/执行系统命令，
@@ -432,14 +470,15 @@ var ErrDBTableDenied = errors.New("db.query table not allowed")
 
 // Query 执行一次受控只读查询。
 func (p *DBProxy) Query(ctx context.Context, req DBQueryRequest) (DBQueryResponse, error) {
-	if p == nil || p.db == nil {
+	if p == nil {
 		return DBQueryResponse{}, ErrDBNotGranted
 	}
 	sqlText := strings.TrimSpace(req.SQL)
 	if sqlText == "" {
 		return DBQueryResponse{}, errors.New("db.query requires sql")
 	}
-	if dbForbiddenSQL.MatchString(sqlText) {
+	// 注释与分号只在字符串字面量之外才算违规：'a--b' 这种普通数据不应被误拒。
+	if dbForbiddenSQL.MatchString(stripSQLStringLiterals(sqlText)) {
 		return DBQueryResponse{}, errors.New("db.query only accepts a single read-only statement without comments")
 	}
 	parsed, err := parseReadOnlySQL(sqlText)
@@ -455,6 +494,9 @@ func (p *DBProxy) Query(ctx context.Context, req DBQueryRequest) (DBQueryRespons
 		if p.allow != nil && !p.allow.MatchString(t) {
 			return DBQueryResponse{}, fmt.Errorf("%w: %s", ErrDBTableDenied, t)
 		}
+	}
+	if p.db == nil {
+		return DBQueryResponse{}, ErrDBNotGranted
 	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, p.timeout)

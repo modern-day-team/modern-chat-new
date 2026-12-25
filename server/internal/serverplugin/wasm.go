@@ -571,7 +571,8 @@ func (r *Runtime) dispatchHostCall(ctx context.Context, wp *wasmPlugin, op strin
 		}
 		resp, err := wp.dbProxy.Query(ctx, req)
 		if err != nil {
-			r.auditDBDenied(ctx, wp.manifest.Name, err.Error())
+			// 审计里不写原始错误信息：解析器报错会回显 SQL 片段（含字面量）。
+			r.auditDBDenied(ctx, wp.manifest.Name, redactSQL(err.Error()))
 			return nil, err
 		}
 		r.auditDBQuery(ctx, wp.manifest.Name, req.SQL, resp.Count)

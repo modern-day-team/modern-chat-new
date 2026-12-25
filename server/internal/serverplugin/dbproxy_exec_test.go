@@ -41,6 +41,25 @@ func (c *fakeConn) Begin() (driver.Tx, error) {
 	return nil, driver.ErrSkip
 }
 
+// QueryContext 让假驱动支持上下文取消，用于验证超时路径。
+func (c *fakeConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.drv.lastSQL = query
+	if c.drv.delay > 0 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(c.drv.delay) * time.Millisecond):
+		}
+	}
+	cols := []string{}
+	if len(c.drv.rows) > 0 {
+		for k := range c.drv.rows[0] {
+			cols = append(cols, k)
+		}
+	}
+	return &fakeRows{cols: cols, data: c.drv.rows}, nil
+}
+
 type fakeStmt struct {
 	conn  *fakeConn
 	query string
@@ -170,6 +189,23 @@ func TestDBProxyQueryTruncatesByBytes(t *testing.T) {
 	}
 	if resp.Count*len(big) > DBMaxResultBytes {
 		t.Errorf("返回字节数 %d 超过上限 %d", resp.Count*len(big), DBMaxResultBytes)
+	}
+}
+
+func TestDBProxyQueryTimeout(t *testing.T) {
+	drv := &fakeDriver{
+		rows:  []map[string]string{{"id": "1"}},
+		delay: 200,
+	}
+	db := openFakeDB(t, drv)
+	proxy := NewDBProxy(db, regexp.MustCompile("(?i)^messages$"), 10, 30*time.Millisecond, []string{"messages"})
+
+	_, err := proxy.Query(context.Background(), DBQueryRequest{SQL: "SELECT id FROM messages"})
+	if err == nil {
+		t.Fatal("查询超过 timeoutMs 后应返回超时错误")
+	}
+	if !strings.Contains(err.Error(), "timeout") {
+		t.Errorf("错误信息应说明超时，got %v", err)
 	}
 }
 
