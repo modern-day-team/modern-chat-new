@@ -2,6 +2,7 @@ package serverplugin
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -233,7 +234,7 @@ func TestRedactSQL(t *testing.T) {
 	if !strings.Contains(got, "?") {
 		t.Errorf("字面量应替换为 ?: %q", got)
 	}
-	if len(redactSQL("SELECT "+strings.Repeat("a", 300))) > 210 {
+	if len(redactSQL(strings.Repeat("a", 300))) > 210 {
 		t.Error("长 SQL 应被截断")
 	}
 }
@@ -241,7 +242,7 @@ func TestRedactSQL(t *testing.T) {
 func TestRedactSQLUTF8Safe(t *testing.T) {
 	const chineseRunes = "中文"
 	const hanRunes = "汉"
-	long := "SELECT '" + strings.Repeat(chineseRunes, 200) + "'"
+	long := fmt.Sprintf("'%s'", strings.Repeat(chineseRunes, 200))
 	got := redactSQL(long)
 	if strings.Contains(got, chineseRunes) {
 		t.Errorf("字面量应被脱敏: %q", got)
@@ -249,7 +250,7 @@ func TestRedactSQLUTF8Safe(t *testing.T) {
 	if !utf8.ValidString(got) {
 		t.Error("脱敏后的 SQL 必须是合法 UTF-8")
 	}
-	long2 := "SELECT " + strings.Repeat(hanRunes, 300)
+	long2 := strings.Repeat(hanRunes, 300)
 	got2 := redactSQL(long2)
 	if !utf8.ValidString(got2) {
 		t.Error("截断后必须是合法 UTF-8")
