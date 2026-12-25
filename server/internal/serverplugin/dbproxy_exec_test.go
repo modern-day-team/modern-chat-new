@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -42,6 +43,23 @@ func (c *fakeConn) Begin() (driver.Tx, error) {
 	return nil, driver.ErrSkip
 }
 
+// queryRows 按列名排序后返回固定列顺序的行，避免以后者的断言依赖 map 遍历顺序。
+func (c *fakeConn) queryRows() (cols []string, data []map[string]string) {
+	data = c.drv.rows
+	if len(data) == 0 {
+		return nil, data
+	}
+	for k := range data[0] {
+		cols = append(cols, k)
+	}
+	sort.Strings(cols)
+	return cols, data
+}
+
+func (c *fakeConn) Query(args []driver.Value) (driver.Rows, error) {
+	return c.QueryContext(context.Background(), "", nil)
+}
+
 // QueryContext 让假驱动支持上下文取消，用于验证超时路径。
 func (c *fakeConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.drv.lastSQL = query
@@ -52,13 +70,8 @@ func (c *fakeConn) QueryContext(ctx context.Context, query string, args []driver
 		case <-time.After(time.Duration(c.drv.delay) * time.Millisecond):
 		}
 	}
-	cols := []string{}
-	if len(c.drv.rows) > 0 {
-		for k := range c.drv.rows[0] {
-			cols = append(cols, k)
-		}
-	}
-	return &fakeRows{cols: cols, data: c.drv.rows}, nil
+	cols, data := c.queryRows()
+	return &fakeRows{cols: cols, data: data}, nil
 }
 
 type fakeRows struct {
