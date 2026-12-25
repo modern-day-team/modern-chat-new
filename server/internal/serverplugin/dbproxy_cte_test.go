@@ -1,6 +1,7 @@
 package serverplugin
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,8 +31,8 @@ func TestRecursiveCTEBodySeesItself(t *testing.T) {
 	if !strings.Contains(joined, "messages") {
 		t.Errorf("递归 CTE 里真实表 messages 必须被收集，got %q", joined)
 	}
-	if strings.Count(joined, "t") > 0 {
-		t.Errorf("递归 CTE 自身不应被当作真实表，got %q", joined)
+	if slices.Contains(got.tables, "t") {
+		t.Errorf("递归 CTE 自身不应被当作真实表，got %q", got.tables)
 	}
 }
 

@@ -558,9 +558,11 @@ func (r *Runtime) dispatchHostCall(ctx context.Context, wp *wasmPlugin, op strin
 		return json.Marshal(map[string]any{"users": rows})
 	case "db.query":
 		if !allowDBQuery(wp.id) {
+			r.auditDBDenied(ctx, wp.manifest.Name, "rate limited")
 			return nil, fmt.Errorf("db.query rate limit exceeded")
 		}
 		if !wp.permissions["db.read"] || wp.dbProxy == nil {
+			r.auditDBDenied(ctx, wp.manifest.Name, "capability not granted")
 			return nil, fmt.Errorf("db.query capability not granted")
 		}
 		var req DBQueryRequest
