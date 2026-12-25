@@ -42,7 +42,8 @@ func (r *Runtime) auditDBGrant(ctx context.Context, pluginName string, tables []
 }
 
 // auditDBQuery 在每次 db.query 成功后写审计。
-// SQL 会先脱敏（字面量替换为 ?，截断长度），避免把查询参数里的隐私数据写进日志。
+// 只记录脱敏后的 SQL 摘要与影响行数，绝不回显原始 SQL：
+// 原始 SQL 里可能带业务条件（如手机号、订单号），落进审计表就是二次泄露。
 func (r *Runtime) auditDBQuery(ctx context.Context, pluginName string, sqlText string, rowCount int) {
 	r.auditDB(ctx, auditActionDBQuery, pluginName, "sql="+redactSQL(sqlText)+" rows="+itoa(rowCount))
 }
@@ -53,7 +54,7 @@ func (r *Runtime) auditDBDenied(ctx context.Context, pluginName string, reason s
 }
 
 // redactSQL 把 SQL 脱敏成可审计的摘要：
-// 只保留结构（关键字、表名与占位符），单引号/双引号包裹的字面量替换成 ?，
+// 只保留结构（关键字、表名与占位符），单引号/双引号包裹的字面量整体替换成 ?，
 // 并把连续空白折叠为单个空格后截断，避免把参数里的隐私数据写进审计日志。
 // 处理时识别反斜杠转义，避免 'it\'s' 这类字符串把引号配对搞乱。
 func redactSQL(sqlText string) string {
@@ -77,12 +78,16 @@ func redactSQL(sqlText string) string {
 			}
 			continue
 		}
-		if c == '\'' || c == '"' {
+		switch {
+		case c == '\'' || c == '"':
 			quote = c
 			b.WriteByte('?')
-			continue
+		case c >= '0' && c <= '9':
+			// 数字字面量也可能是业务标识（手机号、订单号），一并替换。
+			b.WriteByte('?')
+		default:
+			b.WriteByte(c)
 		}
-		b.WriteByte(c)
 	}
 	out := strings.Join(strings.Fields(b.String()), " ")
 	if len(out) > 200 {

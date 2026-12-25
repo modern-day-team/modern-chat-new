@@ -193,6 +193,19 @@ func (c *tableCollector) collectUnion(u *sqlparser.Union) {
 	}
 	collectBranch(u.Left)
 	collectBranch(u.Right)
+	// UNION 顶层的 WITH（CTE）也要处理：
+	// WITH x AS (SELECT * FROM secrets) SELECT ... UNION SELECT ...
+	// 里 CTE 定义体的表既不会被收集，也不会做只读校验。
+	if u.With != nil {
+		for _, cte := range u.With.CTEs {
+			switch sub := cte.Subquery.(type) {
+			case *sqlparser.Select:
+				c.collectSelect(sub)
+			case *sqlparser.Union:
+				c.collectUnion(sub)
+			}
+		}
+	}
 	// UNION 的 ORDER BY 里也能藏子查询。
 	for _, ob := range u.OrderBy {
 		c.collectExpr(ob.Expr)
@@ -263,6 +276,12 @@ func (c *tableCollector) collectExpr(expr sqlparser.Expr) {
 	}
 	_ = sqlparser.Walk(func(node sqlparser.SQLNode) (bool, error) {
 		switch n := node.(type) {
+		case *sqlparser.FuncExpr:
+			// 危险函数（LOAD_FILE / SLEEP / BENCHMARK ...）不查表也能读文件或拖垮库。
+			if dbForbiddenFuncs[strings.ToLower(n.Name.String())] {
+				c.rejected = fmt.Errorf("db.query rejects function %s", n.Name.String())
+				return false, nil
+			}
 		case *sqlparser.Subquery:
 			switch sub := n.Select.(type) {
 			case *sqlparser.Select:
@@ -297,6 +316,14 @@ func (c *tableCollector) collectSelects(groupBy sqlparser.GroupBy, having *sqlpa
 	for _, ob := range orderBy {
 		c.collectExpr(ob.Expr)
 	}
+}
+
+// 危险函数黑名单：这些函数不需要任何表就能读文件或写文件/执行系统命令，
+// 只靠「只读 SELECT」的结构判断挡不住，必须按函数名显式拒绝。
+var dbForbiddenFuncs = map[string]bool{
+	"load_file": true, "sys_exec": true, "sys_eval": true,
+	"benchmark": true, "sleep": true, "get_lock": true, "release_lock": true,
+	"master_pos_wait": true, "source_pos_wait": true,
 }
 
 // parseReadOnlySQL 用真实的 SQL 解析器判断语句是否只读，并提取它引用的所有表。
