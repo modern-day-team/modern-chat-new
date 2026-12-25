@@ -90,8 +90,10 @@ func redactSQL(sqlText string) string {
 		}
 	}
 	out := strings.Join(strings.Fields(b.String()), " ")
-	if len(out) > 200 {
-		out = out[:200] + "..."
+	// 按 rune 截断，避免在多字节 UTF-8 字符中间切断产生非法字节序列
+	// （非法 UTF-8 会让审计落库失败，安全审计被静默丢弃）。
+	if runes := []rune(out); len(runes) > 200 {
+		out = string(runes[:200]) + "..."
 	}
 	return out
 }

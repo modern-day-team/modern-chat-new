@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestDBConfigEffectiveLimits(t *testing.T) {
@@ -234,6 +235,32 @@ func TestRedactSQL(t *testing.T) {
 	}
 	if len(redactSQL("SELECT "+strings.Repeat("a", 300))) > 210 {
 		t.Error("长 SQL 应被截断")
+	}
+}
+
+func TestRedactSQLUTF8Safe(t *testing.T) {
+	long := "SELECT '" + strings.Repeat("中文", 200) + "'"
+	got := redactSQL(long)
+	if strings.Contains(got, "中文") {
+		t.Errorf("字面量应被脱敏: %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Error("脱敏后的 SQL 必须是合法 UTF-8")
+	}
+	long2 := "SELECT " + strings.Repeat("汉", 300)
+	got2 := redactSQL(long2)
+	if !utf8.ValidString(got2) {
+		t.Error("截断后必须是合法 UTF-8")
+	}
+	if len([]rune(got2)) > 210 {
+		t.Errorf("按 rune 截断后过长: %d", len([]rune(got2)))
+	}
+}
+
+func TestStripSQLStringLiteralsBacktick(t *testing.T) {
+	got := stripSQLStringLiterals("SELECT `weird;name` FROM messages")
+	if strings.Contains(got, ";") {
+		t.Errorf("反引号标识符里的分号不应被当成语句分隔符: %q", got)
 	}
 }
 

@@ -327,8 +327,9 @@ func (c *tableCollector) collectSelects(groupBy sqlparser.GroupBy, having *sqlpa
 	}
 }
 
-// stripSQLStringLiterals 把 SQL 里单引号/双引号包裹的字符串内容替换成空串，
-// 用于检测注释符/分号等「结构性」标记：字符串字面量里出现 -- 或 ; 不应被误判。
+// stripSQLStringLiterals 把 SQL 里单引号/双引号字符串字面量与反引号标识符的内容
+// 替换掉，用于检测注释符/分号等「结构性」标记：
+// 字符串字面量或反引号标识符里出现的 -- 或 ; 不应被误判为注释或语句分隔符。
 func stripSQLStringLiterals(sqlText string) string {
 	var b strings.Builder
 	b.Grow(len(sqlText))
@@ -336,7 +337,7 @@ func stripSQLStringLiterals(sqlText string) string {
 	for i := 0; i < len(sqlText); i++ {
 		c := sqlText[i]
 		if quote != 0 {
-			if c == '\\' && i+1 < len(sqlText) {
+			if c == '\\' && quote != '`' && i+1 < len(sqlText) {
 				i++
 				continue
 			}
@@ -346,7 +347,7 @@ func stripSQLStringLiterals(sqlText string) string {
 			}
 			continue
 		}
-		if c == '\'' || c == '"' {
+		if c == '\'' || c == '"' || c == '`' {
 			quote = c
 			b.WriteByte(c)
 			continue
