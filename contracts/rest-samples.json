@@ -13,7 +13,7 @@
   },
   "endpoints": {
     "GET /api/client/version": {
-      "version": "0.17.0",
+      "version": "0.16.0261226",
       "minVersion": "0.10.0",
       "upgradeRequired": false
     },
@@ -122,7 +122,7 @@
         "more": false,
         "lines": []
       },
-      "version": "V0.17.0",
+      "version": "V0.16.0261226",
       "commit": "e5fb7e0",
       "mode": "source",
       "progress": {
