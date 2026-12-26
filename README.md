@@ -77,7 +77,7 @@
 | 层 | 选型 |
 |---|---|
 | 前端 | Vue 3 + Vite + TypeScript + Pinia + Vue Router |
-| UI | **UnoCSS 原子类 + 自研控件层 `components/ui/Ui*`**（15 个组件）+ **Naive UI**（仅认证/找回表单、后台表格与插件声明式节点）；图标为本地内联 SVG。颜色/圆角/字号/动效全部走项目自有 `--td-*`（`assets/tokens.css`）与 `--mc-*` 令牌，插件可直接换肤 |
+| UI | **UnoCSS 原子类 + 自研控件层 `components/ui/Ui*`**（18 个组件，含表格 `UiTable`、分页 `UiPagination`、表单字段壳 `UiFormField`）；**无第三方组件库依赖**（TDesign 与 Naive UI 均已移除）。图标为本地内联 SVG。颜色/圆角/字号/动效全部走项目自有 `--td-*`（`assets/tokens.css`）与 `--mc-*` 令牌，插件可直接换肤 |
 | 大列表 | vue-virtual-scroller（消息流虚拟滚动） |
 | 存储 | 本地磁盘（`DATA_DIR/uploads`）或 **S3 兼容对象存储**（MinIO / AWS S3 / OSS / COS），后台可切 |
 | 实时 | 原生 WebSocket 封装（心跳 25s + 指数退避重连） |

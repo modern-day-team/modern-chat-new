@@ -8,7 +8,7 @@ import { installSingleVideoPlayback } from './composables/singleVideoPlayback'
 import { usePrefsStore } from './stores/prefs'
 
 // 设计令牌（--td-* 现为项目自有，见 assets/tokens.css）+ 全局样式。
-// Naive UI 组件一律在 SFC 内按需 import（不 app.use），按需打包并由 NaiveConfig 提供主题/语言。
+// 不注册任何组件库插件：UI 控件都在 SFC 内按需 import（components/ui/Ui*），无全局开销。
 import './assets/tokens.css'
 import './assets/main.css'
 // 栅格系统：项目组四端共用，本文件是唯一真源（见 docs/frontend/UI设计方案.md §3.6）

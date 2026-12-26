@@ -59,7 +59,7 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 | Layer | Choice | Notes |
 |---|---|---|
 | Frontend | Vue 3 + Vite + TS + Pinia + Vue Router | Fully separated from the backend |
-| UI | **UnoCSS + in-house `components/ui/Ui*` + Naive UI** | 15 `Ui*` controls are the main force (plus 2 settings helpers); the remaining forms, tables and declarative nodes use `naive-ui` (see §2.1); TDesign has been removed |
+| UI | **UnoCSS + in-house `components/ui/Ui*`** | 18 `Ui*` controls cover the whole UI (tables, pagination, form field shell); **no third-party component library** (TDesign removed 2026-12-19, Naive UI removed 2026-12-27); see §2.1 |
 | Icons | local `components/ui/icons.ts` | 24×24 inline SVG icon set (39 icons), no external icon package |
 | Long lists | `vue-virtual-scroller` | Virtual scrolling for message streams |
 | Realtime | Native WebSocket wrapper | Heartbeat + reconnect |
@@ -75,7 +75,7 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 
 ### 2.1 UI choice notes
 
-**Current state: UnoCSS atomic classes + an in-house `Ui*` control layer as the main force, with Naive UI taking the remaining form/table/declarative nodes; TDesign has been fully removed (2026-12-19).**
+**Current state: the whole UI is built from UnoCSS atomic classes plus the in-house `Ui*` control layer. There is no third-party component library; TDesign (2026-12-19) and Naive UI (2026-12-27) have both been fully removed.**
 
 Early on the whole site used `tdesign-vue-next`, but two real problems led to a gradual migration:
 
@@ -90,11 +90,12 @@ The migration landed in two stages:
 | B | Dialog / Popup / Drawer | 11 overlays |
 | C | Select / Slider / Switch / Checkbox / InputNumber / Tooltip | 14 files |
 | D | Remaining components moved to Naive UI: auth/forgot `NForm`/`NFormItem`, admin `NDataTable`/`NPagination` (wrapped as `NaiveTable`), declarative `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` | `tdesign-vue-next` and `tdesign-icons-vue-next` removed; icons replaced by local `components/ui/icons.ts` |
+| E | Drop the library entirely: auth/forgot forms → `UiFormField` + in-house validation, admin tables → `UiTable`/`UiPagination`, declarative nodes → `Ui*` controls | `naive-ui` removed (21 transitive packages); forms, tables, pagination and field shells are all in-house |
 
 **Key constraints**:
 
-- **Colors/radii/font sizes/motion always go through tokens**: `--td-*` is now owned by the project in `assets/tokens.css` (same prefix kept for 600+ existing styles and the plugin `api.theme.apply` contract that only allows `--td-*`), and `--mc-*` holds project-owned font sizes, radii, durations, easing, shadows and materials. Naive UI is aligned to the same palette via `components/common/naiveTheme.ts` (`themeOverrides` + `darkTheme`).
-- **Naive UI is on demand**: no `app.use`; `components/common/NaiveConfig.vue` provides locale/theme only inside auth/admin routes, and the declarative renderer wraps its own asynchronous chunk in `NConfigProvider`, so the chat entry never preloads the component library.
+- **Colors/radii/font sizes/motion always go through tokens**: `--td-*` is now owned by the project in `assets/tokens.css` (same prefix kept for 600+ existing styles and the plugin `api.theme.apply` contract that only allows `--td-*`), and `--mc-*` holds project-owned font sizes, radii, durations, easing, shadows and materials. Controls and pages read the same variables, so there is no longer a second palette to keep in sync.
+- **Controls are imported on demand; no global plugin**: every UI control is a named import inside the SFC (`components/ui/Ui*`), never `app.use`, so the entry bundle carries no component-library runtime.
 - **UnoCSS's `/alpha` modifier does not work on CSS variables**: when a tint is needed, use the `*-soft` / `*-line` steps predefined in `uno.config.ts` with `color-mix`; do not write `bg-success/12`.
 - **In-house buttons must use `border-none`**: `<button>` carries browser default borders and a gray background, which become a "white ring/white block" in dark mode.
 - **Plugin whitelist renderers** (§8.2) live in `components/declarative/`, decoupled from host controls; plugins depend on no concrete component library.
@@ -1109,6 +1110,17 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Contract parity**: all three WS golden samples hash to `726df610…` (2026-12-15 version); desktop `contracts/ws-frames.json` and mobile `test/fixtures/contracts/ws_frames.json` are byte-identical to core.
 - **Capability matrix**: desktop is now Tauri 2 + React 19 + shadcn/ui (Vue 3 fully migrated) with Agent streaming and tool approval; mobile merged the big branch (group admin / favorites / merge-forward / notifications), H5 E2EE uses real WebCrypto (placeholder removed), and QR confirmation supports camera scanning; all three clients converge on the core #181–#184 E2EE retry and pending semantics (see the Client Integration Guide).
 - **Auto merge**: all three repos use "branch + PR → CI/AI review green → native auto-merge squash"; AI never approves or merges manually.
+
+### 13.49 Removing Naive UI from the web app: a fully in-house UI layer (2026-12-27)
+
+- **Background**: 13.47 only swapped one dependency for another — `NForm`/`NDataTable`/`NConfigProvider` still meant a second design system: 134 lines in `naiveTheme.ts` hand-aligned to `--td-*`, and a `:deep(.n-form-item-feedback-wrapper)` height hack in `AuthView`. Changing a token did not propagate. It also contradicted the project rule "extend `components/ui/Ui*` rather than add a component library".
+- **Batch 1 · declarative renderer** (`components/declarative/`): `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` → `UiButton`/`UiInput`/`UiCheckbox`/`UiSwitch`/native `hr`/`UiSelect`; the `textarea` node became a native element with `.mc-dtextarea`; `DeclarativeSelect.vue` was deleted (it only existed to lazily load `NSelect` with a native fallback); the render root no longer wraps `NConfigProvider`, so the module no longer depends on prefs or locale bundles.
+- **Batch 2 · auth & forgot password**: `NForm`/`NFormItem` → native `<form>` + new `UiFormField` (a field shell that only renders the control and the error line; the caller owns the error string and the shell passes `invalid` through a scoped slot). Rules became a `validators` map matching the old behavior (validate one field on blur, all on submit, clear resolved errors as values change, reset on mode/step switch). `UiInput` gained a `blur` event (an empty value never fires `change`). Neither page wraps `NaiveConfig` anymore.
+- **Batch 3 · admin tables**: new `UiTable` (native `table`, `table-layout: fixed`, column widths via `colgroup`, a generic SFC `generic="T extends object"` so callers get their real row type) and `UiPagination` (first and last page always visible, one neighbour on each side, gaps collapsed, at most 7 cells; page size switched with `UiSelect`). The contract matches `NaiveTable` (`colKey/title/width`, named slots, `pagination` + `page-change`, `row-click`, `#empty`), so the five admin tables needed no template rewrite; header/hover/tabular-number styling moved from `.n-data-table` selectors into the component itself.
+- **Removed**: the `naive-ui` dependency (21 transitive packages), `NaiveConfig.vue`, `naiveTheme.ts`, `naiveTheme.test.ts`, `NaiveTable.vue`.
+- **Measured** (`npm run build`, compared with the batch-2 output): the `AdminView` chunk went from 579.82 kB to **106.00 kB** (gzip 154.64 → **24.35 kB**); total output from 1633.2 kB to **1171.2 kB**, gzip 503.8 → **377.5 kB** (-126.3 kB). The chat entry is unaffected (the library had already been pushed into lazy routes).
+- **Verification**: `vue-tsc --build` passes; `oxlint`/`eslint` clean; Vitest 398 cases (including the new `UiTable.test.ts` with 6 cases covering both cell paths, empty state, loading state, page events and row clicks); the bundle no longer contains `n-data-table`/`n-form-item`/`n-pagination`.
+- **Rollback**: the three batches are separate commits and can be reverted independently; `UiTable` keeps the full `NaiveTable` contract, so reverting one batch does not affect the others.
 
 ## 14. Refactoring roadmap and phase log (from 2026-12-21)
 

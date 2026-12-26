@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from '@/components/ui/feedback'
-import NaiveTable from '@/components/ui/NaiveTable.vue'
+import UiTable from '@/components/ui/UiTable.vue'
 
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDrawer from '@/components/ui/UiDrawer.vue'
@@ -36,7 +36,7 @@ const loading = ref(false)
 const groups = ref<AdminGroupRow[]>([])
 const pagination = ref({ current: 1, pageSize: 20, total: 0 })
 
-// 列定义保持宽松结构（NaiveTable 封装按 colKey 渲染插槽），与后台其它表格一致
+// 列定义保持宽松结构（UiTable 封装按 colKey 渲染插槽），与后台其它表格一致
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const columns = computed<any[]>(() => [
   { colKey: 'name', title: t('admin.groupColName') },
@@ -76,7 +76,7 @@ function onPageChange(info: { current: number; pageSize: number }) {
   void fetchGroups()
 }
 
-// NaiveTable 的 row-click 回调为 { row, event, index }（保持原 TDesign 语义），
+// UiTable 的 row-click 回调为 { row, event, index }（保持原 TDesign 语义），
 // 这里只取 row，再窄化为群列表行类型
 function onRowClick(ctx: { row: unknown }) {
   openGroup(ctx.row as AdminGroupRow)
@@ -218,7 +218,7 @@ onMounted(() => {
       <span class="mc-groups__total">{{ t('admin.groupTotal', { n: pagination.total }) }}</span>
     </div>
 
-    <NaiveTable
+    <UiTable
       row-key="id"
       :data="groups"
       :columns="columns"
@@ -247,7 +247,7 @@ onMounted(() => {
       <template #empty>
         <div class="mc-groups__empty">{{ t('admin.groupEmpty') }}</div>
       </template>
-    </NaiveTable>
+    </UiTable>
 
     <UiDrawer v-model:visible="detailVisible" :header="drawerHeader" size="min(680px, 94vw)">
       <div v-if="detailLoading && !detail" class="mc-groups__loading">

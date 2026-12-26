@@ -18,7 +18,7 @@
 | 路由 | Vue Router | ^5.3.1 |
 | 国际化 | vue-i18n | ^11.4.16 |
 | 样式 | **UnoCSS** | ^66（原子类，颜色映射 `--td-*` / `--mc-*` 变量） |
-| 组件 | **`components/ui/Ui*`（自研）+ Naive UI** | 主力为自研 `Ui*`；残余的认证/找回表单（`NForm`/`NFormItem`）、后台表格（`NDataTable`/`NPagination`，封装为 `NaiveTable`）与声明式节点用 `naive-ui`（^2.45.3）；TDesign 已移除 |
+| 组件 | **`components/ui/Ui*`（自研）** | 18 个 `Ui*` 控件覆盖全部界面（含表单字段壳 `UiFormField`、表格 `UiTable`、分页 `UiPagination`）；**无第三方组件库依赖**：TDesign（2026-12-19）与 Naive UI（2026-12-27）均已移除 |
 | 图标 | 本地 `components/ui/icons.ts` | 项目内联 SVG 图标集（39 个，无外部依赖） |
 | 大列表 | vue-virtual-scroller | ^3.0.5 |
 
@@ -31,7 +31,7 @@
 
 ```
 web/src/
-├── main.ts                 # 应用装配：pinia / i18n / router；不全局注册 Naive UI（见 §7）
+├── main.ts                 # 应用装配：pinia / i18n / router；不注册任何组件库插件（见 §7）
 ├── App.vue                 # 根组件：RouterView + 全局样式
 ├── core/
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
@@ -83,13 +83,14 @@ web/src/
 │   │                       # AgentManagerDialog / AgentApprovalDialog / UploadProgressStack
 │   ├── common/             # AuthScene（认证页背景场景）/ AvatarBadge（头像统一入口）/ QuickPrefs /
 │   │                       # AppBackgroundPicker（全站页面背景）/ PaneResizer / ContextMenu /
-│   │                       # ImageLightbox / NaiveConfig + naiveTheme（认证与后台 Naive 配置/主题覆盖）
+│   │                       # ImageLightbox
 │   ├── call/               # CallOverlay（WebRTC 通话浮层）+ logic.ts
 │   ├── admin/              # OwnerTransferPanel
 │   ├── ui/                 # 自研控件层（见 §8.1）：UiButton / UiInput / UiTag / UiBadge /
 │   │                       # UiSelect / UiSlider / UiSwitch / UiCheckbox / UiInputNumber /
 │   │                       # UiTooltip / UiPopup / UiDialog / UiDialogHost / UiDrawer / UiMessageHost
-│   │                       # + SettingsRow / SettingsSegmented 辅助组件 + NaiveTable / icons（Naive 表格封装 / 本地图标集）
+│   │                       # + SettingsRow / SettingsSegmented 辅助组件 + UiFormField / UiTable / UiPagination
+│   │                       # + icons（本地图标集）
 │   └── declarative/        # 插件声明式 UI 渲染器（22 个白名单组件，含 markdown 解析器）
 ├── views/                  # auth（Auth/Forgot/QrConfirm/SsoCallback/Maintenance）/ chat（ChatLayout/Join/
 │                           # PluginPage/ServerPluginPage）/ settings / legal / admin
@@ -205,7 +206,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 **国际化**：`i18n/index.ts` 默认跟随浏览器语言（`zh` 开头 → 中文，其余英文），选择写入 `localStorage.mc_lang`。新增文案必须在 `zh-CN.ts` 与 `en-US.ts` **同时**加键。服务端返回的中文错误由 `i18n/errors.ts` 映射为英文，未收录的原样透传。
 
-**主题**：`stores/prefs.ts` 以 `:root[theme-mode="dark"|"light"]` 驱动项目自有 `--td-*` 令牌（`assets/tokens.css`），Naive UI 组件由 `NaiveConfig.vue` 同步切换 `darkTheme` 与 `themeOverrides`；三态：跟随系统 / 亮 / 暗。`index.html` 的内联脚本在样式生效前预置主题与背景色，**避免首屏闪白 / 闪蓝**。
+**主题**：`stores/prefs.ts` 以 `:root[theme-mode="dark"|"light"]` 驱动项目自有 `--td-*` 令牌（`assets/tokens.css`），全部控件与页面读同一套变量，切换即全局生效；三态：跟随系统 / 亮 / 暗。`index.html` 的内联脚本在样式生效前预置主题与背景色，**避免首屏闪白 / 闪蓝**。
 
 **颜色规范**：一律用令牌，不写死色值。
 
@@ -218,12 +219,11 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 | 主题 | 做法 | 现状 |
 |---|---|---|
-| 组件体积 | 自研 `Ui*` 为主力，残余表单/表格/声明式节点使用 Naive UI；**不写 `app.use(naive)`**，组件在 SFC 内按需具名 import。`NConfigProvider`/语言/主题只在认证、后台路由的 `NaiveConfig` 与声明式渲染器的异步 chunk 内；`DeclarativeSelect.vue` 挂载时动态 `import('naive-ui')` 取 `NSelect`，加载失败回退原生 `select`；`VideoPlayer`（视频消息）、`MergeForwardCard`（合并转发）、`ImageLightbox`（点开大图）改为 `defineAsyncComponent`，登录页 `qrcode` 编码库改为点「扫码登录」时动态 import；插件宿主 `usePluginHost` 改为 `pluginHostLazy` 按需加载（先查 active 清单，无启用插件完全不下载宿主 chunk；插件消息经 `whenPluginHost()` 等待宿主就绪，不再永久标记失败）；插件消息的 `DeclarativeNodes` 也改为 `defineAsyncComponent`，只有渲染成功的插件消息才加载（含 Naive 控件与 markdown 解析器） | 组件库不占聊天首屏；`Select`、视频、合并转发、灯箱、二维码库、插件宿主、声明式渲染器均按需；生产构建实测见 §9 |
+| 组件体积 | 全部控件为自研 `Ui*`，**无组件库运行时**，在 SFC 内按需具名 import；`VideoPlayer`（视频消息）、`MergeForwardCard`（合并转发）、`ImageLightbox`（点开大图）改为 `defineAsyncComponent`，登录页 `qrcode` 编码库改为点「扫码登录」时动态 import；插件宿主 `usePluginHost` 改为 `pluginHostLazy` 按需加载（先查 active 清单，无启用插件完全不下载宿主 chunk；插件消息经 `whenPluginHost()` 等待宿主就绪，不再永久标记失败）；插件消息的 `DeclarativeNodes` 也改为 `defineAsyncComponent`，只有渲染成功的插件消息才加载（含 Ui* 控件与 markdown 解析器） | 无组件库代码；`Select`、视频、合并转发、灯箱、二维码库、插件宿主、声明式渲染器均按需；生产构建实测见 §9 |
 | E2EE 密码学 | `stores/e2ee.ts` 只静态引入编码与消息信封；X25519 身份密钥、会话密钥包装模块在首次创建/解锁/收发密文时动态 `import()`，未启用 E2EE 的用户不下载加密库 | `conversations` chunk gzip **20.86 → 10.46 KB**；`ed25519` chunk **9.77 KB gzip** 仅在 E2EE 操作时加载 |
 | 聊天低频弹窗 | `E2EEPanel`、`AgentManagerDialog`、`AgentApprovalDialog`、`AddFriendDialog` 改为 `defineAsyncComponent`，并只在可见 / 打开时通过 `v-if` 挂载；未触发前对应 chunk 不进入首屏请求 | 聊天路由 JS gzip **33.14 → 29.25 KB**、CSS gzip **7.96 → 7.23 KB**；四个弹窗各自成为独立 chunk（E2EE 1.45 KB、Agent 管理 2.92 KB、审批 0.97 KB、加好友 1.65 KB gzip） |
-| 入口依赖 | `App.vue` 不再静态 import 会话状态机（`stores/conversations`）：标签页未读角标改由 `stores/badge` 承接，会话 store 加载后就地同步总数。`NaiveConfig` 只下沉到认证/后台视图，聊天/落地页入口不预加载 Naive UI | 登录/首页少下 `conversations` chunk（gzip **-17.9 KB**）；聊天入口零组件库代码（入口 `index` 5.35 KB gzip）；登录页扫码库按需（gzip **-8.6 KB**） |
+| 入口依赖 | `App.vue` 不再静态 import 会话状态机（`stores/conversations`）：标签页未读角标改由 `stores/badge` 承接，会话 store 加载后就地同步总数。聊天与落地页入口不再包含任何组件库代码 | 登录/首页少下 `conversations` chunk（gzip **-17.9 KB**）；入口 `index` chunk 5.35 KB gzip；登录页扫码库按需（gzip **-8.6 KB**） |
 | 插件宿主 | 聊天引导只拉 active 清单（小接口），**没有启用插件时完全不下载** `usePluginHost`（gzip 11.3 KB）；有插件、打开插件管理抽屉或插件页面时才动态 import，插件消息渲染经 `whenPluginHost()` 等待宿主就绪。「无启用插件」负结果缓存 30 秒，避免切会话/插件消息渲染反复拉清单；插件抽屉 force=true 绕过负缓存 | 无插件站点聊天首开少 **11.3 KB gzip**；无插件时不会反复请求 active 清单；插件功能不回归 |
-| 组件库主题/语言 | `naiveTheme.ts` 按当前语言选择 `zhCN`/`enUS` 并映射亮暗 `themeOverrides`/`darkTheme`；由 `NaiveConfig.vue`（认证/后台路由）与声明式渲染器的异步 chunk 各自提供，入口不加载组件库配置 | 入口零组件库 locale/主题成本；主题色与 `--td-*` 令牌同源 |
 | 轮询与首屏请求 | `/api/site` 每 30 秒带 `If-None-Match`，304 时保留内存 config 与对象引用；登录/注册响应已带回 user，进入聊天页不再重复 `/api/me`；插件宿主与列表并行加载，仍等宿主就绪再绑帧监听 | 聊天首屏少 1 RTT；配置未变零响应体、零订阅重算 |
 | 分包 | `manualChunks` 只固定框架核心为 `vendor`；后台页按路由分包，不进首屏 | 首屏 **14 请求 / 269.0 KB**（gzip **90.7 KB**，2026-12-14 实测；初版基线 gzip 133.0 KB）；聊天路由 chunk **29.25 KB gzip**（拆分 E2EE / Agent / 加好友弹窗前 33.14 KB）；登录页扫码库 **8.6 KB gzip**、插件宿主 **11.3 KB gzip**、声明式渲染器 **6.8 KB gzip** 均按需 |
 | 传输压缩 | 构建生成 `.gz` / `.br`，nginx `gzip_static on` 优先发预压缩文件 | 首屏 **269.0 KB → 90.7 KB gzip**（-66.3%） |
@@ -245,10 +245,10 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - 会话列表加了 `content-visibility: auto` 会让 `scrollHeight` 从估算值跳到实测值（滚动条"跳一下"），**已回退**；
 - dev 环境测出的 112 MB 堆 / 55 MB 传输是 DevTools + 未压缩模块造成的假象，生产首屏是 269.0 KB（gzip 90.7 KB），**结论必须基于 `vite preview`**。
 
-> **Naive UI 使用约定**：
-> - 表单统一 `NForm`（`:model` + `:rules`）+ `NFormItem`（`path`），校验走 `validate()`（失败 reject）；确认密码等跨字段规则用 `validator` 返回 `Error`；
-> - 后台表格走 `components/ui/NaiveTable.vue`（`NDataTable` + `NPagination`），沿用 `colKey` 列定义与具名插槽，不要在业务里直接散写 `NDataTable`；
-> - Naive 组件只在需要它的路由/异步 chunk 内出现，由 `NaiveConfig.vue` 或 `NConfigProvider` 提供语言与明暗主题；
+> **Ui* 使用约定**：
+> - 表单校验不引入引擎：错误字符串由调用方持有（`errors` + `validators` 映射），字段用 `UiFormField` 包裹，经作用域插槽把 `invalid` 透给控件（红边框）；失焦校验单字段、提交校验全部；
+> - 后台表格走 `components/ui/UiTable.vue`（原生 table + `UiPagination`），沿用 `colKey` 列定义与具名插槽，不要在业务里直接散写 `<table>`；
+> - 控件全部在 SFC 内具名 import，**不 `app.use` 任何组件库**（项目已无第三方组件库依赖）；
 > - 自研 `UiDrawer` / `UiDialog` / `UiPopup` 仍以 `visible` prop 控制，必须写 `v-model:visible="xxx"`，裸 `v-model` 不会生效。
 
 ---
@@ -266,13 +266,13 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 ### 8.1 UI 组件层（UnoCSS + Ui*）
 
-**背景**：早期全部依赖 TDesign，体积大且样式不可控。现改为**自研控件 + UnoCSS 原子类为主 + Naive UI 承接残余表单/表格/声明式节点**，TDesign 已完整移除（2026-12-19）；设计令牌 `--td-*` 由 `assets/tokens.css` 项目自有维护，图标为本地 `components/ui/icons.ts`。
+**背景**：早期全部依赖 TDesign，体积大且样式不可控。现为**自研控件 + UnoCSS 原子类**的完整闭环——表单、表格、分页、声明式节点全部自有，**无第三方组件库依赖**（TDesign 2026-12-19、Naive UI 2026-12-27 相继移除）；设计令牌 `--td-*` 由 `assets/tokens.css` 项目自有维护，图标为本地 `components/ui/icons.ts`。
 
 | 层 | 位置 | 说明 |
 |---|---|---|
 | 设计令牌 | `assets/tokens.css` + `assets/main.css` | `--td-*` 亮/暗两套完整色板由项目自有维护；`--mc-*` 定义字号 7 档 / 圆角 4 档 / 时长 3 档 / 缓动 3 条（含 spring）/ 阴影 3 档 / 浮层材质 |
 | 原子类 | `uno.config.ts` | 颜色**全部映射到 `--td-*` / `--mc-*`**，亮暗自动跟随；圆角映射 `--mc-radius-*`（避免与 uno 内置 8px 打架） |
-| 控件 | `components/ui/` + `naive-ui` | 15 个自研 `Ui*` 组件 + 2 个设置辅助组件 + `NaiveTable` + `icons`；残余表单/表格/声明式节点用 Naive UI，主题覆盖见 `components/common/naiveTheme.ts` |
+| 控件 | `components/ui/` | 18 个自研 `Ui*` 组件 + 2 个设置辅助组件 + `icons`；含表单字段壳 `UiFormField`、表格 `UiTable`、分页 `UiPagination`，无任何组件库依赖 |
 
 ```
 UiButton  UiInput  UiTag  UiBadge  UiSelect  UiSlider  UiSwitch
@@ -462,12 +462,13 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - 消息图片容器固定 4:3（`aspect-ratio: 4/3`，宽 `min(240px, 62vw)`），`object-fit: contain` 完整显示画面；**不再用 `min-height: 80px` 加自然高度**，否则图片到达时会把虚拟列表整段撑高。同理视频固定 16:9、贴纸固定 120×120。
 
 **代码分割 / Tree Shaking**：
-- 主 web：10 条路由全部 `() => import()`；框架核心固定 `vendor`；本地图标 `components/ui/icons.ts` 随引用它的路由/异步 chunk 打包；Naive UI 组件随引用它的认证/后台路由与声明式异步 chunk 分包（聊天入口不加载组件库）。
+- 主 web：10 条路由全部 `() => import()`；框架核心固定 `vendor`；本地图标 `components/ui/icons.ts` 随引用它的路由/异步 chunk 打包；**无组件库分包**（项目已不依赖任何组件库）。
 - 2026-12-14 首屏优化：`App.vue` 不再静态引入会话状态机（未读角标改走轻量 `stores/badge`，少下 `conversations` chunk gzip 17.9 KB）；组件库文案/主题不再进入入口（现由 `NaiveConfig` 在认证/后台路由内提供 `zhCN`/`enUS` 与明暗覆盖）；侧栏搜索结果用语义化 `button`；`VideoPlayer`/`MergeForwardCard`/`ImageLightbox` 改为异步组件，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主改为 `pluginHostLazy`（无启用插件不下载，gzip 11.3 KB）；插件消息的 `DeclarativeNodes` 改为异步组件（仅插件消息渲染时加载，gzip 6.8 KB）。首屏 14 请求、gzip 133.0→90.7 KB（-31.8%）。
 - 2026-12-16 聊天低频弹窗继续拆分：`E2EEPanel`、`AgentManagerDialog`、`AgentApprovalDialog`、`AddFriendDialog` 改用异步组件并只在打开时挂载；聊天路由 JS gzip 33.14→29.25 KB、CSS gzip 7.96→7.23 KB。Agent 管理与审批不在首屏时为 Agent 付费，端侧 E2EE 面板也只在用户点开设置后加载。
 - 2026-12-16 消息流 item 继续收敛：`DisplayItemBuilder` 复用日期与消息项对象，单条新消息不再新建 800+ 个 `DisplayItem`；稳定引用让 `DynamicScroller` 只处理真正变化的末条消息，避免全量 item 失效。
 - 2026-12-16 会话侧栏拆热路径：排序缓存移入 `stores/conversations`，WS 消息只把当前会话移动到正确位置；`ConversationRow` 隔离行内草稿、presence、预览与未读更新。侧栏不再在每次消息到达时对整表 `sort` + 重渲所有行。
 - 2026-12-16 断线补齐收敛写入：`collectBackfillMessages` 先收集最多 10 页，`catchUp` 最后只合并一次；网络仍串行，但本地排序、索引与渲染从 10 次降为 1 次。
+- 2026-12-27 移除 Naive UI，UI 层完全自有：声明式节点改用 `Ui*`、认证/找回表单改用 `UiFormField` + 自研校验（`UiInput` 补 `blur`）、后台五张表格改用新增的 `UiTable`/`UiPagination`（泛型 SFC，保留 `colKey`/插槽/分页/行点击契约）；删掉 `naive-ui` 与 `NaiveConfig`/`naiveTheme`/`NaiveTable`。生产构建实测：`AdminView` chunk 579.82 kB → **106.00 kB**（gzip 154.64 → **24.35 kB**），全站产物 gzip 503.8 → **377.5 kB**；产品细节见《设计文档》§13.49。
 - 插件声明式渲染器的 `Select` 原先经 `MessageRow` 静态引入被拉进聊天首屏，现由 `DeclarativeSelect.vue` 挂载时动态 `import('naive-ui/es/select')` 取 `NSelect`，仅插件渲染 `select` 节点时加载，加载失败回退原生 `select`；首屏不再为罕见插件控件买单。
 - 2026-12-19 UI 组件库迁移：TDesign 全量移除（`tdesign-vue-next` / `tdesign-icons-vue-next`），改用 Naive UI（2.45.3）；`--td-*` 令牌由 `assets/tokens.css` 项目自有维护；图标改本地内联 SVG。生产构建实测：入口 `index` 5.35 KB gzip、`AuthView` 4.47 KB、`AdminView` 59.96 KB、声明式渲染器 8.06 KB、Naive 主题/配置共享 chunk 21.04 KB gzip（仅认证/后台/声明式加载），聊天入口不下载组件库；Vitest 33 文件 309 用例、`vue-tsc`、`oxlint`、`eslint`、`build` 全部通过。
 - 官网：三个页面改路由懒加载；`marked` 动态 import 并模块级缓存；页面 CSS（home/docs/market）由各自 View import，首屏 CSS 只留令牌/基础/外壳。取消被抬高的 `chunkSizeWarningLimit: 900`，让大包重新暴露。

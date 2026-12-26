@@ -6,6 +6,18 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
+## [Unreleased]
+
+### Refactored
+
+**Naive UI removed from the web app; the UI layer is fully in-house**: UI controls used to live in two worlds — the in-house `components/ui/Ui*` set and the remaining Naive UI pieces (forms, tables, declarative nodes) — and the latter needed `naiveTheme.ts` to hand-align with `--td-*` tokens, so token changes never propagated
+- **Declarative UI renderer** (plugin panels/message cards): buttons, inputs, selects, checkboxes, switches and dividers now use `Ui*` controls, multiline input became a native element; the `DeclarativeSelect` wrapper that lazily loaded `NSelect` was deleted, and the render root no longer wraps `NConfigProvider`
+- **Login/register/forgot password**: forms now use a native `<form>` plus the new `UiFormField` (a field shell that only renders the control and the error line) with an in-house `validators` map matching the old rules (validate one field on blur, all on submit, clear resolved errors as values change); `UiInput` gained a `blur` event
+- **Admin tables**: new `UiTable` (native table + generic SFC, keeping the `colKey`/`title`/`width`/named-slot/`row-click`/`#empty` contract) and `UiPagination` (first and last page always visible, one neighbour each side, at most 7 cells); the five user/plugin/server-plugin/audit/group tables needed no template rewrite
+- **Removed**: the `naive-ui` dependency (21 transitive packages), `NaiveConfig.vue`, `naiveTheme.ts` and `NaiveTable.vue`; the admin `AdminView` chunk drops from **154.6 to 24.4 KB gzip**, total output gzip **503.8 → 377.5 KB**
+
+---
+
 ## [0.16.0261226] 2026-12-26
 
 ### Fixed

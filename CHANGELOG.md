@@ -6,6 +6,18 @@
 
 ---
 
+## [未发布]
+
+### 重构
+
+**Web 端移除 Naive UI，UI 层完全自有**：UI 控件此前分两套——自研 `components/ui/Ui*` 与 Naive UI 残余（表单/表格/声明式节点），后者需要 `naiveTheme.ts` 手工对齐 `--td-*` 令牌，改令牌时不会自动跟随
+- **声明式 UI 渲染器**（插件面板/消息卡片）：按钮、输入、选择、复选、开关、分隔线改用 `Ui*` 控件，多行输入改原生元素；删除按需加载 `NSelect` 的 `DeclarativeSelect` 包装，渲染出口不再包 `NConfigProvider`
+- **登录/注册/找回密码**：表单改用原生 `<form>` + 新增 `UiFormField`（字段壳只管控件与错误文案）+ 自研 `validators` 校验，行为对齐旧规则（失焦校验单字段、提交校验全部、值变化清除已解决错误）；`UiInput` 新增 `blur` 事件
+- **后台表格**：新增 `UiTable`（原生 table + 泛型 SFC，保留 `colKey`/`title`/`width`/具名插槽/`row-click`/`#empty` 契约）与 `UiPagination`（首尾恒在、当前页两侧各 1、最多 7 格）；用户/插件/服务端插件/审计/群组五张表零模板改写
+- **移除**：`naive-ui` 依赖（21 个传递包）、`NaiveConfig.vue`、`naiveTheme.ts`、`NaiveTable.vue`；后台 `AdminView` chunk gzip **154.6 → 24.4 KB**，全站产物 gzip **503.8 → 377.5 KB**
+
+---
+
 ## [0.16.0261226] 2026-12-26
 
 ### 修复
