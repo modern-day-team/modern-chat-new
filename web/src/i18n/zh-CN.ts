@@ -15,6 +15,9 @@ export default {
     loading: '加载中…',
     close: '关闭',
     refresh: '刷新',
+    perPage: '条/页',
+    prevPage: '上一页',
+    nextPage: '下一页',
   },
   upload: {
     directFailed: '直传对象存储失败，且当前未开启服务器中转',

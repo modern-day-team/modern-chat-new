@@ -14,7 +14,7 @@ All colors, type sizes, radii, spacing and motion values are defined as CSS cust
 
 ## Component feel
 
-Buttons, inputs, dialogs and popovers are built as in-house `Ui*` controls; Naive UI is used only for the remaining auth/forgot forms, admin tables and plugin declarative nodes. Self-built buttons must set `border-none` to avoid white rings in dark mode.
+Buttons, inputs, dialogs, popovers, tables, pagination and form field shells are all in-house `Ui*` controls; there is **no third-party component library** (TDesign and Naive UI both removed). Self-built buttons must set `border-none` to avoid white rings in dark mode.
 
 ## Known constraints
 

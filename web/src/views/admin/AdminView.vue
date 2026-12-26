@@ -11,7 +11,7 @@ import UiTag from '@/components/ui/UiTag.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
-import NaiveTable from '@/components/ui/NaiveTable.vue'
+import UiTable from '@/components/ui/UiTable.vue'
 import {
   ArrowLeftIcon,
   ChatIcon,
@@ -28,7 +28,6 @@ import {
 } from '@/components/ui/icons'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
-import NaiveConfig from '@/components/common/NaiveConfig.vue'
 import AdminGroupsPanel from '@/views/admin/AdminGroupsPanel.vue'
 import { ApiError } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -1123,7 +1122,7 @@ const detailEditing = ref(false)
 const detailSaving = ref(false)
 const detailForm = reactive({ nickname: '', email: '' })
 
-// 列定义保持宽松结构（NaiveTable 封装按 colKey 渲染插槽），避免表格泛型递归过深
+// 列定义保持宽松结构（UiTable 封装按 colKey 渲染插槽），避免表格泛型递归过深
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const columns = ref<any[]>([])
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1673,7 +1672,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
 <template>
   <div class="mc-admin">
-  <NaiveConfig>
   <OwnerTransferPanel />
     <header class="mc-admin__header">
       <div class="mc-admin__brand">
@@ -1817,7 +1815,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </UiButton>
         </div>
 
-        <NaiveTable
+        <UiTable
           row-key="id"
           :data="users"
           :columns="columns"
@@ -1891,7 +1889,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </UiButton>
             </div>
           </template>
-        </NaiveTable>
+        </UiTable>
       </div>
 
       <!-- 群聊管理：面板组件自加载群列表，switchTab 不需要额外拉取 -->
@@ -1901,7 +1899,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
       <div v-if="tab === 'plugins'" class="mc-admin__panel" role="tabpanel">
         <p class="mc-admin__hint">{{ t('admin.pluginHint') }}</p>
-        <NaiveTable
+        <UiTable
           row-key="name"
           :data="plugins"
           :columns="pluginColumns"
@@ -1943,7 +1941,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </UiButton>
             </div>
           </template>
-        </NaiveTable>
+        </UiTable>
       </div>
 
       <!-- 服务端插件：管理员安装 manifest，为全站提供页面与静态接口 -->
@@ -1982,7 +1980,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           </UiButton>
         </div>
 
-        <NaiveTable
+        <UiTable
           row-key="id"
           :data="serverPlugins"
           :columns="serverPluginColumns"
@@ -2017,12 +2015,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
               </UiButton>
             </div>
           </template>
-        </NaiveTable>
+        </UiTable>
       </div>
 
       <div v-if="tab === 'audits'" class="mc-admin__panel" role="tabpanel">
         <p class="mc-admin__hint text-placeholder">{{ t('admin.auditHint') }}</p>
-        <NaiveTable
+        <UiTable
           row-key="id"
           :data="audits"
           :columns="auditColumns"
@@ -2050,7 +2048,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
           <template #ip="{ row }">
             <span class="text-placeholder num">{{ row.ip || '—' }}</span>
           </template>
-        </NaiveTable>
+        </UiTable>
       </div>
 
       <div v-if="tab === 'invites'" class="mc-admin__panel" role="tabpanel">
@@ -2872,7 +2870,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
       </div>
       <p v-else class="text-placeholder">{{ t('admin.detailEmpty') }}</p>
     </UiDialog>
-  </NaiveConfig>
   </div>
 </template>
 
@@ -3262,43 +3259,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-
-/* 表头回归数据本身：无色带、12px 常规灰字 */
-.mc-admin :deep(.n-data-table th) {
-  background: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-secondary);
-  font-weight: 500;
-  font-size: 12px;
-  letter-spacing: 0.02em;
-  border-bottom: 1px solid var(--mc-hairline);
-}
-
-
-.mc-admin :deep(.n-data-table th:first-child) {
-  border-top-left-radius: var(--mc-radius-sm);
-}
-
-
-.mc-admin :deep(.n-data-table th:last-child) {
-  border-top-right-radius: var(--mc-radius-sm);
-}
-
-
-.mc-admin :deep(.n-data-table td) {
-  font-variant-numeric: tabular-nums;
-  border-bottom-color: var(--mc-hairline);
-}
-
-
-.mc-admin :deep(.n-data-table-tr:hover td) {
-  background: var(--td-bg-color-container-hover);
-}
-
-
-.mc-admin :deep(.n-pagination) {
-  margin-top: 12px;
 }
 
 

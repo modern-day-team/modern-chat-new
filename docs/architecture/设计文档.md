@@ -61,7 +61,7 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 前端 | Vue 3 + Vite + TS + Pinia + Vue Router | 前后端完全分离 |
-| UI | **UnoCSS + 自研 `components/ui/Ui*` + Naive UI** | 15 个自研 `Ui*` 控件为主力（另有 2 个设置类辅助组件）；残余的表单/表格/声明式节点用 `naive-ui`（见 §2.1），TDesign 已移除 |
+| UI | **UnoCSS + 自研 `components/ui/Ui*`** | 18 个自研 `Ui*` 控件覆盖全部界面（含表格、分页、表单字段壳，另有 2 个设置类辅助组件）；无第三方组件库依赖（TDesign 2026-12-19 移除，Naive UI 2026-12-27 移除），见 §2.1 |
 | 图标 | 本地 `components/ui/icons.ts` | 24×24 内联 SVG 图标集（39 个），不再依赖外部图标包 |
 | 大列表 | `vue-virtual-scroller` | 消息流虚拟滚动 |
 | 实时 | 原生 WebSocket 封装 | 心跳 + 重连 |
@@ -77,14 +77,14 @@
 
 ### 2.1 UI 方案说明
 
-**现状：UnoCSS 原子类 + 自研 `Ui*` 控件层为主，Naive UI 接管残余的表单/表格/声明式节点；TDesign 已彻底移除（2026-12-19）。**
+**现状：全站 UI 由 UnoCSS 原子类 + 自研 `Ui*` 控件层构成，无任何第三方组件库依赖。TDesign（2026-12-19）与 Naive UI（2026-12-27）均已彻底移除。**
 
 早期全站使用 `tdesign-vue-next`，但遇到两个实际问题，因此逐步迁移：
 
 1. **样式不可控**：改一个按钮的高度/圆角要覆盖多层 TDesign 内部选择器，且升级时容易失效。
 2. **体积**：TDesign 全量引入时 chunk 达 1,371 kB。
 
-迁移分两阶段完成：
+迁移分多批完成（A–D 去 TDesign，E 去 Naive UI）：
 
 | 阶段 | 替换内容 | 结果 |
 |---|---|---|
@@ -92,11 +92,12 @@
 | B | Dialog / Popup / Drawer | 11 处浮层 |
 | C | Select / Slider / Switch / Checkbox / InputNumber / Tooltip | 14 个文件 |
 | D | 残余组件迁到 Naive UI：认证/找回页 `NForm`/`NFormItem`、后台 `NDataTable`/`NPagination`（封装为 `NaiveTable`）、声明式节点 `NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` | 移除 `tdesign-vue-next` 与 `tdesign-icons-vue-next`；图标改为本地 `components/ui/icons.ts` |
+| E | 去组件库最后一公里：认证/找回表单 → `UiFormField` + 自研校验、后台表格 → `UiTable`/`UiPagination`、声明式节点 → `Ui*` 控件 | 移除 `naive-ui`（21 个传递依赖）；表单、表格、分页、字段壳全部自有 |
 
 **关键约束**：
 
-- **颜色/圆角/字号/动效一律走令牌**：`--td-*` 由项目自有的 `assets/tokens.css` 维护（沿用旧前缀，兼容 600+ 处存量样式与插件 `api.theme.apply` 只放行 `--td-*` 的契约），`--mc-*` 是项目自建的字号、圆角、时长、缓动、阴影、材质；Naive UI 的配色由 `components/common/naiveTheme.ts`（`themeOverrides` + `darkTheme`）对齐同一色板。
-- **Naive UI 按需使用**：不 `app.use`；`components/common/NaiveConfig.vue` 只在认证/后台路由提供语言与主题，声明式渲染器在自身异步 chunk 内包一层 `NConfigProvider`，确保聊天首屏入口不预加载组件库。
+- **颜色/圆角/字号/动效一律走令牌**：`--td-*` 由项目自有的 `assets/tokens.css` 维护（沿用旧前缀，兼容 600+ 处存量样式与插件 `api.theme.apply` 只放行 `--td-*` 的契约），`--mc-*` 是项目自建的字号、圆角、时长、缓动、阴影、材质。控件与页面共用同一套令牌，不再有「组件库自带色板 vs 令牌」的双源对齐问题。
+- **控件一律按需 import，不注册全局插件**：UI 控件都在 SFC 内具名 import（`components/ui/Ui*`），不 `app.use`，入口包不带第三方组件库运行时。
 - **UnoCSS 的 `/alpha` 修饰对 CSS 变量无效**：需要淡色时用 `uno.config.ts` 里用 `color-mix` 预定义的 `*-soft` / `*-line` 档位，不要写 `bg-success/12`。
 - **自研按钮必须 `border-none`**：`<button>` 自带浏览器默认边框与灰底，暗色下会成为"白圈/白块"。
 - **插件白名单渲染器**（§8.2）走 `components/declarative/`，与主站控件解耦，插件不依赖任何具体组件库。
@@ -1189,6 +1190,17 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **契约一致**：三仓 WS 金样本指纹均为 `726df610…`（2026-12-15 版），desktop `contracts/ws-frames.json` 与 mobile `test/fixtures/contracts/ws_frames.json` 与核心逐字节一致。
 - **能力矩阵更新**：desktop 技术栈改为 Tauri 2 + React 19 + shadcn/ui（原 Vue 3 已全量迁移），Agent 流式气泡与工具审批已实现；mobile 群管理/收藏/合并转发/通知随大分支合入，H5 E2EE 改为 WebCrypto 真加解密（原占位），扫码确认支持相机扫描；两端 E2EE 解密重试与 pending 态按核心 #181–#184 口径收敛（见《客户端接入指南》）。
 - **自动合并**：三仓统一走「分支 + PR → CI/AI 审查全绿 → 原生 auto-merge squash」，AI 不手动 approve / merge。
+
+### 13.49 Web 端移除 Naive UI：UI 层全部自有（2026-12-27）
+
+- **背景**：13.47 把 TDesign 换成 Naive UI 只是换了个依赖来源——`NForm`/`NDataTable`/`NConfigProvider` 带来的仍是「第二套设计系统」：`naiveTheme.ts` 134 行手工对齐 `--td-*`、`AuthView` 里 `:deep(.n-form-item-feedback-wrapper)` 高度 hack，改令牌时不会自动跟随。与「新控件优先扩展 `components/ui/Ui*`，不新引组件库」的约定也不再一致。
+- **第 1 批 · 声明式渲染器**（`components/declarative/`）：`NButton`/`NInput`/`NCheckbox`/`NSwitch`/`NDivider`/`NSelect` → `UiButton`/`UiInput`/`UiCheckbox`/`UiSwitch`/原生 `hr`/`UiSelect`；`textarea` 节点改原生元素 + `.mc-dtextarea`；删除 `DeclarativeSelect.vue`（原为按需加载 `NSelect` 的包装与原生降级，改用体量很小的 `UiSelect` 后不再需要）；渲染出口不再包 `NConfigProvider`，本模块不再依赖 prefs/语言包。
+- **第 2 批 · 认证与找回**：`NForm`/`NFormItem` → 原生 `<form>` + 新增 `UiFormField`（字段壳只管「控件 + 错误文案」，错误字符串由调用方持有，经作用域插槽把 `invalid` 透给控件）；校验规则改为 `validators` 映射，行为对齐旧 rules（失焦校验单字段、提交校验全部、值变化清除已解决错误、切模式/切步骤清空）；`UiInput` 补 `blur` 事件（空值不触发 `change`）；认证两页不再包 `NaiveConfig`。
+- **第 3 批 · 后台表格**：新增 `UiTable`（原生 `table` + `table-layout: fixed`，`colgroup` 落列宽，泛型 SFC `generic="T extends object"` 让调用方模板拿到真实行类型）与 `UiPagination`（首尾恒在、当前页两侧各 1、中间折叠，最多 7 格；用 `UiSelect` 切换每页条数）；契约与 `NaiveTable` 一致（`colKey/title/width`、具名插槽、`pagination` + `page-change`、`row-click`、`#empty`），后台五张表零模板改写；表头/悬停/数字等样式从 `.n-data-table` 选择器搬进组件自身。
+- **移除**：`naive-ui` 依赖（21 个传递包）、`NaiveConfig.vue`、`naiveTheme.ts`、`naiveTheme.test.ts`、`NaiveTable.vue`。
+- **度量**（`npm run build`，与第 2 批产物对比）：`AdminView` chunk 579.82 kB → **106.00 kB**（gzip 154.64 → **24.35 kB**）；全站产物原始 1633.2 kB → **1171.2 kB**，gzip 503.8 kB → **377.5 kB**（-126.3 kB）。聊天首屏入口不受影响（组件库此前已全部下沉到懒加载路由）。
+- **验证**：`vue-tsc --build` 通过；`oxlint`/`eslint` 无问题；Vitest 398 用例（新增 `UiTable.test.ts` 6 例，覆盖插槽/字段两条单元格路径、空态、加载态、分页事件、行点击）；产物中已无 `n-data-table`/`n-form-item`/`n-pagination` 特征串。
+- **回滚**：三批各自独立提交，可单独 revert；`UiTable` 保留 `NaiveTable` 的全部契约，回滚任一批不影响其余。
 
 ## 14. 重构路线图与阶段记录（2026-12-21 起）
 

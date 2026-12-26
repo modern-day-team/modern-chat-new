@@ -15,6 +15,9 @@ export default {
     loading: 'Loading…',
     close: 'Close',
     refresh: 'Refresh',
+    perPage: 'per page',
+    prevPage: 'Previous page',
+    nextPage: 'Next page',
   },
   upload: {
     directFailed: 'Direct upload to object storage failed and server relay is disabled',

@@ -294,6 +294,36 @@ a {
   color: var(--td-text-color-primary);
 }
 
+/* 多行输入 + 分隔线：声明式 UI 的 textarea / divider 节点
+ * textarea 用原生元素承载（站内其余多行输入同做法），焦点态由边框色承担。 */
+.mc-dtextarea {
+  width: 100%;
+  resize: vertical;
+  padding: 6px 10px;
+  border: 1px solid var(--mc-hairline-strong);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font: inherit;
+  font-size: var(--mc-fs-body);
+  line-height: 1.5;
+  outline: none;
+}
+
+.mc-dtextarea::placeholder {
+  color: var(--td-text-color-placeholder);
+}
+
+.mc-dtextarea:focus {
+  border-color: var(--td-brand-color);
+}
+
+.mc-ddivider {
+  margin: 6px 0;
+  border: none;
+  border-top: 1px solid var(--mc-hairline);
+}
+
 /* 分段控件：插件面板里的轻量模式切换，选中态是唯一品牌重心 */
 .mc-dsegmented {
   display: inline-flex;
@@ -540,17 +570,6 @@ a {
   align-items: center;
   gap: 8px;
   color: var(--td-text-color-secondary);
-  font-size: 12px;
-}
-
-/* DeclarativeSelect 懒加载失败时的原生降级：跟随令牌，不用组件库样式 */
-.mc-dselect {
-  max-width: 100%;
-  padding: 2px 6px;
-  border: 1px solid var(--mc-hairline, rgba(0, 0, 0, 0.12));
-  border-radius: var(--mc-radius-sm, 4px);
-  background: var(--td-bg-color-container);
-  color: var(--td-text-color-primary);
   font-size: 12px;
 }
 

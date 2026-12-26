@@ -7,14 +7,12 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { safeRedirect } from '@/core/network/safeRedirect'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { NForm, NFormItem } from 'naive-ui'
-import type { FormInst, FormRules } from 'naive-ui'
+import UiFormField from '@/components/ui/UiFormField.vue'
 import { LockOnIcon, MailIcon, UserIcon } from '@/components/ui/icons'
 
 import { authApi } from '@/core/network/endpoints'
 import AuthScene from '@/components/common/AuthScene.vue'
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
-import NaiveConfig from '@/components/common/NaiveConfig.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useAuthStore } from '@/stores/auth'
 import { useSiteStore } from '@/stores/site'
@@ -33,7 +31,6 @@ const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
 
 const mode = ref<'login' | 'register'>('login')
 const loading = ref(false)
-const form = ref<FormInst | null>(null)
 
 const loginForm = reactive({ username: '', password: '' })
 const registerForm = reactive({
@@ -111,35 +108,66 @@ watch(agreed, (v) => {
 
 watch(mode, (m) => {
   agreed.value = m === 'login' || storedAgreed()
+  // 切模式后字段集合变了，旧错误不能残留
+  clearErrors()
 })
 
 /** 当前模式的表单数据（模板与校验共用） */
 const data = computed(() => (mode.value === 'login' ? loginForm : registerForm))
 
-const rules = computed<FormRules>(() => ({
-  username: [{ required: true, message: t('auth.validation.usernameRequired'), trigger: 'blur' }],
-  password: [
-    { required: true, message: t('auth.validation.passwordRequired'), trigger: 'blur' },
-    { min: 6, message: t('auth.validation.passwordMin'), trigger: 'blur' },
-  ],
-  nickname: [{ required: true, message: t('auth.validation.nicknameRequired'), trigger: 'blur' }],
-  confirm: [
-    {
-      validator: (_rule, value: string) =>
-        value === registerForm.password ? true : new Error(t('auth.validation.confirmMismatch')),
-      trigger: 'blur',
-    },
-  ],
-  // 邮箱相关校验只在字段真的渲染时生效（否则会拦住不显示字段的提交）
-  ...(needEmail.value
-    ? { email: [{ required: true, message: t('auth.validation.emailRequired'), trigger: 'blur' }] }
-    : {}),
-  ...(needCode.value
-    ? {
-        emailCode: [{ required: true, message: t('auth.validation.codeRequired'), trigger: 'blur' }],
-      }
-    : {}),
-}))
+/** 表单字段键：只覆盖有校验规则的字段（邀请码无规则，不校验） */
+type FieldKey = 'username' | 'nickname' | 'email' | 'emailCode' | 'password' | 'confirm'
+
+const errors = reactive<Partial<Record<FieldKey, string>>>({})
+
+/** 当前模式实际渲染的字段：隐藏字段不参与校验，否则会拦住不显示字段的提交 */
+const activeFields = computed<FieldKey[]>(() => {
+  if (mode.value === 'login') return ['username', 'password']
+  const keys: FieldKey[] = ['username', 'nickname', 'password', 'confirm']
+  if (needEmail.value) keys.push('email')
+  if (needCode.value) keys.push('emailCode')
+  return keys
+})
+
+/** 单字段规则：返回错误文案，空串表示通过。逐一对应旧表单的 rules */
+const validators: Record<FieldKey, () => string> = {
+  username: () => (data.value.username === '' ? t('auth.validation.usernameRequired') : ''),
+  nickname: () =>
+    registerForm.nickname === '' ? t('auth.validation.nicknameRequired') : '',
+  email: () => (registerForm.email === '' ? t('auth.validation.emailRequired') : ''),
+  emailCode: () => (registerForm.emailCode === '' ? t('auth.validation.codeRequired') : ''),
+  password: () => {
+    const value = data.value.password
+    if (value === '') return t('auth.validation.passwordRequired')
+    return value.length < 6 ? t('auth.validation.passwordMin') : ''
+  },
+  confirm: () =>
+    registerForm.confirm === registerForm.password ? '' : t('auth.validation.confirmMismatch'),
+}
+
+function validateField(key: FieldKey): string {
+  return validators[key]()
+}
+
+/** 失焦只校验本字段：用户还没填完时不该全表飘红 */
+function onBlur(key: FieldKey) {
+  errors[key] = validateField(key)
+}
+
+function clearErrors() {
+  for (const key of Object.keys(errors) as FieldKey[]) delete errors[key]
+}
+
+// 值一变就重算已显示的错误：错误立即消失，比「保留到下次失焦」更跟手
+watch(
+  data,
+  () => {
+    for (const key of Object.keys(errors) as FieldKey[]) {
+      if (errors[key] && validateField(key) === '') delete errors[key]
+    }
+  },
+  { deep: true },
+)
 
 async function doSubmit() {
   if (!agreed.value) {
@@ -175,14 +203,15 @@ async function doSubmit() {
   }
 }
 
-/** NForm 的 submit：Enter 与按钮统一走校验→提交 */
-async function onSubmit() {
-  if (!form.value) return
-  try {
-    await form.value.validate()
-  } catch {
-    return
+/** Enter 与提交按钮统一走「校验全部 → 提交」 */
+function onSubmit() {
+  let invalid = false
+  for (const key of activeFields.value) {
+    const message = validateField(key)
+    errors[key] = message
+    if (message) invalid = true
   }
+  if (invalid) return
   void doSubmit()
 }
 
@@ -440,7 +469,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="auth-page">
-    <NaiveConfig>
     <!-- 背景层：两段纯色（天 / 水）+ 地平线；放置 web/public/login-bg.jpg 可覆盖为自定义图片 -->
     <AuthScene />
 
@@ -577,111 +605,141 @@ onBeforeUnmount(() => {
           </UiButton>
         </div>
 
-        <NForm
+        <form
           v-if="mode === 'register' || !ssoEnabled || showPasswordForm"
-          ref="form"
           :key="mode"
           class="auth-card__form"
-          :model="data"
-          :rules="rules"
-          :show-label="false"
           @submit.prevent="onSubmit"
         >
-          <NFormItem path="username">
-            <UiInput
-              v-model="data.username"
-              size="large"
-              :placeholder="t('auth.username')"
-              clearable
-              @enter="onSubmit"
-            >
-              <template #prefix-icon><UserIcon /></template>
-            </UiInput>
-          </NFormItem>
+          <UiFormField :error="errors.username">
+            <template #default="{ invalid }">
+              <UiInput
+                v-model="data.username"
+                size="large"
+                :placeholder="t('auth.username')"
+                clearable
+                :invalid="invalid"
+                @blur="onBlur('username')"
+                @enter="onSubmit"
+              >
+                <template #prefix-icon><UserIcon /></template>
+              </UiInput>
+            </template>
+          </UiFormField>
 
-          <NFormItem v-if="mode === 'register'" path="nickname">
-            <UiInput
-              v-model="registerForm.nickname"
-              size="large"
-              :placeholder="t('auth.nickname')"
-              clearable
-              @enter="onSubmit"
-            >
-              <template #prefix-icon><UserIcon /></template>
-            </UiInput>
-          </NFormItem>
+          <UiFormField v-if="mode === 'register'" :error="errors.nickname">
+            <template #default="{ invalid }">
+              <UiInput
+                v-model="registerForm.nickname"
+                size="large"
+                :placeholder="t('auth.nickname')"
+                clearable
+                :invalid="invalid"
+                @blur="onBlur('nickname')"
+                @enter="onSubmit"
+              >
+                <template #prefix-icon><UserIcon /></template>
+              </UiInput>
+            </template>
+          </UiFormField>
 
           <!-- 站点开启「注册需邮箱验证」时才出现：邮箱 + 验证码 -->
-          <NFormItem v-if="mode === 'register' && needEmail" path="email">
-            <UiInput
-              v-model="registerForm.email"
-              size="large"
-              type="email"
-              :placeholder="t('auth.email')"
-              clearable
-              @enter="needCode ? sendEmailCode() : onSubmit()"
-            >
-              <template #prefix-icon><MailIcon /></template>
-            </UiInput>
-          </NFormItem>
-
-          <NFormItem v-if="mode === 'register' && needCode" path="emailCode">
-            <div class="auth-card__code-row">
+          <UiFormField v-if="mode === 'register' && needEmail" :error="errors.email">
+            <template #default="{ invalid }">
               <UiInput
-                v-model="registerForm.emailCode"
+                v-model="registerForm.email"
                 size="large"
-                :maxlength="6"
-                :placeholder="t('auth.emailCode')"
-                @enter="onSubmit"
-              />
-              <UiButton
-                variant="outline"
-                size="large"
-                :loading="sendingCode"
-                :disabled="codeCooldown > 0"
-                @click="sendEmailCode"
+                type="email"
+                :placeholder="t('auth.email')"
+                clearable
+                :invalid="invalid"
+                @blur="onBlur('email')"
+                @enter="needCode ? sendEmailCode() : onSubmit()"
               >
-                {{ codeCooldown > 0 ? t('auth.resendIn', { n: codeCooldown }) : t('auth.sendCode') }}
-              </UiButton>
-            </div>
-          </NFormItem>
+                <template #prefix-icon><MailIcon /></template>
+              </UiInput>
+            </template>
+          </UiFormField>
+
+          <UiFormField v-if="mode === 'register' && needCode" :error="errors.emailCode">
+            <template #default="{ invalid }">
+              <div class="auth-card__code-row">
+                <UiInput
+                  v-model="registerForm.emailCode"
+                  size="large"
+                  :maxlength="6"
+                  :placeholder="t('auth.emailCode')"
+                  :invalid="invalid"
+                  @blur="onBlur('emailCode')"
+                  @enter="onSubmit"
+                />
+                <UiButton
+                  variant="outline"
+                  size="large"
+                  :loading="sendingCode"
+                  :disabled="codeCooldown > 0"
+                  @click="sendEmailCode"
+                >
+                  {{
+                    codeCooldown > 0
+                      ? t('auth.resendIn', { n: codeCooldown })
+                      : t('auth.sendCode')
+                  }}
+                </UiButton>
+              </div>
+            </template>
+          </UiFormField>
 
           <!-- 站点开启邀请码注册时才出现 -->
-          <NFormItem v-if="mode === 'register' && site.config.requireInviteCode" path="inviteCode">
-            <UiInput
-              v-model="registerForm.inviteCode"
-              size="large"
-              :placeholder="t('auth.inviteCode')"
-              clearable
-            >
-              <template #prefix-icon><LockOnIcon /></template>
-            </UiInput>
-          </NFormItem>
+          <UiFormField
+            v-if="mode === 'register' && site.config.requireInviteCode"
+          >
+            <template #default>
+              <UiInput
+                v-model="registerForm.inviteCode"
+                size="large"
+                :placeholder="t('auth.inviteCode')"
+                clearable
+              >
+                <template #prefix-icon><LockOnIcon /></template>
+              </UiInput>
+            </template>
+          </UiFormField>
 
-          <NFormItem path="password">
-            <UiInput
-              v-model="data.password"
-              size="large"
-              type="password"
-              :placeholder="t('auth.password')"
-              @enter="onSubmit"
-            >
-              <template #prefix-icon><LockOnIcon /></template>
-            </UiInput>
-            <p v-if="mode === 'register'" class="auth-card__help">{{ t('auth.passwordHelp') }}</p>
-          </NFormItem>
+          <UiFormField :error="errors.password">
+            <template #default="{ invalid }">
+              <UiInput
+                v-model="data.password"
+                size="large"
+                type="password"
+                :placeholder="t('auth.password')"
+                :invalid="invalid"
+                @blur="onBlur('password')"
+                @enter="onSubmit"
+              >
+                <template #prefix-icon><LockOnIcon /></template>
+              </UiInput>
+              <p v-if="mode === 'register'" class="auth-card__help">
+                {{ t('auth.passwordHelp') }}
+              </p>
+            </template>
+          </UiFormField>
 
-          <NFormItem v-if="mode === 'register'" path="confirm">
-            <UiInput
-              v-model="registerForm.confirm"
-              size="large"
-              type="password"
-              :placeholder="t('auth.confirmPassword')"
-              @enter="onSubmit"
-            >
-              <template #prefix-icon><LockOnIcon /></template>
-            </UiInput>
-          </NFormItem>
+          <UiFormField v-if="mode === 'register'" :error="errors.confirm">
+            <template #default="{ invalid }">
+              <UiInput
+                v-model="registerForm.confirm"
+                size="large"
+                type="password"
+                :placeholder="t('auth.confirmPassword')"
+                :invalid="invalid"
+                @blur="onBlur('confirm')"
+                @enter="onSubmit"
+              >
+                <template #prefix-icon><LockOnIcon /></template>
+              </UiInput>
+            </template>
+          </UiFormField>
 
           <!-- 协议同意：紧邻密码与提交按钮之间 -->
           <div class="auth-card__agree">
@@ -707,7 +765,7 @@ onBeforeUnmount(() => {
           >
             {{ mode === 'login' ? t('auth.actionLogin') : t('auth.actionRegister') }}
           </UiButton>
-        </NForm>
+        </form>
 
         <!-- 聚合登录：配置后作为主入口（账号密码表单折叠进下方「使用账号密码登录」），
              状态异步探测，先占住按钮位置（visibility 切换而非插入），避免推低下方链接 -->
@@ -773,7 +831,6 @@ onBeforeUnmount(() => {
         </template>
     </div>
     </main>
-    </NaiveConfig>
   </div>
 </template>
 
@@ -910,28 +967,13 @@ onBeforeUnmount(() => {
   /* 二维码留白（margin:1）自带浅色底，深浅主题下都可扫 */
 }
 
-/* 表单字段间距用 flex gap 统一控制
- * （并收紧 NFormItem 的默认反馈区高度，避免字段贴死或凭空多出空隙） */
+/* 表单字段间距用 flex gap 统一控制；原生 <form> 自带上下 margin，这里清零 */
 .auth-card__form {
   display: flex;
   flex-direction: column;
   gap: var(--mc-sp-4);
+  margin: 0;
   animation: auth-form-in var(--mc-dur-base) var(--mc-ease-out);
-}
-
-.auth-card__form :deep(.n-form-item) {
-  margin-bottom: 0;
-}
-
-/* Naive FormItem 默认给反馈区预留 24px；这里收紧到按需占位，避免每项凭空多出一条空隙 */
-.auth-card__form :deep(.n-form-item-feedback-wrapper) {
-  min-height: 0;
-  font-size: var(--mc-fs-sm);
-  line-height: 1.4;
-}
-
-.auth-card__form :deep(.n-form-item-feedback-wrapper:not(:empty)) {
-  padding-top: 4px;
 }
 
 .auth-card__help {
