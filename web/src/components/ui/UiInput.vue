@@ -33,6 +33,8 @@ const emit = defineEmits<{
   enter: []
   change: [value: string]
   clear: []
+  /** 失焦：供表单做单字段校验（空值不会触发 change，只能靠 blur） */
+  blur: []
 }>()
 
 const inputEl = ref<HTMLInputElement | null>(null)
@@ -98,6 +100,7 @@ function clear() {
       @input="onInput"
       @change="onChange"
       @keydown.enter="onKeydown"
+      @blur="emit('blur')"
     />
     <button
       v-if="clearable && modelValue && !disabled"
