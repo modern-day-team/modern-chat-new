@@ -174,13 +174,6 @@ func (h *Hub) dispatchControl(c *Client, f *clientFrame) {
 	}
 }
 
-func errStr(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
-}
-
 // sendError 回 error 帧。clientMsgID 可选（F33）：chat 发送被拒时原样回传被拒
 // 帧的 clientMsgId（camelCase，与 message 帧一致），前端据此把对应的乐观消息
 // 立即置为失败，而不用等 8 秒超时兜底；其余帧不携带该字段。
