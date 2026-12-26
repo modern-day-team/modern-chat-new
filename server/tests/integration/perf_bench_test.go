@@ -5,6 +5,7 @@ package tests
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,14 @@ func BenchmarkMemberLookup(b *testing.B) {
 	})
 }
 
+// benchCleanupStatements 是基准要清理的三张表的整表清空语句。
+// 表名写死在常量里：不做任何字符串拼接，避免被误当成注入点。
+var benchCleanupStatements = []string{
+	"DELETE FROM conversation_members",
+	"DELETE FROM conversations",
+	"DELETE FROM users",
+}
+
 // benchDB 打开集成测试库并按需建表；与 setup 的区别是不启动 HTTP/WS，
 // 基准只关心数据库往返本身。
 func benchDB(b *testing.B) *gorm.DB {
@@ -98,15 +107,23 @@ func benchDB(b *testing.B) *gorm.DB {
 	if err := store.AutoMigrate(db); err != nil {
 		b.Fatalf("automigrate: %v", err)
 	}
-	for _, table := range []string{"conversation_members", "conversations", "users"} {
-		stmt := "DELETE FROM " + table
+	// 基准会整表清空 users / conversations / conversation_members，
+	// 只允许在名字以 _test 结尾的库上运行，避免 DB_DSN 指向共享库或生产库时误删数据。
+	var dbName string
+	if err := db.Raw("SELECT DATABASE()").Scan(&dbName).Error; err != nil {
+		b.Fatalf("读取当前数据库名: %v", err)
+	}
+	if !strings.HasSuffix(dbName, "_test") {
+		b.Fatalf("基准会清空整表，拒绝在非 _test 库上运行：%s", dbName)
+	}
+
+	for _, stmt := range benchCleanupStatements {
 		if err := db.Exec(stmt).Error; err != nil {
-			b.Fatalf("清理表 %s: %v", table, err)
+			b.Fatalf("清理基准数据: %v", err)
 		}
 	}
 	b.Cleanup(func() {
-		for _, table := range []string{"conversation_members", "conversations", "users"} {
-			stmt := "DELETE FROM " + table
+		for _, stmt := range benchCleanupStatements {
 			_ = db.Exec(stmt).Error
 		}
 		store.Close(db)
