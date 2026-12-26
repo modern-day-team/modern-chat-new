@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +100,13 @@ func TestParseTokenFastPathRejects(t *testing.T) {
 		"nbf": time.Now().Add(time.Hour).Unix(),
 	})
 
+	futureIat := signWithClaims(t, jwt.MapClaims{
+		"uid": 7, "tv": 3, "sid": "sid-7",
+		"iat": time.Now().Add(time.Hour).Unix(),
+		"exp": time.Now().Add(2 * time.Hour).Unix(),
+	})
+	longSig := parts[0] + "." + parts[1] + "." + strings.Repeat("A", 64)
+
 	cases := map[string]string{
 		"空 token":     "",
 		"无点分隔":        "not-a-jwt",
@@ -112,6 +120,8 @@ func TestParseTokenFastPathRejects(t *testing.T) {
 		"缺 tv":        noTV,
 		"缺 exp":       noExp,
 		"nbf 未到":      notYet,
+		"iat 在未来":     futureIat,
+		"签名段超长":       longSig,
 	}
 	for name, tok := range cases {
 		if cl, err := ParseToken(tok, fastPathSecret); err == nil {
@@ -179,5 +189,22 @@ func BenchmarkParseTokenViaLib(b *testing.B) {
 		if _, err := parseTokenViaLib(token, fastPathSecret); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// 快路径返回的过期错误必须能通过 errors.Is 识别为 jwt.ErrTokenExpired，
+// 与通用解析器的错误语义保持一致（调用方可能按库的哨兵值分支）。
+func TestParseTokenFastPathSentinelCompat(t *testing.T) {
+	expired := signWithClaims(t, jwt.MapClaims{
+		"uid": 7, "tv": 3, "sid": "sid-7",
+		"iat": time.Now().Add(-2 * time.Hour).Unix(),
+		"exp": time.Now().Add(-time.Hour).Unix(),
+	})
+	_, err := ParseToken(expired, fastPathSecret)
+	if err == nil {
+		t.Fatal("过期 token 应被拒绝")
+	}
+	if !errors.Is(err, jwt.ErrTokenExpired) {
+		t.Fatalf("过期错误应可 errors.Is(jwt.ErrTokenExpired)，实际 %v", err)
 	}
 }

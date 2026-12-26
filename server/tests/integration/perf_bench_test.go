@@ -99,13 +99,15 @@ func benchDB(b *testing.B) *gorm.DB {
 		b.Fatalf("automigrate: %v", err)
 	}
 	for _, table := range []string{"conversation_members", "conversations", "users"} {
-		if err := db.Exec("DELETE FROM " + table).Error; err != nil {
+		stmt := "DELETE FROM " + table
+		if err := db.Exec(stmt).Error; err != nil {
 			b.Fatalf("清理表 %s: %v", table, err)
 		}
 	}
 	b.Cleanup(func() {
 		for _, table := range []string{"conversation_members", "conversations", "users"} {
-			_ = db.Exec("DELETE FROM " + table).Error
+			stmt := "DELETE FROM " + table
+			_ = db.Exec(stmt).Error
 		}
 		store.Close(db)
 	})

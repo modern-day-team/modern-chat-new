@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	jwt "github.com/golang-jwt/jwt/v5"
@@ -39,7 +40,7 @@ const (
 
 	// maxClaimPayload 快路径的 claims 段上限。本项目 claims 固定为 5 个短字段
 	// （实测 67 字节），512 字节足够容纳更长的 sid 与未来新增字段；
-	// 超过则认为不是本项目的 token 形态，交给通用解析器。
+	// 超过则直接判为非法 token（返回 errTokenMalformed，不回退通用解析器）。
 	maxClaimPayload = 512
 )
 
@@ -49,7 +50,7 @@ var (
 
 	errTokenMalformed = errors.New("token 格式非法")
 	errTokenSignature = errors.New("token 签名无效")
-	errTokenExpired   = errors.New("token 已过期")
+	errTokenExpired   = fmt.Errorf("token 已过期: %w", jwt.ErrTokenExpired)
 	errTokenClaims    = errors.New("token 载荷非法")
 )
 
@@ -66,6 +67,7 @@ type hs256Claims struct {
 	SID string `json:"sid"`
 	Exp int64  `json:"exp"`
 	Nbf *int64 `json:"nbf"`
+	Iat *int64 `json:"iat"`
 }
 
 // nowUnix 抽成变量便于测试构造过期 / 未生效的边界。
@@ -94,8 +96,14 @@ func parseHS256Fast(tokenStr, secret string) (cl *Claims, err error, applicable 
 		return nil, nil, false
 	}
 
+	// 先校验签名段长度：base64 解码按输入长度写入目标缓冲，
+	// 长度不符时必须在解码前拒绝，避免越界写。
+	sigSeg := raw[sigIdx+1:]
+	if len(sigSeg) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
+		return nil, errTokenSignature, true
+	}
 	var sig [sha256.Size]byte
-	if n, decErr := base64.RawURLEncoding.Decode(sig[:], raw[sigIdx+1:]); decErr != nil || n != sha256.Size {
+	if n, decErr := base64.RawURLEncoding.Decode(sig[:], sigSeg); decErr != nil || n != sha256.Size {
 		return nil, errTokenSignature, true
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -121,6 +129,9 @@ func parseHS256Fast(tokenStr, secret string) (cl *Claims, err error, applicable 
 		return nil, errTokenClaims, true
 	}
 	now := nowUnix()
+	if fc.Iat != nil && now < *fc.Iat {
+		return nil, errTokenClaims, true
+	}
 	if now >= fc.Exp {
 		return nil, errTokenExpired, true
 	}

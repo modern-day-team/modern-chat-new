@@ -161,9 +161,14 @@ func (h *Hub) memberForFrame(c *Client, convID uint, clientMsgID ...string) (*mo
 		return nil, nil, false
 	}
 	m, conv, err := h.deps.Convs.MemberWithConversation(convID, c.UserID)
-	if err != nil || m == nil {
+	if err != nil {
+		slog.Error("ws frame member lookup failed", "uid", c.UserID, "conv", convID, "err", err)
+		h.sendError(c, "服务器开小差了，请稍后再试", clientMsgID...)
+		return nil, nil, false
+	}
+	if m == nil {
 		// 非成员上行帧可能来自被踢后的残留客户端，也可能是越权探测：记 info 便于排查
-		slog.Info("ws frame rejected: not a member", "uid", c.UserID, "conv", convID, "err", errStr(err))
+		slog.Info("ws frame rejected: not member", "uid", c.UserID, "conv", convID)
 		h.sendError(c, "无权访问该会话", clientMsgID...)
 		return nil, nil, false
 	}

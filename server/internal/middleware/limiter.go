@@ -107,6 +107,7 @@ func (l *LimiterStore) entryFor(key string, now int64) *limiterEntry {
 		l.evictLocked(now)
 	}
 	e := &limiterEntry{lim: rate.NewLimiter(l.perMin, l.burst)}
+	e.last.Store(now)
 	l.items.Store(key, e)
 	l.count.Add(1)
 	return e

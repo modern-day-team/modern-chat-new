@@ -93,7 +93,6 @@ func newSessionID() string {
 }
 
 // ParseToken 校验并解析 JWT（REST 中间件与 WS 握手共用）。
-// ParseToken 校验并解析 JWT（REST 中间件与 WS 握手共用）。
 //
 // 两条路径：本项目签发的 token（规范 HS256 头）走 jwt_fast.go 的零反射快路径，
 // 其余形态回退到通用解析器。两者对 uid / tv / sid 的语义完全一致，
