@@ -93,27 +93,15 @@ func newSessionID() string {
 }
 
 // ParseToken 校验并解析 JWT（REST 中间件与 WS 握手共用）。
+//
+// 两条路径：本项目签发的 token（规范 HS256 头）走 jwt_fast.go 的零反射快路径，
+// 其余形态回退到通用解析器。两者对 uid / tv / sid 的语义完全一致，
+// 调用方只判 err 是否为空。
 func ParseToken(tokenStr, secret string) (*Claims, error) {
-	tok, err := jwt.Parse(tokenStr, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, jwt.ErrSignatureInvalid
-		}
-		return []byte(secret), nil
-	})
-	if err != nil || !tok.Valid {
-		return nil, err
+	if cl, err, ok := parseHS256Fast(tokenStr, secret); ok {
+		return cl, err
 	}
-	claims, ok := tok.Claims.(jwt.MapClaims)
-	if !ok {
-		return nil, jwt.ErrTokenInvalidClaims
-	}
-	uidF, okU := claims["uid"].(float64)
-	tvF, okT := claims["tv"].(float64)
-	if !okU || !okT {
-		return nil, jwt.ErrTokenInvalidClaims
-	}
-	sid, _ := claims["sid"].(string) // 老 token 无 sid，容错为空
-	return &Claims{UID: uint(uidF), TV: int64(tvF), SID: sid}, nil
+	return parseTokenViaLib(tokenStr, secret)
 }
 
 // Auth 认证中间件：解析 Bearer token、校验 token_version 与会话、装载 user。

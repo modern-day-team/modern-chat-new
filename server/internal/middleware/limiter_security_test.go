@@ -15,26 +15,32 @@ func TestLimiterStoreEvictsOldestFirst(t *testing.T) {
 	l := NewLimiterStore(60, 1)
 	l.maxEntries = 3
 	now := time.Now()
+	// newEntry 直接注入给定「最后访问时间」的桶；last 是原子纳秒时间戳。
 	newEntry := func(last time.Time) *limiterEntry {
-		return &limiterEntry{lim: rate.NewLimiter(rate.Limit(1), 1), last: last}
+		e := &limiterEntry{lim: rate.NewLimiter(rate.Limit(1), 1)}
+		e.last.Store(last.UnixNano())
+		return e
 	}
-	l.mu.Lock()
-	l.items["old"] = newEntry(now.Add(-20 * time.Minute))
-	l.items["idle"] = newEntry(now.Add(-10 * time.Minute))
-	l.items["hot"] = newEntry(now)
-	l.evictLocked(now)
-	l.mu.Unlock()
+	l.insertMu.Lock()
+	l.items.Store("old", newEntry(now.Add(-20*time.Minute)))
+	l.items.Store("idle", newEntry(now.Add(-10*time.Minute)))
+	l.items.Store("hot", newEntry(now))
+	l.count.Store(3)
+	l.evictLocked(now.UnixNano())
+	l.insertMu.Unlock()
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if _, ok := l.items["hot"]; !ok {
+	has := func(key string) bool { _, ok := l.items.Load(key); return ok }
+	if !has("hot") {
 		t.Fatal("刚访问过的桶被误删，攻击者可重置配额")
 	}
-	if _, ok := l.items["old"]; ok {
+	if has("old") {
 		t.Fatal("应优先淘汰最久未访问的桶")
 	}
-	if _, ok := l.items["idle"]; !ok {
+	if !has("idle") {
 		t.Fatal("未超出淘汰份额的桶不应被删")
+	}
+	if l.count.Load() != 2 {
+		t.Fatalf("淘汰后计数应与实际条数一致，got %d", l.count.Load())
 	}
 }
 
@@ -44,11 +50,14 @@ func TestLimiterStoreBounded(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		l.Allow("ip:probe-" + string(rune('a'+i)))
 	}
-	l.mu.Lock()
-	n := len(l.items)
-	l.mu.Unlock()
-	if n > 3 {
+	if n := int(l.count.Load()); n > 3 {
 		t.Fatalf("限流键表必须有界，got %d", n)
+	}
+	// 计数与实际条数不能漂移，否则后续淘汰判定会失真。
+	real := 0
+	l.items.Range(func(_, _ any) bool { real++; return true })
+	if real != int(l.count.Load()) {
+		t.Fatalf("计数漂移：count=%d actual=%d", l.count.Load(), real)
 	}
 }
 
