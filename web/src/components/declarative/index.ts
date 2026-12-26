@@ -6,22 +6,15 @@
  * props 仅接受原始值；链接/图片仅 http(s)（双保险，桥接层已校验过）。
  * upload 是唯一回传对象给插件的组件：对象由宿主 FileReader 产出，不是插件 DOM。
  */
-import { computed, defineComponent, h, type PropType, type VNode } from 'vue'
-import {
-  NButton,
-  NCheckbox,
-  NConfigProvider,
-  NDivider,
-  NInput,
-  NSwitch,
-  darkTheme,
-} from 'naive-ui'
+import { defineComponent, h, type PropType, type VNode } from 'vue'
 
 import i18n from '@/i18n'
-import { naiveLocale, naiveThemeOverrides } from '@/components/common/naiveTheme'
-import { usePrefsStore } from '@/stores/prefs'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiCheckbox from '@/components/ui/UiCheckbox.vue'
+import UiInput from '@/components/ui/UiInput.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSwitch from '@/components/ui/UiSwitch.vue'
 import type { UIDescNode } from '@/types/proto'
-import DeclarativeSelect from './DeclarativeSelect.vue'
 import { parseInline, parseMarkdown, type MdBlock, type MdInline } from './markdown'
 
 function safeProps(raw: Record<string, unknown>): Record<string, unknown> {
@@ -95,12 +88,8 @@ export const DeclarativeNodes = defineComponent({
     depth: { type: Number, default: 0 },
   },
   setup(props) {
-    // 声明式节点随消息/插件面板出现在聊天主屏，只在异步 chunk 内包一层 Naive 配置，
-    // 保证控件与当前语言、亮暗主题一致，又不会让 NConfigProvider 进入入口包。
-    const prefs = usePrefsStore()
-    const locale = computed(() => naiveLocale(prefs.lang))
-    const themed = computed(() => (prefs.resolvedTheme === 'dark' ? darkTheme : null))
-    const overrides = computed(() => naiveThemeOverrides(prefs.resolvedTheme))
+    // 控件全部复用 components/ui/Ui*（UnoCSS 原子类 + --td-* 令牌），
+    // 从而不必再包一层 NConfigProvider 桥接语言包与主题，也无需在此模块持有 prefs。
 
     // 容器类节点的最大嵌套层数；合法 UI 远用不到，超限渲染占位
     const MAX_DEPTH = 8
@@ -123,21 +112,22 @@ export const DeclarativeNodes = defineComponent({
           })
         case 'button':
           return h(
-            NButton,
+            UiButton,
             {
               size: 'small',
-              type: p.theme === 'primary' ? 'primary' : 'default',
+              theme: p.theme === 'primary' ? 'primary' : 'default',
               onClick: () => props.onAction?.(String(node.action ?? '')),
             },
             { default: () => str('text', '按钮') },
           )
         case 'input':
-          return h(NInput, {
+          return h(UiInput, {
             size: 'small',
             clearable: true,
             placeholder: str('placeholder'),
-            value: str('value'),
-            'onUpdate:value': (v: string) => props.onAction?.(String(node.action ?? 'input'), v),
+            modelValue: str('value'),
+            'onUpdate:modelValue': (v: string) =>
+              props.onAction?.(String(node.action ?? 'input'), v),
           })
         case 'select': {
           // 选项用字符串传（与 table 同款约定）：options='["甲","乙"]'，仅接受字符串数组，
@@ -151,31 +141,39 @@ export const DeclarativeNodes = defineComponent({
           } catch {
             options = []
           }
-          return h(DeclarativeSelect, {
+          return h(UiSelect, {
+            size: 'small',
             placeholder: str('placeholder'),
-            value: str('value'),
+            modelValue: str('value'),
             options: options.map((o) => ({ label: o, value: o })),
-            onChange: (v: unknown) => props.onAction?.(String(node.action ?? 'select'), v === null ? '' : String(v)),
+            onChange: (v: string | number) =>
+              props.onAction?.(String(node.action ?? 'select'), String(v ?? '')),
           })
         }
         case 'textarea': {
+          // 多行输入没有对应 Ui* 控件，站内其余 textarea 同样是原生元素 + 类名；
+          // 这里沿用同一做法，受 .mc-dtextarea 统一样式约束
           const rows = Math.max(2, Math.min(8, Number(p.rows ?? 3) || 3))
-          return h(NInput, {
-            type: 'textarea',
+          return h('textarea', {
+            class: 'mc-dtextarea',
+            rows,
             placeholder: str('placeholder'),
             value: str('value'),
             maxlength: Math.max(1, Math.min(4000, Number(p.maxlength ?? 1000) || 1000)),
-            autosize: { minRows: rows, maxRows: rows },
-            'onUpdate:value': (v: string) => props.onAction?.(String(node.action ?? 'textarea'), v),
+            onInput: (ev: Event) =>
+              props.onAction?.(
+                String(node.action ?? 'textarea'),
+                (ev.target as HTMLTextAreaElement).value,
+              ),
           })
         }
         case 'checkbox': {
           const checked = p.checked === true || p.checked === 'true'
           return h(
-            NCheckbox,
+            UiCheckbox,
             {
-              checked,
-              'onUpdate:checked': (v: boolean) =>
+              modelValue: checked,
+              'onUpdate:modelValue': (v: boolean) =>
                 props.onAction?.(String(node.action ?? 'checkbox'), v === true),
             },
             { default: () => str('text', '选项') },
@@ -185,10 +183,10 @@ export const DeclarativeNodes = defineComponent({
           const value = p.value === true || p.value === 'true'
           const label = str('text')
           return h('label', { class: 'mc-dswitch' }, [
-            h(NSwitch, {
+            h(UiSwitch, {
               value,
               size: 'small',
-              'onUpdate:value': (v: boolean) =>
+              onChange: (v: boolean) =>
                 props.onAction?.(String(node.action ?? 'switch'), v === true),
             }),
             label ? h('span', { class: 'mc-dswitch__label' }, label) : null,
@@ -233,7 +231,7 @@ export const DeclarativeNodes = defineComponent({
             (node.children ?? []).map((c, i) => h('li', { key: i }, [renderNode(c, depth + 1)])),
           )
         case 'divider':
-          return h(NDivider, { style: { margin: '6px 0' } })
+          return h('hr', { class: 'mc-ddivider' })
         case 'link':
           return h(
             'a',
@@ -420,17 +418,9 @@ export const DeclarativeNodes = defineComponent({
 
     return () =>
       h(
-        NConfigProvider,
-        {
-          locale: locale.value.locale,
-          dateLocale: locale.value.dateLocale,
-          theme: themed.value,
-          themeOverrides: overrides.value,
-        },
-        {
-          default: () =>
-            h('div', { class: 'mc-declarative' }, props.nodes.map((n) => renderNode(n, props.depth))),
-        },
+        'div',
+        { class: 'mc-declarative' },
+        props.nodes.map((n) => renderNode(n, props.depth)),
       )
   },
 })
