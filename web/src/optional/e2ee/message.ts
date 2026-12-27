@@ -7,18 +7,13 @@ import {
   concatBytes,
   buf,
   bufferSource,
-} from './encoding'
+} from '@/core/codec/bytes'
+// 前缀常量与明文判定属内核：渲染层必须能独立判断密文而不加载本层，这里 re-export
+// 保持既有调用方签名不变。
+import { ENC_PREFIX, ENC2_PREFIX, isEncrypted } from '@/core/message/envelope'
 
-export const ENC_PREFIX = 'enc1.'
-export const ENC2_PREFIX = 'enc2.'
+export { ENC_PREFIX, ENC2_PREFIX, isEncrypted }
 export type E2eePurpose = 'msg' | 'edit'
-
-export function isEncrypted(content: unknown): content is string {
-  return (
-    typeof content === 'string' &&
-    (content.startsWith(ENC_PREFIX) || content.startsWith(ENC2_PREFIX))
-  )
-}
 
 /** enc2. 信封头读取 keyId（大端 4 字节）；enc1. 返回 null。 */
 export function envelopeKeyId(envelope: string): number | null {

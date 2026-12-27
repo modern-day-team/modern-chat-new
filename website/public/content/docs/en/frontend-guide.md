@@ -33,17 +33,19 @@ Design principle: **keep the kernel thin**. Accounts / friends / conversations /
 web/src/
 ├── main.ts                 # App assembly: pinia / i18n / router; no component-library plugin registration (see §7)
 ├── App.vue                 # Root: RouterView + global styles + unread badge
-├── core/
+├── core/                   # kernel: sync-importable, no third-party crypto and no browser-only APIs
 │   ├── network/            # single outbound network layer (business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token
-│   │   ├── uploadWithProgress.ts # XHR upload helper with progress / cancel / retry
+│   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / tracked
 │   │   ├── endpoints/      # REST use-case registry split by domain: types.ts holds types, index.ts is the barrel
 │   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/handshake stats
 │   │   └── safeRedirect.ts # in-site redirect whitelist
-│   ├── crypto/             # E2EE: X25519 identity, conversation key wrapping, AES-GCM envelope, passphrase backup
-│   ├── ondevice/           # on-device Agent: encrypted envelope and built-in browser model adapter
-│   ├── agentPreset.ts      # Agent market deep-link parsing
+│   ├── codec/bytes.ts      # base64url / UTF-8 / byte concat (zero dependencies)
+│   ├── message/            # envelope (enc1./enc2. detection) + agentEnvelope (on-device Agent JSON codec)
 │   └── storage/idb.ts      # IndexedDB opener shared by message/upload/poster caches (keys stay isolated)
+├── optional/               # optional layer: dynamic import() only, never in the main bundle
+│   ├── e2ee/               # X25519 identity, conversation key wrapping, AES-GCM envelope (noble split out)
+│   └── agent/              # ondevice/ (built-in browser model adapter) + preset.ts (market deep link)
 ├── features/               # business modules (each has README boundary rules: chat / contacts / settings)
 ├── stores/                 # Pinia (see §3): auth / ws / conversations / friends / favorites / e2ee / agents / badge /
 │                           # plugins / layout / site / prefs
@@ -83,10 +85,29 @@ web/src/
 ```
 views / features/*        business layer: only calls stores and endpoints use cases; never builds URLs or bare-fetches
 stores / composables      state & composition layer: state machines, side-effect orchestration; cross-module abilities exposed via stores
-core/network              network layer: REST transport (http), use-case registry (endpoints), WS transport kernel (ws)
+core/                     kernel: sync-importable, no third-party crypto libs and no browser-only APIs
+optional/                 optional layer: dynamic import() only, downloaded on demand
 components/ui             shared widget layer: tokenized styles
 components/declarative    plugin declarative-UI renderer (kernel)
 ```
+
+**Kernel / optional-layer split (`core/` ↔ `optional/`)**
+
+The kernel should stay thin, but that does not mean pushing everything into `optional/` — the dividing line is *sync availability*:
+
+| Criterion | Home |
+|---|---|
+| Must be judged synchronously while rendering (cipher prefix, Agent envelope JSON) | `core/` |
+| Zero-dependency pure helpers (base64url / UTF-8 / byte concat) | `core/` |
+| Transport, contracts, error normalization | `core/` |
+| Third-party crypto (noble curves), Web Crypto encryption | `optional/e2ee/` |
+| Browser-only APIs (`window.ai` / `LanguageModel`) | `optional/agent/` |
+
+Rules and gate:
+
+- **`core/` must not statically import `optional/`**; `optional/` may depend on `core/` (the direction only ever points inward). `import type` and dynamic `import()` are allowed; test files are exempt.
+- Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job. `core/` has no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
+- Result today: the noble curves ship as their own chunk (`ed25519-*.js`) and the on-device Agent implementation as another (`agent-*.js`); neither appears in the main entry's chunk list.
 
 - **Single network outlet**: REST goes through `http()` in `core/network/http` (Bearer injection, error normalization, 401 clears token); every endpoint is registered in the typed use-case registry `core/network/endpoints`; the WS transport (connect / heartbeat / exponential-backoff reconnect / handshake-failure stats) lives in `WsChannel` in `core/network/ws`, business-free. The business WS state machine (online set, offline banner, kicked sign-out, session probe) stays in `stores/ws.ts` and drives the channel through callbacks — dependencies always point `business → core`.
 - **Business modules don't invade each other**: `features/{chat,contacts,settings}` each carry a README (ownership list + boundary rules + known coupling). Modules may reach each other only through shared layers (stores / core/ / components/ui / endpoint use cases); navigation between modules uses the router and events, never direct mutation of another module's component state. New files land directly in `features/<module>/`; existing files migrate per the README lists. Known coupling (ConvSidebar carries both conversations and contacts; DetailPanel inlines friend actions) is listed in each README — isolation requires designing the inter-module interfaces before moving files.
@@ -469,7 +490,7 @@ Register-form email/invite fields still appear with the site config, but switchi
 #### 14.3.2 On-device Agent (P4)
 
 - **Model backend (confirmed 2026-12-15)**: the browser's built-in AI is the default; no WebGPU/WASM weights are bundled, and a deterministic echo is used when unavailable.
-- `core/ondevice/envelope.ts` defines the pre-encryption Agent envelope `{v:1,kind:"agent",agent,text}`; `core/ondevice/agent.ts` prefers the browser's built-in AI (`window.ai.languageModel` / `LanguageModel`) and falls back to a deterministic echo, always without network requests.
+- `core/message/agentEnvelope.ts` defines the pre-encryption Agent envelope `{v:1,kind:"agent",agent,text}`; `optional/agent/ondevice/agent.ts` prefers the browser's built-in AI (`window.ai.languageModel` / `LanguageModel`) and falls back to a deterministic echo, always without network requests.
 - `stores/conversations.ts` `sendAgentLocal`: sends the prompt as a normal E2EE message first, then decrypts local history, generates the reply, wraps it in the envelope, encrypts via `wireContent` and sends it as a normal `chat`; `pushAgentEnvelope`'s optimistic message carries `senderKind='agent'` and sender snapshots, preserved when the server echoes ciphertext.
 - All decrypt paths go through `applyPlainToMessage`: an envelope sets `senderKind/senderAgentName/senderAgentAvatarColor`, otherwise plain text. `MessageRow`'s `mine` is false for Agent bubbles so they render on the left.
 - **Zero-plaintext guard**: `pushAgentEnvelope` requires `isCipher(wire)` before sending; on failure it marks the message failed and sends no frame. The backend integration test `TestE2EEAgentEnvelopeStoresOnlyCiphertext` asserts no plaintext in DB, search or preview.
@@ -477,6 +498,6 @@ Register-form email/invite fields still appear with the site config, but switchi
 
 #### 14.3.3 Agent market deep link (P5)
 
-- `core/agentPreset.ts` parses `/app/chat?agent-name=&agent-prompt=` and clamps to server limits; `ChatLayout` consumes it on mount and query changes, calls `agents.openManager(preset)` and strips the query.
+- `optional/agent/preset.ts` parses `/app/chat?agent-name=&agent-prompt=` and clamps to server limits; `ChatLayout` consumes it on mount and query changes, calls `agents.openManager(preset)` and strips the query.
 - `managerOpen/managerPreset` in `stores/agents.ts` are shared state; `AgentManagerDialog` in `MessageComposer` reads them, prefills name/system prompt but never auto-creates — the user clicks Create to persist and bind to the current conversation.
 - Market data lives in `plugins/agents.json`, synced to `website/public/content/plugins/agents.json` by `scripts/sync-plugins.mjs`; `index.json` stays plugins-only. `PluginsView` fetches both files, renders the Agent section and generates the deep link. The link carries metadata only, never code.

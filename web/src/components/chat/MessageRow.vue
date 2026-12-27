@@ -11,7 +11,7 @@
  * messageRowContext.ts，依赖跟踪发生在本组件作用域）。
  */
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ENC_PREFIX } from '@/core/crypto/message'
+import { ENC_PREFIX } from '@/core/message/envelope'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { MessagePlugin } from '@/components/ui/feedback'

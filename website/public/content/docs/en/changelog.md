@@ -16,6 +16,15 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Admin tables**: new `UiTable` (native table + generic SFC, keeping the `colKey`/`title`/`width`/named-slot/`row-click`/`#empty` contract) and `UiPagination` (first and last page always visible, one neighbour each side, at most 7 cells); the five user/plugin/server-plugin/audit/group tables needed no template rewrite
 - **Removed**: the `naive-ui` dependency (21 transitive packages), `NaiveConfig.vue`, `naiveTheme.ts` and `NaiveTable.vue`; the admin `AdminView` chunk drops from **154.6 to 24.4 KB gzip**, total output gzip **503.8 → 377.5 KB**
 
+**Kernel slimming: E2EE and the on-device Agent moved down to an optional layer (`web/src/optional/`)** — the design doc has always said "keep the kernel thin", yet both implementations sat next to `http.ts` under `core/`, accounting for 18% of kernel code
+- **Moved down**: `core/crypto` → `optional/e2ee`, `core/ondevice` → `optional/agent/ondevice`, `core/agentPreset.ts` → `optional/agent/preset.ts`; `runOnDeviceAgent` and `readAgentPresetQuery` became dynamic imports, so the on-device Agent no longer reaches the main bundle (`agent-*.js` is its own chunk)
+- **Moved up**: cipher-prefix detection → `core/message/envelope.ts` (rendering needs it synchronously and it carries no crypto primitives), Agent envelope JSON → `core/message/agentEnvelope.ts`, base64url/UTF-8 → `core/codec/bytes.ts` (zero dependencies)
+- **Gate**: new `scripts/check-layers.mjs` wired into CI forbids `core/` from statically importing `optional/`; `import type` and dynamic imports stay allowed, and exceptions are registered in `ALLOW` with a stated reason
+
+**Two oversized modules split up** — no behaviour change, only separated responsibilities and explicit module boundaries
+- **Upload layer**: `core/network/uploadWithProgress.ts` (646 lines) → six modules under `core/network/upload/` (task / xhr / retry / presign / env / tracked) plus a barrel, removing the "file name equals exported function name" ambiguity
+- **Conversation store**: `stores/conversations.ts` (2241 → 2069 lines) gave up `conversations/indexing.ts` (hot-path indexes plus the IndexedDB cache queue), `conversations/drafts.ts` (debounced drafts and composer state) and `conversations/members.ts` (member cache); send / frame handling / Agent streaming (~1400 lines) stay put until frame-handling regression tests exist
+
 ---
 
 ## [0.16.0261226] 2026-12-26
