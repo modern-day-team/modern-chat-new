@@ -733,7 +733,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
-6. 模型调用失败或执行异常时由 `--fail-closed` 让 job 失败并阻断合并，等上游恢复后重跑，而不是在未产出审查结论时自动合并；0.9.x 为单线路、单 key，不再配置 `GATEKEEPER_LLM_FAILOVER_AFTER`，失败原因仍写入评论与 `--json`。
+6. 模型调用失败或执行异常时由 `--fail-closed` 让 job 失败并阻断合并，而不是在未产出审查结论时自动合并；0.9.x 为单线路、单 key，不再配置 `GATEKEEPER_LLM_FAILOVER_AFTER`，失败原因仍写入评论与 `--json`。工作流自己补了两层容错（不改 Gatekeeper 语义）：审查前先用 `curl` 对 `${GATEKEEPER_LLM_BASE_URL}/models` 做最多 5 次可达性预检（每次 10s 超时，`000` 视为不可达，401/404 都算通），不可达就直接 fail-closed 失败，不再白等 7 分钟才超时；审查本身只在「执行异常 / `--json` 里没有 verdict」时重试，最多 3 次、退避 45s→90s，一旦拿到真实结论就按结论处理（critical 绝不会被重试刷绿），退出码 3（key 缺失）也不重试。
 7. 工作流顶层 `permissions` 必须含 `checks: write`：Gatekeeper 需要读取 check-runs 信号，缺该项时日志出现 403，`--fail-closed` 虽能挡住合并，但门禁信号本身缺失。
 8. 模型参数全部显式给出：`GATEKEEPER_LLM_BASE_URL=https://token.sensenova.cn/v1`、`GATEKEEPER_LLM_MODEL=sensenova-6.9-flash`、`GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}`（SenseNova 接受 reasoning_effort 压低思考长度；单次请求 300s，SDK 重试 2 次仍低于 20 分钟 job 上限）；保留 `GATEKEEPER_FILE_CONTEXT=0`；第二遍专项审查对所有 PR 开启（不设 `GATEKEEPER_DEEP_REVIEW_PATHS`），`GATEKEEPER_VERIFY_PASSES=3`（critical 候选 3 票确认，降低轻量模型误报）。0.8.x 的 `GATEKEEPER_LLM_TOTAL_SECONDS` / `CALL_SECONDS` / `FAILOVER_AFTER` / `REASONING_EFFORT` 与多 key 链在 0.9.x 已不存在。`.gatekeeper.yml` 的 `ignore` 忽略 `website/public/content/docs/*.md`、`website/public/content/plugins/**` 与 `contracts/*.sha256` 等生成副本（真源为 `docs/`、`plugins/examples/` 与契约文件），从基线分支读取；超大 diff 默认超过 1 MiB 直接返回 2（`GATEKEEPER_MAX_DIFF_BYTES`），不调用模型。
 
@@ -742,7 +742,8 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - 触发：PR `opened` / `reopened` / `ready_for_review` / `synchronize`；draft、Bot、fork PR 跳过——fork 读不到 secrets，改用 `pull_request_target` 会把密钥暴露给不可信代码。
 - `Merge Authorization` 同步作为必过检查：只放行本仓库且作者在 `DEVELOPERS` 白名单的 PR；fork / 外部作者直接失败，不进入 AI 审查与自动合并。
 - 执行 `gatekeeper review --ci --fail-closed --json`：回贴幂等中文评论，并输出机器可读 JSON（含降级原因与覆盖度）。
-- 退出码：0 = 审查完成且无 critical；1 = 存在 critical，或（`--fail-closed` 下）执行异常 / 配置错误，阻断合并；3 = 访问 key 缺失或无效。
+- 退出码：0 = 审查完成且无 critical；1 = 存在 critical，或（`--fail-closed` 下）执行异常 / 配置错误，阻断合并；2 = `--fail-closed` 下执行异常的实测退出码（0.9.2 网络超时即此值，旧文写的 1 是 0.9.0 之前的观测）；3 = 访问 key 缺失或无效。重试判定不看退出码，只看 `--json` 的 `degraded` / `verdict` 字段——同一条 2 既可能是网络超时（该重试）也可能是执行期崩溃（同样该重试），而 1 可能是 critical（绝不能重试）。
+- 上游模型网络抖动（`APITimeoutError` / `ConnectTimeout`，多为 `token.sensenova.cn` 从 GitHub runner 连不上）不再一次就刷红：先预检可用性，再最多 3 次带退避重试，全部失败才按 fail-closed 阻断并提示「稍后重跑」。job `timeout-minutes` 为 40，容纳 3 次尝试（单次实测约 7 分钟）。
 - 为什么用 `--fail-closed`：默认 `--ci` 会把执行异常当成功放行，上游模型故障期间 PR 会在没有审查结论的情况下被自动合并；宁可失败等重跑。管理员 bypass 仍是紧急口子。
 - 不再保留 PR-Agent 的评论抓取门禁脚本；critical 判定完全交给 Gatekeeper CLI，避免两套口径。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
