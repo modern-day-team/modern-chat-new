@@ -25,7 +25,22 @@
 - **侧栏筛选**：按标题 / 描述 / 文件名即时过滤，空分组连标题一起隐藏，无命中给出提示
 - **顺手修的两个版面问题**：`.doc` 用 `padding` 简写把容器左右 gutter 冲成 0（正文与标题贴着屏幕边，窄屏尤其明显）；侧栏比一屏还高，sticky 后底部几篇永远点不到（改为自身滚动）
 
-- **引入 Rust：首个试点是 Rust + Wasmtime 版 agentd（`agentd/`）**：Agent 工具沙箱新增 Rust 实现，与 `server/cmd/agentd` 的进程边界和 HTTP 契约逐项一致（`/healthz`、`/metrics`、`/v1/execute`、Bearer 常量时间鉴权、三个同名指标、同一套 `AGENTD_*` 环境变量与默认值），主服务零改动即可切换与回退（`AGENTD_ADDR` 指过去）。执行面按 Wasmtime 惯用法重写：模块按 `mtime` + 长度在进程内缓存并在启动预热（替换模块不再重启）、超时用 epoch 中断（100ms 粒度）、内存上限用 `StoreLimits`、`proc_exit(0)` 视为成功、编译失败清缓存不留旧版本；`tiny_http` + 一请求一线程复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。含 23 个单元/端到端测试（HTTP 契约与鉴权、真实 WASI 回显、epoch 超时中断、坏模块换新）与独立 CI job；试点期不纳入版本校验与发行包，说明见 `agentd/README.md`
+- **引入 Rust：首个试点是 Rust + Wasmtime 版 agentd（`agentd/`）**：Agent 工具沙箱新增 Rust 实现，与 `server/cmd/agentd` 的进程边界和 HTTP 契约逐项一致（`/healthz`、`/metrics`、`/v1/execute`、Bearer 常量时间鉴权、三个同名指标、同一套 `AGENTD_*` 环境变量与默认值），主服务零改动即可切换与回退（`AGENTD_ADDR` 指过去）。执行面按 Wasmtime 惯用法重写：模块按 `mtime` + 长度在进程内缓存并在启动预热（替换模块不再重启）、超时用 epoch 中断（100ms 粒度）、内存上限用 `StoreLimits`、`proc_exit(0)` 视为成功、编译失败清缓存不留旧版本；`tiny_http` + 一请求一线程复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。含 27 个单元/端到端测试（HTTP 契约与鉴权、真实 WASI 回显、输出上限三态、`proc_exit` 语义、epoch 超时中断、坏模块换新）与独立 CI job；试点期不纳入版本校验与发行包，说明见 `agentd/README.md`
+
+### 修复
+
+**agentd（Rust 试点）：输出超限被误报成「执行失败」、退出时切断在跑的工具**
+- **输出上限判定失效**：输出管道容量只比上限多 1 字节，模块分块写时最后一笔会被整笔拒绝，缓冲区恰好停在上限上，于是「输出超过上限」被报成「工具执行失败」。容量改为「上限 + 64KiB 余量」，并把「管道被写满 + 执行报错」同样归为超限，两种形态都与 Go 版 `cappedWriter` 语义一致（新增 `tools/fill-wasi` 覆盖恰好成功 / 略超 / 写满三态）
+- **闸门名额泄漏**：并发名额改用 RAII 凭证（`GatePermit`），执行路径 panic 不再永久占住一个名额
+- **退出切断在跑的工具**：收到 SIGTERM/SIGINT 后先停止接收新请求、等活跃执行收尾（预算 + 10s）再退出，不再把主服务正在等的调用切断成「agentd 请求失败」（对齐 Go 版 `srv.Shutdown`）
+- **线程堆积**：活跃请求上限（256）改在 accept 循环里判断，不再先创建线程再回 503，避免慢客户端把 OS 线程堆上去
+
+### 性能
+
+**agentd（Rust 试点）：WASI 链接器与 `InstancePre` 复用、冷启动并发只编译一次**
+- 40+ 个 WASI 函数定义从「每次执行注册一遍」改为进程内构建一次复用；模块缓存里存 `InstancePre`（编译 + 导入链接），执行时直接实例化
+- 每工具一把编译锁：8 路并发首次调用从「各自编译一遍」收敛为「编译一次 + 其余命中缓存」
+- 本机 release 实测（Windows/MinGW）：回显单次 241µs → 187µs，8 路并发吞吐 7.0k → 8.9k 次/秒，冷启动 8 并发首调 155ms → 54ms
 
 ### 重构
 

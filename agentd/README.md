@@ -29,7 +29,7 @@ ModernChat 的 Agent 工具沙箱进程，用 **Rust + Wasmtime** 重写了原�
 
 ## 构建与运行
 
-前置：Rust ≥1.94（Wasmtime 47 的 MSRV）与一份 C 工具链（Wasmtime 的 fiber 构建脚本需要 `cc` + `make`）。
+前置：Rust ≥1.94（Wasmtime 47 的 MSRV）与一份 C 工具链（`wasmtime-fiber` 的构建脚本需要 `cc` + `make`）。
 
 ```bash
 cd agentd
@@ -50,6 +50,20 @@ AGENTD_ALLOWED_TOOLS=echo \
 ./target/release/agentd
 ```
 
+### Windows 本地构建（踩过的坑）
+
+CI 跑的是 Linux，本地想在 Windows 上跑测试按下面来（都不是代码问题，是工具链行为）：
+
+- 没有 MSVC 的 `cl.exe` 时用 MinGW：`cargo +stable-x86_64-pc-windows-gnu ...`，示例工具也要给这个 toolchain 装 target：`rustup target add wasm32-wasip1 --toolchain stable-x86_64-pc-windows-gnu`。
+- `wasmtime-fiber` 的 `cc` 编译在 MinGW 下会报 `Cannot create temporary file …: Permission denied` 并**以 `0xc0000409` 退出**——加 `CFLAGS=-pipe` 让 gcc 走管道、不落临时文件即可：
+
+```powershell
+$env:CC='gcc'; $env:CFLAGS='-pipe'
+cargo +stable-x86_64-pc-windows-gnu test --all-targets
+```
+
+- 测试与编译都不写系统 Temp（单测用 `target/tmp`，集成测试用 `CARGO_TARGET_TMPDIR`），系统 Temp 被清理工具接管时也不会误报失败。
+
 主服务侧不需要任何改动：
 
 ```bash
@@ -66,7 +80,7 @@ AGENTD_TIMEOUT_SECONDS=15
 
 - **stdin**：调用参数（JSON 或纯文本，≤64 KiB）；
 - **stdout**：工具结果（≤64 KiB，超出整次调用判失败）；
-- **stderr**：丢弃（只在内存里留 64 KiB 尾巴，绝不进日志，避免工具把正文写进日志）；
+- **stderr**：丢弃（只在内存里留前 64 KiB，绝不进日志，避免工具把正文写进日志）；
 - **入口**：`_start`，`proc_exit(0)` 视为成功结束；
 - **能力**：WASI 默认没有网络、没有宿主文件系统、没有环境变量继承。
 
@@ -86,20 +100,23 @@ Go 等其他语言产出的 WASI 模块（`GOOS=wasip1 GOARCH=wasm`）同样可�
 
 | 项 | Go + wazero | Rust + Wasmtime |
 |---|---|---|
-| 模块加载 | 每次执行都从磁盘读 + 重新编译 | 进程内按 `mtime + 长度` 缓存；启动时**预热**白名单工具；模块替换后下一次调用自动重编译，**不用重启** |
-| 编译失败 | 每次执行都失败 | 失败的那一次报错并**清掉旧缓存**，不会继续跑旧版本 |
+| 模块加载 | 每次执行都从磁盘读 + 重新编译 | 进程内按 `mtime + 长度` 缓存 **`InstancePre`**（编译 + 导入链接一起缓存）；启动时**预热**白名单工具；模块替换后下一次调用自动重编译，**不用重启** |
+| 并发冷启动 | 每路请求各自编译 | 每工具一把编译锁：8 路并发首次调用只编译**一次**，其余线程排队后命中缓存 |
+| 编译失败 | 每次执行都失败 | 失败的那一次报错并**清掉旧缓存**，不会继续跑旧版本（编译/链接失败同样清） |
 | 超时 | `context` 取消（`WithCloseOnContextDone`） | Wasmtime epoch 中断，后台每 100ms 递增一格；`tools::timeout_ticks` 向上取整，实际中断不早于预算，精度约 100ms |
 | 内存上限 | `WithMemoryLimitPages`（64 MiB/1024 pages） | `StoreLimitsBuilder::memory_size`（每 store 线性内存上限） |
 | 编译超时 | 独立 30s 预算 | 没有独立编译超时：编译发生在首次调用/预热，管理员放置模块即可控；预热失败只告警不阻塞启动 |
-| 并发 | HTTP 无上限 + 8 路闸门 + 1s 排队 | 同左：每请求一线程 + 8 路闸门 + 1s 排队后返回「agentd 繁忙」 |
-| 输出超限 | 返回时判定（cappedWriter 继续消费） | 管道容量 `max+1`，写满即 trap，但仍按「输出超过上限」返回，诊断语义一致 |
+| 并发 | HTTP 无上限 + 8 路闸门 + 1s 排队 | 同左：每请求一线程 + 8 路闸门 + 1s 排队后返回「agentd 繁忙」；**额外**在 accept 循环里限 256 个活跃请求（Rust 是每请求一个 OS 线程，必须在建线程前就拒绝） |
+| 闸门归还 | `defer` | RAII 凭证（`GatePermit`），执行路径 panic 也不会泄漏名额 |
+| 输出超限 | 返回时判定（cappedWriter 继续消费） | 管道容量为「上限 + 64KiB 余量」，分块写也能判出超限；管道被写满（=容量）且执行报错时**同样**归为「输出超过上限」 |
+| 优雅退出 | `srv.Shutdown(10s)` | 停止接收新请求后等活跃执行收尾（预算 + 10s），超时才强制退出 |
 | HTTP 栈 | `net/http` | `tiny_http`（同步、无 tokio runtime；Wasmtime 的阻塞执行模型与之一致） |
 
 ## 测试
 
 ```bash
 cd agentd
-cargo test                     # 单元 + 端到端（HTTP 契约 / 真实 WASI 模块 / epoch 超时）
+cargo test                     # 单元 + 端到端（HTTP 契约 / 真实 WASI 模块 / proc_exit / 输出上限 / epoch 超时）
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
@@ -108,8 +125,12 @@ cargo fmt --all -- --check
 
 - `/healthz`、`/metrics`、`/v1/execute` 的状态码、鉴权、白名单、未知字段、指标计数；
 - 真实 `echo.wasm` 回显（找不到 wasm32 产物时打印跳过原因，CI 会先构建）；
+- `fill.wasm`（`tools/fill-wasi`）的输出上限三态：**恰好 64 KiB 成功**、略超上限（分块落进管道）、远超上限（写满管道导致 trap），后两者都必须报「工具输出超过上限」而不是「执行失败」；
+- 手写的最小 WASI 模块：`proc_exit(0)` 视为成功、`proc_exit(1)` 报 `Exited with i32 exit status 1`；
 - 手写的最小 WASI 模块（`loop br 0 end`）验证 epoch 超时中断确实生效；
 - 坏模块编译失败后换回好模块能立刻生效（缓存不串版本）。
+
+本地跑基准（可选，感受执行路径开销）：release 下回显调用单次约 190µs，8 路并发约 8.8k 次/秒（Windows/MinGW + gnu toolchain 实测，仅作量级参考）。
 
 ## 安全边界（与 Go 版同一套）
 

@@ -2,11 +2,13 @@
 //!
 //! 1. HTTP 契约（与 Go 版逐项对齐的状态码 / 响应体 / 鉴权），用桩执行器，不依赖 WASM；
 //! 2. 真实 WASI 模块执行（需要先构建 `tools/echo-wasi`，CI 会构建；本地缺失时跳过并打印）；
-//! 3. 执行超时（手写的最小 WASI 模块，导出死循环 `_start`），验证 epoch 中断生效。
+//! 3. 输出上限的三种形态（`tools/fill-wasi`，同样缺失时跳过）；
+//! 4. `proc_exit` 语义（手写的最小 WASI 模块，零退为成功、非零退为失败）；
+//! 5. 执行超时（手写的最小 WASI 模块，导出死循环 `_start`），验证 epoch 中断生效。
 
 use std::io::{BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -196,42 +198,55 @@ fn execute_成功后_metrics_计数递增() {
 }
 
 fn temp_dir_with(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("agentd-rs-{name}-{}", std::process::id()));
+    // 用 cargo 给的 `target/tmp`，而不是系统 Temp：后者在部分环境（被清理工具接管、
+    // 权限被改过、或与 gcc 的临时文件争用）会直接 EACCES，让测试看起来像是代码问题。
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("agentd-rs-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("可创建临时目录");
     dir
 }
 
-/// 找一个已构建的 echo 工具；本地没构建、又没给 `AGENTD_TEST_WASM_DIR` 时返回 `None`。
-fn locate_echo_wasm() -> Option<PathBuf> {
+/// 找一个已构建的示例工具（`tools/<tool>-wasi`）；本地没构建、又没给
+/// `AGENTD_TEST_WASM_DIR` 时返回 `None`。
+fn locate_wasm(tool: &str) -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("AGENTD_TEST_WASM_DIR") {
-        let path = PathBuf::from(dir).join("echo.wasm");
+        let path = PathBuf::from(dir).join(format!("{tool}.wasm"));
         if path.is_file() {
             return Some(path);
         }
     }
-    [
-        "tools/echo-wasi/target/wasm32-wasip1/release/echo-wasi.wasm",
-        "tools/echo-wasi/target/wasm32-wasip1/debug/echo-wasi.wasm",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .find(|path| path.is_file())
+    ["release", "debug"]
+        .into_iter()
+        .map(|profile| {
+            PathBuf::from(format!(
+                "tools/{tool}-wasi/target/wasm32-wasip1/{profile}/{tool}-wasi.wasm"
+            ))
+        })
+        .find(|path| path.is_file())
+}
+
+/// 把某工具模块拷进独立目录并建好执行器。
+fn executor_with_tool(
+    tool: &str,
+    source: &Path,
+    timeout: Duration,
+    concurrency: usize,
+) -> WasmExecutor {
+    let dir = temp_dir_with(tool);
+    std::fs::copy(source, dir.join(format!("{tool}.wasm"))).expect("可复制模块");
+    WasmExecutor::new(dir, timeout, 64, concurrency).expect("执行器可初始化")
 }
 
 #[test]
 fn wasi_模块端到端执行() {
-    let Some(wasm) = locate_echo_wasm() else {
+    let Some(wasm) = locate_wasm("echo") else {
         eprintln!(
             "跳过 echo 端到端：未找到 tools/echo-wasi 的 wasm32-wasip1 产物（\
              先执行 cargo build --release --target wasm32-wasip1）"
         );
         return;
     };
-    let dir = temp_dir_with("echo");
-    std::fs::copy(&wasm, dir.join("echo.wasm")).expect("可复制模块");
-
-    let executor = WasmExecutor::new(dir, Duration::from_secs(5), 64, 2).expect("执行器可初始化");
+    let executor = executor_with_tool("echo", &wasm, Duration::from_secs(5), 2);
     let (warmed, failed) = executor.warmup(&["echo".to_owned()]);
     assert_eq!(warmed, 1, "预热失败: {failed:?}");
 
@@ -245,6 +260,94 @@ fn wasi_模块端到端执行() {
     assert_eq!(
         executor.execute("echo", &max_input).unwrap().len(),
         agentd::MAX_INPUT
+    );
+}
+
+#[test]
+fn 输出上限的三种形态() {
+    let Some(wasm) = locate_wasm("fill") else {
+        eprintln!(
+            "跳过输出上限：未找到 tools/fill-wasi 的 wasm32-wasip1 产物（\
+             先执行 cargo build --release --target wasm32-wasip1）"
+        );
+        return;
+    };
+    let executor = executor_with_tool("fill", &wasm, Duration::from_secs(10), 2);
+
+    // 1) 恰好等于上限：必须成功（分块写也不能被算成超限）。
+    let exact = agentd::MAX_OUTPUT.to_string();
+    assert_eq!(
+        executor.execute("fill", exact.as_bytes()).unwrap().len(),
+        agentd::MAX_OUTPUT
+    );
+
+    // 2) 略超上限（最后一笔分块写落进管道）：必须报「超限」，
+    //    而不是被管道容量顶成「工具执行失败」。
+    let over = (agentd::MAX_OUTPUT + 4096).to_string();
+    assert_eq!(
+        executor.execute("fill", over.as_bytes()).unwrap_err(),
+        "工具输出超过上限"
+    );
+
+    // 3) 远超上限（把整个输出管道写满导致 trap）：诊断结论同样是「超限」。
+    let flood = (4 << 20).to_string();
+    assert_eq!(
+        executor.execute("fill", flood.as_bytes()).unwrap_err(),
+        "工具输出超过上限"
+    );
+}
+
+/// 手写的最小 WASI 模块：`proc_exit(<code>)`，用来验证退出码语义。
+///
+/// 等价 WAT：
+/// ```wat
+/// (module
+///   (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+///   (func (export "_start") i32.const <code> call $exit))
+/// ```
+fn proc_exit_wasm(code: u8) -> Vec<u8> {
+    let mut wasm = vec![
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + version
+        // type: [(i32) -> (), () -> ()]
+        0x01, 0x08, 0x02, 0x60, 0x01, 0x7f, 0x00, 0x60, 0x00, 0x00,
+        // import: wasi_snapshot_preview1.proc_exit，类型 0
+        0x02, 0x24, 0x01, 0x16,
+    ];
+    wasm.extend_from_slice(b"wasi_snapshot_preview1");
+    wasm.extend_from_slice(&[0x09]);
+    wasm.extend_from_slice(b"proc_exit");
+    wasm.extend_from_slice(&[
+        0x00, 0x00, // kind=func, typeidx=0
+        // types: 一个函数，类型 1
+        0x03, 0x02, 0x01, 0x01,
+        // memory: 1 页（WASI p1 要求导出 `memory`，否则实例化就失败）
+        0x05, 0x03, 0x01, 0x00, 0x01,
+        // export: "_start" -> func 1（导入占 index 0）
+        0x07, 0x13, 0x02, 0x06, b'_', b's', b't', b'a', b'r', b't', 0x00, 0x01,
+        // export: "memory" -> memory 0
+        0x06, b'm', b'e', b'm', b'o', b'r', b'y', 0x02, 0x00,
+        // code: i32.const <code>; call 0; end
+        0x0a, 0x08, 0x01, 0x06, 0x00, 0x41, code, 0x10, 0x00, 0x0b,
+    ]);
+    wasm
+}
+
+#[test]
+fn proc_exit_零退出视为成功() {
+    let dir = temp_dir_with("exit0");
+    std::fs::write(dir.join("exit0.wasm"), proc_exit_wasm(0)).expect("可写入模块");
+    let executor = WasmExecutor::new(dir, Duration::from_secs(5), 64, 1).expect("执行器可初始化");
+    assert_eq!(executor.execute("exit0", b"").unwrap(), Vec::<u8>::new());
+}
+
+#[test]
+fn proc_exit_非零退出报执行失败() {
+    let dir = temp_dir_with("exit1");
+    std::fs::write(dir.join("exit1.wasm"), proc_exit_wasm(1)).expect("可写入模块");
+    let executor = WasmExecutor::new(dir, Duration::from_secs(5), 64, 1).expect("执行器可初始化");
+    assert_eq!(
+        executor.execute("exit1", b"").unwrap_err(),
+        "工具执行失败: Exited with i32 exit status 1"
     );
 }
 
