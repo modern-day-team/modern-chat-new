@@ -119,6 +119,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
+  /* 抽屉是 fixed 浮层，不跟 body 的安全区内边距走：
+     顶部补刘海、底部补手势条，头部与底部内容才不会被系统 UI 盖住 */
+  height: 100dvh;
+  padding-top: var(--mc-safe-top);
+  padding-bottom: var(--mc-safe-bottom);
   max-width: 100vw;
   background: var(--mc-material);
   backdrop-filter: var(--mc-blur);
@@ -187,6 +192,17 @@ onBeforeUnmount(() => {
 .ui-dw-enter-from .ui-drawer,
 .ui-dw-leave-to .ui-drawer {
   transform: translateX(16px);
+}
+
+@media (max-width: 767px) {
+  /* 手机上抽屉基本占满宽度（面板自带 max-width:100vw），内边距收一档 */
+  .ui-drawer__head {
+    padding: 14px 14px;
+  }
+
+  .ui-drawer__body {
+    padding: 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

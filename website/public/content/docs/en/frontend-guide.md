@@ -347,6 +347,22 @@ These two modules are the **only** allowed entry points; new pages must not re-i
 
 ---
 
+### 8.9 Mobile & Safe Areas (<768)
+
+A set of rules that regress easily on phones; follow them whenever the chat page is touched:
+
+- **One source of truth for breakpoints**: 480 / 768 / 1024 / 1280 (`assets/grid.css` + `ui-design.md` §3.6). Write media queries as **`(max-width: 767px)` / `(min-width: 768px)`** (complementary, no 1px gap). **Never `max-width: 768px`** — at exactly 768px the back button shows while both columns are still laid out, which is neither layout. When JS needs the same breakpoint use `composables/useMediaQuery.ts` instead of duplicating the number
+- **Safe areas**: `index.html` sets `viewport-fit=cover` + `interactive-widget=resizes-content`; `main.css` defines `--mc-safe-top/right/bottom/left` from `env(safe-area-inset-*, 0px)` and applies them once on `body`, so the header, composer and drawers stay clear of the notch and home indicator. **`position: fixed` overlays do not inherit that body padding** (`UiDialog` / `UiDrawer` / `UiMessageHost` / forward picker / upload stack) — new full-screen overlays must reference the tokens themselves (`padding: max(24px, var(--mc-safe-top)) …` or `padding-bottom: var(--mc-safe-bottom)`)
+- **Use `dvh` for viewport height**: `html/body/#app` carry both `height: 100%` and `height: 100dvh` (older browsers ignore the latter); same for dialogs, drawers and the fullscreen video player. On phones `100vh` is the height *after* the URL bar hides, so the composer ends up behind it
+- **Form controls need `font-size >= 16px`**: iOS Safari zooms the whole page when a smaller control gets focus and never zooms back. The mobile media query in `main.css` raises `input/textarea/select` to 16px — the selector deliberately carries two `:not([type=…])` to reach specificity (0,2,1) and beat UnoCSS `text-[13px]` (0,1,0); the composer textarea has its own rule. Input wrappers need `min-w-0` as well, otherwise the enlarged intrinsic width blows out flex rows such as “search field + button”
+- **Single-column mutual exclusion**: below 768px `ChatLayout` uses the `has-conv` class to show either the list or the message pane. The list must be `flex: 1 1 auto; width: auto` (it is otherwise fixed to 300px via `--mc-w-conv`, which leaves a bare strip on 390px screens and clips its right half on 320px ones); with `not(.has-conv)` the whole main column is `display: none` — hiding only its children leaves a dozen-pixel sliver
+- **Hide the resizer together with its pane**: when the group pane collapses (<1024) or the conversation pane does (<768), the matching `PaneResizer` (`.mc-resizer--group` / `.mc-resizer--conv`) must be `display: none` too, otherwise a dead 6px drag handle stays on screen
+- **Rail width is a token**: `--mc-rail-w` is 56px on desktop and 48px below 768px; `AppRail` width and the drawer's `left` offset both read it — do not hardcode it
+- **Header actions go through a slot, not a floating overlay**: the call / detail entries at the top right of a conversation render through `MessagePane`'s `#actions` slot and take part in the flex layout (the title truncates first). Historically they were three absolutely positioned buttons (`right: 90/52/14px`) that ran over long group names and, with a docked detail pane, floated above the detail column — do not reintroduce that
+- **Narrow screens must expose the detail entry**: below `lg` the detail pane is force-collapsed and only exists as a drawer; with `panes.detail.drawer === false`, `layout.open('detail')` returns early (tapping does nothing). `ChatLayout.openDetailPane()` calls `setDrawer('detail', true)` first, and the entry is shown when `drawer || narrow`. The drawer also gets an explicit close button (there is no Esc on a phone)
+
+---
+
 ## 9. Plugin Runtime
 
 `composables/usePluginHost.ts` is the most complex part of the frontend:

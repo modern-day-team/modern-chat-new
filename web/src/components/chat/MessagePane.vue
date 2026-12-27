@@ -1066,6 +1066,10 @@ provide(messageRowKey, {
           </span>
         </div>
       </div>
+      <!-- 右上角动作区（通话 / 详情）：占位参与布局，不与标题重叠 -->
+      <div v-if="$slots.actions" class="mc-msgpane__actions">
+        <slot name="actions" />
+      </div>
     </header>
 
     <!-- 群公告：折叠时一行摘要，展开看全文与发布者 -->
@@ -1325,6 +1329,16 @@ provide(messageRowKey, {
   background: var(--td-bg-color-container);
 }
 
+/* 右上角动作区（由 ChatLayout 通过 #actions 插槽传入）：
+ * 参与弹性布局而不是绝对定位，标题变长时是自己的省略号先截断，不会压到按钮上。 */
+.mc-msgpane__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
 .mc-msgpane__identity {
   flex: 1;
   display: flex;
@@ -1362,10 +1376,37 @@ provide(messageRowKey, {
   margin-right: 4px;
 }
 
-/* 背景入口：靠右，低干扰图标按钮 */
-@media (max-width: 768px) {
+/* 手机（<md）：单面板模式，头部更紧凑，触摸目标放大 */
+@media (max-width: 767px) {
   .mc-msgpane__back {
     display: inline-flex;
+    /* UiButton small 方形是 28px，低于手指可点范围；补到 40px 并用负边距吃掉
+       多出来的尺寸，头高和图标位置都不变 */
+    width: 40px;
+    height: 40px;
+    margin-left: -8px;
+    margin-right: 0;
+  }
+
+  .mc-msgpane__header {
+    height: 52px;
+    padding: 0 12px;
+  }
+
+  .mc-msgpane__actions {
+    gap: 2px;
+    margin-left: 2px;
+  }
+
+  /* 左右留白收到 12px：360px 宽下每侧多让出 8px 给气泡正文 */
+  .mc-msgpane__list {
+    padding: 12px;
+  }
+
+  /* 回到底部：贴右下角，避开气泡与手势条 */
+  .mc-msgpane__jump {
+    right: 12px;
+    bottom: 8px;
   }
 }
 
@@ -1568,13 +1609,18 @@ provide(messageRowKey, {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  /* 固定定位不跟 body 的内边距走，安全区在这里单独补 */
+  padding: max(24px, var(--mc-safe-top)) max(24px, var(--mc-safe-right)) max(24px, var(--mc-safe-bottom))
+    max(24px, var(--mc-safe-left));
   background: var(--mc-overlay);
 }
 
 .mc-forward__panel {
   width: 320px;
+  max-width: 100%;
+  /* dvh 跟随可视视口，键盘/地址栏变化时面板不会超出屏幕 */
   max-height: 70vh;
+  max-height: 70dvh;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--mc-hairline);
