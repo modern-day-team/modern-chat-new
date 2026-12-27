@@ -44,6 +44,18 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Upload layer**: `core/network/uploadWithProgress.ts` (646 lines) → six modules under `core/network/upload/` (task / xhr / retry / presign / env / tracked) plus a barrel, removing the "file name equals exported function name" ambiguity
 - **Conversation store**: `stores/conversations.ts` (2241 → 2069 lines) gave up `conversations/indexing.ts` (hot-path indexes plus the IndexedDB cache queue), `conversations/drafts.ts` (debounced drafts and composer state) and `conversations/members.ts` (member cache); send / frame handling / Agent streaming (~1400 lines) stay put until frame-handling regression tests exist
 
+### Fixed
+
+**Mobile (<768) usability pass on the chat page** — the chat page had only ever been accepted on desktop browsers, so phones had a set of "works but feels broken" issues
+- **iOS zoomed the whole page when an input gained focus**: Safari magnifies the page for controls below 16px and never zooms back (composer 14px, search box 13px). The mobile media query raises `input/textarea/select` to 16px; `UiInput`'s wrapper gained `min-w-0`, otherwise the larger intrinsic width pushed the "search field + new button" row out of its container (the button was clipped at 320px)
+- **Notch / gesture bar covered the header and composer**: the viewport now carries `viewport-fit=cover` and `interactive-widget=resizes-content`; new `--mc-safe-*` tokens (`env(safe-area-inset-*)`) are applied once on `body`, and `position: fixed` overlays (dialogs, drawers, toasts, forward picker, upload stack) reference them individually. `html/body/#app`, dialogs, drawers and the fullscreen video player also get `100dvh`, so the URL bar no longer pushes the composer off screen
+- **The detail pane was unreachable on phones**: below `lg` the pane is force-collapsed into drawer form, yet the entry button only showed when that form was already set — with default settings group members / group settings could not be opened at all. Narrow screens now always show the entry, and tapping it switches to drawer form first (`openDetailPane`); the drawer also gained an explicit close button (phones have no Esc)
+- **Call / detail buttons sat on top of long group names**: the three absolutely positioned overlay buttons became `MessagePane`'s `#actions` slot, taking part in the header flex layout so the title truncates with its own ellipsis; this also fixed the buttons floating above a docked detail pane. On phones they shrink to 28px squares with a 2px gap, leaving 84px for the title even at 320px
+- **Single-column mode left gaps and clipped content**: below 768px the conversation list became `flex: 1 1 auto` (it used to be pinned at 300px, leaving a bare strip on 390px screens and clipping its right half at 320px); with no conversation selected the whole main column is hidden (hiding only its children left a slim sliver); hidden panes now hide their 6px drag handles too
+- **Composer tools overlapped the send button at 320px**: six tools plus send overflowed; the tool row now scrolls horizontally (scrollbar hidden) with tighter gaps below 480px, and needs no scrolling from 390px up
+- **Breakpoint 768 / 767 mismatch**: `MessagePane` and `MessageComposer` used `max-width: 768px`; now `767px`, complementary with `ChatLayout`'s `<768`, so the 768px column no longer shows a back button with both panes still laid out
+- **Other mobile adjustments**: icon rail 56 → 48px (new `--mc-rail-w` token, shared with the drawer `left` offset), message header 56 → 52px tall with 20 → 12px side padding, message list padding 20 → 12px, back button touch target 28 → 40px, tighter padding inside the empty-state card
+
 ---
 
 ## [0.16.0261226] 2026-12-26

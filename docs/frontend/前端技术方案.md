@@ -392,6 +392,22 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 ---
 
+### 8.9 移动端与安全区（<768）
+
+手机浏览器 + 单栏布局有一批很容易回归的点，改聊天页时按这套口径来：
+
+- **断点只有一个真源**：480 / 768 / 1024 / 1280（`assets/grid.css` + `UI设计方案.md` §3.6）。媒体查询写 **`(max-width: 767px)` / `(min-width: 768px)`**（互补，不留 1px 缝），**不要再写 `max-width: 768px`**——第 768px 那一列会出现「返回按钮显示但两栏仍并存」的双栏怪状态。JS 侧需要同一断点时用 `composables/useMediaQuery.ts`，不要在组件里再存一份断点数值
+- **安全区**：`index.html` 的 viewport 带 `viewport-fit=cover` + `interactive-widget=resizes-content`；`main.css` 的 `--mc-safe-top/right/bottom/left` 取 `env(safe-area-inset-*, 0px)`，统一补在 `body` 上，顶栏 / 输入区 / 抽屉因此避开刘海与手势条。**`position: fixed` 的浮层不跟 body 内边距走**（`UiDialog` / `UiDrawer` / `UiMessageHost` / 转发面板 / 上传浮层），新增全屏浮层必须自己引令牌：`padding: max(24px, var(--mc-safe-top)) …` 或 `padding-bottom: var(--mc-safe-bottom)`
+- **视口高度用 `dvh`**：`html/body/#app` 是 `height: 100%` 与 `height: 100dvh` 双写（旧浏览器自动忽略后者），对话框 / 抽屉 / 全屏播放器同理。手机上的 `100vh` 是「地址栏隐藏后」的高度，输入区会被顶到地址栏后面
+- **输入框字号 ≥16px**：iOS Safari 聚焦 `font-size < 16px` 的输入框会整页放大且失焦不还原。`main.css` 的手机媒体查询把 `input/textarea/select` 提到 16px——选择器刻意带两个 `:not([type=…])` 把特异度抬到 (0,2,1)，才能压过 UnoCSS 的 `text-[13px]`（类选择器 (0,1,0)）；`MessageComposer` 的输入框另有单独声明。表单控件包装层要带 `min-w-0`，否则 16px 后的固有宽度会把「搜索框 + 按钮」这种 flex 行撑出容器
+- **单栏互斥**：`<768` 由 `ChatLayout` 的 `has-conv` 在「列表栏 / 消息区」之间切换，同一时刻只显示一栏。列表栏要 `flex: 1 1 auto; width: auto`（它平时按 `--mc-w-conv` 固定 300px，否则 390px 屏右侧空一条底纹、320px 屏直接截掉右半边）；`not(.has-conv)` 时主区整个 `display: none`，只隐藏里面的子元素会留十几像素的窄条
+- **隐藏面板必须同时隐藏分隔条**：`<1024` 收起分组栏、`<768` 收起会话栏时，对应的 `PaneResizer`（`.mc-resizer--group` / `.mc-resizer--conv`）要一起 `display: none`，否则屏幕上留一条拖不动的 6px 空白
+- **图标栏宽度是令牌**：`--mc-rail-w` 桌面 56px、`<768` 收 48px，`AppRail` 宽度与抽屉 `left` 偏移都读它，不要写死数值
+- **会话头动作用插槽，不要浮层**：右上角的通话 / 详情入口通过 `MessagePane` 的 `#actions` 插槽渲染，参与 flex 布局（标题先用自己的省略号截断）。历史上它们是 `position: absolute; right: 90/52/14px` 的三颗浮层按钮——长群名会被压在按钮下面，详情面板常驻时还会浮到详情栏上方，不要改回这种写法
+- **窄屏必须给详情入口**：`<lg` 布局把详情面板强制收起，只剩抽屉形态；若 `panes.detail.drawer` 为 false，`layout.open('detail')` 会直接 return（点了没反应）。`ChatLayout.openDetailPane()` 先 `setDrawer('detail', true)` 再 `open`，入口显示条件是 `drawer || narrow`；抽屉右上角另有显式关闭按钮（手机上没有 Esc）
+
+---
+
 ## 9. 插件运行时
 
 `composables/usePluginHost.ts` 是前端最复杂的部分：

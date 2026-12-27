@@ -67,13 +67,15 @@ function formatSize(bytes: number): string {
 <style scoped>
 .upload-stack {
   position: fixed;
-  right: 18px;
-  bottom: 96px;
+  /* 固定定位不跟 body 安全区：横屏时避开右侧刘海，底部避开手势条 */
+  right: calc(18px + var(--mc-safe-right));
+  bottom: calc(96px + var(--mc-safe-bottom));
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 260px;
+  /* 窄屏上 260px 固定宽会贴上左边缘，改为跟视口收缩 */
+  width: min(260px, calc(100vw - 36px));
   pointer-events: none;
 }
 

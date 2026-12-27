@@ -44,6 +44,18 @@
 - **上传底座**：`core/network/uploadWithProgress.ts`（646 行）→ `core/network/upload/` 六个模块（task / xhr / retry / presign / env / tracked）+ barrel，消除「文件名与导出函数同名」的歧义
 - **会话 store**：`stores/conversations.ts`（2241 → 2069 行）抽出 `conversations/indexing.ts`（热路径索引与 IndexedDB 缓存队列）、`conversations/drafts.ts`（草稿去抖与输入态）、`conversations/members.ts`（成员缓存）；发送 / 帧处理 / Agent 流式（约 1400 行）暂不拆，需先补帧处理回归测试
 
+### 修复
+
+**手机端（<768）体验修复**：聊天页此前只在桌面浏览器上验收过，手机上存在一批"能用但难用"的问题
+- **iOS 聚焦输入框整页放大**：`font-size < 16px` 的输入框在 Safari 获得焦点时会被整页放大且失焦不还原（聊天输入框 14px、搜索框 13px）。手机媒体查询把 `input/textarea/select` 统一提到 16px；`UiInput` 包装层补 `min-w-0`，否则放大后的固有宽度会把「搜索框 + 新建按钮」撑出容器（320px 下右侧按钮被截掉）
+- **刘海屏 / 手势条遮挡顶栏与输入区**：viewport 补 `viewport-fit=cover` 与 `interactive-widget=resizes-content`，新增 `--mc-safe-*` 令牌（取 `env(safe-area-inset-*)`）并在 `body` 统一内边距；对话框、抽屉、轻提示、转发选择、上传浮层这些 `position: fixed` 浮层自己引用令牌。`html/body/#app`、对话框、抽屉、全屏播放器的高度补 `100dvh`，不再被地址栏伸缩顶住
+- **手机上根本打不开详情面板**：<lg 布局把详情面板强制收起（只剩抽屉形态），但入口按钮的显示条件是「已是抽屉形态」，默认配置下点不开群成员 / 群设置。改为窄屏一律显示入口，点击时先切抽屉形态再展开（`openDetailPane`）；抽屉右上角新增显式关闭按钮（手机没有 Esc）
+- **会话头的通话 / 详情按钮压住群名**：三个绝对定位浮层按钮改为 `MessagePane` 的 `#actions` 插槽，参与头部弹性布局，长群名由自己的省略号截断；顺带修掉「详情面板常驻时按钮浮到详情栏上」。手机端收成 28px 方形按钮 + 2px 间距，320px 屏标题仍有 84px
+- **单栏模式下的留白与截断**：<768 会话列表栏改为 `flex: 1 1 auto`（原先固定 300px，390px 屏右侧空一条底纹、320px 屏截掉右半边）；未选中会话时主区整个隐藏（只隐子元素会留十几像素窄条）；被隐藏面板的拖拽分隔条（6px）一起隐藏，不再留下拖不动的空白
+- **320px 输入区工具压住「发送」**：6 个工具 + 发送在 320px 宽下溢出重叠，工具行改为可横向滚动（隐藏滚动条）并在 <480 收窄间距，390px 及以上无需滚动
+- **断点 768 / 767 不一致**：`MessagePane`、`MessageComposer` 的 `max-width: 768px` 改为 `767px`，与 `ChatLayout` 的 `<768` 互补，第 768px 不再出现「返回按钮显示但仍双栏」
+- **其它手机端调整**：图标栏 56 → 48px（新令牌 `--mc-rail-w`，抽屉 `left` 偏移同源）、消息头高 56 → 52px 且左右留白 20 → 12px、消息列表留白 20 → 12px、返回按钮触摸目标 28 → 40px、空态卡片内距收一档
+
 ---
 
 ## [0.16.0261226] 2026-12-26

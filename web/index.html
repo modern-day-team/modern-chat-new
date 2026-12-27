@@ -9,7 +9,13 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover：让 env(safe-area-inset-*) 生效，刘海屏/灵动岛的顶栏与
+         手势条区域才不会压住消息头与输入框（内边距由 main.css 的统一令牌补齐）。
+         interactive-widget=resizes-content：安卓键盘弹出时压缩可视视口，而不是盖住输入框。 -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <!-- 移动端地址栏配色随主题切换 -->
     <meta name="theme-color" content="#0052d9" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#17191c" media="(prefers-color-scheme: dark)" />

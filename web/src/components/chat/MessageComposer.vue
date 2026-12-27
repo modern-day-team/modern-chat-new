@@ -1584,9 +1584,9 @@ function onKeydown(e: KeyboardEvent) {
   color: var(--td-error-color);
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .mc-composer {
-    padding: 10px 12px 12px;
+    padding: 8px 12px 10px;
   }
 
   .mc-composer__hint {
@@ -1595,12 +1595,43 @@ function onKeydown(e: KeyboardEvent) {
 
   .mc-composer__footer {
     justify-content: flex-end;
+    gap: 8px;
+  }
+
+  /* 工具行：手机上 6 个工具 + 发送在 320px 宽里放不下，
+     旧实现会直接溢出、最后几个工具压在「发送」上。
+     这里允许横向滚动（隐藏滚动条），小于 480 再收一档间距，390 以上一般无需滚动。 */
+  .mc-composer__tools {
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .mc-composer__tools::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mc-composer__tools > * {
+    flex-shrink: 0;
+  }
+
+  /* iOS Safari 聚焦 font-size < 16px 的输入框会整页放大（而且失焦不还原）。
+     这里是全应用最常用的输入框，单独提到 16px；行高同步收紧避免气泡变高。 */
+  .mc-composer__input {
+    font-size: 16px;
+    line-height: 1.5;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mc-composer__box {
     transition: none;
+  }
+}
+
+@media (max-width: 479px) {
+  .mc-composer__tools {
+    gap: 2px;
   }
 }
 

@@ -41,7 +41,9 @@ const inputEl = ref<HTMLInputElement | null>(null)
 defineExpose({ focus: () => inputEl.value?.focus() })
 
 const wrapCls = computed(() => [
-  'flex items-center gap-1.5 w-full rounded-md border bg-surface transition-colors',
+  // min-w-0：在 flex 行里（如会话栏搜索框 + 按钮）100% 宽度会因输入框的内秉宽度
+  // 撑出容器（手机 16px 字号下最明显），必须允许收缩到可用宽度
+  'flex items-center gap-1.5 w-full min-w-0 rounded-md border bg-surface transition-colors',
   props.size === 'small' ? 'h-7 px-2' : props.size === 'large' ? 'h-10 px-3' : 'h-8 px-2.5',
   props.disabled
     ? 'border-line opacity-60 cursor-not-allowed'

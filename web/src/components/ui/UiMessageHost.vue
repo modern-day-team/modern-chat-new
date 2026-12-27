@@ -38,7 +38,8 @@ const ICON_PATHS: Record<MessageKind, string> = {
 <style scoped>
 .mc-fb-msgs {
   position: fixed;
-  top: 16px;
+  /* 固定定位不跟 body 安全区：补上刘海高度，轻提示不会落到挖孔下面 */
+  top: calc(16px + var(--mc-safe-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;

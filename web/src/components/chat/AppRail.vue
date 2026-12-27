@@ -170,7 +170,7 @@ function setView(v: 'chats' | 'contacts') {
 
 <style scoped>
 .app-rail {
-  width: 56px;
+  width: var(--mc-rail-w, 56px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -277,5 +277,23 @@ function setView(v: 'chats' | 'contacts') {
   height: 8px;
   border-radius: 50%;
   background: var(--td-error-color, #d54941);
+}
+
+/* 手机（<md）：图标栏收窄到 48px（--mc-rail-w 在 main.css 里按断点切换）
+   把宽度让给消息区，按钮补到 44px 方形（iOS 的最小触摸目标），图标位置不变。 */
+@media (max-width: 767px) {
+  .app-rail {
+    gap: 6px;
+    padding: 8px 0;
+  }
+
+  .app-rail__btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .app-rail__nav {
+    margin-top: 4px;
+  }
 }
 </style>

@@ -262,6 +262,17 @@ Apple 的圆角不是纯圆弧，而是 superellipse（连续曲率），视觉�
 
 媒体查询里**只能出现 480 / 768 / 1024 / 1280**（`prefers-reduced-motion` / `hover` 这类能力查询除外）。`--mc-bp-*` 变量只作文档，媒体查询无法引用变量。
 
+写法上「低于 md」一律用 `max-width: 767px`，「从 md 起」用 `min-width: 768px`——两侧互补不留 1px 缝；写成 `max-width: 768px` 会让 768px 那一列同时命中两侧（聊天页会出现「返回按钮显示但仍双栏」）。需要 JS 侧同步判断时用 `web/src/composables/useMediaQuery.ts`，不另存一份断点数值。
+
+#### 3.6.2.1 手机端两个额外令牌
+
+浏览器 UI（刘海、灵动岛、竖屏手势条）不属于页面栅格，但会吃掉页边距，单独用两个令牌表达：
+
+| 令牌 | 取值 | 说明 |
+|---|---|---|
+| `--mc-safe-top / -right / -bottom / -left` | `env(safe-area-inset-*, 0px)` | 需要 `viewport-fit=cover` 才生效；`web` 端统一补在 `body` 上，`position: fixed` 的浮层（对话框 / 抽屉 / 轻提示）各自引用 |
+| `--mc-rail-w` | 56px（≥768）/ 48px（<768） | 聊天页最左侧图标栏宽度，同时是左侧抽屉的 `left` 偏移 |
+
 #### 3.6.3 容器（内容宽度只有五档）
 
 | 修饰 | 宽度 | 用在哪 |

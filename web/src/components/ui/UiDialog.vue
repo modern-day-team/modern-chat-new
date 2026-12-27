@@ -153,7 +153,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  /* 固定定位不受 body 安全区内边距影响：横屏时左右刘海开孔下对话框会被切掉 */
+  padding: max(24px, var(--mc-safe-top)) max(24px, var(--mc-safe-right)) max(24px, var(--mc-safe-bottom))
+    max(24px, var(--mc-safe-left));
   background: var(--mc-overlay);
 }
 
@@ -162,6 +164,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   max-width: 100%;
   max-height: calc(100vh - 48px);
+  /* 跟随可视视口高度，手机地址栏伸缩/键盘弹出时不会超出屏幕 */
+  max-height: calc(100dvh - 48px);
   border-radius: 12px;
   background: var(--mc-material);
   backdrop-filter: var(--mc-blur);
@@ -238,6 +242,31 @@ onBeforeUnmount(() => {
 .ui-dlg-enter-from .ui-dialog,
 .ui-dlg-leave-to .ui-dialog {
   transform: scale(0.96) translateY(-6px);
+}
+
+@media (max-width: 767px) {
+  /* 手机上边距收到 12px：360px 宽下多给内容 24px；
+     高度用 dvh 减同样的边距，内容长时内部滚动而不是拉出屏幕 */
+  .ui-dialog__mask {
+    padding: max(12px, var(--mc-safe-top)) max(12px, var(--mc-safe-right)) max(12px, var(--mc-safe-bottom))
+      max(12px, var(--mc-safe-left));
+  }
+
+  .ui-dialog {
+    max-height: calc(100dvh - 24px);
+  }
+
+  .ui-dialog__head {
+    padding: 14px 14px 8px;
+  }
+
+  .ui-dialog__body {
+    padding: 6px 14px 4px;
+  }
+
+  .ui-dialog__foot {
+    padding: 12px 14px 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
