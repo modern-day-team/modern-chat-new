@@ -25,6 +25,8 @@
 - **侧栏筛选**：按标题 / 描述 / 文件名即时过滤，空分组连标题一起隐藏，无命中给出提示
 - **顺手修的两个版面问题**：`.doc` 用 `padding` 简写把容器左右 gutter 冲成 0（正文与标题贴着屏幕边，窄屏尤其明显）；侧栏比一屏还高，sticky 后底部几篇永远点不到（改为自身滚动）
 
+- **引入 Rust：首个试点是 Rust + Wasmtime 版 agentd（`agentd/`）**：Agent 工具沙箱新增 Rust 实现，与 `server/cmd/agentd` 的进程边界和 HTTP 契约逐项一致（`/healthz`、`/metrics`、`/v1/execute`、Bearer 常量时间鉴权、三个同名指标、同一套 `AGENTD_*` 环境变量与默认值），主服务零改动即可切换与回退（`AGENTD_ADDR` 指过去）。执行面按 Wasmtime 惯用法重写：模块按 `mtime` + 长度在进程内缓存并在启动预热（替换模块不再重启）、超时用 epoch 中断（100ms 粒度）、内存上限用 `StoreLimits`、`proc_exit(0)` 视为成功、编译失败清缓存不留旧版本；`tiny_http` + 一请求一线程复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。含 23 个单元/端到端测试（HTTP 契约与鉴权、真实 WASI 回显、epoch 超时中断、坏模块换新）与独立 CI job；试点期不纳入版本校验与发行包，说明见 `agentd/README.md`
+
 ### 重构
 
 **Web 端移除 Naive UI，UI 层完全自有**：UI 控件此前分两套——自研 `components/ui/Ui*` 与 Naive UI 残余（表单/表格/声明式节点），后者需要 `naiveTheme.ts` 手工对齐 `--td-*` 令牌，改令牌时不会自动跟随

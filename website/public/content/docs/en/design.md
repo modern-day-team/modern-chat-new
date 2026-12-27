@@ -143,6 +143,7 @@ modernchat-new/
 ├── docs/                   design / backend spec / frontend tech plan / ops manual / UI design / plugin dev / protocol body
 ├── deploy/                 nginx.conf.example (bare metal)  nginx.compose.conf (containers)
 ├── contracts/              cross-client contract gold samples (ws-frames.json / rest-samples.json + .sha256)
+├── agentd/                 Rust + Wasmtime build of the Agent tool sandbox (pilot): same HTTP contract as server/cmd/agentd
 ├── website/                Marketing site (landing / docs / plugin & Agent market)
 │   ├── public/content/     docs copies / plugins copies, index.json, agents.json
 │   └── scripts/            sync-docs.sh / sync-docs.ps1 / check-docs-sync.mjs
@@ -158,7 +159,7 @@ modernchat-new/
 │   ├── migrations/                 versioned SQL (0001…0049, production, ExpectedVersion=49)
 │   ├── tests/integration/          integration tests (//go:build integration)
 │   ├── data/uploads/               uploaded media (local storage; gitignored)
-│   ├── cmd/server/main.go / cmd/agentd/ / cmd/wsbench/
+│   ├── cmd/server/main.go / cmd/agentd/ (Go + wazero) / cmd/wsbench/
 │   └── internal/
 │       ├── config/ version/ model/ store/ httpx/ middleware/
 │       ├── api/<domain>/           auth/admin/chat/plugin/upload/site/user/migrate
@@ -1008,6 +1009,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Approval integration**: `sandbox_echo` is `external` risk and only runs after the P1 approval card is approved; rejection/timeout skips execution. Its result returns to the model as a tool message.
 - **Operations**: `/healthz` for probes and `/metrics` for `agentd_tool_total/errors/active`; the main service logs only "sandbox execution failed", never the input body.
 - **Boundaries**: agentd shares no database with the main service and does no cross-host scheduling; there is no module signature/source verification (admins place modules and restart); no per-module quota beyond the process gate/memory/timeout. Slow tools occupy only agentd slots and the run goroutine, not Hub message dispatch.
+- **Rust + Wasmtime pilot (`agentd/`)**: the same process boundary and HTTP contract (`/healthz`, `/metrics`, `/v1/execute` + Bearer + the three identically named metrics) rewritten in Rust + Wasmtime, as the first pilot for bringing Rust into the stack: the main service stays untouched, pointing `AGENTD_ADDR` at it is the whole switch, and failing over means killing that one process. Execution-surface differences are deliberate — modules are cached in-process by mtime + length and warmed up at startup (the Go build recompiles every call), timeouts use Wasmtime epoch interruption (100 ms granularity, `timeout_ticks` rounds up), the memory cap uses `StoreLimits`, a failed compile drops the cache instead of serving the old module, and `proc_exit(0)` counts as success. The HTTP layer uses `tiny_http` with one thread per request, reproducing "no HTTP concurrency cap + 8-slot gate + busy after 1s in queue". See `agentd/README.md` for the contract and the full difference list; the pilot is not covered by `check-version.sh` or the release package.
 
 ### 13.36 Agent SLO metrics (P5, first slice, 2026-12-15)
 
