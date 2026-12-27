@@ -91,6 +91,7 @@ modernchat-new/
 ├── docs/                       # 架构 / 规格 / 前端 / 运维 / 插件 / 法律 / 协作文档
 ├── deploy/                     # nginx 配置示例（裸机 / compose 两版）
 ├── contracts/                  # 跨端契约金样本（ws-frames.json / rest-samples.json + .sha256）
+├── agentd/                     # Rust + Wasmtime 版 Agent 工具沙箱（试点，与 server/cmd/agentd 同契约）
 ├── website/                    # 官网（Vue 3 + Vite，无组件库）：落地页 / 文档站 / 插件与 Agent 市场
 │   ├── public/content/docs/    # 由仓库文档同步生成的文档站内容（website/scripts/sync-docs.*）
 │   ├── public/content/plugins/ # 由 scripts/sync-plugins.mjs 生成的插件副本 / index.json / agents.json

@@ -153,13 +153,14 @@ modernchat-new/
 ├── scripts/                install.sh / package-release.sh / update.sh / update-release.sh / uninstall.sh / coverage.sh /
 │                           dev-plugin.mjs / sync-plugins.mjs / check-contracts.mjs / check-version.sh / baseline-ws.k6.js / agent-slo-bench.mjs
 ├── docker-compose.yml      MySQL + 后端一键环境
+├── agentd/                 Rust + Wasmtime 版 Agent 工具沙箱（试点）：与 server/cmd/agentd 同 HTTP 契约
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
 │   ├── migrations/                 版本化 SQL（0001…0049，生产用，ExpectedVersion=49）
 │   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
 │   ├── cmd/server/main.go          入口
-│   ├── cmd/agentd/                 Agent WASM 工具沙箱独立进程
+│   ├── cmd/agentd/                 Agent WASM 工具沙箱独立进程（Go + wazero）
 │   ├── cmd/wsbench/                单机万连接 WS 基线工具
 │   └── internal/
 │       ├── config/                 环境变量解析
@@ -1088,6 +1089,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **审批联动**：`sandbox_echo` 在注册表中是 `external` 风险，必须经 P1 的审批卡片批准后才调用 agentd；拒绝/超时不执行。调用结果作为工具消息回给模型。
 - **运维**：`/healthz` 探活、`/metrics` 导出 `agentd_tool_total/errors/active`；主服务日志只记录「沙箱执行失败」，不记录输入正文。
 - **边界**：agentd 与主服务共享数据库之外的进程资源，不做跨机调度；没有模块签名/来源校验（管理员自行放置模块并重启）；没有 per-module 配额（只有进程级闸门/内存/超时）；Sabotage/多租户隔离留待 P2 后续。慢工具只占用 agentd 的并发位与主服务 run goroutine，不阻塞 Hub 的消息分发。
+- **Rust + Wasmtime 试点（`agentd/`）**：同一进程边界与 HTTP 契约（`/healthz`、`/metrics`、`/v1/execute` + Bearer + 三个同名指标）用 Rust + Wasmtime 重写，作为「引入 Rust」的第一条技术栈试点：主服务零改动，`AGENTD_ADDR` 指过去即可切换，出问题整进程回退。执行面差异是有意的——模块按 mtime + 长度在进程内缓存并在启动预热（Go 版每次重编译）、超时改 Wasmtime epoch 中断（100ms 粒度，`timeout_ticks` 向上取整）、内存上限改 `StoreLimits`、编译失败清缓存不留旧模块、`proc_exit(0)` 视为成功。HTTP 层用 `tiny_http` + 一请求一线程，复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。契约与差异清单见 `agentd/README.md`；试点期不纳入 `check-version.sh` 与发行包。
 
 ### 13.36 Agent SLO 指标（P5 第一批，2026-12-15）
 
