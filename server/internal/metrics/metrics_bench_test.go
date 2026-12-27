@@ -17,9 +17,7 @@ func BenchmarkRender(b *testing.B) {
 				key := counterKey{Method: "GET", Path: fmt.Sprintf("/api/route/%03d", i), Status: "OK"}
 				counts[key] = new(atomic.Uint64)
 			}
-			mu.Lock()
-			httpCounts = counts
-			mu.Unlock()
+			setHTTPCounts(counts)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {

@@ -37,6 +37,12 @@
 
 ### 性能
 
+**服务端请求平面固定开销：日志属性零装箱、指标计数去全局锁**：中间件链不随业务量变，但每个请求都要付一遍
+- **Logger 去 `[]any` 装箱**：`attrs := []any{...}` 与 `append([]any{"request_id", id}, attrs...)` 每个请求分配两次切片，数字还要装箱；改用栈上 `[10]slog.Attr` + `LogAttrs`，字段与顺序逐字不变（4.9–5.3µs / 656B / 3 allocs → 2.8–3.1µs / 80B / 1 alloc，约 1.6–1.75x）
+- **指标计数表换 `sync.Map`**：`ObserveHTTP` / `ObserveHTTPLatency` 每请求各拿一次 `RWMutex.RLock` 且与 `/api/metrics` 渲染互斥，改为无锁读 + `insertMu` 只保护首次建 series，512 条上限与 dropped 语义不变（4 核并行约 1.4x）
+- 全链路（空 handler + 完整中间件链）29 allocs / 1738 B → 24 allocs / 1498 B；新增 `BenchmarkPlaneFull` 与两组 A/B 基准作回归护栏
+- **试过并撤回**：RequestID 批量取随机（共享缓冲 + 互斥锁在 8 核并行下反而比逐请求 `crypto/rand.Read` 慢 3.4 倍；`sync.Pool` 分块只有单核 1.2x、4 核打平），Go 1.24+ 的 `crypto/rand` 已是进程内 DRBG，保持原样，只补并发唯一性用例
+
 **agentd（Rust 试点）：WASI 链接器与 `InstancePre` 复用、冷启动并发只编译一次**
 - 40+ 个 WASI 函数定义从「每次执行注册一遍」改为进程内构建一次复用；模块缓存里存 `InstancePre`（编译 + 导入链接），执行时直接实例化
 - 每工具一把编译锁：8 路并发首次调用从「各自编译一遍」收敛为「编译一次 + 其余命中缓存」

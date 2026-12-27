@@ -1268,3 +1268,39 @@ Phases 1 and 2 were about structure (splitting files, moving layers); this phase
 - `BenchmarkMemberLookup` (`tests/integration/perf_bench_test.go`, requires real MySQL)
 - Security-side tests were extended alongside: `TestParseTokenFastPathIsApplicable` (fails and points at the constant if the canonical header ever changes), `TestParseTokenFastPathMatchesLib` (fast/slow differential), `TestParseTokenFastPathRejects` (empty token / wrong segment count / tampered payload / `alg:none` / expired / missing `uid`·`tv`·`exp` / `nbf` in the future / wrong secret / empty secret), `TestParseTokenFallsBackForNonCanonicalHeader`; the limiter keeps "evict oldest first", "table stays bounded" and "concurrency admits exactly the burst".
 **Not done (intentionally)**: The `metrics` per-request `RWMutex`, the `Logger` middleware's `slog` attribute slice and `ws.Dispatch`'s `json.Unmarshal` could all be squeezed further, but each costs on the order of 100ns — negligible next to a database round trip, and not worth the diff surface. They stay untouched until a real CPU profile points at them.
+
+### 14.9 Backend request-plane fixed overhead (2026-12-28)
+
+Of the three items §14.8 left on the table, the per-request `RWMutex` in `metrics` and the `slog` attribute slice in `Logger` are handled in this round. The trigger was measuring the **complete middleware chain with no business handler** (`BenchmarkPlaneFull`): even an empty handler costs 29 allocs / 1.7 KB, and the CPU profile put `Logger` and `RequestID` at the top — they do not scale with traffic volume, but they multiply by QPS into a fixed cost. Zero contract changes, zero migrations; each part reverts on its own with `git revert`.
+
+**1. Logger: `slog.Attr` + `LogAttrs`, dropping the `[]any` boxing and the second slice (`middleware/logger.go`)**
+
+- **Problem**: `attrs := []any{...}` allocated once per request, and putting `request_id` first via `append([]any{"request_id", id}, attrs...)` copied the whole slice again; numbers were boxed into `any` and then converted back to `Attr` by `slog.Log`.
+- **Change**: a stack `[10]slog.Attr` plus `slog.Default().LogAttrs` — one assembly, no extra slice. Fields, order, level selection and the slow-request flag are byte-identical (new `TestLoggerAttrsOrderAndFields` locks the fields and their order, `TestLoggerWithoutRequestID` locks "no empty field when there is no request id").
+- **Benchmark** (`BenchmarkLoggerAttrs` vs `BenchmarkLoggerAnyArgs`): 4.9–5.3 µs / 656 B / 3 allocs → 2.8–3.1 µs / 80 B / 1 alloc, **about 1.6–1.75x**.
+
+**2. Metrics counter tables lose the global lock (`metrics/metrics.go`)**
+
+- **Problem**: `ObserveHTTP` and `ObserveHTTPLatency` each took an `RWMutex.RLock` per request, and both contended with `/api/metrics` rendering — the same shape §14.8 already fixed in the limiter table.
+- **Change**: `httpCounts` / `latencies` became `sync.Map`, so the read path is just `Load` plus an atomic increment; `insertMu` only guards "create the first series" (once per series per process), and the atomic `latencySeries` counter keeps the 512-series cap and the dropped semantics (over the cap new series are dropped and counted, never randomly evicted). Rendering collects keys with `Range` and sorts; the output is unchanged.
+- **Benchmark** (`BenchmarkObserveHTTPLatency` vs `BenchmarkObserveHTTPLatencyLegacy`, `RunParallel`): at `-cpu=4` 202–212 ns → 132–163 ns, **about 1.4x**; single-core is flat (the `sync.Map` read-path advantage only shows across cores).
+
+**Overall** (`BenchmarkPlaneFull`, empty handler + full middleware chain): 29 allocs / 1738 B → 24 allocs / 1498 B. `slog` text formatting in `Logger` is still the largest remaining piece (about a third of the request plane); squeezing further means replacing the handler, which is out of scope here.
+
+**Tried and reverted: batching the RequestID random bytes (`middleware/requestid.go` unchanged)**
+
+RequestID is also a major cost in the request plane (about 16% in the profile). Two batching variants were tried and neither paid off:
+
+- **Shared buffer + mutex** (one `crypto/rand.Read` of 512 bytes sliced into 32 IDs): 365–397 ns → 178–224 ns single-core looked like 2x, but under `RunParallel` it was 293 ns at 4 cores and 343 ns at 8 cores — slower than per-call generation (140 ns / 101 ns). The global lock serialized parallel requests; a net regression.
+- **`sync.Pool` chunks** (a small 128-byte handful per goroutine, no global lock): 311–316 ns vs 375–390 ns single-core (about 1.2x), 116–153 ns vs 120–138 ns at 4 cores (a wash), plus one extra heap allocation.
+
+Conclusion: since Go 1.24 `crypto/rand` is an in-process DRBG (100–400 ns per call, scaling with cores), so batching only wins by removing its lock — and any shared buffer puts that lock back somewhere else. Keep per-request `crypto/rand.Read`, and add only a concurrency-uniqueness case (`TestNewRequestIDConcurrent`).
+
+**Regression guards**
+
+- `BenchmarkPlaneFull` / `BenchmarkPlaneNoLogger` (`internal/middleware/plane_bench_test.go`): full-chain fixed overhead (empty handler + complete middleware chain)
+- `BenchmarkLoggerAttrs` / `BenchmarkLoggerAnyArgs` (`internal/middleware/plane_bench_test.go`)
+- `BenchmarkObserveHTTPLatency` / `BenchmarkObserveHTTPLatencyLegacy` (`internal/metrics/observe_bench_test.go`; run with `-cpu=1,4` to catch a return to global serialization)
+- Semantic guards: `TestLoggerAttrsOrderAndFields` / `TestLoggerWithoutRequestID`, `TestNewRequestIDConcurrent` (16 goroutines × 200 IDs, no duplicates and no race under `-race`); the metrics side keeps its existing cases (series cap, no lost counts under concurrency, render ordering and format).
+
+**Still not done (intentionally)**: `ws.Dispatch`'s `json.Unmarshal` and the `Header().Set` canonicalization scan in `SecurityHeaders` (about 8% of the request plane in the profile, but writing the header map directly would cost the security headers their readability and testability) — they wait until a real CPU profile points at them.

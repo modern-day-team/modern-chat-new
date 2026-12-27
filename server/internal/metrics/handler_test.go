@@ -22,15 +22,13 @@ func TestRenderHTTPSeriesSorted(t *testing.T) {
 		counter.Store(value)
 		counts[key] = counter
 	}
-	mu.Lock()
-	saved := httpCounts
-	httpCounts = counts
-	mu.Unlock()
-	t.Cleanup(func() {
-		mu.Lock()
-		httpCounts = saved
-		mu.Unlock()
+	saved := map[counterKey]*atomic.Uint64{}
+	httpCounts.Range(func(k, v any) bool {
+		saved[k.(counterKey)] = v.(*atomic.Uint64)
+		return true
 	})
+	setHTTPCounts(counts)
+	t.Cleanup(func() { setHTTPCounts(saved) })
 
 	out := render()
 	start := strings.Index(out, "# HELP modernchat_http_requests_total")
