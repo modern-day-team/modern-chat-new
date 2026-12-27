@@ -16,6 +16,15 @@
 - **后台表格**：新增 `UiTable`（原生 table + 泛型 SFC，保留 `colKey`/`title`/`width`/具名插槽/`row-click`/`#empty` 契约）与 `UiPagination`（首尾恒在、当前页两侧各 1、最多 7 格）；用户/插件/服务端插件/审计/群组五张表零模板改写
 - **移除**：`naive-ui` 依赖（21 个传递包）、`NaiveConfig.vue`、`naiveTheme.ts`、`NaiveTable.vue`；后台 `AdminView` chunk gzip **154.6 → 24.4 KB**，全站产物 gzip **503.8 → 377.5 KB**
 
+**内核瘦身：E2EE 与端侧 Agent 下沉为可选层（`web/src/optional/`）**：设计文档一直写「内核尽量薄」，但这两个能力的实现和 `http.ts` 平级住在 `core/` 下，占内核代码 18%
+- **下沉**：`core/crypto` → `optional/e2ee`、`core/ondevice` → `optional/agent/ondevice`、`core/agentPreset.ts` → `optional/agent/preset.ts`；`runOnDeviceAgent` 与 `readAgentPresetQuery` 改动态 import，端侧 Agent 实现不再进主包（`agent-*.js` 独立 chunk）
+- **上移**：密文前缀判定 → `core/message/envelope.ts`（渲染要同步判断且无密码学原语）、Agent 信封 JSON 解析 → `core/message/agentEnvelope.ts`、base64url/UTF-8 → `core/codec/bytes.ts`（零依赖）
+- **闸门**：新增 `scripts/check-layers.mjs` 并接入 CI，禁止 `core/` 静态 import `optional/`；`import type` 与动态 import 放行，例外登记在 `ALLOW` 并注明原因
+
+**拆分两个超大模块**：没有行为变化，只是把职责分开、补上模块边界
+- **上传底座**：`core/network/uploadWithProgress.ts`（646 行）→ `core/network/upload/` 六个模块（task / xhr / retry / presign / env / tracked）+ barrel，消除「文件名与导出函数同名」的歧义
+- **会话 store**：`stores/conversations.ts`（2241 → 2069 行）抽出 `conversations/indexing.ts`（热路径索引与 IndexedDB 缓存队列）、`conversations/drafts.ts`（草稿去抖与输入态）、`conversations/members.ts`（成员缓存）；发送 / 帧处理 / Agent 流式（约 1400 行）暂不拆，需先补帧处理回归测试
+
 ---
 
 ## [0.16.0261226] 2026-12-26

@@ -168,9 +168,10 @@ modernchat-new/
 │       ├── service/ logx/ metrics/ router/
 └── web/
     └── src/
-        ├── core/network/ core/storage/ core/crypto/ core/ondevice/ core/agentPreset.ts
+        ├── core/network/ core/codec/ core/message/ core/storage/  (kernel: sync-importable)
+        ├── optional/e2ee/ optional/agent/                           (optional layer: dynamic import only)
         ├── features/ (chat / contacts / settings)
-        ├── stores/ (auth/ws/conversations/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge)
+        ├── stores/ (auth/ws/conversations + indexing/drafts/members/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge)
         ├── composables/ (useWebSocket/usePluginHost/plugin/notifications/announcement/localCache/useOverlay/format/clipboard)
         ├── components/ ui (15 Ui* + 2 settings helpers) / chat / common / call / declarative (22 components incl. markdown) / admin
         ├── types/proto.ts
@@ -917,7 +918,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 ### 13.29 E2EE full-stack rollout (2026-12-13)
 - **Principle**: zero protocol-field changes. Ciphertext is self-described by the `enc1.` content prefix; golden contracts and desktop/mobile copies need no sync.
 - **Server**: migration 0042 creates `e2ee_identities` / `e2ee_conv_keys` / `e2ee_protected_urls` and adds `e2ee_enabled` to `conversations` (ExpectedVersion 41→42); seven REST endpoints with membership checks and strict public-key validation; WS handleChat/handleEdit skip profanity/card/media checks for ciphertext, clear mentions, cap length by bytes; encrypted previews are synthesized as `msgType=encrypted`; search excludes `enc1.%`; orphan GC skips client-reported protected URLs.
-- **Frontend**: `core/crypto/` implements X25519/HKDF/AES-GCM; `stores/e2ee.ts` manages the keyring; send/edit async-encrypt and receive async-decrypt while preserving optimistic plaintext; `E2EEPanel.vue` offers passphrase setup, restore, toggle and key re-distribution; ciphertext shows placeholders in bubbles, previews and favorites.
+- **Frontend**: `optional/e2ee/` implements X25519/HKDF/AES-GCM; `stores/e2ee.ts` manages the keyring; send/edit async-encrypt and receive async-decrypt while preserving optimistic plaintext; `E2EEPanel.vue` offers passphrase setup, restore, toggle and key re-distribution; ciphertext shows placeholders in bubbles, previews and favorites.
 - **Validation**: Go build/vet/test all green (new public-key and cipher-detection tests); frontend vue-tsc/oxlint/eslint/vitest 169 passed; bilingual docs and CHANGELOG synced.
 - **Not done**: automatic key re-distribution (manual button for now), forward secrecy / double ratchet, GC reporting for URLs embedded in merged-forward cards (first version covers direct media only).
 
@@ -1029,7 +1030,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 ### 13.38 Agent market deep link (P5, second slice, 2026-12-15)
 
 - **Single source**: `plugins/agents.json` holds the Agent market data (id/name/description/systemPrompt/quota/deepLink) and is copied verbatim to `website/public/content/plugins/agents.json` by `scripts/sync-plugins.mjs`; `index.json` stays plugins-only so the plugin market fingerprint check is unaffected, and `--check` now guards both sources.
-- **Deep link**: `/app/chat?agent-name=<name>&agent-prompt=<system prompt>`. `core/agentPreset.ts` only parses and clamps (name≤30, prompt≤4000), never navigates or persists; `ChatLayout` consumes it and strips the query so a refresh does not reopen it.
+- **Deep link**: `/app/chat?agent-name=<name>&agent-prompt=<system prompt>`. `optional/agent/preset.ts` only parses and clamps (name≤30, prompt≤4000), never navigates or persists; `ChatLayout` consumes it and strips the query so a refresh does not reopen it.
 - **Human confirmation**: the deep link only prefills `AgentManagerDialog`; the user must click Create to POST `/api/agents`, and the new Agent is bound to the current conversation. A deep link cannot bypass owner/quota/approval checks.
 - **Market page**: the website `/plugins` page now renders an Agent section from `agents.json`, showing name/description/prompt and generating deep links; unauthenticated deep links may lose the query through login redirect (currently consumed only on the logged-in chat page); no third-party Agent code is installed, only metadata is prefilled.
 

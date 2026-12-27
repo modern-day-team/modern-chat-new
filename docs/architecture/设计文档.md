@@ -183,13 +183,14 @@ modernchat-new/
     ├── uno.config.ts               # 原子类配置：颜色/圆角映射到 CSS 变量
     ├── scripts/precompress.mjs     # 构建后生成 .gz / .br
     └── src/
-        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints/ 按域分文件 / ws.ts）
+        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / upload/ 六模块 / endpoints/ 按域分文件 / ws.ts）
+        ├── core/codec/             # base64url / UTF-8 / 字节拼接（零依赖工具）
+        ├── core/message/            # 密文前缀判定（envelope）与端侧 Agent 信封 JSON 解析（agentEnvelope）
         ├── core/storage/           # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
-        ├── core/crypto/            # E2EE 身份密钥 / 会话密钥包装 / 消息信封
-        ├── core/ondevice/          # 端侧 Agent 信封与本地模型适配
-        ├── core/agentPreset.ts     # Agent 市场深链解析
+        ├── optional/e2ee/          # 【可选层·动态 import】E2EE 身份密钥 / 会话密钥包装 / 消息信封
+        ├── optional/agent/         # 【可选层·动态 import】端侧 Agent 本地模型适配与市场深链解析
         ├── features/               # 业务模块边界（chat / contacts / settings）
-        ├── stores/                 # auth/ws/conversations/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge
+        ├── stores/                 # auth/ws/conversations(+indexing/drafts/members)/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge
         ├── composables/            # useWebSocket / usePluginHost / plugin / notifications / announcement / localCache / useOverlay / format / clipboard
         ├── components/
         │   ├── ui/                 # 15 个 Ui* 控件 + SettingsRow / SettingsSegmented

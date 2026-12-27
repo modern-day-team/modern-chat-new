@@ -33,17 +33,22 @@
 web/src/
 ├── main.ts                 # 应用装配：pinia / i18n / router；不注册任何组件库插件（见 §7）
 ├── App.vue                 # 根组件：RouterView + 全局样式
-├── core/
+├── core/                   # 【内核】同步可用、不含密码学库与浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token
-│   │   ├── uploadWithProgress.ts # 带上传进度的 XHR 封装（进度条 / 取消 / 重试）
+│   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
+│   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ tracked（主流程）
 │   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连/握手统计
 │   │   └── safeRedirect.ts # 站内跳转白名单
-│   ├── crypto/             # E2EE：X25519 身份、会话密钥包装、消息信封、PBKDF2 备份
-│   ├── ondevice/           # 端侧 Agent：加密信封与浏览器内置模型适配
-│   ├── agentPreset.ts      # Agent 市场深链解析
+│   ├── codec/bytes.ts      # base64url / UTF-8 / 字节拼接（零依赖，E2EE 与上传共用）
+│   ├── message/            # 消息信封的**判定与解析**（无密码学原语）
+│   │   ├── envelope.ts     # enc1./enc2. 前缀与 isEncrypted（渲染必须同步判断）
+│   │   └── agentEnvelope.ts# 端侧 Agent 回复信封的 JSON 编解码
 │   └── storage/idb.ts      # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
+├── optional/               # 【可选层】只能被动态 import，不进主包
+│   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）
+│   └── agent/              # 端侧 Agent：ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
 ├── features/               # 业务模块（独立开发、互不侵入，各含 README 边界规则）
 │   ├── chat/               # 聊天（现有 components/chat 逐步迁入）
 │   ├── contacts/           # 联系人（好友关系；现嵌在聊天侧栏呈现）
@@ -52,6 +57,8 @@ web/src/
 │   ├── auth.ts             # token + 当前用户 + isAdmin
 │   ├── ws.ts               # WS 业务状态机：在线集合、断线横幅、帧分发、会话探测
 │   ├── conversations.ts    # 会话列表、消息缓存、未读、筛选、发送与乐观消息
+│   ├── conversations/      # 从 conversations.ts 抽出的子系统：indexing（索引与缓存队列）/
+│   │                       #   drafts（草稿去抖与输入态）/ members（成员缓存）
 │   ├── friends.ts          # 好友与申请
 │   ├── favorites.ts        # 收藏 id 集合与抽屉数据
 │   ├── e2ee.ts             # E2EE 身份私钥、会话密钥环、加解密与开关
@@ -106,10 +113,33 @@ web/src/
 ```
 views / features/*        业务层：只调用 stores 与 endpoints 用例，不拼 URL、不发裸 fetch
 stores / composables      状态与组合层：状态机、副作用编排；跨模块能力经 store 暴露
-core/network              网络层：REST 传输（http）、用例清单（endpoints）、WS 传输内核（ws）
+core/                     内核：同步可 import，不含第三方密码学库与浏览器专有 API
+optional/                 可选层：只允许动态 import()，按需下载
 components/ui             自研控件层：所有页面共享，令牌化样式
 components/declarative    插件声明式 UI 渲染器（内核）
 ```
+
+**内核 / 可选层分层（`core/` ↔ `optional/`）**
+
+内核要薄，但不是把所有功能都扔进 `optional/`——分界线是「同步可用性」：
+
+| 判据 | 归属 |
+|---|---|
+| 渲染时必须同步判断（密文前缀、Agent 信封 JSON） | `core/` |
+| 零依赖纯工具（base64url / UTF-8 / 字节拼接） | `core/` |
+| 传输、契约、错误归一化 | `core/` |
+| 第三方密码学库（noble 曲线）、Web Crypto 加解密 | `optional/e2ee/` |
+| 浏览器专有 API（`window.ai` / `LanguageModel`） | `optional/agent/` |
+
+规则与闸门：
+
+- **`core/` 不得静态 import `optional/`**，`optional/` 可以静态依赖 `core/`（方向只能由外向内）。
+  `import type` 与动态 `import()` 放行，测试文件不参与校验。
+- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）。`core/` 无豁免通道；
+  `stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`——会话密钥环
+  需要同步调用 AES-GCM 信封，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
+- 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），
+  两者都不在主入口 chunk 的引用列表里。
 
 - **网络层统一出口**：REST 走 `core/network/http` 的 `http()`（Bearer 注入、错误归一化、401 清 token），
   端点一律登记在 `core/network/endpoints` 用例清单里（typed，即业务可用例）；WS 传输

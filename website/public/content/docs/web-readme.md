@@ -27,23 +27,26 @@ npm run format     # prettier 格式化 src/
 src/
 ├── main.ts                 # 应用装配：pinia / i18n / router
 ├── App.vue                 # 根组件：RouterView + 全局样式 + 未读角标
-├── core/
+├── core/                   # 内核：同步可 import，不含第三方密码学库与浏览器专有 API
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token、会话失效
-│   │   ├── endpoints.ts    # 分域接口用例：auth/user/friend/conv/sticker/media/favorite/search/
-│   │   │                   #   moderation/push/invite/plugin/admin/system/e2ee/agent…
+│   │   ├── upload/         # 上传层：task / xhr / retry / presign / env / tracked
+│   │   ├── endpoints/      # 分域接口用例：auth/user/conv/media/favorite/search/plugin/admin/e2ee/agent…
 │   │   ├── ws.ts           # WS 传输内核（连接/心跳/full jitter 重连/优雅停机 1001）
 │   │   └── safeRedirect.ts # 站内跳转白名单
-│   ├── crypto/             # E2EE：X25519 身份、会话密钥包装、AES-GCM 信封、口令派生备份
-│   ├── ondevice/           # 端侧 Agent：加密信封与浏览器内置模型适配
-│   └── agentPreset.ts      # Agent 市场深链解析
-├── api/uploadWithProgress.ts # 带上传进度的 XHR 封装
+│   ├── codec/bytes.ts      # base64url / UTF-8 / 字节拼接（零依赖）
+│   ├── message/            # envelope（enc1./enc2. 判定）+ agentEnvelope（端侧 Agent 信封 JSON）
+│   └── storage/idb.ts      # IndexedDB 打开器
+├── optional/               # 可选层：只允许动态 import()，不进主包
+│   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 独立分包）
+│   └── agent/              # ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
 ├── i18n/                   # index.ts / zh-CN.ts / en-US.ts / errors.ts（中文错误 → 英文）
 ├── features/               # 业务模块边界（chat / contacts / settings，各含 README）
 ├── stores/
 │   ├── auth.ts             # token、当前用户、isAdmin
 │   ├── ws.ts               # WS 连接、心跳/重连、在线集合、帧分发（含 user_change/e2ee_state/agent）
 │   ├── conversations.ts    # 会话列表、消息缓存、未读、乐观消息、reply/edit/reaction、Agent 流式气泡
+│   ├── conversations/      # 子系统：indexing（索引/缓存队列）/ drafts（草稿去抖）/ members（成员缓存）
 │   ├── friends.ts          # 好友与申请
 │   ├── favorites.ts        # 收藏 id 集合与抽屉
 │   ├── e2ee.ts             # 身份私钥、会话密钥环、加解密与 E2EE 开关
