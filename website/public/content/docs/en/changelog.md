@@ -17,6 +17,14 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Reverse dependencies before uninstalling**: the confirmation dialog lists plugins that depend on the target (and whether they are running), so removing a foundation no longer breaks other plugins at next start
 - **Logic extracted**: grouping / filtering / reverse dependencies live in `web/src/components/chat/pluginSettings.ts` (with tests) as in `pluginDeps.ts`; the component only renders and no permission decision changed
 
+**Website docs reader: on-page contents / heading anchors / code copy / sidebar filter** — the ops manual and API spec run into thousands of lines, so Ctrl+F was the only way around, and the 24 sidebar links did not fit one screen either
+
+- **On-page contents**: built from `h2` / `h3` once the body renders, pinned on the right at ≥1360px and highlighted while scrolling; narrower screens collapse it into a `<details>` drawer with its own scrolling; when no heading sits in the trigger band the previous item stays active, so the highlight does not vanish at the end of a long section
+- **Heading anchors**: stable ids for `h2` / `h3` (Chinese characters kept, punctuation folded to `-`, duplicates get a suffix), shown only on hover or keyboard focus, so a link to a specific section is shareable; opening a doc with a hash re-scrolls after the async body lands (the router's `scrollBehavior` runs before the content exists)
+- **Code copy**: a “Copy code” button on every code block, with the result mirrored into a `role="status"` region for screen readers and always visible on touch devices
+- **Sidebar filter**: filters by title, description or file name as you type, hides empty groups entirely and shows a hint when nothing matches
+- **Two layout bugs fixed along the way**: `.doc` used the `padding` shorthand, which wiped the container's inline gutter so body text and headings hugged the screen edge (most visible on narrow screens); the sidebar was taller than a viewport, so once sticky its last entries could never be reached (it now scrolls on its own)
+
 ### Refactored
 
 **Naive UI removed from the web app; the UI layer is fully in-house**: UI controls used to live in two worlds — the in-house `components/ui/Ui*` set and the remaining Naive UI pieces (forms, tables, declarative nodes) — and the latter needed `naiveTheme.ts` to hand-align with `--td-*` tokens, so token changes never propagated

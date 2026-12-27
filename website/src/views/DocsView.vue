@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import DOMPurify from 'dompurify'
 
+import UiIcon from '@/components/UiIcon.vue'
 import { currentLang } from '@/i18n'
 
 // 文档页样式随路由分包加载
@@ -221,6 +222,43 @@ const DOCS: DocItem[] = [
 ]
 
 const items = DOCS.filter((d) => !!d.file)
+
+/**
+ * 侧栏筛选：24 篇文档在窄屏是一条横向长龙，滚动找文档比读文档还慢。
+ * 按标题 / 描述 / 文件名匹配，过滤后为空的分组连标题一起隐藏。
+ */
+const query = ref('')
+const groups = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  const out: { title: DocItem; items: DocItem[] }[] = []
+  for (const item of DOCS) {
+    if (item.group) {
+      out.push({ title: item, items: [] })
+      continue
+    }
+    // 首项之前没有分组标题时给一个空标题占位（模板按 title.zh 判空隐藏）
+    if (!out.length) out.push({ title: { group: true, zh: '', en: '' }, items: [] })
+    const target = out[out.length - 1]
+    if (!q) {
+      target.items.push(item)
+      continue
+    }
+    const hay = [item.zh, item.en, item.descZh ?? '', item.descEn ?? '', item.file ?? ''].join(' ').toLowerCase()
+    if (hay.includes(q)) target.items.push(item)
+  }
+  return out.filter((g) => g.items.length > 0)
+})
+const matchCount = computed(() => groups.value.reduce((n, g) => n + g.items.length, 0))
+
+/** 本页目录（由正文 h2/h3 生成）与当前所在小节 */
+interface TocItem {
+  id: string
+  text: string
+  level: number
+}
+const toc = ref<TocItem[]>([])
+const activeHeading = ref('')
+const activeHeadingText = computed(() => toc.value.find((h) => h.id === activeHeading.value)?.text ?? '')
 const lang = computed<Lang>(() => currentLang())
 
 function label(item: DocItem) {
@@ -299,47 +337,193 @@ function resolveDocLink(href: string): string | null {
   return candidates.length === 1 ? candidates[0][1] : null
 }
 
+/** 标题文本 → 锚点 id：保留中英文与数字，其余字符折成连字符 */
+function slugify(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\u3000]+/g, '-')
+    .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+}
+
+/**
+ * 结构增强（在净化之后做，只操作已净化的 DOM）：
+ * 1. h2 / h3 补稳定 id + 悬浮锚点，便于把链接分享到具体小节；
+ * 2. 顺手产出右侧「本页目录」——长文档（运维手册、接口规格）没有目录只能靠 Ctrl+F；
+ * 3. 代码块加复制按钮：文档里有大量命令与 JSON，手动框选很容易多选或漏选。
+ */
+function enhance(safeHtml: string): { html: string; toc: TocItem[] } {
+  // DOMParser 只解析不执行（脚本已被 DOMPurify 去掉），不会触发副作用
+  const parsed = new DOMParser().parseFromString(safeHtml, 'text/html')
+  const root = parsed.body
+  const headings: TocItem[] = []
+  const used = new Map<string, number>()
+
+  for (const heading of Array.from(root.querySelectorAll<HTMLElement>('h2, h3'))) {
+    const text = (heading.textContent ?? '').replace(/\s+/g, ' ').trim()
+    if (!text) continue
+    const base = slugify(text) || 'section'
+    const seen = used.get(base) ?? 0
+    used.set(base, seen + 1)
+    const id = seen === 0 ? base : `${base}-${seen}`
+    heading.id = id
+
+    const anchor = parsed.createElement('a')
+    anchor.className = 'md-anchor'
+    anchor.href = `#${id}`
+    anchor.setAttribute('aria-label', t('docs.anchor', { title: text }))
+    anchor.textContent = '#'
+    heading.prepend(anchor)
+
+    headings.push({ id, text, level: heading.tagName === 'H3' ? 3 : 2 })
+  }
+
+  for (const pre of Array.from(root.querySelectorAll('pre'))) {
+    if (!pre.querySelector('code')) continue
+    const wrap = parsed.createElement('div')
+    wrap.className = 'md-code'
+    pre.replaceWith(wrap)
+    wrap.appendChild(pre)
+    const button = parsed.createElement('button')
+    button.type = 'button'
+    button.className = 'md-code__copy'
+    button.dataset.state = 'idle'
+    button.textContent = t('docs.copyCode')
+    wrap.appendChild(button)
+  }
+
+  return { html: root.innerHTML, toc: headings }
+}
+
+/** 本页目录点击：滚动 + 同步地址栏（可分享），不触发路由跳转，避免整页重载 */
+function goToSection(id: string) {
+  if (!id) return
+  const el = document.getElementById(id)
+  if (!el) return
+  el.scrollIntoView({ block: 'start' })
+  activeHeading.value = id
+  history.replaceState(history.state, '', `${location.pathname}${location.search}#${encodeURIComponent(id)}`)
+}
+
+let headingObserver: IntersectionObserver | null = null
+
+/** 滚动时高亮当前小节：触发带取视口顶部 32%，标题一进带就算「当前」 */
+function observeHeadings() {
+  headingObserver?.disconnect()
+  headingObserver = null
+  if (!toc.value.length || typeof IntersectionObserver === 'undefined') return
+
+  const inBand = new Map<string, boolean>()
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) inBand.set((entry.target as HTMLElement).id, entry.isIntersecting)
+      // 取文档顺序里第一个进入触发带的标题；都不在带内时保留当前项，
+      // 否则滚到最后一节（很长）高亮会整段消失
+      const current = toc.value.find((h) => inBand.get(h.id))
+      if (current) activeHeading.value = current.id
+    },
+    { rootMargin: '-80px 0px -68% 0px', threshold: 0 },
+  )
+  for (const h of toc.value) {
+    const el = document.getElementById(h.id)
+    if (el) observer.observe(el)
+  }
+  headingObserver = observer
+}
+
+onBeforeUnmount(() => headingObserver?.disconnect())
+
+type CopyState = 'idle' | 'done' | 'error'
+const copyState = ref<CopyState>('idle')
+const copyHint = computed(() =>
+  copyState.value === 'done' ? t('docs.copied') : copyState.value === 'error' ? t('docs.copyFailed') : '',
+)
+
+async function copyCode(button: HTMLElement) {
+  const text = button.parentElement?.querySelector('pre')?.textContent ?? ''
+  if (!text) return
+  const label: Record<CopyState, string> = {
+    idle: t('docs.copyCode'),
+    done: t('docs.copied'),
+    error: t('docs.copyFailed'),
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+    copyState.value = 'done'
+  } catch {
+    // 非安全上下文 / 无权限：给出明确反馈，用户可手动选中
+    copyState.value = 'error'
+  }
+  button.dataset.state = copyState.value
+  button.textContent = label[copyState.value]
+  window.setTimeout(() => {
+    copyState.value = 'idle'
+    // 期间可能已切换文档，旧节点被 v-html 换掉，回写前判一次
+    if (!button.isConnected) return
+    button.dataset.state = 'idle'
+    button.textContent = label.idle
+  }, 2200)
+}
+
 let loadSeq = 0
 async function loadDoc() {
   const seq = ++loadSeq
   loading.value = true
   failed.value = false
   html.value = ''
+  toc.value = []
+  activeHeading.value = ''
 
   // 文档实体放在 content/docs 下：/docs/xxx.md 留给前端路由，
   // 否则静态服务器会直接返回 md 原文，刷新即"裸 Markdown"
   const file = activeFile.value
-  const enPath = `content/docs/en/${file}`
   const zhPath = `content/docs/${file}`
-  const path = lang.value === 'en' ? enPath : zhPath
+  const enPath = `content/docs/en/${file}`
 
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}${path}`)
-    let rendered: string
-    if (!res.ok) {
+    let markdown: string
+    let fallbackNote = false
+    const res = await fetch(`${import.meta.env.BASE_URL}${lang.value === 'en' ? enPath : zhPath}`)
+    if (res.ok) {
+      markdown = await res.text()
+    } else if (lang.value === 'en') {
       // 英文缺失时回退中文
-      if (lang.value === 'en') {
-        const fallback = await fetch(`${import.meta.env.BASE_URL}${zhPath}`)
-        if (!fallback.ok) throw new Error(String(fallback.status))
-        rendered = await renderMd(await fallback.text(), true)
-      } else {
-        throw new Error(String(res.status))
-      }
+      const fallback = await fetch(`${import.meta.env.BASE_URL}${zhPath}`)
+      if (!fallback.ok) throw new Error(String(fallback.status))
+      markdown = await fallback.text()
+      fallbackNote = true
     } else {
-      rendered = await renderMd(await res.text(), false)
+      throw new Error(String(res.status))
     }
+
+    const rendered = await renderMd(markdown, fallbackNote)
     // 只有最新一次加载能写回页面，避免慢请求覆盖后切换的文档。
     if (seq !== loadSeq) return
-    html.value = rendered
+    toc.value = rendered.toc
+    html.value = rendered.html
   } catch {
     if (seq !== loadSeq) return
     failed.value = true
   } finally {
     if (seq === loadSeq) loading.value = false
   }
+
+  if (seq !== loadSeq) return
+  // 标题 id 与目录在 v-html 落地后才存在，必须等一次渲染
+  await nextTick()
+  if (seq !== loadSeq) return
+  const hash = route.hash
+  // 带锚点直接进站（/docs/design.md#架构）时，路由的 scrollBehavior 跑在正文之前，
+  // 那时元素还不存在，这里补一次定位。旧式 #/docs/x.md 交给下面的兼容 watcher。
+  if (hash && !hash.startsWith('#/docs/')) {
+    goToSection(decodeDocPath(hash.slice(1)))
+  }
+  observeHeadings()
 }
 
-async function renderMd(md: string, fallbackNote: boolean) {
+async function renderMd(md: string, fallbackNote: boolean): Promise<{ html: string; toc: TocItem[] }> {
   // 大文档（changelog ~98KB）解析是长任务：先让出主线程，再按需加载解析器。
   await whenIdle()
   const marked = await loadMarked()
@@ -358,12 +542,20 @@ async function renderMd(md: string, fallbackNote: boolean) {
   // 净化：marked 不净化输出 HTML，用 DOMPurify 去除 <script>、javascript: 链接、
   // 事件处理器等危险内容，防止文档被篡改后的存储型 XSS
   const safe = DOMPurify.sanitize(rewritten, { USE_PROFILES: { html: true } })
-  return fallbackNote ? `<p class="docs-fallback">${t('docs.enMissing')}</p>${safe}` : safe
+  const { html, toc: headings } = enhance(safe)
+  const prefix = fallbackNote ? `<p class="docs-fallback">${t('docs.enMissing')}</p>` : ''
+  return { html: prefix + html, toc: headings }
 }
 
-/** 文档内跳转走前端路由，避免整页刷新（静态托管下会 404） */
+/** 文档内跳转走前端路由，避免整页刷新（静态托管下会 404）；代码块复制按钮也在这里委托 */
 function onBodyClick(e: MouseEvent) {
-  const link = (e.target as HTMLElement | null)?.closest?.('a')
+  const target = e.target as HTMLElement | null
+  const copyButton = target?.closest?.('.md-code__copy') as HTMLElement | null
+  if (copyButton) {
+    void copyCode(copyButton)
+    return
+  }
+  const link = target?.closest?.('a')
   if (!link) return
   const href = link.getAttribute('href') ?? ''
   if (/^\/docs\/[\w.-]+\.md(#.*)?$/.test(href)) {
@@ -385,16 +577,44 @@ watch(
 </script>
 
 <template>
-  <main class="mc-container doc">
+  <main class="mc-container mc-container--wide doc">
     <aside class="doc__side">
-      <nav class="doc__nav" aria-label="Docs">
-        <template v-for="(item, i) in DOCS" :key="i">
-          <div v-if="item.group" class="doc__group">{{ label(item) }}</div>
-          <RouterLink v-else :to="`/docs/${item.file}`" class="doc__link" :class="{ 'is-on': item.file === activeFile }">
+      <div class="doc__search">
+        <UiIcon name="search" :size="14" class="doc__search-icon" />
+        <input
+          v-model="query"
+          type="search"
+          class="doc__search-input"
+          :placeholder="t('docs.search')"
+          :aria-label="t('docs.searchAria')"
+          spellcheck="false"
+        />
+        <button
+          v-if="query"
+          class="doc__search-clear"
+          type="button"
+          :aria-label="t('docs.clearSearch')"
+          @click="query = ''"
+        >
+          <UiIcon name="close" :size="12" />
+        </button>
+      </div>
+
+      <nav class="doc__nav" :aria-label="t('docs.crumb')">
+        <template v-for="(group, gi) in groups" :key="gi">
+          <div v-if="group.title.zh" class="doc__group">{{ label(group.title) }}</div>
+          <RouterLink
+            v-for="item in group.items"
+            :key="item.file"
+            :to="`/docs/${item.file}`"
+            class="doc__link"
+            :class="{ 'is-on': item.file === activeFile }"
+          >
             {{ label(item) }}
           </RouterLink>
         </template>
       </nav>
+      <p v-if="matchCount === 0" class="doc__empty">{{ t('docs.noMatch') }}</p>
       <p class="doc__side-note">{{ t('docs.zhNote') }}</p>
     </aside>
 
@@ -405,11 +625,33 @@ watch(
         <p class="doc__desc">{{ descOf(items[activeIndex] ?? items[0]) }}</p>
       </header>
 
+      <!-- 窄屏没有右侧目录的位置，收成一块可折叠的「本页目录」 -->
+      <details v-if="toc.length > 1" class="doc__toc-fold">
+        <summary class="doc__toc-summary">
+          {{ t('docs.toc') }}
+          <span v-if="activeHeadingText" class="doc__toc-current">{{ activeHeadingText }}</span>
+        </summary>
+        <nav class="doc__toc-nav" :aria-label="t('docs.toc')">
+          <a
+            v-for="h in toc"
+            :key="h.id"
+            :href="`#${h.id}`"
+            class="doc__toc-link"
+            :class="[`is-h${h.level}`, { 'is-on': h.id === activeHeading }]"
+            @click.prevent="goToSection(h.id)"
+          >
+            {{ h.text }}
+          </a>
+        </nav>
+      </details>
+
       <div class="md" @click="onBodyClick">
         <p v-if="loading" class="doc__loading">{{ t('docs.loading') }}</p>
         <p v-else-if="failed" class="doc__loading">{{ t('docs.failed') }}</p>
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div v-else v-html="html" />
+        <!-- 复制结果给屏幕阅读器：代码块里的按钮文案变化不一定被朗读 -->
+        <p class="sr-only" role="status">{{ copyHint }}</p>
       </div>
 
       <nav class="doc__pager">
@@ -432,5 +674,22 @@ watch(
         </button>
       </nav>
     </article>
+
+    <!-- 宽屏：右侧常驻目录（position: sticky），只在大屏出现 -->
+    <aside v-if="toc.length > 1" class="doc__toc">
+      <p class="doc__toc-title">{{ t('docs.toc') }}</p>
+      <nav class="doc__toc-nav" :aria-label="t('docs.toc')">
+        <a
+          v-for="h in toc"
+          :key="h.id"
+          :href="`#${h.id}`"
+          class="doc__toc-link"
+          :class="[`is-h${h.level}`, { 'is-on': h.id === activeHeading }]"
+          @click.prevent="goToSection(h.id)"
+        >
+          {{ h.text }}
+        </a>
+      </nav>
+    </aside>
   </main>
 </template>

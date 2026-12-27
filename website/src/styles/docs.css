@@ -6,13 +6,92 @@
   grid-template-columns: 236px minmax(0, 1fr);
   gap: var(--sp-12);
   align-items: start;
-  padding: var(--sp-10) 0 var(--sp-20);
+  /* 只给上下留白：写成 padding 简写会把 .mc-container 的左右 gutter 冲成 0，
+     窄屏上正文、标题就会贴着屏幕边 */
+  padding-block: var(--sp-10) var(--sp-20);
 }
 
 /* ---------------- 侧边导航 ---------------- */
 .doc__side {
   position: sticky;
   top: calc(var(--nav-h) + var(--sp-5));
+  /* 文档有 24 篇，列表比一屏还高：不给自己滚动条的话，sticky 之后
+     底部那几篇永远点不到（元素不能滑出视口） */
+  max-height: calc(100vh - var(--nav-h) - var(--sp-8));
+  overflow-y: auto;
+  padding-right: var(--sp-1);
+  scrollbar-width: thin;
+}
+
+/* 筛选框：24 篇文档靠肉眼找太慢，输入即筛标题 / 描述 / 文件名 */
+.doc__search {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 34px;
+  margin-bottom: var(--sp-4);
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  transition:
+    border-color var(--dur-instant) var(--ease-out),
+    box-shadow var(--dur-instant) var(--ease-out);
+}
+
+.doc__search:focus-within {
+  border-color: var(--brand-line);
+  box-shadow: var(--focus-ring);
+}
+
+.doc__search-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.doc__search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--fs-300);
+}
+
+.doc__search-input::placeholder {
+  color: var(--ink-4);
+}
+
+/* 浏览器自带的 × 与自绘清除按钮重叠，关掉原生的 */
+.doc__search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.doc__search-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  color: var(--ink-3);
+  transition:
+    color var(--dur-instant) var(--ease-out),
+    background var(--dur-instant) var(--ease-out);
+}
+
+.doc__search-clear:hover {
+  color: var(--ink);
+  background: var(--bg-sunken);
+}
+
+.doc__empty {
+  padding: var(--sp-3) 10px;
+  color: var(--ink-3);
+  font-size: var(--fs-300);
 }
 
 .doc__nav {
@@ -70,6 +149,129 @@
   line-height: 1.6;
 }
 
+/* ---------------- 本页目录 ---------------- */
+/* 默认隐藏：只有 ≥1360px（三栏网格生效）时由下方媒体查询打开 */
+.doc__toc {
+  display: none;
+  position: sticky;
+  top: calc(var(--nav-h) + var(--sp-5));
+  max-height: calc(100vh - var(--nav-h) - var(--sp-10));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.doc__toc-title {
+  margin-bottom: var(--sp-3);
+  color: var(--ink-3);
+  font-family: var(--mono);
+  font-size: var(--fs-200);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.doc__toc-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-left: 1px solid var(--line);
+}
+
+.doc__toc-link {
+  margin-left: -1px;
+  padding: 4px 6px 4px 10px;
+  border-left: 2px solid transparent;
+  color: var(--ink-3);
+  font-size: var(--fs-300);
+  line-height: 1.5;
+  transition:
+    color var(--dur-instant) var(--ease-out),
+    border-color var(--dur-instant) var(--ease-out);
+}
+
+/* h3 是 h2 的子项，缩进一层就能看出层级，不必再画连接线 */
+.doc__toc-link.is-h3 {
+  padding-left: 22px;
+  font-size: var(--fs-200);
+}
+
+.doc__toc-link:hover {
+  color: var(--ink);
+}
+
+.doc__toc-link.is-on {
+  border-left-color: var(--brand);
+  color: var(--brand);
+  font-weight: 560;
+}
+
+/* 窄屏折叠版：与上面的目录共用列表样式，只换成抽屉 */
+.doc__toc-fold {
+  display: block;
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+}
+
+.doc__toc-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+  color: var(--ink);
+  font-size: var(--fs-300);
+  font-weight: 560;
+  list-style: none;
+}
+
+/* 三 角 展开标记：details[open] 时旋转 90°，不额外引图标 */
+.doc__toc-summary::before {
+  content: '';
+  flex: none;
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid currentColor;
+  transition: transform var(--dur-instant) var(--ease-out);
+}
+
+.doc__toc-fold[open] .doc__toc-summary::before {
+  transform: rotate(90deg);
+}
+
+.doc__toc-summary::-webkit-details-marker {
+  display: none;
+}
+
+.doc__toc-current {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc__toc-fold .doc__toc-nav {
+  margin: var(--sp-2) 0 var(--sp-1);
+  border-left: none;
+  /* 目录本身有 20+ 项，不限高展开会把整屏推到底下：只占半屏，内部滑 */
+  max-height: 42vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.doc__toc-fold .doc__toc-link {
+  margin-left: 0;
+  padding-left: 8px;
+  border-left: none;
+}
+
+.doc__toc-fold .doc__toc-link.is-h3 {
+  padding-left: 20px;
+}
+
 /* ---------------- 正文 ---------------- */
 .doc__main {
   min-width: 0;
@@ -93,6 +295,12 @@
   border-bottom: 1px solid var(--line);
   color: var(--ink-3);
   font-size: var(--fs-400);
+}
+
+/* 文档页头部是「面包屑 → 标题 → 摘要」的纵向堆叠；
+   mc-page-head 默认是三段式 flex（左中右），在这里会把标题挤到中间 */
+.doc__head {
+  display: block;
 }
 
 .doc__loading {
@@ -223,7 +431,92 @@
   font-size: 0.9em;
 }
 
-/* 代码块：固定深色，不随主题（与产品一致） */
+/* ---------------- 标题锚点 ---------------- */
+/* hover / 键盘聚焦才出现，不占正文宽度（复制标题时不会带上 #） */
+.md h2,
+.md h3 {
+  position: relative;
+}
+
+/* 选择器要压过 .md a（品牌色 + 下划线），否则锚点会变成蓝色下划线链接 */
+.md a.md-anchor {
+  position: absolute;
+  left: -1.15em;
+  color: var(--ink-4);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+  transition:
+    opacity var(--dur-instant) var(--ease-out),
+    color var(--dur-instant) var(--ease-out);
+}
+
+/* h2 自带 padding-top，锚点要跟文字对齐而不是贴着上边框 */
+.md h2 .md-anchor {
+  top: var(--sp-5);
+}
+
+.md h3 .md-anchor {
+  top: 0;
+}
+
+.md a.md-anchor:hover {
+  color: var(--brand);
+}
+
+.md h2:hover .md-anchor,
+.md h3:hover .md-anchor,
+.md a.md-anchor:focus-visible {
+  opacity: 1;
+}
+
+/* ---------------- 代码块 ---------------- */
+/* 固定深色，不随主题（与产品一致） */
+.md-code {
+  position: relative;
+  margin: var(--sp-4) 0;
+}
+
+.md-code pre {
+  margin: 0;
+}
+
+.md-code__copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--code-line);
+  border-radius: var(--r-sm);
+  background: var(--code-head);
+  color: var(--code-dim);
+  font-size: var(--fs-200);
+  opacity: 0;
+  transition:
+    opacity var(--dur-instant) var(--ease-out),
+    color var(--dur-instant) var(--ease-out);
+}
+
+.md-code:hover .md-code__copy,
+.md-code__copy:focus-visible {
+  opacity: 1;
+}
+
+.md-code__copy[data-state='done'] {
+  color: var(--tok-str);
+}
+
+.md-code__copy[data-state='error'] {
+  color: var(--danger);
+}
+
+/* 触屏没有 hover，按钮直接常显 */
+@media (hover: none) {
+  .md-code__copy {
+    opacity: 1;
+  }
+}
+
 .md pre {
   margin: var(--sp-4) 0;
   padding: var(--sp-4) var(--sp-5);
@@ -305,6 +598,21 @@
   font-size: var(--fs-300);
 }
 
+/* ---------------- 宽屏三栏：侧栏 + 正文 + 本页目录 ----------------
+   只在 ≥1360px 开列：再窄会正文被压到 700 以下，表格横向滚动太频繁 */
+@media (min-width: 1360px) {
+  .doc {
+    grid-template-columns: 236px minmax(0, 1fr) 200px;
+    gap: var(--sp-8);
+  }
+  .doc__toc {
+    display: block;
+  }
+  .doc__toc-fold {
+    display: none;
+  }
+}
+
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 1023px) {
   .doc {
@@ -314,6 +622,9 @@
   }
   .doc__side {
     position: static;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
   }
   /* 侧栏在窄屏变成横向滑动的胶囊行，不占满首屏 */
   .doc__nav {

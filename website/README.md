@@ -21,7 +21,7 @@ npm run lint       # oxlint + eslint 只检查
 | 路由 | 说明 |
 |---|---|
 | `/` | 落地页：Hero（一句话定位 + 一键安装命令 + 产品界面复刻）、核心能力（三组、按内核/治理/运维分层）、插件系统（沙箱模型 + 6 项权限表 + 代码示例）、部署（安装脚本 / Docker / 手动三 Tab + 运维清单）、生态（文档 / 插件市场 / 更新日志 / 源码）、收尾 CTA |
-| `/docs/:file?` | 文档站：分组侧栏 + Markdown 渲染 + 上下篇；英文模式读 `public/content/docs/en/`，缺失时回退中文并提示 |
+| `/docs/:file?` | 文档站：分组侧栏（可筛选）+ Markdown 渲染 + 右侧「本页目录」+ 标题锚点 + 代码块复制 + 上下篇；英文模式读 `public/content/docs/en/`，缺失时回退中文并提示 |
 | `/plugins` | 插件与 Agent 市场：插件搜索 + 分类 + 卡片（权限标签、下载 JS、源码链接）+ 一键深链装进应用 + Agent 区（读 `agents.json`，生成 `/app/chat?agent-name=&agent-prompt=` 深链） |
 
 首页的产品界面是**用 HTML/CSS 复刻的真实四栏界面**（`components/ProductPreview.vue`），不是截图：切会话、开合详情面板、切暗色都能点，字体与间距按 `web/` 的真实取值。
@@ -113,6 +113,19 @@ bash website/scripts/sync-docs.sh                # Linux / macOS / Git Bash
 
 脚本会把中文源覆盖到 `public/content/docs/`，并检查 `content/docs/en/` 的英文译本是否落后于中文源（落后只提示，不覆盖——英文需人工修订）。新增文档时三处一起改：`docs/` 源文件、两个 sync 脚本的映射表、`DocsView.vue` 的 `DOCS` 表；改完运行 `node website/scripts/check-docs-sync.mjs` 校验映射、镜像与死链（CI 门禁）。
 
+## 文档站交互
+
+`/docs/:file` 不只是渲染 Markdown。运维手册、接口规格这类上千行的文档只靠浏览器 Ctrl+F 读不动，所以补了四件事——全部在 `DocsView.vue` 内，不引第三方库：
+
+| 能力 | 做法 |
+| --- | --- |
+| 本页目录 | 正文落地后从 `h2` / `h3` 生成；≥1360px 固定在右侧（`position: sticky`），窄屏收成可折叠的「本页目录」（内部限高滚动），滚动时按视口顶部触发带高亮当前小节，都不在带内时保留上一项（滚到长小节底部高亮不会消失） |
+| 标题锚点 | 每个 `h2` / `h3` 生成稳定 id：中文保留原字、标点折成 `-`、重名追加序号；hover 或键盘聚焦才显示 `#`，不占正文宽度。`/docs/design.md#3-整体架构` 这类链接可直接分享；带锚点直开文档时，正文异步落地后补一次定位（路由 `scrollBehavior` 跑在正文之前，拿不到元素） |
+| 代码复制 | 每个 `pre` 右上角浮出「复制代码」，走 `navigator.clipboard`，2.2 秒后回落；结果同时写进 `role="status"` 供读屏，触屏（`@media (hover: none)`）常显按钮 |
+| 侧栏筛选 | 按标题 / 描述 / 文件名即时过滤，命中为空的分组连标题一起隐藏；无匹配时给一句「没有匹配的文档」 |
+
+> 目录、id 与复制按钮都在 DOMPurify 净化**之后**用 `DOMParser` 改 DOM，不拼 HTML 字符串，也不把未净化内容交给 `v-html`。改这块时别把顺序倒过来。
+
 ## 插件与 Agent 市场
 
 - 单一真源在仓库 `plugins/examples/` 与 `plugins/agents.json`；由 `node scripts/sync-plugins.mjs` 生成 `public/content/plugins/` 的副本、`index.json` 与 `agents.json`。**不要手改生成物**，CI 用 `node scripts/sync-plugins.mjs --check` 校验漂移。
@@ -161,4 +174,5 @@ location / {
 
 - **路由用 history 模式**：首页的 `#capabilities` 等锚点才能正常工作；代价是需要上面的 nginx fallback。若只能纯静态托管（无 rewrite），把 `src/router.ts` 的 `createWebHistory` 改成 `createWebHashHistory`。
 - **文案里不能出现裸 `@`**：`vue-i18n` 把 `@` 当 linked message、`|` 当 plural、`{}` 当插值，写错会在渲染期抛 `SyntaxError` 并让整页白屏。需要字面 `@`（如 `@某人`）请写 `{'@'}`。`src/i18n/index.ts` 在 dev 下会把所有消息编译一遍，出错直接打 console。
+- **文档页的左右留白**：`.doc` 位于 `.mc-container` 之上，只许写 `padding-block`；写成 `padding` 简写会把容器的 `padding-inline`（gutter）冲成 0，正文和标题直接贴屏幕边。
 - **体积**：JS 249 KB（gzip 90 KB）、CSS 38 KB（gzip 8 KB）。
