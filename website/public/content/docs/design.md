@@ -1366,3 +1366,41 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 安全口径的测试同步扩写：`TestParseTokenFastPathIsApplicable`（规范头一旦变化会失败并提示更新常量）、`TestParseTokenFastPathMatchesLib`（快慢路径差分）、`TestParseTokenFastPathRejects`（空 token / 段数不对 / 篡改载荷 / `alg:none` / 过期 / 缺 `uid`·`tv`·`exp` / `nbf` 未到 / 错误密钥 / 空密钥）、`TestParseTokenFallsBackForNonCanonicalHeader`；限流侧保留「淘汰最久未访问」「键表有界」「并发只放行突发数」三条。
 
 **未做（有意）**：`metrics` 的每请求 `RWMutex` 计数、`Logger` 中间件的 `slog` 属性切片、`ws.Dispatch` 的 `json.Unmarshal` 都还能再压，但单次成本都在 100ns 量级，相对一次数据库往返可以忽略，且改动面与其收益不成比例；等有真实 CPU profile 指向它们时再动，避免凭猜测改写正确性敏感的代码。
+
+### 14.9 后端请求平面固定开销（2026-12-28）
+
+§14.8 结尾点名的三项里，`metrics` 的每请求 `RWMutex` 与 `Logger` 的 `slog` 属性切片在本轮处理了。起因是把「不含业务 handler 的完整中间件链」单独拿来量（`BenchmarkPlaneFull`）：空 handler 也要 29 allocs / 1.7KB，CPU profile 里 Logger 与 RequestID 是主要来源——它们不随业务量变，但乘以 QPS 就是固定成本。零契约变更、零迁移，可用 `git revert` 单独回滚。
+
+**1. Logger：`slog.Attr` + `LogAttrs`，去掉 `[]any` 装箱与二次切片（`middleware/logger.go`）**
+
+- **问题**：`attrs := []any{...}` 每个请求分配一次，`request_id` 要插到最前又走 `append([]any{"request_id", id}, attrs...)` 复制一次；数字还要装箱成 `any`，`slog.Log` 再逐个转回 `Attr`。
+- **改法**：栈上 `[10]slog.Attr` + `slog.Default().LogAttrs`，一次装配零额外切片；字段、顺序、级别判定与慢请求标记逐字不变（新增 `TestLoggerAttrsOrderAndFields` 锁字段与顺序、`TestLoggerWithoutRequestID` 锁「没有关联 ID 时不留空字段」）。
+- **基准**（`BenchmarkLoggerAttrs` vs `BenchmarkLoggerAnyArgs`）：4.9–5.3µs / 656B / 3 allocs → 2.8–3.1µs / 80B / 1 alloc，**约 1.6–1.75x**。
+
+**2. 指标计数表去全局读写锁（`metrics/metrics.go`）**
+
+- **问题**：`ObserveHTTP` 与 `ObserveHTTPLatency` 每个请求各拿一次 `RWMutex.RLock`，且与 `/api/metrics` 的渲染互斥——与 §14.8 已改的限流键表同款问题。
+- **改法**：`httpCounts` / `latencies` 换 `sync.Map`，读路径只 `Load` + 原子自增；`insertMu` 只保护「首次建 series」（每个 series 一生一次），`latencySeries` 原子计数维持 512 条上限与 dropped 语义（超限仍丢弃新序列并计数，不随机淘汰）。渲染侧改为 `Range` 取键后排序，输出逐字不变。
+- **基准**（`BenchmarkObserveHTTPLatency` vs `BenchmarkObserveHTTPLatencyLegacy`，`RunParallel`）：`-cpu=4` 下 202–212ns → 132–163ns，**约 1.4x**；单核持平（`sync.Map` 的读路径优势要跨核并行才显出来）。
+
+**整体**（`BenchmarkPlaneFull`，空 handler + 完整中间件链）：29 allocs / 1738 B → 24 allocs / 1498 B；剩余开销里 Logger 的 `slog` 文本格式化仍是大头（占请求平面约三分之一），要再压得换 handler，不在本轮范围。
+
+**试过但撤回：RequestID 批量取随机（`middleware/requestid.go` 保持原样）**
+
+profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试过两种批量方案，都不划算：
+
+- **共享缓冲 + 互斥锁**（一次 `crypto/rand.Read` 取 512 字节切 32 个 ID）：单核 365–397ns → 178–224ns 看着是 2x，但 `RunParallel` 下 4 核 293ns、8 核 343ns，反而慢于逐请求取（4 核 140ns、8 核 101ns）——全局锁把并行请求串起来了，是净回退。
+- **`sync.Pool` 分块**（每 goroutine 一小把 128 字节，无全局锁）：单核 311–316ns vs 375–390ns（约 1.2x），4 核 116–153ns vs 120–138ns 打平，还多一次堆分配。
+
+结论：Go 1.24+ 的 `crypto/rand` 已是进程内 DRBG（逐请求 100–400ns，随核数扩展），批量取的收益来自「省掉它的锁」，而任何共享缓冲都会把这份锁换个地方放回去。保持逐请求 `crypto/rand.Read`，只补一条并发唯一性用例（`TestNewRequestIDConcurrent`）。
+
+**回归护栏**
+
+- `BenchmarkPlaneFull` / `BenchmarkPlaneNoLogger`（`internal/middleware/plane_bench_test.go`）：全链路固定开销（空 handler + 完整中间件链）
+- `BenchmarkLoggerAttrs` / `BenchmarkLoggerAnyArgs`（`internal/middleware/plane_bench_test.go`）
+- `BenchmarkObserveHTTPLatency` / `BenchmarkObserveHTTPLatencyLegacy`（`internal/metrics/observe_bench_test.go`，用 `-cpu=1,4` 看是否又回到全局串行）
+- 语义护栏：`TestLoggerAttrsOrderAndFields` / `TestLoggerWithoutRequestID`、`TestNewRequestIDConcurrent`（16 goroutine × 200 个 ID，`-race` 下无重复无竞态）；指标侧沿用既有用例（series 上限、并发不丢计数、渲染排序与格式）。
+
+**仍未做（有意）**：`ws.Dispatch` 的 `json.Unmarshal`、`SecurityHeaders` 的 `Header().Set` 规范化扫描（profile 里占请求平面约 8%，但改成直写 header map 会牺牲安全头的可读性与可测性）——等有真实 CPU profile 指向它们时再说。
+
+

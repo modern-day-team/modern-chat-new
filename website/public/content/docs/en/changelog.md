@@ -37,6 +37,12 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Performance
 
+**Server request-plane fixed overhead: zero-boxing log attributes, lock-free metric counters** — the middleware chain does not scale with traffic volume, but every request pays it
+- **Logger drops the `[]any` boxing**: `attrs := []any{...}` plus `append([]any{"request_id", id}, attrs...)` allocated two slices per request and boxed numbers; replaced by a stack `[10]slog.Attr` with `LogAttrs`, keeping fields and order byte-identical (4.9–5.3 µs / 656 B / 3 allocs → 2.8–3.1 µs / 80 B / 1 alloc, about 1.6–1.75x)
+- **Metric counter tables move to `sync.Map`**: `ObserveHTTP` / `ObserveHTTPLatency` each took an `RWMutex.RLock` per request and contended with `/api/metrics` rendering; the read path is now lock-free and `insertMu` only guards first-series creation, keeping the 512-series cap and dropped semantics (about 1.4x at 4 cores in parallel)
+- Full chain (empty handler + complete middleware chain): 29 allocs / 1738 B → 24 allocs / 1498 B; new `BenchmarkPlaneFull` plus two A/B benchmarks serve as regression guards
+- **Tried and reverted**: batching the RequestID random bytes (a shared buffer + mutex was 3.4x slower than per-request `crypto/rand.Read` at 8 cores; `sync.Pool` chunks were only 1.2x single-core and a wash at 4 cores). Since Go 1.24 `crypto/rand` is an in-process DRBG, so it stays as is and only a concurrency-uniqueness case was added
+
 **agentd (Rust pilot): WASI linker and `InstancePre` reuse, one compile per concurrent cold start**
 - The 40+ WASI function definitions are built once per process instead of being registered on every execution, and the module cache holds an `InstancePre` (compile + import linking), so execution only instantiates
 - One compile lock per tool: 8 concurrent first calls went from "each compiles its own copy" to "one compile, the rest hit the cache"
