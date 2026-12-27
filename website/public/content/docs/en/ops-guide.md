@@ -791,7 +791,7 @@ AGENTD_TIMEOUT_SECONDS=15
 
 **Rust + Wasmtime build (pilot)**
 
-The same process boundary also has a Rust + Wasmtime implementation (repo-root `agentd/`), the first pilot for bringing Rust into the stack. Its HTTP contract, `AGENTD_*` environment variables and three metric names are item-for-item identical to the Go build, so **the main service can switch or roll back without any change**; the sandbox boundary is unchanged and the differences are execution-surface only: modules are cached in-process by mtime and warmed up at startup (replacing a module no longer needs a restart), timeouts use Wasmtime epoch interruption (100 ms granularity), and the memory cap uses `StoreLimits`. See `agentd/README.md` for the build, the difference list and the security boundaries.
+The same process boundary also has a Rust + Wasmtime implementation (repo-root `agentd/`), the first pilot for bringing Rust into the stack. Its HTTP contract, `AGENTD_*` environment variables and three metric names are item-for-item identical to the Go build, so **the main service can switch or roll back without any change**; the sandbox boundary is unchanged and the differences are execution-surface only: modules are cached in-process by mtime and warmed up at startup (replacing a module no longer needs a restart), each tool has one compile lock (a concurrent cold start compiles once), the cache holds an `InstancePre` (no repeated import linking per execution), timeouts use Wasmtime epoch interruption (100 ms granularity), the memory cap uses `StoreLimits`, and on SIGTERM it stops accepting and waits for in-flight executions to finish (matching the Go build's `srv.Shutdown`). See `agentd/README.md` for the build, the difference list and the security boundaries.
 
 ```bash
 cd agentd

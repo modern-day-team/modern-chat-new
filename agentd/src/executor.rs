@@ -16,7 +16,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use wasmtime::{
-    Config as WasmConfig, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
+    Config as WasmConfig, Engine, InstancePre, Linker, Module, Store, StoreLimits,
+    StoreLimitsBuilder,
 };
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
 use wasmtime_wasi::p2::pipe::{MemoryInputPipe, MemoryOutputPipe};
@@ -26,8 +27,17 @@ use wasmtime_wasi::{I32Exit, WasiCtxBuilder};
 pub const MAX_INPUT: usize = 64 << 10;
 /// 单次调用允许的 stdout 字节数（与 Go 版 64KiB 一致）。
 pub const MAX_OUTPUT: usize = 64 << 10;
-/// stderr 只做吞掉处理，给一个上限避免恶意模块用 stderr 撑爆内存。
+/// stderr 只做吞掉处理，给一个上限避免恶意模块用 stderr 撑爆内存
+/// （`MemoryOutputPipe` 保留的是**先**写进来的字节，超出部分直接丢弃）。
 const MAX_STDERR: usize = 64 << 10;
+/// stdout 管道相对 `MAX_OUTPUT` 的余量。
+///
+/// 管道容量若正好等于上限，模块一笔超出剩余容量的写会被整笔拒绝
+/// （`wasmtime-wasi` 的 `MemoryOutputPipe` 溢出一律 trap），缓冲区可能恰好停在
+/// `MAX_OUTPUT` 字节上，于是「输出超过上限」会被误报成「工具执行失败」。
+/// 留一段余量后，超限要么让 `contents()` 真的超过上限，要么把整个管道写满
+/// ——后者同样能判定为超限，与 Go 版 `cappedWriter` 的语义一致。
+const STDOUT_SLACK: usize = 64 << 10;
 /// epoch 递增间隔：超时精度与 CPU 开销的折中。
 const EPOCH_TICK: Duration = Duration::from_millis(100);
 /// 并发闸门排队等待上限：超时即返回「繁忙」，不占用执行预算。
@@ -48,10 +58,13 @@ pub trait Executor: Send + Sync {
 }
 
 /// 进程内模块缓存条目：mtime + 长度变化即重新编译。
+///
+/// 缓存的是 `InstancePre`（导入已解析、类型已校验，可直接实例化），而不只是
+/// `Module`：每次执行都重做一遍链接是把开销花在重复工作上。
 struct Cached {
     modified: Option<SystemTime>,
     len: u64,
-    module: Module,
+    pre: Arc<InstancePre<State>>,
 }
 
 /// WASI 上下文 + StoreLimits，作为 `Store` 的宿主状态。
@@ -67,9 +80,13 @@ pub struct WasmExecutor {
     dir_canonical: Option<PathBuf>,
     timeout: Duration,
     max_memory_bytes: usize,
-    max_output: usize,
+    /// 每次执行都会用到的 WASI 链接器（40+ 个函数定义）。构建一次复用，
+    /// 避免每次执行都重新注册一遍。
+    linker: Linker<State>,
     gate: Gate,
     cache: Mutex<HashMap<String, Cached>>,
+    /// 每工具一把编译锁：8 路并发冷启动时只编译一次模块。
+    compile_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     _epoch: EpochTicker,
 }
 
@@ -99,6 +116,10 @@ impl WasmExecutor {
         config.wasm_backtrace_max_frames(None);
         let engine = Engine::new(&config).map_err(|e| format!("Wasmtime 引擎初始化失败: {e}"))?;
 
+        let mut linker: Linker<State> = Linker::new(&engine);
+        p1::add_to_linker_sync(&mut linker, |state: &mut State| &mut state.wasi)
+            .map_err(|e| format!("WASI 初始化失败: {e}"))?;
+
         let dir_canonical = fs::canonicalize(&dir).ok().or_else(|| {
             // 目录可能还没建：退化成绝对路径，工具一律按「不可用」处理。
             fs::canonicalize(dir.parent().unwrap_or(Path::new(".")))
@@ -113,9 +134,10 @@ impl WasmExecutor {
             dir_canonical,
             timeout,
             max_memory_bytes: max_memory_mb * 1024 * 1024,
-            max_output: MAX_OUTPUT,
+            linker,
             gate: Gate::new(concurrency),
             cache: Mutex::new(HashMap::new()),
+            compile_locks: Mutex::new(HashMap::new()),
             _epoch: epoch,
         })
     }
@@ -140,7 +162,7 @@ impl WasmExecutor {
         for tool in tools {
             let result = self
                 .tool_path(tool)
-                .and_then(|path| self.module_for(&path, tool))
+                .and_then(|path| self.pre_for(&path, tool))
                 .map(|_| ());
             match result {
                 Ok(()) => ok += 1,
@@ -164,19 +186,38 @@ impl WasmExecutor {
         Ok(path)
     }
 
-    fn module_for(&self, path: &Path, tool: &str) -> Result<Module, String> {
-        let meta = fs::metadata(path).map_err(|_| format!("工具 \"{tool}\" 不可用"))?;
+    /// 命中缓存时返回已链接好的模块（mtime + 长度未变）。
+    fn cached(&self, tool: &str, meta: &fs::Metadata) -> Option<Arc<InstancePre<State>>> {
         let modified = meta.modified().ok();
         let len = meta.len();
-        {
-            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(hit) = cache.get(tool)
-                && hit.modified == modified
-                && hit.len == len
-            {
-                return Ok(hit.module.clone());
-            }
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(tool)
+            .filter(|hit| hit.modified == modified && hit.len == len)
+            .map(|hit| Arc::clone(&hit.pre))
+    }
+
+    fn pre_for(&self, path: &Path, tool: &str) -> Result<Arc<InstancePre<State>>, String> {
+        let meta = fs::metadata(path).map_err(|_| format!("工具 \"{tool}\" 不可用"))?;
+        if let Some(pre) = self.cached(tool, &meta) {
+            return Ok(pre);
         }
+
+        // 冷启动：同一工具的并发首调只编译一次，其余线程排队后命中缓存。
+        // 否则 8 路闸门会各自把同一个模块编译一遍（编译是最贵的一步）。
+        let lock = {
+            let mut locks = self.compile_locks.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(locks.entry(tool.to_owned()).or_default())
+        };
+        let _compiling = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // 排队期间模块可能已被别的线程编译好，也可能被替换过：重新读一次元数据。
+        let meta = fs::metadata(path).map_err(|_| format!("工具 \"{tool}\" 不可用"))?;
+        if let Some(pre) = self.cached(tool, &meta) {
+            return Ok(pre);
+        }
+        let modified = meta.modified().ok();
+        let len = meta.len();
 
         let wasm = fs::read(path).map_err(|_| format!("工具 \"{tool}\" 不可用"))?;
         let module = match Module::new(&self.engine, &wasm[..]) {
@@ -190,23 +231,33 @@ impl WasmExecutor {
                 return Err(format!("工具模块编译失败: {err}"));
             }
         };
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        cache.insert(
+        let pre = match self.linker.instantiate_pre(&module) {
+            Ok(pre) => Arc::new(pre),
+            Err(err) => {
+                self.cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(tool);
+                return Err(format!("工具模块链接失败: {err}"));
+            }
+        };
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(
             tool.to_owned(),
             Cached {
                 modified,
                 len,
-                module: module.clone(),
+                pre: Arc::clone(&pre),
             },
         );
-        Ok(module)
+        Ok(pre)
     }
 
     /// 一次执行的完整流程：闸门 → 编译缓存 → WASI 实例 → 限时限内存 → 输出截断。
     fn run(&self, tool: &str, path: &Path, input: &[u8]) -> Result<Vec<u8>, String> {
-        let module = self.module_for(path, tool)?;
+        let pre = self.pre_for(path, tool)?;
 
-        let stdout = MemoryOutputPipe::new(self.max_output + 1);
+        let capacity = MAX_OUTPUT + STDOUT_SLACK;
+        let stdout = MemoryOutputPipe::new(capacity);
         let stderr = MemoryOutputPipe::new(MAX_STDERR);
         let wasi = WasiCtxBuilder::new()
             .args(&["agentd", tool])
@@ -223,15 +274,11 @@ impl WasmExecutor {
         store.limiter(|state| &mut state.limits);
         store.set_epoch_deadline(self.timeout_ticks());
 
-        let mut linker: Linker<State> = Linker::new(&self.engine);
-        p1::add_to_linker_sync(&mut linker, |state: &mut State| &mut state.wasi)
-            .map_err(|e| format!("WASI 初始化失败: {e}"))?;
-
         let started = Instant::now();
         // 保留 wasmtime::Error（而非字符串），才能对
         // `proc_exit` 的 I32Exit 做类型回落，区分“正常退出”与真实失败。
         let outcome: wasmtime::Result<()> = (|| {
-            let instance = linker.instantiate(&mut store, &module)?;
+            let instance = pre.instantiate(&mut store)?;
             let start = instance.get_typed_func::<(), ()>(&mut store, "_start")?;
             start.call(&mut store, ())
         })();
@@ -239,8 +286,10 @@ impl WasmExecutor {
 
         // 输出超限优先于其他错误：模块可能因为 stdout 写满而 trap，
         // 这时真正有诊断价值的结论是「输出超过上限」。
+        // 管道被写满（等于 capacity）同样说明工具写了远超上限的字节。
         let out = stdout.contents();
-        if out.len() > self.max_output {
+        let overflow = out.len() > MAX_OUTPUT || (outcome.is_err() && out.len() == capacity);
+        if overflow {
             return Err("工具输出超过上限".to_owned());
         }
 
@@ -278,11 +327,12 @@ impl Executor for WasmExecutor {
             return Err("输入超过 64KB".to_owned());
         }
         let path = self.tool_path(tool)?;
-        if !self.gate.acquire(QUEUE_WAIT) {
+        // 闸门名额用 RAII 归还：执行路径上任何 panic 都不会永久泄漏一个名额。
+        let Some(permit) = self.gate.acquire(QUEUE_WAIT) else {
             return Err("agentd 繁忙，请稍后再试".to_owned());
-        }
+        };
         let result = self.run(tool, &path, input);
-        self.gate.release();
+        drop(permit);
         result
     }
 }
@@ -302,6 +352,15 @@ struct Gate {
     capacity: usize,
 }
 
+/// 闸门名额的 RAII 凭证：Drop 即归还（panic 展开时也不会漏）。
+struct GatePermit<'a>(&'a Gate);
+
+impl Drop for GatePermit<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 impl Gate {
     fn new(capacity: usize) -> Self {
         Self {
@@ -311,13 +370,13 @@ impl Gate {
         }
     }
 
-    fn acquire(&self, wait: Duration) -> bool {
+    fn acquire(&self, wait: Duration) -> Option<GatePermit<'_>> {
         let deadline = Instant::now() + wait;
         let mut running = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while *running >= self.capacity {
             let now = Instant::now();
             if now >= deadline {
-                return false;
+                return None;
             }
             let (guard, _) = self
                 .ready
@@ -326,7 +385,8 @@ impl Gate {
             running = guard;
         }
         *running += 1;
-        true
+        drop(running);
+        Some(GatePermit(self))
     }
 
     fn release(&self) {
@@ -395,9 +455,17 @@ pub mod tests_support {
 mod tests {
     use super::*;
 
+    /// 测试临时根目录：lib 单测不享受 `CARGO_TARGET_TMPDIR`（Cargo 只给
+    /// integration test 与 benchmark 设），所以用 manifest 目录下的 `target/tmp`，
+    /// 不依赖系统 Temp 的可写性。
+    fn test_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp")
+    }
+
     fn executor(concurrency: usize) -> WasmExecutor {
+        // 带 pid 后缀：这些用例都要求「目录不存在」，不能命中上一次运行留下的目录。
         WasmExecutor::new(
-            std::env::temp_dir().join("agentd-rs-test-tools"),
+            test_root().join(format!("agentd-rs-test-tools-{}", std::process::id())),
             Duration::from_secs(2),
             64,
             concurrency,
@@ -442,21 +510,23 @@ mod tests {
     #[test]
     fn 闸门满时一秒内返回繁忙() {
         let ex = executor(1);
-        assert!(ex.gate.acquire(Duration::from_millis(10)));
+        let permit = ex
+            .gate
+            .acquire(Duration::from_millis(10))
+            .expect("首位可进入");
         let started = Instant::now();
-        assert!(!ex.gate.acquire(Duration::from_millis(100)));
+        assert!(ex.gate.acquire(Duration::from_millis(100)).is_none());
         assert!(started.elapsed() >= Duration::from_millis(90));
-        ex.gate.release();
+        drop(permit);
         assert_eq!(ex.gate.active(), 0);
-        assert!(ex.gate.acquire(Duration::from_millis(10)));
+        assert!(ex.gate.acquire(Duration::from_millis(10)).is_some());
     }
 
     #[test]
     fn 超时预算按_epoch_格数向上取整() {
-        let ex =
-            WasmExecutor::new(std::env::temp_dir(), Duration::from_millis(250), 64, 1).unwrap();
+        let ex = WasmExecutor::new(test_root(), Duration::from_millis(250), 64, 1).unwrap();
         assert_eq!(ex.timeout_ticks(), 3 + 1);
-        let ex = WasmExecutor::new(std::env::temp_dir(), Duration::from_secs(10), 64, 1).unwrap();
+        let ex = WasmExecutor::new(test_root(), Duration::from_secs(10), 64, 1).unwrap();
         assert_eq!(ex.timeout_ticks(), 100 + 1);
     }
 }

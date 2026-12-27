@@ -815,7 +815,7 @@ AGENTD_TIMEOUT_SECONDS=15
 
 **Rust + Wasmtime 版（试点）**
 
-同一进程边界另有一版 Rust + Wasmtime 实现（仓库根 `agentd/`），作为「引入 Rust」的第一个试点。它的 HTTP 契约、`AGENTD_*` 环境变量与三个指标名都与 Go 版逐项一致，**主服务零改动**即可切换或回退；沙箱边界不变，差异只在执行面：模块按 mtime 在进程内缓存并在启动时预热（替换模块不再重启）、超时走 Wasmtime epoch 中断（100ms 粒度）、内存上限走 `StoreLimits`。构建、差异清单与安全边界见 `agentd/README.md`。
+同一进程边界另有一版 Rust + Wasmtime 实现（仓库根 `agentd/`），作为「引入 Rust」的第一个试点。它的 HTTP 契约、`AGENTD_*` 环境变量与三个指标名都与 Go 版逐项一致，**主服务零改动**即可切换或回退；沙箱边界不变，差异只在执行面：模块按 mtime 在进程内缓存并在启动时预热（替换模块不再重启）、每工具一把编译锁（并发冷启动只编译一次）、缓存存 `InstancePre`（执行时不再重复做导入链接）、超时走 Wasmtime epoch 中断（100ms 粒度）、内存上限走 `StoreLimits`、收到退出信号后先停接收再等活跃执行收尾（对齐 Go 版的 `srv.Shutdown`）。构建、差异清单与安全边界见 `agentd/README.md`。
 
 ```bash
 cd agentd

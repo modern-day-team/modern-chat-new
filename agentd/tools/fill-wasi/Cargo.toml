@@ -1,0 +1,14 @@
+[package]
+name = "fill-wasi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# 独立 crate：不参与 agentd 主 crate 的构建，只用来产出 agentd 的测试用 WASI 工具。
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

@@ -4,6 +4,7 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use agentd::http::serve;
 use agentd::{Config, Handler, WasmExecutor};
@@ -75,7 +76,20 @@ fn main() -> ExitCode {
         eprintln!("agentd 信号处理注册失败: {err}");
     }
 
-    match serve(server, handler) {
+    let result = serve(server, Arc::clone(&handler));
+
+    // 与 Go 版 `srv.Shutdown(10s)` 对齐：不再接新请求，但让正在跑的工具收尾，
+    // 不要把客户端（主服务）正在等的调用直接切断成「agentd 请求失败」。
+    let drain = config.timeout + Duration::from_secs(10);
+    if !handler.wait_idle(drain) {
+        eprintln!(
+            "agentd 退出等待超时（{:?}），仍有 {} 个执行未完成，强制退出",
+            drain,
+            handler.inflight()
+        );
+    }
+
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("agentd exited err={err}");

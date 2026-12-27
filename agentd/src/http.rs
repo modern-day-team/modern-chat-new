@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -19,8 +20,15 @@ use crate::metrics::Metrics;
 
 /// 请求体上限：与 Go 版 `MaxBytesReader(128KiB)` 一致。
 const MAX_BODY: usize = 128 << 10;
-/// 单进程活跃请求线程上限（防慢客户端把线程吃光）；只是兜底，正常远达不到。
+/// 单进程活跃请求上限（防慢客户端把线程吃光）。
+///
+/// Go 版的 `net/http` 不设这个上限，但 Go 的 goroutine 便宜；Rust 是每请求一个
+/// OS 线程，所以必须在**创建线程之前**就拒绝——否则超限请求只会把线程数堆上去。
 const MAX_INFLIGHT: usize = 256;
+/// `Authorization` 头的前缀（非秘密部分，可用普通比较）。
+const BEARER_PREFIX: &[u8] = b"Bearer ";
+/// 退出时等待活跃请求收尾的轮询间隔，不抢 CPU。
+const IDLE_POLL: Duration = Duration::from_millis(5);
 
 /// 请求体形状：`{"tool": "...", "input": "..."}`，未知字段一律拒绝（对齐 DisallowUnknownFields）。
 #[derive(Debug, Deserialize)]
@@ -66,15 +74,52 @@ impl Handler {
         Arc::clone(&self.metrics)
     }
 
-    /// 处理一个请求。调用方负责把它放到独立线程里（与 Go 的 net/http 模型一致：
-    /// HTTP 层不设并发上限，真正的闸门在执行器里）。
-    pub fn handle(&self, request: Request) {
-        let current = self.inflight.fetch_add(1, Ordering::Relaxed) + 1;
-        if current > MAX_INFLIGHT {
-            self.inflight.fetch_sub(1, Ordering::Relaxed);
-            respond_text(request, 503, "服务繁忙，请稍后再试\n");
-            return;
+    /// 尝试占一个活跃请求名额（accept 循环在创建线程之前调用）。
+    pub fn try_enter(&self) -> bool {
+        let mut current = self.inflight.load(Ordering::Relaxed);
+        loop {
+            if current >= MAX_INFLIGHT {
+                return false;
+            }
+            match self.inflight.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => current = actual,
+            }
         }
+    }
+
+    /// 归还一个活跃请求名额。
+    pub fn leave(&self) {
+        self.inflight.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// 当前活跃请求数。
+    pub fn inflight(&self) -> usize {
+        self.inflight.load(Ordering::Acquire)
+    }
+
+    /// 等待活跃请求归零（退出时用，与 Go 版的 `Shutdown` 对齐）。
+    ///
+    /// 返回 `false` 表示到点仍未清空（有工具卡在预算里）。
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while self.inflight() > 0 {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(IDLE_POLL);
+        }
+        true
+    }
+
+    /// 处理一个请求。调用方负责把它放到独立线程里（与 Go 的 net/http 模型一致：
+    /// HTTP 层不设并发上限，真正的闸门在执行器里），并在完成后调用 `leave`。
+    pub fn handle(&self, request: Request) {
         let path = request.url().split('?').next().unwrap_or("").to_owned();
         match (request.method().clone(), path.as_str()) {
             (Method::Get, "/healthz") => {
@@ -100,24 +145,28 @@ impl Handler {
             (_, "/v1/execute") => respond_text(request, 405, "method not allowed\n"),
             _ => respond_text(request, 404, "404 page not found\n"),
         }
-        self.inflight.fetch_sub(1, Ordering::Relaxed);
     }
 
     /// 常量时间比较 `Authorization: Bearer <token>`；空 token 一律拒绝。
+    ///
+    /// 只比较 token 部分，且不分配临时字符串（每条请求都会走这里）。
     fn authorized(&self, request: &Request) -> bool {
         if self.token.is_empty() {
             return false;
         }
-        let want = format!("Bearer {}", self.token);
-        let got = request
+        let Some(header) = request
             .headers()
             .iter()
             .find(|header| header.field.equiv("Authorization"))
-            .map(|header| header.value.as_str().to_owned());
-        match got {
-            Some(got) => bool::from(got.as_bytes().ct_eq(want.as_bytes())),
-            None => false,
-        }
+        else {
+            return false;
+        };
+        let got = header.value.as_str().as_bytes();
+        let token = self.token.as_bytes();
+        // 长度先比（与 Go 的 subtle.ConstantTimeCompare 行为一致）。
+        got.len() == BEARER_PREFIX.len() + token.len()
+            && got.starts_with(BEARER_PREFIX)
+            && bool::from(got[BEARER_PREFIX.len()..].ct_eq(token))
     }
 
     fn execute(&self, mut request: Request) {
@@ -205,16 +254,26 @@ fn respond_json(request: Request, status: u16, body: String) {
 ///
 /// 走 `thread::spawn` 而不是固定线程池，是为了复刻 Go 版「HTTP 不设并发上限、
 /// 闸门在执行器里」的语义：超过名额的请求能走完鉴权并拿到「繁忙」响应，
-/// 而不是在 TCP 层排队等到超时。
+/// 而不是在 TCP 层排队等到超时。多出来的一层保护是 `MAX_INFLIGHT`：它在
+/// 线程创建之前生效，避免慢请求把 OS 线程堆到不可控。
 pub fn serve(server: Arc<Server>, handler: Arc<Handler>) -> std::io::Result<()> {
     loop {
         match server.recv() {
             Ok(request) => {
-                let handler = Arc::clone(&handler);
+                if !handler.try_enter() {
+                    // 名额已满：直接响应，不再为这次请求创建线程。
+                    respond_text(request, 503, "服务繁忙，请稍后再试\n");
+                    continue;
+                }
+                let worker = Arc::clone(&handler);
                 if let Err(err) = std::thread::Builder::new()
                     .name("agentd-http".to_owned())
-                    .spawn(move || handler.handle(request))
+                    .spawn(move || {
+                        worker.handle(request);
+                        worker.leave();
+                    })
                 {
+                    handler.leave();
                     eprintln!("agentd 请求线程创建失败: {err}");
                 }
             }
@@ -255,5 +314,25 @@ mod tests {
         );
         assert!(handler.allowed.contains("echo"));
         assert_eq!(handler.allowed.len(), 1);
+    }
+
+    #[test]
+    fn 活跃请求名额可占满并可归零() {
+        let handler = Handler::new(
+            Arc::new(crate::executor::tests_support::StubExecutor),
+            "t".to_owned(),
+            &["echo".to_owned()],
+        );
+        for _ in 0..MAX_INFLIGHT {
+            assert!(handler.try_enter(), "名额应当可以逐个占到上限");
+        }
+        assert!(!handler.try_enter(), "超过上限必须拒绝");
+        assert_eq!(handler.inflight(), MAX_INFLIGHT);
+        for _ in 0..MAX_INFLIGHT {
+            handler.leave();
+        }
+        assert_eq!(handler.inflight(), 0);
+        assert!(handler.wait_idle(Duration::from_millis(10)));
+        assert!(handler.try_enter(), "归零后名额应当可再占");
     }
 }

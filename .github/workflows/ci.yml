@@ -117,13 +117,17 @@ jobs:
           cargo fmt --all -- --check
           cargo fmt --all --manifest-path tools/echo-wasi/Cargo.toml \
             -- --check
+          cargo fmt --all --manifest-path tools/fill-wasi/Cargo.toml \
+            -- --check
       - name: clippy（警告即失败）
         run: cargo clippy --all-targets -- -D warnings
-      - name: 构建示例 WASI 工具
+      - name: 构建示例 WASI 工具（回显 / 输出上限）
         run: |
           cargo build --release --target wasm32-wasip1 \
             --manifest-path tools/echo-wasi/Cargo.toml
-      - name: 单元与端到端测试（含真实 WASI 回显与 epoch 超时）
+          cargo build --release --target wasm32-wasip1 \
+            --manifest-path tools/fill-wasi/Cargo.toml
+      - name: 单元与端到端测试（含真实 WASI、输出上限、proc_exit 与 epoch 超时）
         run: cargo test --all-targets
 
   web:
