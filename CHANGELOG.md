@@ -46,6 +46,11 @@
 
 ### 修复
 
+**AI PR 审查不再被一次网络抖动刷红**：Gatekeeper 0.9.x 是单线路、单 key，`token.sensenova.cn` 从 GitHub runner 偶发连不上就 `APITimeoutError` / `ConnectTimeout`，`--fail-closed` 直接把整条门禁判红，PR 卡在「审查失败」上只能人工重跑（2026-12 的 #230 即此情况，`feat/server-plugin-db-read` 那一串分支也反复复现）
+- **预检**：审查前用 `curl` 打 `${GATEKEEPER_LLM_BASE_URL}/models` 最多 5 次（每次 10s 超时），`000` 视为不可达、401/404 都算通；不可达直接 fail-closed 失败，不再白等 7 分钟才超时
+- **有限重试**：只在「执行异常 / `--json` 里没有 verdict」时重试，最多 3 次、退避 45s→90s；拿到真实结论就按结论处理——重试永不覆盖 critical（避免把一次 BLOCK 刷成绿，也不重复烧 token），退出码 3（key 缺失）不重试
+- **判定不看退出码**：fail-closed 下执行异常实测为 2（运维手册旧文写的 1 是 0.9.0 之前的观测），因此以 `--json` 的 `degraded` / `verdict` 为准；job `timeout-minutes` 30 → 40 容纳 3 次尝试，`pip install` 拆成独立步骤避免被重试重复执行
+
 **手机端（<768）体验修复**：聊天页此前只在桌面浏览器上验收过，手机上存在一批"能用但难用"的问题
 - **iOS 聚焦输入框整页放大**：`font-size < 16px` 的输入框在 Safari 获得焦点时会被整页放大且失焦不还原（聊天输入框 14px、搜索框 13px）。手机媒体查询把 `input/textarea/select` 统一提到 16px；`UiInput` 包装层补 `min-w-0`，否则放大后的固有宽度会把「搜索框 + 新建按钮」撑出容器（320px 下右侧按钮被截掉）
 - **刘海屏 / 手势条遮挡顶栏与输入区**：viewport 补 `viewport-fit=cover` 与 `interactive-widget=resizes-content`，新增 `--mc-safe-*` 令牌（取 `env(safe-area-inset-*)`）并在 `body` 统一内边距；对话框、抽屉、轻提示、转发选择、上传浮层这些 `position: fixed` 浮层自己引用令牌。`html/body/#app`、对话框、抽屉、全屏播放器的高度补 `100dvh`，不再被地址栏伸缩顶住
