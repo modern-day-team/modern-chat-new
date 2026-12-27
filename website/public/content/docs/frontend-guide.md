@@ -84,7 +84,7 @@ web/src/
 │   └── useAppI18n.ts       # t / te（错误消息映射）
 ├── components/
 │   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane /
-│   │                       # MessageComposer / MessageRow / DetailPanel / PluginDrawer / FavoriteDrawer /
+│   │                       # MessageComposer / MessageRow / DetailPanel / PluginDrawer (+ pluginDeps / pluginSettings 纯逻辑) / FavoriteDrawer /
 │   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage / VideoPlayer /
 │   │                       # MergeForwardCard / ProfileCard / AddFriendDialog / E2EEPanel /
 │   │                       # AgentManagerDialog / AgentApprovalDialog / UploadProgressStack

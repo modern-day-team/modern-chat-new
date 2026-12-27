@@ -62,7 +62,7 @@ web/src/
 │   └── useAppI18n.ts       # t / te (error message mapping)
 ├── components/
 │   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane / MessageRow /
-│   │                       # MessageComposer / DetailPanel / PluginDrawer / FavoriteDrawer / NotificationDrawer /
+│   │                       # MessageComposer / DetailPanel / PluginDrawer (+ pluginDeps / pluginSettings pure logic) / FavoriteDrawer / NotificationDrawer /
 │   │                       # AnnouncementDialog / VoiceMessage / VideoPlayer / MergeForwardCard / ProfileCard /
 │   │                       # AddFriendDialog / UploadProgressStack / E2EEPanel / AgentManagerDialog / AgentApprovalDialog
 │   ├── common/             # AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer /

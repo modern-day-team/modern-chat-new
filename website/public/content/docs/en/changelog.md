@@ -8,6 +8,15 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+**More usable “plugin settings” in the plugin manager drawer** — permissions, dependencies and the list used to be flat chips, which became both unfindable and unreadable once a few plugins were installed
+- **Permission grouping and risk flags**: permissions are grouped by capability (data reading / sending & writing / interface / network & storage), in the drawer and in the install/update confirmation dialog; `message:send`, `conv:write`, `ui:host`, `file:upload`, `net` and `ai` are flagged high risk. All 15 permission labels now exist in both languages (previously `ui:actions`, `conv:read`, `conv:write`, `ui:host`, `file:upload`, `ui:page`, `data` and `ai` rendered as raw ids)
+- **Search and status filter**: search by name / description / permission / domain / dependency, with counted “All / Enabled / Disabled / Needs attention” filters; the empty state distinguishes “no plugins installed” from “nothing matched the filter”
+- **Clickable dependency chips**: coloured by readiness (missing / version mismatch / not enabled are danger) and a click clears the filter, scrolls to the required plugin and highlights it briefly
+- **Reverse dependencies before uninstalling**: the confirmation dialog lists plugins that depend on the target (and whether they are running), so removing a foundation no longer breaks other plugins at next start
+- **Logic extracted**: grouping / filtering / reverse dependencies live in `web/src/components/chat/pluginSettings.ts` (with tests) as in `pluginDeps.ts`; the component only renders and no permission decision changed
+
 ### Refactored
 
 **Naive UI removed from the web app; the UI layer is fully in-house**: UI controls used to live in two worlds — the in-house `components/ui/Ui*` set and the remaining Naive UI pieces (forms, tables, declarative nodes) — and the latter needed `naiveTheme.ts` to hand-align with `--td-*` tokens, so token changes never propagated
