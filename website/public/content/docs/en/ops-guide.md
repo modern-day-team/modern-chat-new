@@ -788,10 +788,28 @@ AGENTD_TOKEN=<the same random string>
 AGENTD_TIMEOUT_SECONDS=15
 ```
 
+**Rust + Wasmtime build (pilot)**
+
+The same process boundary also has a Rust + Wasmtime implementation (repo-root `agentd/`), the first pilot for bringing Rust into the stack. Its HTTP contract, `AGENTD_*` environment variables and three metric names are item-for-item identical to the Go build, so **the main service can switch or roll back without any change**; the sandbox boundary is unchanged and the differences are execution-surface only: modules are cached in-process by mtime and warmed up at startup (replacing a module no longer needs a restart), timeouts use Wasmtime epoch interruption (100 ms granularity), and the memory cap uses `StoreLimits`. See `agentd/README.md` for the build, the difference list and the security boundaries.
+
+```bash
+cd agentd
+cargo build --release
+AGENTD_TOKEN='<the same random string as the main service>' \
+AGENTD_ADDR=127.0.0.1:8091 \
+AGENTD_WASM_DIR=/var/lib/modernchat/agent-tools \
+AGENTD_ALLOWED_TOOLS=echo \
+  ./target/release/agentd
+```
+
+- Rollback: point `AGENTD_ADDR` back at the Go build, or just stop the Rust process (`sandbox_echo` then returns "agentd not configured" while the built-in `conv_search` / `conv_send` keep working).
+- During the pilot the Rust artifacts are **not** part of the release package, and `scripts/check-version.sh` does not check its crate version (the product version baseline is still `CHANGELOG.md`).
+- Building on Linux needs a C toolchain (Wasmtime's fiber build script invokes `cc` + `make`); the CI `Rust agentd pilot` job runs `fmt` / `clippy` / tests and builds the sample WASI tool.
+
 **Security boundaries**
 - Bind agentd only to loopback/internal interfaces, never the public internet; an empty token makes the process refuse to start.
 - Each execution gets a fresh Runtime, a 64 MiB memory cap (configurable), a 10s default timeout (configurable), an 8-slot concurrency gate (configurable) and a 64 KiB output cap; WASI has no network or host filesystem access by default.
-- Tool names allow only `[a-z0-9_-]{1,64}` and module paths must stay under `AGENTD_WASM_DIR`; restart agentd after replacing a module (the compilation cache keys on bytecode, so versions do not mix).
+- Tool names allow only `[a-z0-9_-]{1,64}` and module paths must stay under `AGENTD_WASM_DIR`; the Go build needs a restart after replacing a module (the compilation cache keys on bytecode, so versions do not mix), while the Rust build recompiles on mtime change without a restart — a failed compile drops the cache entry instead of serving the old module.
 - `sandbox_echo` is `external` risk and still requires human approval; rejection/timeout never executes it.
 
 **Observability and triage**

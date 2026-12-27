@@ -812,10 +812,28 @@ AGENTD_TOKEN=<同一随机串>
 AGENTD_TIMEOUT_SECONDS=15
 ```
 
+**Rust + Wasmtime 版（试点）**
+
+同一进程边界另有一版 Rust + Wasmtime 实现（仓库根 `agentd/`），作为「引入 Rust」的第一个试点。它的 HTTP 契约、`AGENTD_*` 环境变量与三个指标名都与 Go 版逐项一致，**主服务零改动**即可切换或回退；沙箱边界不变，差异只在执行面：模块按 mtime 在进程内缓存并在启动时预热（替换模块不再重启）、超时走 Wasmtime epoch 中断（100ms 粒度）、内存上限走 `StoreLimits`。构建、差异清单与安全边界见 `agentd/README.md`。
+
+```bash
+cd agentd
+cargo build --release
+AGENTD_TOKEN='<与主服务一致的随机串>' \
+AGENTD_ADDR=127.0.0.1:8091 \
+AGENTD_WASM_DIR=/var/lib/modernchat/agent-tools \
+AGENTD_ALLOWED_TOOLS=echo \
+  ./target/release/agentd
+```
+
+- 回退：把 `AGENTD_ADDR` 指回 Go 版，或直接停掉 Rust 进程（`sandbox_echo` 会返回「agentd 未配置」，内置 `conv_search` / `conv_send` 不受影响）。
+- 试点期 Rust 产物**不进发行包**，`scripts/check-version.sh` 也不校验它的 crate 版本（产品版本基准仍是 `CHANGELOG.md`）。
+- Linux 构建需要 C 工具链（Wasmtime 的 fiber 构建脚本调用 `cc` + `make`），CI 的 `后端（Rust agentd 试点）` job 负责 `fmt` / `clippy` / 测试与示例 WASI 工具构建。
+
 **安全边界**
 - agentd 只应监听回环/内网，不要直接暴露公网；令牌为空时进程拒绝启动。
 - 每次执行：单模块独立 Runtime、内存上限 64 MiB（可调）、10s 默认超时（可调）、并发闸门 8（可调）、输出上限 64 KiB；WASI 默认无网络、无宿主文件系统访问。
-- 工具名只允许 `[a-z0-9_-]{1,64}`，模块路径必须落在 `AGENTD_WASM_DIR` 内；替换模块后重启 agentd（编译缓存按字节码复用，不会串版本）。
+- 工具名只允许 `[a-z0-9_-]{1,64}`，模块路径必须落在 `AGENTD_WASM_DIR` 内；Go 版替换模块后需重启 agentd（编译缓存在进程内按字节码复用，不会串版本），Rust 版按 mtime 自动重编译，无需重启，但编译失败的缓存条目会被清掉，不会继续跑旧模块。
 - 沙箱工具 `sandbox_echo` 风险等级 `external`，仍然需要人类审批；拒绝/超时不会执行。
 
 **观测与排障**
