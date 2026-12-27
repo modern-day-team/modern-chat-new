@@ -17,13 +17,18 @@ import { useAuthStore } from './auth'
 import { useAgentsStore } from './agents'
 import { useBadgeStore } from './badge'
 import { extractUploadRefs, useE2EEStore } from './e2ee'
-import { isEncrypted as isCipher } from '@/core/crypto/message'
+import { isEncrypted as isCipher } from '@/core/message/envelope'
 import {
   decodeAgentEnvelope,
   encodeAgentEnvelope,
   type AgentEnvelope,
-} from '@/core/ondevice/envelope'
-import { runOnDeviceAgent } from '@/core/ondevice/agent'
+} from '@/core/message/agentEnvelope'
+// 可选层加载器：端侧 Agent 实现只在用户真的触发提问时下载（含浏览器 AI 探测与回退
+// 逻辑），不进入主包。见 docs/frontend/前端技术方案.md「内核 / 可选层分层」。
+let onDeviceAgentPromise: Promise<typeof import('@/optional/agent/ondevice/agent')> | null = null
+function loadOnDeviceAgent() {
+  return (onDeviceAgentPromise ??= import('@/optional/agent/ondevice/agent'))
+}
 import {
   detectMentionIds,
   isMediaMsgType,
@@ -921,6 +926,7 @@ export const useConversationsStore = defineStore('conversations', () => {
                 : '成员'
           return `${who}: ${m.content}`
         })
+      const { runOnDeviceAgent } = await loadOnDeviceAgent()
       const result = await runOnDeviceAgent(trimmed, history)
       const env: AgentEnvelope = {
         v: 1,

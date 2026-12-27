@@ -20,6 +20,9 @@ interface LanguageModelAPI {
 
 function languageModelAPI(): LanguageModelAPI | null {
   if (typeof window === 'undefined') return null
+  // SAFETY: Chrome 内置 AI 的实验接口挂在 window.ai.languageModel（旧版）或
+  // window.LanguageModel（新版），两个都是标准 DOM 类型里没有的运行时扩展，
+  // 因此按可选属性断言；下面每个使用点都做了 typeof 守卫。
   const w = window as unknown as {
     ai?: { languageModel?: LanguageModelAPI }
     LanguageModel?: LanguageModelAPI

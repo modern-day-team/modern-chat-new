@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { readAgentPresetQuery } from './agentPreset'
+import { readAgentPresetQuery } from './preset'
 
 describe('agent market deep link', () => {
   it('parses name and prompt', () => {

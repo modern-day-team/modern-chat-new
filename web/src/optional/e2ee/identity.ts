@@ -1,6 +1,6 @@
 // 用户身份密钥：X25519 长期密钥对 + 口令派生备份。
 import { x25519 } from '@noble/curves/ed25519.js'
-import { bytesToBase64Url, base64UrlToBytes, utf8Encode, concatBytes, buf } from './encoding'
+import { bytesToBase64Url, base64UrlToBytes, utf8Encode, concatBytes, buf } from '@/core/codec/bytes'
 
 export interface IdentityKeyPair {
   privateKey: Uint8Array   // 32 字节，仅存本地

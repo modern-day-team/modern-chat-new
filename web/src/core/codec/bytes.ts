@@ -21,6 +21,8 @@ export function buf(v: Uint8Array): ArrayBuffer {
  * 避免 subarray 场景（密文切片）复制整段数据；SharedArrayBuffer 才回退复制。
  */
 export function bufferSource(v: Uint8Array): BufferSource {
+  // SAFETY: 已确认 v.buffer 是 ArrayBuffer，Uint8Array 本身就是合法的 BufferSource
+  // （ArrayBufferView）。TS 6 的 Uint8Array 泛型是 ArrayBufferLike，因此需要显式断言。
   if (v.buffer instanceof ArrayBuffer) return v as unknown as BufferSource
   return buf(v)
 }
@@ -62,6 +64,8 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
     for (let j = 0; j < oi; j += CHUNK) {
       out += String.fromCharCode.apply(
         null,
+        // SAFETY: subarray on a Uint8Array yields a Uint8Array view；String.fromCharCode
+        // 按索引读取即可，TypeScript 只是把 Uint8Array 声明为不兼容 number[] 参数类型。
         codes.subarray(j, Math.min(oi, j + CHUNK)) as unknown as number[],
       )
     }

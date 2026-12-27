@@ -1,6 +1,6 @@
 // 会话密钥：生成 + 基于 ECDH/HKDF 的逐成员包装与解包。
 import { x25519 } from '@noble/curves/ed25519.js'
-import { bytesToBase64Url, base64UrlToBytes, utf8Encode, concatBytes, buf } from './encoding'
+import { bytesToBase64Url, base64UrlToBytes, utf8Encode, concatBytes, buf } from '@/core/codec/bytes'
 
 const HKDF_INFO = 'mc-e2ee-ck-wrap'
 

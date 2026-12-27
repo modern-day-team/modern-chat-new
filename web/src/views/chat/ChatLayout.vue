@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
-import { isEncrypted as isCipher } from '@/core/crypto/message'
+import { isEncrypted as isCipher } from '@/core/message/envelope'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
@@ -11,7 +11,6 @@ import ConvSidebar from '@/components/chat/ConvSidebar.vue'
 import GroupPane from '@/components/chat/GroupPane.vue'
 import MessagePane from '@/components/chat/MessagePane.vue'
 import { readPluginInstallQuery } from '@/components/chat/pluginMarket'
-import { readAgentPresetQuery } from '@/core/agentPreset'
 import PaneResizer from '@/components/common/PaneResizer.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { lastSeenAnnouncementId, markAnnouncementSeen } from '@/composables/announcement'
@@ -89,14 +88,18 @@ watch(
 )
 
 /** 消费 Agent 市场深链：预填管理弹窗，不自动创建（用户点「创建」才落库） */
-function consumeAgentPreset() {
-  const preset = readAgentPresetQuery(route.query as Record<string, unknown>)
-  if (!preset) return
-  useAgentsStore().openManager(preset)
-  const q = { ...route.query }
-  delete q['agent-name']
-  delete q['agent-prompt']
-  void router.replace({ query: q }).catch(() => undefined)
+// Agent 深链解析属可选层，按需加载（首屏不背 Agent 功能的分发）。
+function consumeAgentPreset(): void {
+  void (async () => {
+    const { readAgentPresetQuery } = await import('@/optional/agent/preset')
+    const preset = readAgentPresetQuery(route.query as Record<string, unknown>)
+    if (!preset) return
+    useAgentsStore().openManager(preset)
+    const q = { ...route.query }
+    delete q['agent-name']
+    delete q['agent-prompt']
+    void router.replace({ query: q }).catch(() => undefined)
+  })()
 }
 
 watch(

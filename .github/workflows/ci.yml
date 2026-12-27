@@ -119,6 +119,8 @@ jobs:
       - name: 单元测试（插件内核：UI 校验 / CSP / 转义 / 权限表）
         working-directory: web
         run: npm test
+      - name: 内核分层校验（core 不得静态依赖 optional 可选层）
+        run: node scripts/check-layers.mjs
       - name: 契约 schema 校验（ws-frames.json 逐帧结构）
         working-directory: web
         run: npm run check:contracts

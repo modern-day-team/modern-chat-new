@@ -20,10 +20,10 @@ vi.mock('@/core/network/endpoints', () => ({
   convApi: { members: vi.fn() },
 }))
 
-import { base64UrlToBytes, bytesToBase64Url } from '@/core/crypto/encoding'
-import { encryptContent } from '@/core/crypto/message'
-import { generateIdentityKey } from '@/core/crypto/identity'
-import { wrapConversationKey } from '@/core/crypto/conversation'
+import { base64UrlToBytes, bytesToBase64Url } from '@/core/codec/bytes'
+import { encryptContent } from '@/optional/e2ee/message'
+import { generateIdentityKey } from '@/optional/e2ee/identity'
+import { wrapConversationKey } from '@/optional/e2ee/conversation'
 import { extractUploadRefs, LEGACY_IK_KEY, useE2EEStore } from './e2ee'
 
 describe('E2EE 加密内容媒体引用提取', () => {
