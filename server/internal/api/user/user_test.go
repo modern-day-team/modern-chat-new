@@ -98,9 +98,15 @@ func TestSearchKeywordValidation(t *testing.T) {
 			r, calls, _ := newUserTestRouter(t, []dbkit.Query{searchQuery()})
 			code, body := doUserRequest(t, r, http.MethodGet, "/search?kw="+url.QueryEscape(tc.kw))
 			if tc.name == "只有空格不是空" {
-				// 空格关键词合法：应走到查询，返回空数组
+				// 空格关键词合法：必须真的走到查询（不是空白直接返回）
 				if code != http.StatusOK {
 					t.Fatalf("status = %d, body = %s", code, body)
+				}
+				if n := calls.Len(); n != 1 {
+					t.Errorf("空格关键词应下发 1 条查询，实际 %d", n)
+				}
+				if strings.TrimSpace(string(body)) != "[]" {
+					t.Errorf("空格关键词应返回空数组，实际 %s", body)
 				}
 				return
 			}
@@ -251,7 +257,7 @@ func TestLogoutOthersBumpsRevokesAndKicks(t *testing.T) {
 	}
 	// WHERE 必须限定主键：写错条件会批量改其他用户的 token_version，造成全站登出
 	if !strings.Contains(all[0].Query, "WHERE id = ?") && !strings.Contains(all[0].Query, "`id` = ?") {
-		t.Errorf("UPDATE 必须限定 WHERE id = ?（否则会批量修改其他用户）：%s", all[0].Query)
+		t.Errorf("UPDATE 缺少主键限定条件（否则会批量修改其他用户）: %v", all[0].Query)
 	}
 	if len(all[0].Args) != 1 || all[0].Args[0] != int64(testUID) {
 		t.Errorf("参数 = %v, want [%d]", all[0].Args, testUID)

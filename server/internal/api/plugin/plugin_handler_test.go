@@ -244,7 +244,7 @@ func TestPluginSetEnabledRejectsUnmetDependency(t *testing.T) {
 
 // 依赖已安装但没启用，同样不能启用。
 func TestPluginSetEnabledRejectsDisabledDependency(t *testing.T) {
-	r, _, _, _ := newPluginTestRouter(t, []dbkit.Query{
+	r, calls, _, _ := newPluginTestRouter(t, []dbkit.Query{
 		pluginByIDQuery(pluginRow(pluginTestPluginID, "kit", "1.0.0", false, false, pluginTestUID, `["base@^1.0.0"]`)),
 		pluginByUserQuery(pluginListRow(3, "base", "1.0.0", false, false, pluginTestUID, "")),
 	})
@@ -255,11 +255,16 @@ func TestPluginSetEnabledRejectsDisabledDependency(t *testing.T) {
 	if msg := decodePluginError(t, body); !strings.Contains(msg, "未启用") {
 		t.Errorf("error = %q，应指出依赖装了但没启用", msg)
 	}
+	for _, c := range calls.All() {
+		if c.Kind == dbkit.KindExec {
+			t.Errorf("依赖未启用时不应写库：%+v", c)
+		}
+	}
 }
 
 // 依赖版本不满足：提示里带上已安装版本，否则作者只看到「未就绪」无从下手。
 func TestPluginSetEnabledRejectsDependencyVersionMismatch(t *testing.T) {
-	r, _, _, _ := newPluginTestRouter(t, []dbkit.Query{
+	r, calls, _, _ := newPluginTestRouter(t, []dbkit.Query{
 		pluginByIDQuery(pluginRow(pluginTestPluginID, "kit", "1.0.0", false, false, pluginTestUID, `["base@^2.0.0"]`)),
 		pluginByUserQuery(pluginListRow(3, "base", "1.0.0", true, false, pluginTestUID, "")),
 	})
@@ -269,6 +274,11 @@ func TestPluginSetEnabledRejectsDependencyVersionMismatch(t *testing.T) {
 	}
 	if msg := decodePluginError(t, body); !strings.Contains(msg, "已安装 1.0.0") {
 		t.Errorf("error = %q，应带出已安装版本", msg)
+	}
+	for _, c := range calls.All() {
+		if c.Kind == dbkit.KindExec {
+			t.Errorf("依赖版本不符时不应写库：%+v", c)
+		}
 	}
 }
 
@@ -373,14 +383,19 @@ func TestPluginSetEnabledDisableSkipsDependencyCheck(t *testing.T) {
 	}
 }
 
-// 非本人的插件不能启用（404，不泄露存在性）。
+// 非本人的插件不能启用（404，不泄露存在性），且不能写库。
 func TestPluginSetEnabledRejectsOtherUsersPlugin(t *testing.T) {
-	r, _, _, _ := newPluginTestRouter(t, []dbkit.Query{
+	r, calls, _, _ := newPluginTestRouter(t, []dbkit.Query{
 		pluginByIDQuery(pluginRow(pluginTestPluginID, "kit", "1.0.0", false, false, pluginTestUID+1, "")),
 	})
 	code, body, _ := doPluginRequest(t, r, http.MethodPatch, "/plugins/21/enabled", `{"enabled":true}`)
 	if code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404（body=%s）", code, body)
+	}
+	for _, c := range calls.All() {
+		if c.Kind == dbkit.KindExec {
+			t.Errorf("非本人插件不应写库（越权写门禁）：%+v", c)
+		}
 	}
 }
 

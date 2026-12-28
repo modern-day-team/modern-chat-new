@@ -159,6 +159,9 @@ func OpenDB(fatal fatalf, queries []Query) (*gorm.DB, *Calls) {
 		Logger:               logger.Discard,
 	})
 	if err != nil {
+		// 错误路径也要关掉 sqlDB（OpenDB 已启动 connectionOpener goroutine，
+		// 不关会泄漏）；Cleanup 此时还没注册，必须手动关。
+		_ = sqlDB.Close()
 		if fatal != nil {
 			fatal.Fatalf("打开假 gorm 连接失败: %v", err)
 		}
