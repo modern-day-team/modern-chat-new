@@ -23,6 +23,8 @@ func txQuery(rows ...[]sqldriver.Value) Query {
 func TestTxMarksStatementsInsideTransaction(t *testing.T) {
 	calls := &Calls{}
 	db := sql.OpenDB(&connector{queries: []Query{txQuery()}, calls: calls})
+	// OpenDB 会启动 connectionOpener goroutine，必须关闭
+	t.Cleanup(func() { _ = db.Close() })
 
 	// 事务内查询：应打 InTx 标记
 	tx, err := db.Begin()
@@ -60,6 +62,7 @@ func TestTxMarksStatementsInsideTransaction(t *testing.T) {
 func TestTxRollbackKeepsCallRecords(t *testing.T) {
 	calls := &Calls{}
 	db := sql.OpenDB(&connector{queries: []Query{txQuery()}, calls: calls})
+	t.Cleanup(func() { _ = db.Close() })
 
 	tx, err := db.Begin()
 	if err != nil {

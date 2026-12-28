@@ -180,8 +180,8 @@ func TestPluginCodeRejectsGlobalDisabled(t *testing.T) {
 	}
 }
 
-// 正常下发：Content-Type 是 JS，且不能用 render.Data（gzip 中间件会留下
-// Content-Encoding: gzip 却写未压缩内容），所以这里断言是直接 Write 的。
+// 正常下发：Content-Type 是 JS。测试路由未挂 gzip 中间件，所以这里断言的
+// 是 handler 不自行设置 Content-Encoding（真实 gzip 行为由集成环境验证）。
 func TestPluginCodeReturnsSource(t *testing.T) {
 	r, _, _, _ := newPluginTestRouter(t, []dbkit.Query{
 		pluginByIDQuery(pluginRow(pluginTestPluginID, "weather", "1.0.0", true, false, pluginTestUID, "")),
@@ -197,7 +197,7 @@ func TestPluginCodeReturnsSource(t *testing.T) {
 		t.Errorf("响应体应是插件源码: %s", body)
 	}
 	if enc := hdr.Get("Content-Encoding"); enc != "" {
-		t.Errorf("不应带 Content-Encoding（避免与 gzip 中间件打架）：%q", enc)
+		t.Errorf("handler 不应自行设置 Content-Encoding（gzip 中间件会覆盖）：%q", enc)
 	}
 }
 

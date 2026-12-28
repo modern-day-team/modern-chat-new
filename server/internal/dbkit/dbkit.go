@@ -28,8 +28,8 @@ import (
 )
 
 // fatalf 取代 testing.TB：dbkit 是普通源码文件，签名里暴露 testing.TB 会让
-// 任何误引用的生产代码把 testing 包链进二进制。OpenDB 由调用方传入自己的
-// fatalf（测试里传 t.Fatal），非测试调用方传 nil 即可。
+// 任何误引用的生产代码把 testing 包链进二进制。testing.T 同时满足 fatalf 与
+// cleaner，测试里直接传 t 即可。
 type fatalf interface {
 	Fatalf(format string, args ...any)
 }
@@ -101,10 +101,22 @@ type Calls struct {
 func (c *Calls) record(kind Kind, query string, args []sqldriver.Value, inTx bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// 复制参数切片：database/sql 会复用底层数组，直接保存会在下一次调用被改掉。
 	cp := make([]sqldriver.Value, len(args))
-	copy(cp, args)
+	for i, a := range args {
+		// 深拷贝：database/sql 会复用底层数组，[]byte 元素的内存同样会被
+		// 后续调用覆盖，浅拷贝只复制切片头，断言会读到被篡改的参数。
+		cp[i] = deepCopyValue(a)
+	}
 	c.list = append(c.list, Call{Kind: kind, Query: query, Args: cp, InTx: inTx})
+}
+
+// deepCopyValue 对 sqldriver.Value 做深拷贝（[]byte 需要复制底层数组，
+// 其余类型值语义本身是值拷贝）。
+func deepCopyValue(v sqldriver.Value) sqldriver.Value {
+	if b, ok := v.([]byte); ok {
+		return append([]byte(nil), b...)
+	}
+	return v
 }
 
 // All 返回到目前为止的下发记录（副本）。
@@ -155,11 +167,17 @@ func OpenDB(fatal fatalf, queries []Query) (*gorm.DB, *Calls) {
 	return db, calls
 }
 
-// Open 是测试侧的便捷入口：fatal 传 t（testing.TB 同时满足 fatalf 与 cleaner）。
-func Open(c cleaner, queries []Query) (*gorm.DB, *Calls) {
-	c.Helper()
-	db, calls := OpenDB(nil, queries)
-	c.Cleanup(func() { _ = sqlCloseDB(db) })
+// testCleanup 同时满足 fatalf 与 cleaner（testing.T 天然满足）。
+type testCleanup interface {
+	fatalf
+	cleaner
+}
+
+// Open 是测试侧的便捷入口：传 t（testing.T 满足 testCleanup）。
+func Open(t testCleanup, queries []Query) (*gorm.DB, *Calls) {
+	t.Helper()
+	db, calls := OpenDB(t, queries)
+	t.Cleanup(func() { _ = sqlCloseDB(db) })
 	return db, calls
 }
 

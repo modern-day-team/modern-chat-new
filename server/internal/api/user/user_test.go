@@ -249,6 +249,10 @@ func TestLogoutOthersBumpsRevokesAndKicks(t *testing.T) {
 	if !strings.Contains(all[0].Query, "token_version + 1") {
 		t.Errorf("应做 token_version 自增（不是置零，否则会与历史 token 撞号）：%s", all[0].Query)
 	}
+	// WHERE 必须限定主键：写错条件会批量改其他用户的 token_version，造成全站登出
+	if !strings.Contains(all[0].Query, "WHERE id = ?") && !strings.Contains(all[0].Query, "`id` = ?") {
+		t.Errorf("UPDATE 必须限定 WHERE id = ?（否则会批量修改其他用户）：%s", all[0].Query)
+	}
 	if len(all[0].Args) != 1 || all[0].Args[0] != int64(testUID) {
 		t.Errorf("参数 = %v, want [%d]", all[0].Args, testUID)
 	}
@@ -263,8 +267,9 @@ func TestLogoutOthersBumpsRevokesAndKicks(t *testing.T) {
 // 会话撤销失败不阻断：tv+1 本身已让旧 token 失效，此时返回 500 会让用户以为没退出成功。
 func TestLogoutOthersToleratesRevokeFailure(t *testing.T) {
 	kick := &kickRecorder{}
-	r, _, h := newUserTestRouter(t, []dbkit.Query{bumpTokenVersionQuery(1)}, kick)
-	h.SetSessions(&fakeRevoker{err: errors.New("db down")})
+	rev := &fakeRevoker{err: errors.New("db down")}
+	r, calls, h := newUserTestRouter(t, []dbkit.Query{bumpTokenVersionQuery(1)}, kick)
+	h.SetSessions(rev)
 
 	code, body := doUserRequest(t, r, http.MethodPost, "/logout-others")
 	if code != http.StatusOK {
@@ -272,6 +277,17 @@ func TestLogoutOthersToleratesRevokeFailure(t *testing.T) {
 	}
 	if strings.TrimSpace(string(body)) != `{"ok":true}` {
 		t.Errorf("响应 = %s", body)
+	}
+	// tv+1 必须已执行（旧 JWT 已失效的前提），且确实尝试过撤销
+	all := calls.All()
+	if len(all) != 1 || all[0].Kind != dbkit.KindExec {
+		t.Fatalf("撤销失败也应完成 tv+1，实际下发 %+v", all)
+	}
+	if !strings.Contains(all[0].Query, "token_version + 1") {
+		t.Errorf("tv+1 未执行：%s", all[0].Query)
+	}
+	if rev.hits != 1 || rev.uid != testUID {
+		t.Errorf("撤销失败也应尝试撤销会话，实际 hits=%d uid=%d", rev.hits, rev.uid)
 	}
 	// 撤销失败恰恰是最需要保证其余安全副作用仍执行的路径：tv+1 已让旧 JWT
 	// 失效，但已建立的 WS 连接只缓存握手时的 tv，不显式踢线就能继续收发消息
