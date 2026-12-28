@@ -262,7 +262,8 @@ func TestLogoutOthersBumpsRevokesAndKicks(t *testing.T) {
 
 // 会话撤销失败不阻断：tv+1 本身已让旧 token 失效，此时返回 500 会让用户以为没退出成功。
 func TestLogoutOthersToleratesRevokeFailure(t *testing.T) {
-	r, _, h := newUserTestRouter(t, []dbkit.Query{bumpTokenVersionQuery(1)})
+	kick := &kickRecorder{}
+	r, _, h := newUserTestRouter(t, []dbkit.Query{bumpTokenVersionQuery(1)}, kick)
 	h.SetSessions(&fakeRevoker{err: errors.New("db down")})
 
 	code, body := doUserRequest(t, r, http.MethodPost, "/logout-others")
@@ -271,5 +272,10 @@ func TestLogoutOthersToleratesRevokeFailure(t *testing.T) {
 	}
 	if strings.TrimSpace(string(body)) != `{"ok":true}` {
 		t.Errorf("响应 = %s", body)
+	}
+	// 撤销失败恰恰是最需要保证其余安全副作用仍执行的路径：tv+1 已让旧 JWT
+	// 失效，但已建立的 WS 连接只缓存握手时的 tv，不显式踢线就能继续收发消息
+	if kick.hits != 1 || kick.uid != testUID || kick.reason == "" {
+		t.Errorf("撤销失败也应踢掉本人全部连接，实际 %+v", kick)
 	}
 }

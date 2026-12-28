@@ -329,7 +329,7 @@ func TestAdminGroupMessages(t *testing.T) {
 	}
 	// admin_deleted_at 只能出现在 SELECT 表达式里；WHERE 里不能再过滤，否则管理员看不到被删内容。
 	if n := strings.Count(msgQuery.Query, "admin_deleted_at"); n != 1 {
-		t.Errorf("admin_deleted_at 出现 %d 次，应只在 SELECT 里出现 1 次: %s", n, msgQuery.Query)
+		t.Errorf("管理删除标记在语句里出现 %d 次，应只在 SELECT 里出现 1 次: %v", n, msgQuery.Query)
 	}
 	assertArgs(t, "消息", msgQuery.Args,
 		[]sqldriver.Value{int64(3), int64(900), "%xmh%", "%xmh%", int64(3)})

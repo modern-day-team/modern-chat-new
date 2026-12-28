@@ -335,10 +335,41 @@ func TestPluginSetEnabledDisableSkipsDependencyCheck(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", code, body)
 	}
+	// 停用不查依赖清单
 	for _, c := range calls.All() {
 		if c.Kind == dbkit.KindQuery && strings.Contains(c.Query, "installed_by = ?") {
 			t.Errorf("停用不应查依赖清单：%s", c.Query)
 		}
+	}
+	// 但必须落库：只验证状态码的话，handler 在 enabled=false 分支直接返回成功
+	// 却忘记 Save，用例照样通过，掩盖「停用未持久化、重启后插件仍启用」。
+	// Save 走 gorm Save()：全列 UPDATE（首参是主键），绑定参数含 enabled=false
+	var execs int
+	for _, c := range calls.All() {
+		if c.Kind != dbkit.KindExec {
+			continue
+		}
+		execs++
+		if !strings.Contains(c.Query, "UPDATE `plugins` SET") {
+			t.Errorf("停用应更新 plugins 行：%s", c.Query)
+		}
+	}
+	if execs != 1 {
+		t.Errorf("停用应写库 1 次，实际 %d", execs)
+	}
+	found := false
+	for _, c := range calls.All() {
+		if c.Kind != dbkit.KindExec {
+			continue
+		}
+		for _, a := range c.Args {
+			if a == false {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Errorf("停用 UPDATE 的绑定参数应含 enabled=false，实际 %v", calls.All())
 	}
 }
 
@@ -415,6 +446,11 @@ func TestPluginListReturnsViewArray(t *testing.T) {
 	if len(all) != 1 || !strings.Contains(all[0].Query, "installed_by = ?") {
 		t.Fatalf("列表应只查一次本人插件：%+v", all)
 	}
+	// 绑定参数必须就是当前用户：只断言 SQL 形状的话，handler 把用户 id 传错
+	// （或传 0）假驱动仍会返回预置行，用例照样通过，掩盖「列表越权返回他人插件」
+	if len(all[0].Args) != 1 || all[0].Args[0] != int64(pluginTestUID) {
+		t.Errorf("列表参数 = %v, want [%d]（installed_by 绑定当前用户）", all[0].Args, pluginTestUID)
+	}
 	if strings.Contains(all[0].Query, "code_text") {
 		t.Errorf("列表查询不应取 code_text（≤1MB 的 MEDIUMTEXT 纯读放大）：%s", all[0].Query)
 	}
@@ -447,6 +483,13 @@ func TestPluginActiveFiltersEnabledAndNotDisabled(t *testing.T) {
 	q := calls.Queries()[0]
 	if !strings.Contains(q.Query, "enabled = ?") || !strings.Contains(q.Query, "global_disabled = ?") {
 		t.Errorf("启用清单必须同时过滤 enabled 与 global_disabled：%s", q.Query)
+	}
+	// 绑定参数必须是 [userID true false]：只断言 SQL 片段的话，store 把
+	// global_disabled 绑成 true（或用户 id 传错）用例仍会通过，掩盖「已全局
+	// 下架的插件仍被下发」这类安全回归
+	if len(q.Args) != 3 || q.Args[0] != int64(pluginTestUID) ||
+		q.Args[1] != true || q.Args[2] != false {
+		t.Errorf("Active 参数 = %v, want [%d true false]", q.Args, pluginTestUID)
 	}
 	if strings.Contains(q.Query, "code_text") {
 		t.Errorf("启用清单不应取 code_text：%s", q.Query)

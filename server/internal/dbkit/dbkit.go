@@ -21,12 +21,23 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"testing"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+// fatalf 取代 testing.TB：dbkit 是普通源码文件，签名里暴露 testing.TB 会让
+// 任何误引用的生产代码把 testing 包链进二进制。OpenDB 由调用方传入自己的
+// fatalf（测试里传 t.Fatal），非测试调用方传 nil 即可。
+type fatalf interface {
+	Fatalf(format string, args ...any)
+}
+
+type cleaner interface {
+	Helper()
+	Cleanup(func())
+}
 
 // Kind 是一次下发的类型，供断言区分「查」与「写」。
 type Kind string
@@ -40,8 +51,12 @@ const (
 //
 // 同一个 Query 既可能被当作查询（Columns/Rows），也可能被当作写语句（Affected /
 // LastInsertID）——由 database/sql 最终走 Query 还是 Exec 决定，并记录在 Call.Kind 上。
+//
+// 匹配规则：列表里第一条 Match 命中的预置生效；Match 全部不命中时报错。
+// 不要留兜底预置（没有 Match 的 Query 永不命中），否则「忘了预置结果」会被
+// 兜底吞掉而静默通过。
 type Query struct {
-	// Match 判断本次 SQL 是否命中本预置。为 nil 时按 Contains 处理。
+	// Match 判断本次 SQL 是否命中本预置（按列表顺序短路）。
 	Match   func(sql string) bool
 	Columns []string
 	Rows    [][]sqldriver.Value
@@ -72,6 +87,9 @@ type Call struct {
 	Kind  Kind
 	Query string
 	Args  []sqldriver.Value
+	// InTx 表示该下发发生在事务内（Commit/Rollback 都是空实现，事务边界仅
+	// 用于断言「这条写语句是否在事务里」，不模拟数据回滚）。
+	InTx bool
 }
 
 // Calls 按时间顺序记录所有下发（指针语义：Open 返回它，测试断言它）。
@@ -80,13 +98,13 @@ type Calls struct {
 	list []Call
 }
 
-func (c *Calls) record(kind Kind, query string, args []sqldriver.Value) {
+func (c *Calls) record(kind Kind, query string, args []sqldriver.Value, inTx bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// 复制参数切片：database/sql 会复用底层数组，直接保存会在下一次调用被改掉。
 	cp := make([]sqldriver.Value, len(args))
 	copy(cp, args)
-	c.list = append(c.list, Call{Kind: kind, Query: query, Args: cp})
+	c.list = append(c.list, Call{Kind: kind, Query: query, Args: cp, InTx: inTx})
 }
 
 // All 返回到目前为止的下发记录（副本）。
@@ -119,9 +137,9 @@ func (c *Calls) Queries() []Call {
 }
 
 // Open 返回一个不真正连库的 *gorm.DB；命不中任何预置的 SQL 会直接报错，
-// 避免「忘了预置结果」被误当成「查不到数据」而静默通过。
-func Open(t testing.TB, queries []Query) (*gorm.DB, *Calls) {
-	t.Helper()
+// 避免「忘了预置结果」被误当成「查不到数据」而静默通过。fatal 为 nil 时
+// 打不开库会 panic（生产误引用场景）。
+func OpenDB(fatal fatalf, queries []Query) (*gorm.DB, *Calls) {
 	calls := &Calls{}
 	sqlDB := sql.OpenDB(&connector{queries: queries, calls: calls})
 	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, SkipInitializeWithVersion: true}), &gorm.Config{
@@ -129,10 +147,29 @@ func Open(t testing.TB, queries []Query) (*gorm.DB, *Calls) {
 		Logger:               logger.Discard,
 	})
 	if err != nil {
-		t.Fatalf("打开假 gorm 连接失败: %v", err)
+		if fatal != nil {
+			fatal.Fatalf("打开假 gorm 连接失败: %v", err)
+		}
+		panic(fmt.Sprintf("dbkit: 打开假 gorm 连接失败: %v", err))
 	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
 	return db, calls
+}
+
+// Open 是测试侧的便捷入口：fatal 传 t（testing.TB 同时满足 fatalf 与 cleaner）。
+func Open(c cleaner, queries []Query) (*gorm.DB, *Calls) {
+	c.Helper()
+	db, calls := OpenDB(nil, queries)
+	c.Cleanup(func() { _ = sqlCloseDB(db) })
+	return db, calls
+}
+
+// sqlCloseDB 取出底层 *sql.DB 并关闭（gorm.DB 持有它作为 Store）。
+func sqlCloseDB(db *gorm.DB) error {
+	s, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return s.Close()
 }
 
 // ===== database/sql/driver 的最小实现 =====
@@ -160,64 +197,56 @@ func (d *driver) Open(string) (sqldriver.Conn, error) {
 type conn struct {
 	queries []Query
 	calls   *Calls
+	// txState 指向当前事务（nil = 事务外）。Begin 时新建；Prepare 读它打标记。
+	txState *txState
 }
 
 func (c *conn) Prepare(query string) (sqldriver.Stmt, error) {
-	return &stmt{query: query, queries: c.queries, calls: c.calls}, nil
+	return c.prepare(query, c.txState != nil), nil
+}
+
+func (c *conn) prepare(query string, inTx bool) *stmt {
+	return &stmt{query: query, queries: c.queries, calls: c.calls, inTx: inTx}
 }
 
 func (c *conn) Close() error { return nil }
 
 // Begin 支持事务：store 里有「先锁用户行再计数」这类必须在事务内完成的写入。
-func (c *conn) Begin() (sqldriver.Tx, error) { return &tx{}, nil }
+func (c *conn) Begin() (sqldriver.Tx, error) {
+	st := &txState{conn: c}
+	c.txState = st
+	return &tx{state: st}, nil
+}
 
 func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, error) {
-	return &tx{}, nil
+	return c.Begin()
 }
 
-type tx struct{}
-
-func (t *tx) Commit() error   { return nil }
-func (t *tx) Rollback() error { return nil }
-
-type stmt struct {
-	query   string
-	queries []Query
-	calls   *Calls
+// tx 记录事务边界：Commit/Rollback 是空实现（不模拟数据回滚），但事务内
+// 下发的调用会打 InTx 标记，便于断言「这条写发生在事务里」。
+//
+// txState 连接与事务的共享状态：conn.Prepare 靠它知道自己在不在事务里。
+type txState struct {
+	conn *conn
 }
 
-func (s *stmt) Close() error  { return nil }
-func (s *stmt) NumInput() int { return -1 }
-
-func (s *stmt) Exec(args []sqldriver.Value) (sqldriver.Result, error) {
-	s.calls.record(KindExec, s.query, args)
-	q, ok := s.match()
-	if !ok {
-		return nil, fmt.Errorf("dbkit: 写语句没有预置结果: %s", s.query)
-	}
-	return result{affected: q.Affected, lastID: q.LastInsertID}, nil
+type tx struct {
+	state *txState
 }
 
-func (s *stmt) Query(args []sqldriver.Value) (sqldriver.Rows, error) {
-	s.calls.record(KindQuery, s.query, args)
-	q, ok := s.match()
-	if !ok {
-		return nil, fmt.Errorf("dbkit: 查询语句没有预置结果: %s", s.query)
-	}
-	return &rows{columns: q.Columns, rows: q.Rows}, nil
+func (t *tx) Commit() error {
+	t.state.conn.txState = nil
+	return nil
 }
 
-func (s *stmt) match() (Query, bool) {
-	for _, q := range s.queries {
-		match := q.Match
-		if match == nil {
-			return q, true
-		}
-		if match(s.query) {
-			return q, true
-		}
-	}
-	return Query{}, false
+func (t *tx) Rollback() error {
+	t.state.conn.txState = nil
+	return nil
+}
+
+// Prepare 事务内的语句（database/sql 的 Tx 建 stmt 兜底路径）。
+func (t *tx) Prepare(query string) (sqldriver.Stmt, error) {
+	return t.state.conn.prepare(query, true), nil
 }
 
 type result struct {
@@ -227,6 +256,48 @@ type result struct {
 
 func (r result) LastInsertId() (int64, error) { return r.lastID, nil }
 func (r result) RowsAffected() (int64, error) { return r.affected, nil }
+
+type stmt struct {
+	query   string
+	queries []Query
+	calls   *Calls
+	inTx    bool
+}
+
+func (s *stmt) Close() error  { return nil }
+func (s *stmt) NumInput() int { return -1 }
+
+func (s *stmt) Exec(args []sqldriver.Value) (sqldriver.Result, error) {
+	s.calls.record(KindExec, s.query, args, s.inTx)
+	q, ok := s.match()
+	if !ok {
+		return nil, fmt.Errorf("dbkit: 写语句没有预置结果: %s", s.query)
+	}
+	return result{affected: q.Affected, lastID: q.LastInsertID}, nil
+}
+
+func (s *stmt) Query(args []sqldriver.Value) (sqldriver.Rows, error) {
+	s.calls.record(KindQuery, s.query, args, s.inTx)
+	q, ok := s.match()
+	if !ok {
+		return nil, fmt.Errorf("dbkit: 查询语句没有预置结果: %s", s.query)
+	}
+	return &rows{columns: q.Columns, rows: q.Rows}, nil
+}
+
+func (s *stmt) match() (Query, bool) {
+	for _, q := range s.queries {
+		// Match 为 nil 的预置永不命中（兜底预置会把「忘了预置」吞掉，
+		// 显式 Contains / ExecOn 才是常规写法）
+		if q.Match == nil {
+			continue
+		}
+		if q.Match(s.query) {
+			return q, true
+		}
+	}
+	return Query{}, false
+}
 
 type rows struct {
 	columns []string

@@ -190,7 +190,7 @@ func TestPluginDataKeyBoundaryAccepted(t *testing.T) {
 	}
 }
 
-// Delete 必须带 user_id + plugin_id 条件（否则能删掉别人的键）。
+// Delete 必须同时限定 user_id 与 plugin_id（否则能删掉别人的键）。
 func TestPluginDataDeleteScopesToOwnerAndPlugin(t *testing.T) {
 	own := pluginRow(pluginTestPluginID, "weather", "1.0.0", true, false, pluginTestUID, "")
 	r, calls := newPluginDataTestRouter(t, []dbkit.Query{
