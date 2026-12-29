@@ -323,7 +323,8 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 - **发送链路**：`mediaApi.upload()`（multipart，**不能复用 `http.request`**——那里写死 `Content-Type: application/json`，FormData 必须让浏览器补 boundary）→ 拿到 URL → `convStore.sendMedia(convId, 'image'|'audio'|'sticker'|'video', url)` → WS `chat` 帧只带 URL。
 - **图片**：选图后先 canvas 压缩（最大边 1600、webp q0.82），小于 300 KB 不压、压完更大则用原图、失败回退原图。点击弹出灯箱，`Esc` 关闭。
-- **语音**：`MediaRecorder` 录制，**点击开始 / 再点结束**（按住模式在移动端与滚动冲突），60 秒上限、<1 秒丢弃。气泡宽度随时长变化、进度条用 `scaleX`（不触发布局）、同一时刻只播一条；webm 的 `duration=Infinity` 用 seek 逼出真实值。
+- **语音**：`MediaRecorder` 录制，**点击开始 / 再点结束**（按住模式在移动端与滚动冲突），60 秒上限、<1 秒丢弃。气泡宽度随时长变化（148–236px）、波形用 24 根峰值柱、同一时刻只播一条；webm 的 `duration=Infinity` 用 seek 逼出真实值。
+- **语音波形与拖动 seek**：波形区是 `role="slider"` 的 `.mc-voice__wave`，柱子高度来自 `voiceWaveform.ts` 的峰值百分比（静音段留 12% 底）。**不自动解码**——未点击前只画等高占位柱（零请求），首次播放或首次拖动才 `fetch` → `decodeAudioData` → 按桶取绝对峰值并全局归一化到 0–100，解码完立刻 `close()` AudioContext；结果按 URL 写 localStorage（`mc_voice_waveform`，最多 200 条），重进会话首屏直接出图。拖动用 `pointerdown/move/up`（监听挂 window，拖出气泡也跟随；`touch-action: none` 防滚动抢手势），按下即暂停、松手按原播放态续播；键盘 `←/→`（含 `↑/↓`）±1s、`Home/End` 首尾。解码失败或 `AudioContext` 不可用只降级为占位柱，不影响播放。
 - **视频**：输入区「视频」按钮选本地文件（`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`），前端按 `site.maxVideoMB` 先拦体积，再 `upload(kind=video)`；**不做前端转码**（浏览器转码要 WASM + 长时间占主线程，收益远低于图片压缩）。气泡用 `LazyVideo` 自研播放器，**不使用原生 `<video controls>`**（原生控制条样式不可控，Chrome 还会在上面叠「下载此媒体」按钮）：未点击前不绑定 `src`（零预请求，只渲染占位播放键），点击后才加载并自动播放；控制条为播放/暂停、可拖动进度条、当前时间/总时长、静音、全屏，悬停才显示、播放中自动淡出，支持空格/←→/↑↓/m/f 快捷键，播放时自动暂停其它音视频。容器固定 `16:9`（`object-fit: contain`，竖屏留黑边）——`DynamicScroller` 依赖测量高度，等元数据到达再撑开会让列表跳动。
 - **上传链路**：`image` / `audio` / `sticker` / `file` / `video` 都先请求 `/api/upload/presign`，成功后优先用响应里的 `postUrl` + `postFields` 发 POST multipart（`file` 字段最后，`withCredentials=false`）——服务端 policy 已签 `content-length-range`，客户端自称的大小无法绕过上限；没有 `postFields` 的旧服务端才回退到无长度约束的 PUT `uploadUrl`。消息里使用响应中的 `publicUrl`（后台配置的 CDN 域名）；仅在存储不支持、预签名失败或直传失败时回退 multipart。上传卡片通过 XHR `upload.onprogress` 实时显示已传字节与百分比。
 - **渲染**：`MessageRow` 按 `msgType` 分支（`image` → 图片 + 灯箱；`audio` → `VoiceMessage`；`video` → `LazyVideo` 自研播放器；`sticker` → 贴纸；`chatcard` → 摘要卡片 + 详情抽屉）。视频右键走通用消息菜单（无「查看大图 / 保存图片」专属项）。
@@ -533,11 +534,11 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **流式与传输**：媒体只走 URL + HTTP Range，不经 WS（上行帧上限 64KB，只够发 URL）。`/uploads/*` 由标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`；文件名随机不可变，缓存升级为 `private, max-age=31536000, immutable` 并补 ETag（mtime+size）。上传链路本身已是流式（multipart `MultipartReader` → `SaveStream` → 临时文件原子改名），无整文件 `io.ReadAll`。
 
-**延迟 / 按需加载**：语音 `preload="none"` + 首次点击才绑定 src，历史语音不预取元数据；视频用 `LazyVideo` 覆盖层，点击才加载并自动播放；合并转发的 audio/video 同样 `preload="none"`。@ 成员列表预热放 `requestIdleCallback`，不与首屏媒体争带宽。
+**延迟 / 按需加载**：语音 `preload="none"` + 首次点击才绑定 src，历史语音不预取元数据（波形同理，首次播放/拖动才解码）；视频用 `LazyVideo` 覆盖层，点击才加载并自动播放；合并转发的 audio/video 同样 `preload="none"`。@ 成员列表预热放 `requestIdleCallback`，不与首屏媒体争带宽。
 
 **分层加载**：图片/表情先显示容器骨架底色，解码完成后只改 `opacity` 淡入（不触发重排）。视频固定 16:9 占位、语音气泡宽度用缓存时长预先确定，避免虚拟列表高度跳变。
 
-**稳定渲染补充**：语音时长按 URL 缓存到 localStorage（最多 200 条），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
+**稳定渲染补充**：语音时长与波形峰值都按 URL 缓存到 localStorage（各最多 200 条），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
 
 **未做（收益/风险不划算）**：服务端视频转码/多码率、图片缩略图分层（历史上主动移除了 `_t.jpg` 派生）、内容 hash 秒传——均需改存储结构与消息协议，列为独立分项。
 

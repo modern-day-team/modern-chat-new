@@ -48,7 +48,7 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 - **Reliable message delivery**: `message_outbox` written in the same transaction + at-least-once background worker, dead-letter list & replay, bounded async queue; single-instance decision in ADR-0001
 
 **Out of scope (v2)**
-- Full horizontal scaling (Redis shared rate limiting and cross-instance kicks exist, but outbox fan-out remains single-instance — see ADR-0001), image multi-select, voice waveform and seek, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented.
+- Full horizontal scaling (Redis shared rate limiting and cross-instance kicks exist, but outbox fan-out remains single-instance — see ADR-0001), image multi-select, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented.
 - Advanced video capabilities: capture-and-send, frontend transcoding/compression, poster frame, playback progress memory
 - Horizontal scaling (single instance this phase, see §9)
 
