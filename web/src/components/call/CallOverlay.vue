@@ -46,6 +46,11 @@ const micOn = ref(true)
 const camOn = ref(true)
 const elapsed = ref(0)
 const iceServers = ref<IceServer[]>([])
+const forceRelay = ref(false)
+const quotaRemaining = ref<number | null>(null)
+const quotaWarned30 = ref(false)
+const quotaWarned10 = ref(false)
+const quotaExhausted = ref(false)
 let pc: RTCPeerConnection | null = null
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let incomingTimer: ReturnType<typeof setTimeout> | null = null
@@ -66,6 +71,21 @@ const statusText = computed(() => {
   return ''
 })
 
+const quotaLeftSeconds = computed(() => {
+  if (quotaRemaining.value === null) return null
+  const left = quotaRemaining.value - elapsed.value
+  return left > 0 ? left : 0
+})
+
+const quotaCountdown = computed(() => {
+  if (state.value !== 'active') return ''
+  const left = quotaLeftSeconds.value
+  if (left === null || left > 600) return ''
+  const m = Math.floor(left / 60)
+  const s = left % 60
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+})
+
 /** 返回是否发送成功；关键帧发送失败由调用方回滚状态（避免前后端状态分叉）。 */
 function post(frame: ClientFrame): boolean {
   const ok = props.send(frame)
@@ -73,13 +93,74 @@ function post(frame: ClientFrame): boolean {
   return ok
 }
 
+// measureStunLatency 测量单个 STUN 地址的 ICE 收集耗时（毫秒）。
+// toUrls 统一处理单个/多个 ICE 地址。
+function toUrls(urls: string | string[] | undefined): string[] {
+  if (!urls) return []
+  return Array.isArray(urls) ? urls : [urls]
+}
+
+function measureStunLatency(url: string, timeoutMs = 3000): Promise<number> {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (ms: number) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try {
+        pc.close()
+      } catch {
+        // 忽略关闭异常
+      }
+      resolve(ms)
+    }
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: url }] })
+    const timer = setTimeout(() => finish(timeoutMs), timeoutMs)
+    const started = Date.now()
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") finish(Date.now() - started)
+    })
+    pc.addEventListener("icecandidate", (e) => {
+      if (!e.candidate) finish(Date.now() - started)
+    })
+    try {
+      pc.createDataChannel("probe")
+      pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => finish(timeoutMs))
+    } catch {
+      finish(timeoutMs)
+    }
+  })
+}
+
+// pickFastestStun 在多个 STUN 地址中选出响应最快的一个；只有一个时不测速。
+async function pickFastestStun(urls: string[]): Promise<string[]> {
+  if (urls.length <= 1) return urls
+  const results = await Promise.all(
+    urls.map(async (url) => ({ url, ms: await measureStunLatency(url) })),
+  )
+  results.sort((a, b) => a.ms - b.ms)
+  const best = results[0]
+  if (!best) return urls
+  return [best.url]
+}
+
 async function loadIceConfig() {
   if (iceServers.value.length) return
   try {
     // 必须走统一 REST 客户端（带 Bearer）：/api/call/config 在鉴权组，
     // 裸 fetch 不带 Authorization 会恒 401，STUN/TURN 从未下发（跨 NAT 打不通）
-    const data = await http.get<{ iceServers?: IceServer[] }>('/call/config')
+    const data = await http.get<{ iceServers?: IceServer[]; forceRelay?: boolean }>('/call/config')
     iceServers.value = data.iceServers ?? []
+    // 多台 STUN 时先测速，只保留最快的一台；仅一台则跳过测速。
+    const stunUrls = (data.iceServers ?? []).flatMap((s) => toUrls(s.urls)).filter((u) => u.startsWith("stun:"))
+    const fastest = await pickFastestStun(stunUrls)
+    if (fastest.length) {
+      iceServers.value = iceServers.value.map((s) => {
+        const urls = toUrls(s.urls).filter((u) => !u.startsWith("stun:"))
+        return { ...s, urls: [...urls, ...fastest] }
+      })
+    }
+    forceRelay.value = data.forceRelay === true
   } catch {
     // 失败时退回空配置：只有 host candidates，同网可用；跨网需部署 TURN，不阻断通话
   }
@@ -91,7 +172,7 @@ function createPC(): boolean {
     emit('error', t('call.unsupported'))
     return false
   }
-  pc = new RTCPeerConnection({ iceServers: iceServers.value })
+  pc = new RTCPeerConnection({ iceServers: iceServers.value, ...(forceRelay.value ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}) })
   pc.onicecandidate = (e) => {
     if (e.candidate && state.value !== 'idle') {
       post({ type: 'call.ice', callId: callId.value, candidate: JSON.stringify(e.candidate) })
@@ -129,13 +210,47 @@ function createPC(): boolean {
       if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
       state.value = 'active'
       elapsed.value = 0
-      elapsedTimer = setInterval(() => { elapsed.value += 1 }, 1000)
+      elapsedTimer = setInterval(() => {
+        elapsed.value += 1
+        checkCallQuota()
+      }, 1000)
+      void loadCallQuota()
     } else if (st === 'connected') {
       // 通话中从 disconnected 恢复：撤销宽限
       if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
     }
   }
   return true
+}
+
+async function loadCallQuota() {
+  try {
+    const data = await http.get<{ remainingSeconds: number; exempt: boolean }>('/call/quota')
+    quotaRemaining.value = data.exempt ? null : data.remainingSeconds
+  } catch {
+    quotaRemaining.value = null
+  }
+}
+
+function checkCallQuota() {
+  const remaining = quotaRemaining.value
+  if (remaining === null) return
+  const left = remaining - elapsed.value
+  if (left <= 0) {
+    quotaExhausted.value = true
+    emit('error', t('call.quotaExhausted'))
+    finish('quota')
+    return
+  }
+  if (left <= 600 && !quotaWarned10.value) {
+    quotaWarned10.value = true
+    emit('error', t('call.quotaWarn10'))
+    return
+  }
+  if (left <= 1800 && !quotaWarned30.value) {
+    quotaWarned30.value = true
+    emit('error', t('call.quotaWarn30'))
+  }
 }
 
 async function getMedia(): Promise<boolean> {
@@ -406,6 +521,9 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <audio v-if="mediaType === 'audio'" ref="remoteAudio" autoplay />
       <div class="call-float__bar">
         <span class="call-float__status">{{ statusText }}</span>
+        <span v-if="quotaCountdown" class="call-float__countdown" :title="t('call.quotaRemaining')">
+          {{ quotaCountdown }}
+        </span>
         <UiButton variant="text" shape="circle" size="small" :aria-label="micOn ? t('call.micOff') : t('call.micOn')" @click="toggleMic">
           <template #icon><MicrophoneIcon v-if="micOn" size="18px" /><SoundMuteIcon v-else size="18px" /></template>
         </UiButton>

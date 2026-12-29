@@ -96,6 +96,8 @@ type Deps struct {
 	Broadcaster EventBroadcaster
 	// ClusterEvents 接收其它实例的踢线事件（可为 nil）
 	ClusterEvents EventSubscriber
+	//CallQuota 语音通话月度配额（nil 表示不限时长，供测试使用）
+	CallQuota * store.CallQuotaStore
 }
 
 // AgentAIOptions 是 Hub 执行 Agent run 所需的 AI 配置（与 /api/ai/chat 共用一套）。

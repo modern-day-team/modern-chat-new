@@ -53,7 +53,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   },
   redis: { addr: '', db: '0', pass: '' },
   storage: { provider: 'custom', endpoint: '', region: '', bucket: '', accessKey: '', secretKey: '', publicBase: '' },
-  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, e2eeEnabled: true },
+  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, e2eeEnabled: true },
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },

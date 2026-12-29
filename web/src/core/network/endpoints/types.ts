@@ -434,6 +434,12 @@ export interface AdminSettingsPayload {
     requireEmailVerify: boolean
     /** 语音/视频通话开关（optional：老后端不传时保持默认） */
     callEnabled?: boolean
+  /** 强制语音通话全部走 TURN 中继（测试/受限网络用） */
+  callForceRelay?: boolean
+  /** 额外配置的 STUN 服务器（逗号分隔，可多台） */
+  callStunServers?: string
+  /** 普通用户每月可用通话分钟数（默认 300） */
+  callQuotaMinutes?: number
     /** 端到端加密全局开关（仅管理端可改，默认开启） */
     e2eeEnabled?: boolean
   }

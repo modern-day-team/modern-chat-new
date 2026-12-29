@@ -21,6 +21,7 @@ import (
 	migrateapi "github.com/modern-day-team/modern-chat-new/server/internal/api/migrate"
 	plugapi "github.com/modern-day-team/modern-chat-new/server/internal/api/plugin"
 	siteapi "github.com/modern-day-team/modern-chat-new/server/internal/api/site"
+	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
 	uploadapi "github.com/modern-day-team/modern-chat-new/server/internal/api/upload"
 	userapi "github.com/modern-day-team/modern-chat-new/server/internal/api/user"
 	avatar "github.com/modern-day-team/modern-chat-new/server/internal/avatar"
@@ -306,7 +307,7 @@ func New(d Deps) *gin.Engine {
 	api.GET("/metrics", metrics.Handler(d.Cfg.MetricsToken, d.Cfg.GinMode != "release"))
 	// 站点信息（免鉴权）：站点名、注册开关、消息长度/撤回时限/上传上限。
 	// 不含任何密钥类配置。
-	siteH := siteapi.NewSiteHandler(settings, d.Mailer, users, d.Cfg.Call)
+	siteH := siteapi.NewSiteHandler(settings, d.Mailer, users, d.Cfg.Call, voicegw.New(d.Cfg.Call.VoiceGWURL, d.Cfg.Call.VoiceGWSecret), store.NewCallQuotaStore(d.DB))
 	api.GET("/site", siteH.Get)
 	// 客户端版本探测（免鉴权）：各端启动时提示升级，不阻断旧端登录
 	api.GET("/client/version", siteapi.ClientVersion(d.Cfg.MinClientVersion))
@@ -540,6 +541,7 @@ func New(d Deps) *gin.Engine {
 		aiLimit := middleware.RateLimit(newLimiter("ai", 20, 5), middleware.KeyByUID)
 		// WebRTC ICE 配置（TURN 凭据只经此登录接口下发）
 		authed.GET("/call/config", siteH.CallConfig)
+		authed.GET("/call/quota", siteH.CallQuota)
 		authed.GET("/ai/status", aiH.Status)
 		authed.POST("/ai/chat", aiLimit, aiH.Chat)
 		// 服务端插件：页面声明与动态接口（仍需登录，按用户限流，避免插件接口被刷）

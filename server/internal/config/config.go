@@ -151,6 +151,11 @@ type CallConfig struct {
 	TURNServer string
 	TURNUser   string
 	TURNPass   string
+	// VoiceGWURL 语音凭证网关地址（如 http://154.36.163.110:8099）。
+	// 配置后 TURN 凭据按登录用户动态签发，优先于静态 TURNUser/TURNPass。
+	VoiceGWURL string
+	// VoiceGWSecret 调用凭证网关的共享密钥（HMAC-SHA256）。
+	VoiceGWSecret string
 }
 
 // TurnEnabled TURN 凭据完整（credential 仅经 /api/site 下发给登录用户，不写日志）。
@@ -365,6 +370,8 @@ func Load() (Config, error) {
 			TURNServer: os.Getenv("TURN_SERVER"),
 			TURNUser:   os.Getenv("TURN_USER"),
 			TURNPass:   os.Getenv("TURN_PASS"),
+			VoiceGWURL: os.Getenv("VOICE_GW_URL"),
+			VoiceGWSecret: os.Getenv("VOICE_GW_SECRET"),
 		},
 		Redis: RedisConfig{
 			Addr:     os.Getenv("REDIS_ADDR"),

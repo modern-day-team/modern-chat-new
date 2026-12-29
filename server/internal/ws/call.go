@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // 通话信令只做中继与状态校验：媒体流端到端走浏览器 RTCPeerConnection，
@@ -31,6 +33,7 @@ type callInfo struct {
 	toSID   string // 接听设备的 sid：accept 时填充，offer/ice 精确回传给它
 	created time.Time
 	timer   *time.Timer // 60s 未接超时；accept 后停止
+	acceptedAt time.Time // 接听时刻（配额计时起点）
 }
 
 // callManager 通话状态：callID -> 状态，uid -> callID（忙线判定）。
@@ -114,6 +117,19 @@ func (m *callManager) setToSID(id, sid string) bool {
 	info.toSID = sid
 	return true
 }
+
+// markAccepted 记录被叫接听时刻，作为配额计时的起点。
+func (m *callManager) markAccepted(id string, t time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info, ok := m.calls[id]
+	if !ok || !info.acceptedAt.IsZero() {
+		return
+	}
+	info.acceptedAt = t
+	m.calls[id] = info
+}
+
 
 // findByDevice 找出指定用户/设备参与的通话，供断线清理。
 // 主叫设备断开：未接听（fromSID 匹配）或已建立通话（任一侧 sid 匹配）都要结束；
@@ -217,6 +233,7 @@ func (h *Hub) ToUserExcept(userID uint, exceptSID string, frame any) {
 // finishCall 结束一路通话的公共收尾：清理状态 + 向双方全部连接广播 ended。
 // 挂断 / 超时 / 断线走这里；拒绝是另一种语义（给主叫 rejected），单独处理。
 func (h *Hub) finishCall(id string, info callInfo, reason string) {
+	h.recordCallUsage(info)
 	h.calls.remove(id)
 	// 任一方主动挂断才加冷却；超时/掉线属于自然结束，重连或重试应放行。
 	if reason == "hangup" {
@@ -269,6 +286,10 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 // 「不在线」/「只能与好友…」两条不同错误探测对方的在线状态（presence 本来
 // 只广播给好友与同会话成员）。
 func (h *Hub) handleCallInvite(c *Client, f *clientFrame) {
+	if _, ok := h.callQuotaRemaining(uint64(c.UserID)); !ok {
+		h.sendError(c, "本月通话时长已用尽！")
+		return
+	}
 	if f.CallID == "" || f.ToUserID == 0 || f.ToUserID == c.UserID {
 		h.sendError(c, "通话参数无效")
 		return
@@ -374,6 +395,10 @@ func (h *Hub) callPeer(c *Client, id string) (callInfo, uint, bool) {
 
 // handleCallAccept 被叫接听：幂等记录设备 sid，回主叫 accepted。
 func (h *Hub) handleCallAccept(c *Client, f *clientFrame) {
+	if _, ok := h.callQuotaRemaining(uint64(c.UserID)); !ok {
+		h.sendError(c, "本月通话时长已用尽！")
+		return
+	}
 	info, _, ok := h.callPeer(c, f.CallID)
 	if !ok || c.UserID != info.toUID {
 		return
@@ -382,6 +407,7 @@ func (h *Hub) handleCallAccept(c *Client, f *clientFrame) {
 	if !h.calls.setToSID(f.CallID, c.sid) {
 		return
 	}
+	h.calls.markAccepted(f.CallID, time.Now())
 	if info.timer != nil {
 		info.timer.Stop()
 	}
@@ -448,4 +474,72 @@ func (h *Hub) handleCallHangup(c *Client, f *clientFrame) {
 		return
 	}
 	h.endCall(f.CallID, "hangup")
+}
+
+
+const defaultCallQuotaMinutes = 300
+
+// quotaExemptUser 判断用户是否免受通话时长限制（管理员、站长）。
+func (h *Hub) quotaExemptUser(userID uint64) bool {
+	if h.deps == nil || h.deps.Users == nil {
+		return false
+	}
+	u, err := h.deps.Users.ByIDBasic(uint(userID))
+	if err != nil || u == nil {
+		return false
+	}
+	return u.IsOwner || u.Role == "admin"
+}
+
+// callQuotaLimitSeconds 返回普通用户每月可用的通话秒数。
+func (h *Hub) callQuotaLimitSeconds() uint32 {
+	if h.deps != nil && h.deps.Settings != nil {
+		if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
+			return uint32(v) * 60
+		}
+	}
+	return defaultCallQuotaMinutes * 60
+}
+
+// callQuotaRemaining 返回用户本月剩余可用秒数；第二个返回值为 false 表示额度已用尽。
+func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
+	if h.quotaExemptUser(userID) {
+		return 0, true
+	}
+	if h.deps == nil || h.deps.CallQuota == nil {
+		return 0, true
+	}
+	used, err := h.deps.CallQuota.Get(userID, store.Period(time.Now()))
+	if err != nil {
+		return 0, true
+	}
+	limit := h.callQuotaLimitSeconds()
+	if used >= limit {
+		return 0, false
+	}
+	return limit - used, true
+}
+
+// recordCallUsage 把本次通话时长累加到双方当月的配额上。
+func (h *Hub) recordCallUsage(info callInfo) {
+	if h.deps == nil || h.deps.CallQuota == nil {
+		return
+	}
+	if info.acceptedAt.IsZero() {
+		return
+	}
+	seconds := time.Since(info.acceptedAt).Seconds()
+	if seconds < 1 {
+		return
+	}
+	secs := uint32(seconds)
+	period := store.Period(time.Now())
+	for _, uid := range []uint64{uint64(info.fromUID), uint64(info.toUID)} {
+		if h.quotaExemptUser(uid) {
+			continue
+		}
+		if _, err := h.deps.CallQuota.Add(uid, period, secs); err != nil {
+			slog.Warn("call quota record failed", "err", err.Error(), "user", uid)
+		}
+	}
 }
