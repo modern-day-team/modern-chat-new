@@ -21,7 +21,6 @@ import (
 	migrateapi "github.com/modern-day-team/modern-chat-new/server/internal/api/migrate"
 	plugapi "github.com/modern-day-team/modern-chat-new/server/internal/api/plugin"
 	siteapi "github.com/modern-day-team/modern-chat-new/server/internal/api/site"
-	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
 	uploadapi "github.com/modern-day-team/modern-chat-new/server/internal/api/upload"
 	userapi "github.com/modern-day-team/modern-chat-new/server/internal/api/user"
 	avatar "github.com/modern-day-team/modern-chat-new/server/internal/avatar"
@@ -32,6 +31,7 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/serverplugin"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
 	"github.com/modern-day-team/modern-chat-new/server/internal/webui"
 	"github.com/modern-day-team/modern-chat-new/server/internal/ws"
 )

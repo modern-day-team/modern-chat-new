@@ -13,10 +13,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
-	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
-	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
 )
 
 // SiteHandler 公开的站点信息（无需登录）。
@@ -29,7 +29,7 @@ type SiteHandler struct {
 	mailer   *service.Mailer
 	users    *store.UserStore
 	call     config.CallConfig
-	voice *voicegw.Client
+	voice    *voicegw.Client
 	// callQuota 语音通话月度配额（可为 nil：不限时长）。
 	callQuota *store.CallQuotaStore
 	// hasUsersSeen 单向记忆化「站点已有账号」：该事实只会 false→true，
@@ -244,7 +244,6 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		"forceRelay": ops.CallForceRelay,
 	})
 }
-
 
 // CallQuota GET /api/call/quota（需登录）。返回当前用户本月剩余通话时长。
 func (h *SiteHandler) CallQuota(c *gin.Context) {

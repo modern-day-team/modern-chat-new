@@ -366,11 +366,11 @@ func Load() (Config, error) {
 		VAPIDPrivateKey:      getv("VAPID_PRIVATE_KEY", ""),
 		VAPIDSubject:         getv("VAPID_SUBJECT", "mailto:admin@localhost"),
 		Call: CallConfig{
-			STUNServer: getv("STUN_SERVER", "stun:stun.l.google.com:19302"),
-			TURNServer: os.Getenv("TURN_SERVER"),
-			TURNUser:   os.Getenv("TURN_USER"),
-			TURNPass:   os.Getenv("TURN_PASS"),
-			VoiceGWURL: os.Getenv("VOICE_GW_URL"),
+			STUNServer:    getv("STUN_SERVER", "stun:stun.l.google.com:19302"),
+			TURNServer:    os.Getenv("TURN_SERVER"),
+			TURNUser:      os.Getenv("TURN_USER"),
+			TURNPass:      os.Getenv("TURN_PASS"),
+			VoiceGWURL:    os.Getenv("VOICE_GW_URL"),
 			VoiceGWSecret: os.Getenv("VOICE_GW_SECRET"),
 		},
 		Redis: RedisConfig{

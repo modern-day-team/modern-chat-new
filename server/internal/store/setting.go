@@ -76,10 +76,10 @@ const (
 	// 首个账号（站长）始终豁免，保证没有 SMTP 时也能把站点引导起来。
 	KeySiteRequireEmailVerify = "site.requireEmailVerify"
 	// 语音/视频通话：默认开启；关闭后前端隐藏入口、WS 信令拒绝发起。
-	KeySiteCallEnabled = "site.callEnabled"
+	KeySiteCallEnabled      = "site.callEnabled"
 	KeySiteCallQuotaMinutes = "site.callQuotaMinutes"
-	KeySiteCallForceRelay = "site.callForceRelay"
-	KeySiteCallStunServers = "site.callStunServers"
+	KeySiteCallForceRelay   = "site.callForceRelay"
+	KeySiteCallStunServers  = "site.callStunServers"
 	// 端到端加密全局开关：默认开启；关闭后所有会话按明文收发，
 	// 用户侧不再暴露开关，只有管理员/站长可在系统设置里控制。
 	KeyE2EEEnabled = "e2ee.enabled"
@@ -306,10 +306,10 @@ type Ops struct {
 	// RequireEmailVerify 注册需邮箱验证（默认开）
 	RequireEmailVerify bool
 	// CallEnabled 语音/视频通话（默认开；关闭后 WS 信令拒绝发起）
-	CallEnabled bool
+	CallEnabled      bool
 	CallQuotaMinutes int
-	CallForceRelay bool
-	CallStunServers []string
+	CallForceRelay   bool
+	CallStunServers  []string
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文处理）
 	E2EEEnabled      bool
 	MaxMessageLength int
@@ -391,8 +391,8 @@ func DefaultOps() Ops {
 		// 首个账号（站长）在 Register 里豁免，不会把部署者锁在门外。
 		RequireEmailVerify: true,
 		CallEnabled:        true,
-		CallQuotaMinutes: 300,
-		CallForceRelay: false,
+		CallQuotaMinutes:   300,
+		CallForceRelay:     false,
 		E2EEEnabled:        true,
 		MaxMessageLength:   1000,
 		RecallMinutes:      2,

@@ -27,13 +27,13 @@ const (
 
 // callInfo 一路通话的内存状态。
 type callInfo struct {
-	fromUID uint
-	fromSID string // 发起设备的 sid：answer/ice/accept 精确回传给它
-	toUID   uint
-	toSID   string // 接听设备的 sid：accept 时填充，offer/ice 精确回传给它
-	created time.Time
-	timer   *time.Timer // 60s 未接超时；accept 后停止
-	acceptedAt time.Time // 接听时刻（配额计时起点）
+	fromUID    uint
+	fromSID    string // 发起设备的 sid：answer/ice/accept 精确回传给它
+	toUID      uint
+	toSID      string // 接听设备的 sid：accept 时填充，offer/ice 精确回传给它
+	created    time.Time
+	timer      *time.Timer // 60s 未接超时；accept 后停止
+	acceptedAt time.Time   // 接听时刻（配额计时起点）
 }
 
 // callManager 通话状态：callID -> 状态，uid -> callID（忙线判定）。
@@ -129,7 +129,6 @@ func (m *callManager) markAccepted(id string, t time.Time) {
 	info.acceptedAt = t
 	m.calls[id] = info
 }
-
 
 // findByDevice 找出指定用户/设备参与的通话，供断线清理。
 // 主叫设备断开：未接听（fromSID 匹配）或已建立通话（任一侧 sid 匹配）都要结束；
@@ -475,7 +474,6 @@ func (h *Hub) handleCallHangup(c *Client, f *clientFrame) {
 	}
 	h.endCall(f.CallID, "hangup")
 }
-
 
 const defaultCallQuotaMinutes = 300
 

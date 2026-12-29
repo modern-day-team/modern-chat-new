@@ -139,7 +139,7 @@ type siteSetting struct {
 	RequireInviteCode  bool   `json:"requireInviteCode"`
 	// RequireEmailVerify 注册需邮箱验证（默认开；开启前必须配好 SMTP）
 	RequireEmailVerify bool `json:"requireEmailVerify"`
-	// CallEnabled 语音/视频通话（默认开；关闭后入口隐藏且 WS 信令拒绝）。
+	// CallEnabled 语音/视频通话（默认开；关闭后入口隐藏且信令拒绝）。
 	// 用指针区分「未传」与「显式 false」：老前端整体 PUT 时不致误关通话。
 	CallEnabled *bool `json:"callEnabled"`
 	// CallForceRelay 是否强制语音通话全部走 TURN 中继（测试/受限网络用）。
@@ -272,9 +272,9 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		RequireInviteCode:  ops.RequireInviteCode,
 		RequireEmailVerify: ops.RequireEmailVerify,
 		CallEnabled:        &ops.CallEnabled,
-		CallForceRelay:   &ops.CallForceRelay,
-		CallStunServers:  &stunJoined,
-		CallQuotaMinutes: &ops.CallQuotaMinutes,
+		CallForceRelay:     &ops.CallForceRelay,
+		CallStunServers:    &stunJoined,
+		CallQuotaMinutes:   &ops.CallQuotaMinutes,
 		E2EEEnabled:        &ops.E2EEEnabled,
 	}
 	view.Security = securitySetting{
@@ -574,15 +574,15 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		if s.CallEnabled != nil {
 			updates[store.KeySiteCallEnabled] = strconv.FormatBool(*s.CallEnabled)
 		}
-	if s.CallForceRelay != nil {
-		updates[store.KeySiteCallForceRelay] = strconv.FormatBool(*s.CallForceRelay)
-	}
-	if s.CallStunServers != nil {
-		updates[store.KeySiteCallStunServers] = strings.TrimSpace(*s.CallStunServers)
-	}
-	if s.CallQuotaMinutes != nil && *s.CallQuotaMinutes > 0 {
-		updates[store.KeySiteCallQuotaMinutes] = strconv.Itoa(*s.CallQuotaMinutes)
-	}
+		if s.CallForceRelay != nil {
+			updates[store.KeySiteCallForceRelay] = strconv.FormatBool(*s.CallForceRelay)
+		}
+		if s.CallStunServers != nil {
+			updates[store.KeySiteCallStunServers] = strings.TrimSpace(*s.CallStunServers)
+		}
+		if s.CallQuotaMinutes != nil && *s.CallQuotaMinutes > 0 {
+			updates[store.KeySiteCallQuotaMinutes] = strconv.Itoa(*s.CallQuotaMinutes)
+		}
 		// e2eeEnabled 同理：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 		if s.E2EEEnabled != nil {
 			updates[store.KeyE2EEEnabled] = strconv.FormatBool(*s.E2EEEnabled)
