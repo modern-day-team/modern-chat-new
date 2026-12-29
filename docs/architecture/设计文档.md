@@ -1404,3 +1404,20 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 **仍未做（有意）**：`ws.Dispatch` 的 `json.Unmarshal`、`SecurityHeaders` 的 `Header().Set` 规范化扫描（profile 里占请求平面约 8%，但改成直写 header map 会牺牲安全头的可读性与可测性）——等有真实 CPU profile 指向它们时再说。
 
 
+### 14.10 阶段三：后台 tab 拆分（2026-12-29）
+
+`AdminView.vue` 4,176 行 → **3,283 行**（本批先拆自包含面板；`users` / `updates` 见下一批）：
+
+- **抽出的 4 个面板**（各自持有状态、加载、列定义与 scoped 样式；父组件按页签 `v-if` 挂载，组件 `onMounted` 自加载）：
+  - `AdminInvitesPanel.vue`（注册邀请码：批量生成 / 停用启用 / 复制 / 过期与用尽判断）
+  - `AdminAuditsPanel.vue`（操作审计：分页 + 动作名中文化；`defineExpose({ reload })` 供父组件写后刷新）
+  - `AdminPluginsPanel.vue`（用户插件聚合：全局下架 / 强制卸载）
+  - `AdminServerPluginsPanel.vue`（服务端插件：manifest + wasm 安装 / 启停 / 卸载）
+- **父子通信只剩两个事件 + 一个计数**：面板用 `count` 事件回传条数（面板标题「共 N 项」），`written` 事件告知父组件做写后刷新（概览统计 + 审计 reload）。`switchTab` 因此只剩 settings / updates 两段——这两块仍与父组件共享 `updateStatus` 与轮询，留到下一批一起拆。
+- **`confirmDialog` 上提为 `views/admin/confirmDialog.ts`**：原先只在 `AdminView` 内定义，拆出后 `AdminPluginsPanel` 与角色调整共用同一实现。
+- **删掉 46 条死 CSS 规则**（约 240 行）：`AdminSettingsPanel` 上提后残留的 `.mc-settings__textarea` / `.mc-ops__*` / `.mail-template-*` / `.settings-skeleton` 等，以及随面板迁走的 `.mc-invites__*` / `.mc-serverplugins__*`。父组件 scoped 样式本来就命不中子组件内部，这些规则在拆分前已经不生效。
+- **行为保持**：各面板进入页签才请求（与原 `switchTab` 懒加载一致）；差异是重新进入页签时列表回到第 1 页、筛选条件重置（面板随 `v-if` 卸载），与既有的 `AdminGroupsPanel` 先例一致。
+- **验证**：`vue-tsc --build`、`oxlint` / `eslint` 0 报警、`vite build` 通过、Vitest 46 文件 433 用例通过。
+- **仍未拆**：`users`（表格 + 筛选 + 详情/封禁弹窗 + 角色调整/重置密码）与 `updates`（在线更新 + 实时源码更新 + GitHub 配置 + 开机自启，与 settings 页共享 `updateStatus`）。
+
+

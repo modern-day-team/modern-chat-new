@@ -1304,3 +1304,20 @@ Conclusion: since Go 1.24 `crypto/rand` is an in-process DRBG (100–400 ns per 
 - Semantic guards: `TestLoggerAttrsOrderAndFields` / `TestLoggerWithoutRequestID`, `TestNewRequestIDConcurrent` (16 goroutines × 200 IDs, no duplicates and no race under `-race`); the metrics side keeps its existing cases (series cap, no lost counts under concurrency, render ordering and format).
 
 **Still not done (intentionally)**: `ws.Dispatch`'s `json.Unmarshal` and the `Header().Set` canonicalization scan in `SecurityHeaders` (about 8% of the request plane in the profile, but writing the header map directly would cost the security headers their readability and testability) — they wait until a real CPU profile points at them.
+
+### 14.10 Stage 3: admin tabs split (2026-12-29)
+
+`AdminView.vue` 4,176 lines → **3,283 lines** (this batch extracts the self-contained panels; `users` / `updates` follow in the next batch):
+
+- **Four panels extracted** (each owns its state, loading, column definitions and scoped styles; the parent mounts them with `v-if` per tab and each loads itself in `onMounted`):
+  - `AdminInvitesPanel.vue` (invite codes: batch create / disable-enable / copy / expiry and exhaustion)
+  - `AdminAuditsPanel.vue` (audit log: pagination + readable action names; `defineExpose({ reload })` lets the parent refresh after writes)
+  - `AdminPluginsPanel.vue` (user plugin rollup: global disable / force uninstall)
+  - `AdminServerPluginsPanel.vue` (server plugins: manifest + wasm install / toggle / remove)
+- **Parent-child wiring is down to two events plus one count**: panels emit `count` (the "N items" tag in the panel header) and `written` (parent refreshes stats + audit reload). `switchTab` now only handles settings / updates, which still share `updateStatus` and the polling loop with the parent and move in the next batch.
+- **`confirmDialog` lifted to `views/admin/confirmDialog.ts`**: it used to live only inside `AdminView`; after the split `AdminPluginsPanel` and role changes share one implementation.
+- **46 dead CSS rules removed** (~240 lines): leftovers from the `AdminSettingsPanel` extraction (`.mc-settings__textarea`, `.mc-ops__*`, `.mail-template-*`, `.settings-skeleton`) plus the rules that moved with the panels (`.mc-invites__*`, `.mc-serverplugins__*`). The parent's scoped styles could never reach into child components, so these rules were already inert before the split.
+- **Behaviour kept**: each panel still fetches only when its tab is entered (same lazy loading as the old `switchTab`); the only difference is that re-entering a tab resets it to page 1 with cleared filters, because panels unmount with `v-if` — matching the existing `AdminGroupsPanel` precedent.
+- **Verification**: `vue-tsc --build`, `oxlint` / `eslint` clean, `vite build` passes, Vitest 46 files / 433 cases pass.
+- **Still inline**: `users` (table + filters + detail/ban dialogs + role change / password reset) and `updates` (online update + live source update + GitHub config + boot autostart, sharing `updateStatus` with the settings tab).
+
