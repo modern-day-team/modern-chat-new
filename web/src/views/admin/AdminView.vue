@@ -2375,7 +2375,6 @@ function isBanned(row: AdminUserRow): boolean {
   padding: var(--mc-sp-8) var(--mc-gutter) var(--mc-sp-12);
 }
 
-
 .mc-admin__header {
   display: flex;
   justify-content: space-between;
@@ -2384,14 +2383,12 @@ function isBanned(row: AdminUserRow): boolean {
   margin-bottom: 20px;
 }
 
-
 .mc-admin__brand {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
 }
-
 
 .mc-admin__brand-icon {
   width: 40px;
@@ -2405,12 +2402,10 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--td-brand-color);
 }
 
-
 .mc-admin__brand-icon > svg {
   width: 20px;
   height: 20px;
 }
-
 
 .mc-admin__header h2 {
   margin: 0;
@@ -2419,20 +2414,17 @@ function isBanned(row: AdminUserRow): boolean {
   letter-spacing: -0.01em;
 }
 
-
 .mc-admin__brand p {
   margin: 2px 0 0;
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
 
-
 .mc-admin__header-right {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
 
 .mc-admin__build {
   display: inline-flex;
@@ -2446,13 +2438,11 @@ function isBanned(row: AdminUserRow): boolean {
   white-space: nowrap;
 }
 
-
 .mc-admin__user {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
 
 .mc-admin__ops {
   display: flex;
@@ -2461,16 +2451,13 @@ function isBanned(row: AdminUserRow): boolean {
   gap: 2px 4px;
 }
 
-
 .mc-admin__ops > * {
   flex-shrink: 0;
 }
 
-
 .mc-admin__tabs {
   margin-top: 4px;
 }
-
 
 /* 分段页签：选中态是唯一品牌重心，未选中降为次级文字 */
 .mc-admin__tabbar {
@@ -2483,7 +2470,6 @@ function isBanned(row: AdminUserRow): boolean {
   border-radius: var(--mc-radius-md);
   background: var(--td-bg-color-secondarycontainer);
 }
-
 
 .mc-admin__tab {
   display: inline-flex;
@@ -2504,19 +2490,16 @@ function isBanned(row: AdminUserRow): boolean {
     opacity var(--mc-dur-instant) var(--mc-ease-out);
 }
 
-
 .mc-admin__tab > svg {
   width: 15px;
   height: 15px;
 }
-
 
 .mc-admin__tab:hover {
   color: var(--td-text-color-primary);
   background: var(--td-bg-color-container-hover);
   opacity: 1;
 }
-
 
 .mc-admin__tab.is-active {
   color: var(--td-text-color-anti);
@@ -2526,12 +2509,10 @@ function isBanned(row: AdminUserRow): boolean {
   box-shadow: var(--mc-shadow-1);
 }
 
-
 .mc-admin__tab:focus-visible {
   outline: 2px solid var(--td-brand-color);
   outline-offset: 2px;
 }
-
 
 .mc-admin__panel-head {
   display: flex;
@@ -2543,14 +2524,12 @@ function isBanned(row: AdminUserRow): boolean {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
-
 .mc-admin__panel-heading {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
-
 
 .mc-admin__panel-icon {
   width: 18px;
@@ -2559,13 +2538,11 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--td-brand-color);
 }
 
-
 .mc-admin__panel-head h3 {
   margin: 0;
   font-size: var(--mc-fs-title);
   font-weight: 600;
 }
-
 
 .mc-admin__panel-head p {
   margin: 2px 0 0;
@@ -2573,14 +2550,12 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--td-text-color-secondary);
 }
 
-
 .mc-admin__panel-meta {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
 }
-
 
 .mc-admin__role-pill {
   display: inline-flex;
@@ -2594,12 +2569,10 @@ function isBanned(row: AdminUserRow): boolean {
   white-space: nowrap;
 }
 
-
 .mc-admin__role-pill > svg {
   width: 13px;
   height: 13px;
 }
-
 
 /* 每个页签的内容收进一块卡片，页面背景变化时仍有稳定的阅读面 */
 .mc-admin__panel {
@@ -2610,7 +2583,6 @@ function isBanned(row: AdminUserRow): boolean {
   box-shadow: var(--mc-shadow-1);
 }
 
-
 .mc-admin__empty {
   display: flex;
   flex-direction: column;
@@ -2620,38 +2592,21 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--td-text-color-placeholder);
 }
 
-
-
-
-
-
-.mc-serverplugins__file:hover,
-
-
-
-
-
-
 .mc-admin__empty > svg {
   width: 24px;
   height: 24px;
 }
-
 
 .mc-admin__empty p {
   margin: 0;
   font-size: var(--mc-fs-sm);
 }
 
-
-
-
 .mc-admin__ban {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-
 
 /* ===== 概览统计 ===== */
 .mc-admin__stats {
@@ -2662,11 +2617,9 @@ function isBanned(row: AdminUserRow): boolean {
   transition: opacity var(--mc-dur-fast) var(--mc-ease-out);
 }
 
-
 .mc-admin__stats.is-loading {
   opacity: 0.55;
 }
-
 
 .mc-admin__stat {
   --stat-accent: var(--td-brand-color);
@@ -2685,27 +2638,22 @@ function isBanned(row: AdminUserRow): boolean {
     box-shadow var(--mc-dur-fast) var(--mc-ease-out);
 }
 
-
 .mc-admin__stat--success {
   --stat-accent: var(--td-success-color);
 }
-
 
 .mc-admin__stat--warning {
   --stat-accent: var(--td-warning-color);
 }
 
-
 .mc-admin__stat--danger {
   --stat-accent: var(--td-error-color);
 }
-
 
 .mc-admin__stat:hover {
   border-color: var(--stat-accent);
   box-shadow: var(--mc-shadow-1);
 }
-
 
 .mc-admin__stat-head {
   display: flex;
@@ -2714,7 +2662,6 @@ function isBanned(row: AdminUserRow): boolean {
   gap: 8px;
 }
 
-
 .mc-admin__stat-icon {
   width: 16px;
   height: 16px;
@@ -2722,12 +2669,10 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--stat-accent);
 }
 
-
 .mc-admin__stat-label {
   font-size: 12px;
   color: var(--td-text-color-secondary);
 }
-
 
 .mc-admin__stat-value {
   font-size: var(--mc-fs-display);
@@ -2736,12 +2681,10 @@ function isBanned(row: AdminUserRow): boolean {
   font-variant-numeric: tabular-nums;
 }
 
-
 .mc-admin__stat-sub {
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
-
 
 .mc-admin__stat-accent {
   position: absolute;
@@ -2753,7 +2696,6 @@ function isBanned(row: AdminUserRow): boolean {
   background: var(--stat-accent);
   opacity: 0.55;
 }
-
 
 /* ===== 筛选栏 ===== */
 .mc-admin__filters {
@@ -2768,35 +2710,21 @@ function isBanned(row: AdminUserRow): boolean {
   background: var(--td-bg-color-page);
 }
 
-
 .mc-admin__search {
   flex: 1;
   min-width: 200px;
   max-width: 360px;
 }
 
-
 .mc-admin__filter-select {
   width: 132px;
   flex-shrink: 0;
 }
 
-
 @media (max-width: 479px) {
   .mc-admin__filter-select {
     width: 100%;
   }}
-
-
-
-
-
-
-
-.mc-invites__uses,
-.mc-invites__date,
-
-
 
 /* ===== 全站公告 ===== */
 .mc-admin__announce {
@@ -2812,7 +2740,6 @@ function isBanned(row: AdminUserRow): boolean {
     var(--td-bg-color-container);
 }
 
-
 .mc-admin__announce-icon {
   width: 32px;
   height: 32px;
@@ -2825,12 +2752,10 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--td-brand-color);
 }
 
-
 .mc-admin__announce-body {
   flex: 1;
   min-width: 0;
 }
-
 
 .mc-admin__announce-head h3 {
   margin: 0;
@@ -2838,13 +2763,11 @@ function isBanned(row: AdminUserRow): boolean {
   font-weight: 600;
 }
 
-
 .mc-admin__announce-head p {
   margin: 2px 0 10px;
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
-
 
 .mc-admin__announce-form {
   display: flex;
@@ -2852,12 +2775,10 @@ function isBanned(row: AdminUserRow): boolean {
   gap: 10px;
 }
 
-
 .mc-admin__announce-form > :first-child {
   flex: 1;
   min-width: 0;
 }
-
 
 /* ===== 审计详情列（超长省略） ===== */
 .mc-admin__audit-detail {
@@ -2868,7 +2789,6 @@ function isBanned(row: AdminUserRow): boolean {
   white-space: nowrap;
   vertical-align: bottom;
 }
-
 
 /* ===== 在线更新 ===== */
 .mc-admin__update-block {
@@ -3021,7 +2941,6 @@ function isBanned(row: AdminUserRow): boolean {
   border-radius: var(--mc-radius-md);
 }
 
-
 /* ===== 用户详情 ===== */
 .mc-admin__detail-head {
   display: flex;
@@ -3031,14 +2950,12 @@ function isBanned(row: AdminUserRow): boolean {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
-
 .mc-admin__detail-edit {
   display: grid;
   gap: 10px;
   padding: 14px 0;
   border-bottom: 1px solid var(--mc-hairline);
 }
-
 
 .mc-admin__detail-field {
   display: grid;
@@ -3047,13 +2964,11 @@ function isBanned(row: AdminUserRow): boolean {
   font-size: 12px;
 }
 
-
 .mc-admin__detail-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
-
 
 .mc-admin__detail-id {
   display: flex;
@@ -3063,11 +2978,9 @@ function isBanned(row: AdminUserRow): boolean {
   min-width: 0;
 }
 
-
 .mc-admin__detail-id strong {
   font-size: 16px;
 }
-
 
 .mc-admin__detail-grid {
   display: grid;
@@ -3076,13 +2989,11 @@ function isBanned(row: AdminUserRow): boolean {
   margin: 16px 0 0;
 }
 
-
 .mc-admin__detail-grid dt {
   font-size: 12px;
   color: var(--mc-text-faint);
   margin-bottom: 2px;
 }
-
 
 .mc-admin__detail-grid dd {
   margin: 0;
@@ -3100,12 +3011,10 @@ function isBanned(row: AdminUserRow): boolean {
   line-height: 1.6;
 }
 
-
 @media (max-width: 1023px) {
   .mc-admin__stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }}
-
 
 @media (max-width: 479px) {
   .mc-admin {
@@ -3158,13 +3067,11 @@ function isBanned(row: AdminUserRow): boolean {
     grid-template-columns: 1fr;
   }}
 
-
 .mc-admin__hint {
   margin: 0 0 12px;
   font-size: 12px;
   line-height: 1.5;
 }
-
 
 /* ===== 系统设置 ===== */
 .mc-settings {
@@ -3175,11 +3082,9 @@ function isBanned(row: AdminUserRow): boolean {
   background: var(--td-bg-color-page);
 }
 
-
 .mc-settings:last-of-type {
   margin-bottom: 0;
 }
-
 
 .mc-settings__head {
   display: flex;
@@ -3188,13 +3093,11 @@ function isBanned(row: AdminUserRow): boolean {
   margin-bottom: 4px;
 }
 
-
 .mc-settings__title {
   margin: 0;
   font-size: var(--mc-fs-emphasis);
   font-weight: 600;
 }
-
 
 .mc-settings__desc {
   margin: 0 0 12px;
@@ -3202,13 +3105,11 @@ function isBanned(row: AdminUserRow): boolean {
   line-height: 1.5;
 }
 
-
 .mc-settings__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px 16px;
 }
-
 
 .mc-settings__field {
   display: flex;
@@ -3218,7 +3119,6 @@ function isBanned(row: AdminUserRow): boolean {
   color: var(--td-text-color-secondary);
 }
 
-
 /* UiInput 根元素会带上本组件的 scope id，可直接命中。
    设置页的输入框密排在卡片上，bg-surface 与卡片同色、8% 白的边框几乎看不见，
    改成"凹下"的底色 + 更明显的描边，边界才清楚。 */
@@ -3227,28 +3127,11 @@ function isBanned(row: AdminUserRow): boolean {
   border-color: var(--td-component-border);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 .mc-settings__warn {
   margin: 10px 0 0;
   font-size: var(--mc-fs-sm);
   color: var(--td-warning-color);
 }
-
-
-
 
 /* 开关 + 说明文字同行 */
 .mc-settings__switch-row {
@@ -3259,25 +3142,11 @@ function isBanned(row: AdminUserRow): boolean {
   font-size: var(--mc-fs-sm);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 @keyframes mail-template-pulse {
   50% {
     opacity: 0.55;
   }
 }
-
 
 @media (prefers-reduced-motion: reduce) {
   .settings-skeleton {
@@ -3285,4 +3154,3 @@ function isBanned(row: AdminUserRow): boolean {
   }}
 
 </style>
-
