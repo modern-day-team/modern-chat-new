@@ -67,6 +67,39 @@ func pluginSaveQuery(affected int64) dbkit.Query {
 	return dbkit.ExecOn("UPDATE `plugins`", affected)
 }
 
+// setArg 从 gorm Save() 生成的全列 UPDATE 里按列名取绑定参数。
+//
+// 不能只断言「参数里出现过 true / false」：plugins 行里 global_disabled 也是
+// 布尔列（常与 enabled 同为 false），handler 把 enabled 误写成另一个值时用例
+// 照样通过。按 SET 子句的列顺序定位下标，才能真正校验落库值。
+func setArg(t *testing.T, c dbkit.Call, column string) any {
+	t.Helper()
+	const setSep = " SET "
+	i := strings.Index(c.Query, setSep)
+	w := strings.Index(c.Query, " WHERE ")
+	if i < 0 || w < i {
+		t.Fatalf("不是 gorm Save 形状的 UPDATE：%s", c.Query)
+	}
+	idx := -1
+	for k, col := range strings.Split(c.Query[i+len(setSep):w], ",") {
+		name := col
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			name = name[:eq]
+		}
+		if strings.TrimSpace(strings.Trim(name, "`")) == column {
+			idx = k
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("UPDATE 的 SET 子句没有 %s 列：%s", column, c.Query)
+	}
+	if idx >= len(c.Args) {
+		t.Fatalf("UPDATE 参数个数 %d 少于 %s 列下标 %d：%v", len(c.Args), column, idx, c.Args)
+	}
+	return c.Args[idx]
+}
+
 // pluginDeleteQuery 预置 PluginStore.Delete 的 DELETE。
 func pluginDeleteQuery(affected int64) dbkit.Query {
 	return dbkit.ExecOn("DELETE FROM `plugins`", affected)
@@ -304,28 +337,22 @@ func TestPluginSetEnabledSucceedsWithDependency(t *testing.T) {
 	if view.ID != pluginTestPluginID || view.Name != "kit" || !view.Enabled {
 		t.Errorf("响应字段不符: %+v", view)
 	}
-	execs := 0
-	enabledBound := false
+	var execs []dbkit.Call
 	for _, c := range calls.All() {
 		if c.Kind == dbkit.KindExec {
-			execs++
+			execs = append(execs, c)
 			if !strings.Contains(c.Query, "UPDATE `plugins`") {
 				t.Errorf("应更新 plugins 行：%s", c.Query)
 			}
-			// 响应里的 enabled=true 来自内存结构，不能证明落库值正确：
-			// UPDATE 的绑定参数里必须真的出现 true
-			for _, a := range c.Args {
-				if a == true {
-					enabledBound = true
-				}
-			}
 		}
 	}
-	if execs != 1 {
-		t.Errorf("应写库 1 次，实际 %d", execs)
+	if len(execs) != 1 {
+		t.Fatalf("应写库 1 次，实际 %d", len(execs))
 	}
-	if !enabledBound {
-		t.Errorf("启用 UPDATE 的绑定参数应含 enabled=true，实际 %v", calls.All())
+	// 响应里的 enabled=true 来自内存结构，不能证明落库值正确：按列名定位
+	// enabled 的绑定参数，必须是 true
+	if got := setArg(t, execs[0], "enabled"); got != true {
+		t.Errorf("启用 UPDATE 的 enabled 绑定参数 = %v, want true（参数 %v）", got, execs[0].Args)
 	}
 }
 
@@ -392,33 +419,24 @@ func TestPluginSetEnabledDisableSkipsDependencyCheck(t *testing.T) {
 	}
 	// 但必须落库：只验证状态码的话，handler 在 enabled=false 分支直接返回成功
 	// 却忘记 Save，用例照样通过，掩盖「停用未持久化、重启后插件仍启用」。
-	// Save 走 gorm Save()：全列 UPDATE（首参是主键），绑定参数含 enabled=false
-	var execs int
+	var execs []dbkit.Call
 	for _, c := range calls.All() {
 		if c.Kind != dbkit.KindExec {
 			continue
 		}
-		execs++
+		execs = append(execs, c)
 		if !strings.Contains(c.Query, "UPDATE `plugins` SET") {
 			t.Errorf("停用应更新 plugins 行：%s", c.Query)
 		}
 	}
-	if execs != 1 {
-		t.Errorf("停用应写库 1 次，实际 %d", execs)
+	if len(execs) != 1 {
+		t.Fatalf("停用应写库 1 次，实际 %d", len(execs))
 	}
-	found := false
-	for _, c := range calls.All() {
-		if c.Kind != dbkit.KindExec {
-			continue
-		}
-		for _, a := range c.Args {
-			if a == false {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Errorf("停用 UPDATE 的绑定参数应含 enabled=false，实际 %v", calls.All())
+	// 必须按列名定位 enabled 的绑定参数：这一行里 global_disabled 也是 false，
+	// 只断言「参数里出现过 false」的话，handler 把 enabled 误写成 true（停用
+	// 实际没生效）用例照样通过。
+	if got := setArg(t, execs[0], "enabled"); got != false {
+		t.Errorf("停用 UPDATE 的 enabled 绑定参数 = %v, want false（参数 %v）", got, execs[0].Args)
 	}
 }
 
@@ -472,6 +490,40 @@ func TestPluginRemoveNotFoundDoesNotTouchData(t *testing.T) {
 	}
 	if n := calls.Len(); n != 1 {
 		t.Errorf("未删到行时不应再清插件数据，实际 %d 条下发", n)
+	}
+}
+
+// 删除成功（影响力 >0 行）时必须顺手清掉该插件的共享 KV，且清理只按 plugin_id
+// 定位：这里断言的是最容易写错作用域的正向路径——若 handler 清数据时漏了
+// plugin_id 过滤（删全表）或干脆不清，404 那条用例发现不了。
+func TestPluginRemoveClearsSharedDataScopedToPlugin(t *testing.T) {
+	r, calls, h, db := newPluginTestRouter(t, []dbkit.Query{
+		pluginDeleteQuery(1),
+		dbkit.ExecOn("DELETE FROM `plugin_user_data`", 1),
+	})
+	h.SetPluginData(store.NewPluginDataStore(db))
+	code, body, _ := doPluginRequest(t, r, http.MethodDelete, "/plugins/21", "")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", code, body)
+	}
+	if strings.TrimSpace(string(body)) != `{"ok":true}` {
+		t.Errorf("响应 = %s", body)
+	}
+	all := calls.All()
+	if len(all) != 2 {
+		t.Fatalf("应下发 2 条写语句（删插件 + 清共享数据），实际 %d: %+v", len(all), all)
+	}
+	if all[0].Kind != dbkit.KindExec || !strings.Contains(all[0].Query, "DELETE FROM `plugins`") {
+		t.Fatalf("第一条应是删除插件行：%+v", all[0])
+	}
+	if all[1].Kind != dbkit.KindExec || !strings.Contains(all[1].Query, "DELETE FROM `plugin_user_data`") {
+		t.Fatalf("第二条应是清理该插件的共享数据（必须发生在删除成功之后）：%+v", all[1])
+	}
+	if !strings.Contains(all[1].Query, "plugin_id = ?") || strings.Contains(all[1].Query, "installed_by") {
+		t.Errorf("清理共享数据必须按 plugin_id 限定：%s", all[1].Query)
+	}
+	if len(all[1].Args) != 1 || all[1].Args[0] != int64(pluginTestPluginID) {
+		t.Errorf("清理参数 = %v, want [%d]", all[1].Args, pluginTestPluginID)
 	}
 }
 
