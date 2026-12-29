@@ -2,6 +2,7 @@ package plugin
 
 import (
 	sqldriver "database/sql/driver"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -130,32 +131,74 @@ func TestPluginDataGlobalDisabledIsReadOnly(t *testing.T) {
 	})
 }
 
-// key 校验：1–120 个字符（按 rune 计，中文算一个），越界 400 且不查数据。
+// key 校验：1–120 个字符（按 rune 计，中文算一个），越界 400 且不读写数据。
+// 三个入口各自独立校验（GET 走 query、PUT 走 body 里的 key、DELETE 走 query）：
+// 只测 GET 的话，Set / Delete 分支漏用 validPluginDataKey 会让超长或空 key 直接
+// 进 SQL，用例却发现不了。
 func TestPluginDataKeyValidation(t *testing.T) {
 	own := pluginRow(pluginTestPluginID, "weather", "1.0.0", true, false, pluginTestUID, "")
-	cases := []struct {
+	keys := []struct {
 		name string
 		key  string
 	}{
 		{"空 key", ""},
 		{"超长 121 字", strings.Repeat("键", 121)},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r, calls := newPluginDataTestRouter(t, []dbkit.Query{pluginByIDQuery(own)})
-			code, body := doPluginDataRequest(t, r, http.MethodGet, "/plugins/21/data?key="+url.QueryEscape(tc.key), "")
-			if code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400（body=%s）", code, body)
-			}
-			if msg := decodePluginError(t, body); !strings.Contains(msg, "1-120") {
-				t.Errorf("error = %q，应说明长度范围", msg)
-			}
-			for _, c := range calls.All() {
-				if strings.Contains(c.Query, "plugin_user_data") {
-					t.Errorf("key 非法时不应查数据：%s", c.Query)
+	reqs := []struct {
+		name   string
+		method string
+		path   func(key string) string
+		body   func(t *testing.T, key string) string
+	}{
+		{
+			name:   "GET",
+			method: http.MethodGet,
+			path:   func(key string) string { return "/plugins/21/data?key=" + url.QueryEscape(key) },
+			body:   func(*testing.T, string) string { return "" },
+		},
+		{
+			name:   "PUT",
+			method: http.MethodPut,
+			path:   func(string) string { return "/plugins/21/data" },
+			body: func(t *testing.T, key string) string {
+				t.Helper()
+				// 用 json.Marshal 而不是字符串拼接：今后若 key 用例加入引号、反斜杠，
+				// 拼接出的请求体会变成非法 JSON，400 会被误当作长度校验生效。
+				raw, err := json.Marshal(map[string]string{"key": key, "value": "v"})
+				if err != nil {
+					t.Fatalf("构造 PUT 请求体失败: %v", err)
 				}
-			}
-		})
+				return string(raw)
+			},
+		},
+		{
+			name:   "DELETE",
+			method: http.MethodDelete,
+			path:   func(key string) string { return "/plugins/21/data?key=" + url.QueryEscape(key) },
+			body:   func(*testing.T, string) string { return "" },
+		},
+	}
+	for _, rq := range reqs {
+		for _, tc := range keys {
+			t.Run(rq.name+"/"+tc.name, func(t *testing.T) {
+				r, calls := newPluginDataTestRouter(t, []dbkit.Query{pluginByIDQuery(own)})
+				code, body := doPluginDataRequest(t, r, rq.method, rq.path(tc.key), rq.body(t, tc.key))
+				if code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want 400（body=%s）", code, body)
+				}
+				if msg := decodePluginError(t, body); !strings.Contains(msg, "1-120") {
+					t.Errorf("error = %q，应说明长度范围", msg)
+				}
+				for _, c := range calls.All() {
+					if c.Kind == dbkit.KindExec {
+						t.Errorf("key 非法时不应有任何写入：%+v", c)
+					}
+					if strings.Contains(c.Query, "plugin_user_data") {
+						t.Errorf("key 非法时不应碰 plugin_user_data：%s", c.Query)
+					}
+				}
+			})
+		}
 	}
 }
 
