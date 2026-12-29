@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: none;
   background: none;
-  color: var(--mc-accent, #4d6bfe);
+  color: var(--td-brand-color);
   font-size: 12px;
   cursor: pointer;
 }

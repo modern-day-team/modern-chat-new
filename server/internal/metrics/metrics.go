@@ -38,8 +38,14 @@ type counterKey struct {
 }
 
 var (
-	mu         sync.RWMutex
-	httpCounts = map[counterKey]*atomic.Uint64{}
+	// httpCounts 是 counterKey → *atomic.Uint64 的无锁读表（sync.Map）。
+	//
+	// 此前是「一把 RWMutex + 普通 map」：每个请求要拿两次读锁（计数一次、耗时
+	// 直方图一次），且与 /api/metrics 的渲染互斥。与 middleware.LimiterStore
+	// 同款做法：读路径只走 sync.Map.Load + 原子自增，insertMu 只保护「首次建桶」
+	// （每个 series 一生一次）。
+	httpCounts   sync.Map // counterKey -> *atomic.Uint64
+	httpInsertMu sync.Mutex
 
 	db        *gorm.DB
 	onlineFn  func() int
@@ -235,23 +241,22 @@ func Init(database *gorm.DB, online func() int) {
 func ObserveHTTP(method, path string, status int) {
 	k := counterKey{Method: method, Path: path, Status: http.StatusText(status)}
 	if k.Status == "" {
-		k.Status = fmt.Sprintf("%d", status)
+		k.Status = strconv.Itoa(status)
 	}
-	mu.RLock()
-	c := httpCounts[k]
-	mu.RUnlock()
-	if c != nil {
-		c.Add(1)
+	if v, ok := httpCounts.Load(k); ok {
+		v.(*atomic.Uint64).Add(1)
 		return
 	}
-	mu.Lock()
-	// 双重检查：并发首次写入只保留一个计数器
-	if c = httpCounts[k]; c == nil {
-		c = new(atomic.Uint64)
-		httpCounts[k] = c
+	// 慢路径：新 series 首次出现时建计数器（双重检查，并发首次只建一个）
+	httpInsertMu.Lock()
+	v, ok := httpCounts.Load(k)
+	if !ok {
+		c := new(atomic.Uint64)
+		httpCounts.Store(k, c)
+		v = c
 	}
-	mu.Unlock()
-	c.Add(1)
+	httpInsertMu.Unlock()
+	v.(*atomic.Uint64).Add(1)
 }
 
 // Middleware HTTP 指标采集中间件。必须在路由匹配之后才能拿到 FullPath，
@@ -282,10 +287,30 @@ type latencyKey struct {
 const maxLatencySeries = 512
 
 var (
-	latencyMu      sync.RWMutex
-	latencies      = map[latencyKey]*hist{}
-	latencyDropped atomic.Uint64
+	latencies sync.Map // latencyKey -> *hist
+	// latencySeries 与 latencies 同步增减，供「series 上限」判定用（sync.Map 没有 Len）。
+	latencySeries atomic.Int64
+	// latencyInsertMu 只保护「上限判定 + 首次插入」，读路径不取。
+	latencyInsertMu sync.Mutex
+	latencyDropped  atomic.Uint64
 )
+
+// latencyFor 取或新建某条路由的耗时直方图；超过 series 上限时返回 nil（调用方丢弃并计数）。
+func latencyFor(k latencyKey) *hist {
+	latencyInsertMu.Lock()
+	defer latencyInsertMu.Unlock()
+	if v, ok := latencies.Load(k); ok {
+		return v.(*hist)
+	}
+	if latencySeries.Load() >= maxLatencySeries {
+		latencyDropped.Add(1)
+		return nil
+	}
+	h := newHist()
+	latencies.Store(k, h)
+	latencySeries.Add(1)
+	return h
+}
 
 // ObserveHTTPLatency 记录一次请求耗时（按路由模板与方法聚合）。
 //
@@ -296,21 +321,13 @@ func ObserveHTTPLatency(method, path string, d time.Duration) {
 	// 跳过会把「快请求」从分母里悄悄抹掉，让分位数系统性偏高。
 	// 负值由 hist.observe 内部归零。
 	k := latencyKey{Method: method, Path: path}
-	latencyMu.RLock()
-	h := latencies[k]
-	latencyMu.RUnlock()
-	if h == nil {
-		latencyMu.Lock()
-		if h = latencies[k]; h == nil {
-			if len(latencies) >= maxLatencySeries {
-				latencyMu.Unlock()
-				latencyDropped.Add(1)
-				return
-			}
-			h = newHist()
-			latencies[k] = h
-		}
-		latencyMu.Unlock()
+	v, ok := latencies.Load(k)
+	var h *hist
+	if ok {
+		h = v.(*hist)
+	} else if h = latencyFor(k); h == nil {
+		// 超过 series 上限：丢弃并计数（已在 latencyFor 内累加）
+		return
 	}
 	h.observe(d)
 }
@@ -350,12 +367,11 @@ func Handler(token string, allowEmpty bool) gin.HandlerFunc {
 func render() string {
 	var b strings.Builder
 
-	mu.RLock()
-	keys := make([]counterKey, 0, len(httpCounts))
-	for k := range httpCounts {
-		keys = append(keys, k)
-	}
-	mu.RUnlock()
+	var keys []counterKey
+	httpCounts.Range(func(k, _ any) bool {
+		keys = append(keys, k.(counterKey))
+		return true
+	})
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].Path != keys[j].Path {
 			return keys[i].Path < keys[j].Path
@@ -369,21 +385,22 @@ func render() string {
 	b.WriteString("# HELP modernchat_http_requests_total HTTP 请求总数（按路由与状态码）\n")
 	b.WriteString("# TYPE modernchat_http_requests_total counter\n")
 	for _, k := range keys {
-		mu.RLock()
-		n := httpCounts[k].Load()
-		mu.RUnlock()
+		v, ok := httpCounts.Load(k)
+		if !ok {
+			continue
+		}
+		n := v.(*atomic.Uint64).Load()
 		fmt.Fprintf(&b, "modernchat_http_requests_total{method=%q,path=%q,status=%q} %d\n",
 			k.Method, k.Path, k.Status, n)
 	}
 
 	// 路由级耗时分布：单消息 P99 < 100ms 这类验收指标必须有可按路由切分的分位数，
 	// 否则只能看全局均值，热点接口会被其它接口摊平。
-	latencyMu.RLock()
-	lkeys := make([]latencyKey, 0, len(latencies))
-	for k := range latencies {
-		lkeys = append(lkeys, k)
-	}
-	latencyMu.RUnlock()
+	var lkeys []latencyKey
+	latencies.Range(func(k, _ any) bool {
+		lkeys = append(lkeys, k.(latencyKey))
+		return true
+	})
 	sort.Slice(lkeys, func(i, j int) bool {
 		if lkeys[i].Path != lkeys[j].Path {
 			return lkeys[i].Path < lkeys[j].Path
@@ -393,13 +410,11 @@ func render() string {
 	b.WriteString("# HELP modernchat_http_request_duration_seconds HTTP 请求耗时分布（秒，按路由模板与方法）\n")
 	b.WriteString("# TYPE modernchat_http_request_duration_seconds histogram\n")
 	for _, k := range lkeys {
-		latencyMu.RLock()
-		h := latencies[k]
-		latencyMu.RUnlock()
-		if h == nil {
+		v, ok := latencies.Load(k)
+		if !ok {
 			continue
 		}
-		h.writeSamples(&b, "modernchat_http_request_duration_seconds",
+		v.(*hist).writeSamples(&b, "modernchat_http_request_duration_seconds",
 			fmt.Sprintf("method=%q,path=%q", k.Method, k.Path))
 	}
 	b.WriteString("# HELP modernchat_http_latency_dropped_series_total 因超过 series 上限而未记录耗时的请求数\n")
@@ -500,4 +515,25 @@ func render() string {
 	}
 
 	return b.String()
+}
+
+// resetLatencySeries 清空路由级耗时序列并归零 dropped 计数（测试用）。
+func resetLatencySeries() {
+	latencies.Range(func(k, _ any) bool {
+		latencies.Delete(k)
+		return true
+	})
+	latencySeries.Store(0)
+	latencyDropped.Store(0)
+}
+
+// setHTTPCounts 替换 HTTP 请求计数表（测试用；传 nil 即清空）。
+func setHTTPCounts(m map[counterKey]*atomic.Uint64) {
+	httpCounts.Range(func(k, _ any) bool {
+		httpCounts.Delete(k)
+		return true
+	})
+	for k, v := range m {
+		httpCounts.Store(k, v)
+	}
 }

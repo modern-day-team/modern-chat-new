@@ -6,11 +6,25 @@ html,
 body,
 #app {
   height: 100%;
+  /* 手机浏览器地址栏伸缩时 100% 按「最大视口」算，输入区会被顶到地址栏后面；
+     dvh 跟随当前可视视口。不支持 dvh 的旧浏览器自动忽略后一条声明，保留 100%。 */
+  height: 100dvh;
   margin: 0;
   padding: 0;
 }
 
+html {
+  /* 横屏/旋转时不按系统字号放大正文，否则 360px 宽下布局会溢出 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* 聊天页是整屏固定布局：禁用下拉刷新与橡皮筋滚动链 */
+  overscroll-behavior: none;
+}
+
 body {
+  /* 刘海 / 灵动岛 / 底部手势条：整屏内容缩进到安全区以内，
+     顶栏、输入区与抽屉都不会被系统 UI 盖住（桌面下四个指令都是 0px）。 */
+  padding: var(--mc-safe-top) var(--mc-safe-right) var(--mc-safe-bottom) var(--mc-safe-left);
   font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   color: var(--td-text-color-primary);
@@ -79,6 +93,10 @@ a {
   --mc-video-backdrop-strong: rgba(0, 0, 0, 0.58);
   --mc-video-scrim: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
   --mc-video-stage: #000;
+  /* 登录页 / 全站背景基色：prefs.applyScene 会把用户选的颜色写到 documentElement
+     的同一个变量上，这里给默认值（与 prefs.DEFAULT_SCENE_COLOR 一致），避免 JS
+     接管前首帧漏底；组件直接 var(--mc-scene-color) 消费，不再各写一份 fallback */
+  --mc-scene-color: #123a5c;
   /* 等宽字体：日志、ID、代码类文案统一从这里取值 */
   --mc-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 
@@ -127,6 +145,17 @@ a {
      真正的层次感来自模糊，不是「透」 */
   --mc-material: color-mix(in srgb, var(--td-bg-color-container) 88%, transparent);
   --mc-blur: saturate(180%) blur(20px);
+
+  /* ===== 安全区（刘海 / 灵动岛 / 横屏边角 / 底部手势条） =====
+     值来自 viewport-fit=cover 的 env()；桌面与非全面屏下全部为 0px。
+     固定定位的浮层（对话框 / 抽屉 / 轻提示）不跟着 body 内边距走，需要单独引用。 */
+  --mc-safe-top: env(safe-area-inset-top, 0px);
+  --mc-safe-right: env(safe-area-inset-right, 0px);
+  --mc-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --mc-safe-left: env(safe-area-inset-left, 0px);
+
+  /* 左侧图标栏宽度：手机收窄到 48px，聊天布局的抽屉 left 偏移与它同源 */
+  --mc-rail-w: 56px;
 }
 
 /* 不支持 backdrop-filter 时回退成不透明：否则浮层会变成「看得到下面文字」的脏面板 */
@@ -689,6 +718,24 @@ body:has(.settings-page) .vue-devtools__anchor:hover,
 body:has(.settings-page) .vue-devtools__anchor:focus-within {
   transform: none !important;
   opacity: 1;
+}
+
+/* ===== 手机（<md）全局兜底 =====
+ * iOS Safari 会在聚焦 font-size < 16px 的表单控件时整页放大，且失焦后不会还原；
+ * 组件级字号（UnoCSS 的 text-[13px] 等工具类是类选择器）在这里统一盖到 16px。
+ * 选择器刻意写成 input:not(...):not(...)：两个属性选择器把特异度提到 (0,2,1)，
+ * 才能压过 .text-\[13px\] 的 (0,1,0) 而不必用 !important。单选/复选框的命中区不受字号影响，排除掉。 */
+@media (max-width: 767px) {
+  :root {
+    /* 手机图标栏收窄：360px 屏上多出 8px 给消息正文 */
+    --mc-rail-w: 48px;
+  }
+
+  input:not([type='checkbox']):not([type='radio']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 /* 系统开启「减少动态效果」时统一收敛，避免各组件逐处漏配 */

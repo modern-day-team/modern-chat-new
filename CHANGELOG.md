@@ -8,6 +8,53 @@
 
 ## [未发布]
 
+### 新增
+
+**语音消息波形与拖动进度**：语音气泡从「一根细进度条」换成 24 根峰值波形，可以点、拖、按键盘定位
+- **按需解码**：历史语音仍然 `preload="none"`，未点击前只画等高占位柱、不发任何请求；首次播放或首次拖动时才 `fetch` → `decodeAudioData` → 提峰值，解码完立即关闭 `AudioContext`
+- **波形缓存**：峰值按音频 URL（最多 200 条）写进 localStorage，重进会话首屏直接出真实波形、不重复请求；缓存损坏或音频不可解码时静默退回占位柱，不影响播放
+- **拖动 seek**：波形区是 `role="slider"`，点击 / 按住拖动都会跳转进度；拖动时暂停、松手按原播放态续播，拖出气泡也能继续跟随（监听挂在 window，触屏 `touch-action: none` 防滚动抢手势）
+- **键盘可达**：`←/→`（含 `↑/↓`）±1s、`Home/End` 定位首尾，带 `aria-valuemin/valuemax/valuenow/valuetext`
+- **纯逻辑下沉**：峰值提取 / 重采样 / 缓存收进 `web/src/components/chat/voiceWaveform.ts`（+ 测试），`VoiceMessage.vue` 只做渲染与交互；气泡宽度随时长从 148px 到 236px（原 96–220px，给波形留出空间）
+
+**插件管理抽屉的「功能设置」更可用**：权限、依赖与列表此前只有平铺标签，插件一多既找不到也看不懂
+- **权限分组与风险标注**：按「读取数据 / 发送与写入 / 界面 / 网络与存储」四组展示（安装、升级确认弹窗同样分行），`message:send`、`conv:write`、`ui:host`、`file:upload`、`net`、`ai` 标为高风险；补全 15 项权限的中英文案（此前 `ui:actions`、`conv:read`、`conv:write`、`ui:host`、`file:upload`、`ui:page`、`data`、`ai` 会直接显示原始权限名）
+- **搜索与状态筛选**：支持按名称 / 描述 / 权限 / 域名 / 依赖搜索，「全部 / 已启用 / 已停用 / 需处理」四档带计数；空态区分「没装插件」与「筛没了」
+- **依赖可点定位**：依赖标签按就绪状态着色（未安装 / 版本不符 / 未启用为 danger），点击清空筛选并滚动高亮到被依赖的插件
+- **卸载前提示反向依赖**：确认弹窗列出依赖它的插件（含是否运行中），避免卸掉地基后其它插件启动失败
+- **纯逻辑下沉**：分组 / 筛选 / 反向依赖收进 `web/src/components/chat/pluginSettings.ts`（+ 测试），组件只做渲染（沿用 `pluginDeps.ts` 的做法），不新增任何权限判定
+
+**官网文档站：本页目录 / 标题锚点 / 代码复制 / 侧栏筛选**：24 篇文档里运维手册、接口规格动辄上千行，此前只能靠浏览器 Ctrl+F，而侧栏 24 个链接在一屏里也铺不完
+
+- **本页目录**：正文落地后由 `h2` / `h3` 生成，≥1360px 固定右侧并随滚动高亮当前小节；窄屏收成可折叠抽屉（内部限高滚动）；触发带内没有标题时保留上一项，长小节到底部高亮不会突然消失
+- **标题锚点**：`h2` / `h3` 生成稳定 id（中文保留原字、标点折成 `-`、重名追加序号），hover 或键盘聚焦才显示 `#`，可分享到具体小节；带锚点直开文档时正文异步落地后补一次定位（路由 `scrollBehavior` 跑在正文之前拿不到元素）
+- **代码复制**：代码块右上角「复制代码」，复制结果写进 `role="status"` 供读屏，触屏设备常显
+- **侧栏筛选**：按标题 / 描述 / 文件名即时过滤，空分组连标题一起隐藏，无命中给出提示
+- **顺手修的两个版面问题**：`.doc` 用 `padding` 简写把容器左右 gutter 冲成 0（正文与标题贴着屏幕边，窄屏尤其明显）；侧栏比一屏还高，sticky 后底部几篇永远点不到（改为自身滚动）
+
+- **引入 Rust：首个试点是 Rust + Wasmtime 版 agentd（`agentd/`）**：Agent 工具沙箱新增 Rust 实现，与 `server/cmd/agentd` 的进程边界和 HTTP 契约逐项一致（`/healthz`、`/metrics`、`/v1/execute`、Bearer 常量时间鉴权、三个同名指标、同一套 `AGENTD_*` 环境变量与默认值），主服务零改动即可切换与回退（`AGENTD_ADDR` 指过去）。执行面按 Wasmtime 惯用法重写：模块按 `mtime` + 长度在进程内缓存并在启动预热（替换模块不再重启）、超时用 epoch 中断（100ms 粒度）、内存上限用 `StoreLimits`、`proc_exit(0)` 视为成功、编译失败清缓存不留旧版本；`tiny_http` + 一请求一线程复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。含 27 个单元/端到端测试（HTTP 契约与鉴权、真实 WASI 回显、输出上限三态、`proc_exit` 语义、epoch 超时中断、坏模块换新）与独立 CI job；试点期不纳入版本校验与发行包，说明见 `agentd/README.md`
+
+### 修复
+
+**agentd（Rust 试点）：输出超限被误报成「执行失败」、退出时切断在跑的工具**
+- **输出上限判定失效**：输出管道容量只比上限多 1 字节，模块分块写时最后一笔会被整笔拒绝，缓冲区恰好停在上限上，于是「输出超过上限」被报成「工具执行失败」。容量改为「上限 + 64KiB 余量」，并把「管道被写满 + 执行报错」同样归为超限，两种形态都与 Go 版 `cappedWriter` 语义一致（新增 `tools/fill-wasi` 覆盖恰好成功 / 略超 / 写满三态）
+- **闸门名额泄漏**：并发名额改用 RAII 凭证（`GatePermit`），执行路径 panic 不再永久占住一个名额
+- **退出切断在跑的工具**：收到 SIGTERM/SIGINT 后先停止接收新请求、等活跃执行收尾（预算 + 10s）再退出，不再把主服务正在等的调用切断成「agentd 请求失败」（对齐 Go 版 `srv.Shutdown`）
+- **线程堆积**：活跃请求上限（256）改在 accept 循环里判断，不再先创建线程再回 503，避免慢客户端把 OS 线程堆上去
+
+### 性能
+
+**服务端请求平面固定开销：日志属性零装箱、指标计数去全局锁**：中间件链不随业务量变，但每个请求都要付一遍
+- **Logger 去 `[]any` 装箱**：`attrs := []any{...}` 与 `append([]any{"request_id", id}, attrs...)` 每个请求分配两次切片，数字还要装箱；改用栈上 `[10]slog.Attr` + `LogAttrs`，字段与顺序逐字不变（4.9–5.3µs / 656B / 3 allocs → 2.8–3.1µs / 80B / 1 alloc，约 1.6–1.75x）
+- **指标计数表换 `sync.Map`**：`ObserveHTTP` / `ObserveHTTPLatency` 每请求各拿一次 `RWMutex.RLock` 且与 `/api/metrics` 渲染互斥，改为无锁读 + `insertMu` 只保护首次建 series，512 条上限与 dropped 语义不变（4 核并行约 1.4x）
+- 全链路（空 handler + 完整中间件链）29 allocs / 1738 B → 24 allocs / 1498 B；新增 `BenchmarkPlaneFull` 与两组 A/B 基准作回归护栏
+- **试过并撤回**：RequestID 批量取随机（共享缓冲 + 互斥锁在 8 核并行下反而比逐请求 `crypto/rand.Read` 慢 3.4 倍；`sync.Pool` 分块只有单核 1.2x、4 核打平），Go 1.24+ 的 `crypto/rand` 已是进程内 DRBG，保持原样，只补并发唯一性用例
+
+**agentd（Rust 试点）：WASI 链接器与 `InstancePre` 复用、冷启动并发只编译一次**
+- 40+ 个 WASI 函数定义从「每次执行注册一遍」改为进程内构建一次复用；模块缓存里存 `InstancePre`（编译 + 导入链接），执行时直接实例化
+- 每工具一把编译锁：8 路并发首次调用从「各自编译一遍」收敛为「编译一次 + 其余命中缓存」
+- 本机 release 实测（Windows/MinGW）：回显单次 241µs → 187µs，8 路并发吞吐 7.0k → 8.9k 次/秒，冷启动 8 并发首调 155ms → 54ms
+
 ### 重构
 
 **Web 端移除 Naive UI，UI 层完全自有**：UI 控件此前分两套——自研 `components/ui/Ui*` 与 Naive UI 残余（表单/表格/声明式节点），后者需要 `naiveTheme.ts` 手工对齐 `--td-*` 令牌，改令牌时不会自动跟随
@@ -15,6 +62,32 @@
 - **登录/注册/找回密码**：表单改用原生 `<form>` + 新增 `UiFormField`（字段壳只管控件与错误文案）+ 自研 `validators` 校验，行为对齐旧规则（失焦校验单字段、提交校验全部、值变化清除已解决错误）；`UiInput` 新增 `blur` 事件
 - **后台表格**：新增 `UiTable`（原生 table + 泛型 SFC，保留 `colKey`/`title`/`width`/具名插槽/`row-click`/`#empty` 契约）与 `UiPagination`（首尾恒在、当前页两侧各 1、最多 7 格）；用户/插件/服务端插件/审计/群组五张表零模板改写
 - **移除**：`naive-ui` 依赖（21 个传递包）、`NaiveConfig.vue`、`naiveTheme.ts`、`NaiveTable.vue`；后台 `AdminView` chunk gzip **154.6 → 24.4 KB**，全站产物 gzip **503.8 → 377.5 KB**
+
+**内核瘦身：E2EE 与端侧 Agent 下沉为可选层（`web/src/optional/`）**：设计文档一直写「内核尽量薄」，但这两个能力的实现和 `http.ts` 平级住在 `core/` 下，占内核代码 18%
+- **下沉**：`core/crypto` → `optional/e2ee`、`core/ondevice` → `optional/agent/ondevice`、`core/agentPreset.ts` → `optional/agent/preset.ts`；`runOnDeviceAgent` 与 `readAgentPresetQuery` 改动态 import，端侧 Agent 实现不再进主包（`agent-*.js` 独立 chunk）
+- **上移**：密文前缀判定 → `core/message/envelope.ts`（渲染要同步判断且无密码学原语）、Agent 信封 JSON 解析 → `core/message/agentEnvelope.ts`、base64url/UTF-8 → `core/codec/bytes.ts`（零依赖）
+- **闸门**：新增 `scripts/check-layers.mjs` 并接入 CI，禁止 `core/` 静态 import `optional/`；`import type` 与动态 import 放行，例外登记在 `ALLOW` 并注明原因
+
+**拆分两个超大模块**：没有行为变化，只是把职责分开、补上模块边界
+- **上传底座**：`core/network/uploadWithProgress.ts`（646 行）→ `core/network/upload/` 六个模块（task / xhr / retry / presign / env / tracked）+ barrel，消除「文件名与导出函数同名」的歧义
+- **会话 store**：`stores/conversations.ts`（2241 → 2069 行）抽出 `conversations/indexing.ts`（热路径索引与 IndexedDB 缓存队列）、`conversations/drafts.ts`（草稿去抖与输入态）、`conversations/members.ts`（成员缓存）；发送 / 帧处理 / Agent 流式（约 1400 行）暂不拆，需先补帧处理回归测试
+
+### 修复
+
+**AI PR 审查不再被一次网络抖动刷红**：Gatekeeper 0.9.x 是单线路、单 key，`token.sensenova.cn` 从 GitHub runner 偶发连不上就 `APITimeoutError` / `ConnectTimeout`，`--fail-closed` 直接把整条门禁判红，PR 卡在「审查失败」上只能人工重跑（2026-12 的 #230 即此情况，`feat/server-plugin-db-read` 那一串分支也反复复现）
+- **预检**：审查前用 `curl` 打 `${GATEKEEPER_LLM_BASE_URL}/models` 最多 5 次（每次 10s 超时），`000` 视为不可达、401/404 都算通；不可达直接 fail-closed 失败，不再白等 7 分钟才超时
+- **有限重试**：只在「执行异常 / `--json` 里没有 verdict」时重试，最多 3 次、退避 45s→90s；拿到真实结论就按结论处理——重试永不覆盖 critical（避免把一次 BLOCK 刷成绿，也不重复烧 token），退出码 3（key 缺失）不重试
+- **判定不看退出码**：fail-closed 下执行异常实测为 2（运维手册旧文写的 1 是 0.9.0 之前的观测），因此以 `--json` 的 `degraded` / `verdict` 为准；job `timeout-minutes` 30 → 40 容纳 3 次尝试，`pip install` 拆成独立步骤避免被重试重复执行
+
+**手机端（<768）体验修复**：聊天页此前只在桌面浏览器上验收过，手机上存在一批"能用但难用"的问题
+- **iOS 聚焦输入框整页放大**：`font-size < 16px` 的输入框在 Safari 获得焦点时会被整页放大且失焦不还原（聊天输入框 14px、搜索框 13px）。手机媒体查询把 `input/textarea/select` 统一提到 16px；`UiInput` 包装层补 `min-w-0`，否则放大后的固有宽度会把「搜索框 + 新建按钮」撑出容器（320px 下右侧按钮被截掉）
+- **刘海屏 / 手势条遮挡顶栏与输入区**：viewport 补 `viewport-fit=cover` 与 `interactive-widget=resizes-content`，新增 `--mc-safe-*` 令牌（取 `env(safe-area-inset-*)`）并在 `body` 统一内边距；对话框、抽屉、轻提示、转发选择、上传浮层这些 `position: fixed` 浮层自己引用令牌。`html/body/#app`、对话框、抽屉、全屏播放器的高度补 `100dvh`，不再被地址栏伸缩顶住
+- **手机上根本打不开详情面板**：<lg 布局把详情面板强制收起（只剩抽屉形态），但入口按钮的显示条件是「已是抽屉形态」，默认配置下点不开群成员 / 群设置。改为窄屏一律显示入口，点击时先切抽屉形态再展开（`openDetailPane`）；抽屉右上角新增显式关闭按钮（手机没有 Esc）
+- **会话头的通话 / 详情按钮压住群名**：三个绝对定位浮层按钮改为 `MessagePane` 的 `#actions` 插槽，参与头部弹性布局，长群名由自己的省略号截断；顺带修掉「详情面板常驻时按钮浮到详情栏上」。手机端收成 28px 方形按钮 + 2px 间距，320px 屏标题仍有 84px
+- **单栏模式下的留白与截断**：<768 会话列表栏改为 `flex: 1 1 auto`（原先固定 300px，390px 屏右侧空一条底纹、320px 屏截掉右半边）；未选中会话时主区整个隐藏（只隐子元素会留十几像素窄条）；被隐藏面板的拖拽分隔条（6px）一起隐藏，不再留下拖不动的空白
+- **320px 输入区工具压住「发送」**：6 个工具 + 发送在 320px 宽下溢出重叠，工具行改为可横向滚动（隐藏滚动条）并在 <480 收窄间距，390px 及以上无需滚动
+- **断点 768 / 767 不一致**：`MessagePane`、`MessageComposer` 的 `max-width: 768px` 改为 `767px`，与 `ChatLayout` 的 `<768` 互补，第 768px 不再出现「返回按钮显示但仍双栏」
+- **其它手机端调整**：图标栏 56 → 48px（新令牌 `--mc-rail-w`，抽屉 `left` 偏移同源）、消息头高 56 → 52px 且左右留白 20 → 12px、消息列表留白 20 → 12px、返回按钮触摸目标 28 → 40px、空态卡片内距收一档
 
 ---
 

@@ -2,7 +2,7 @@ import { reactive, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { agentApi, type AgentCreateInput, type AgentUpdateInput } from '@/core/network/endpoints'
-import type { AgentPreset } from '@/core/agentPreset'
+import type { AgentPreset } from '@/optional/agent/preset'
 import type { Agent, AgentAudit, AgentBrief } from '@/types/proto'
 
 /**

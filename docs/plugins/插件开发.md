@@ -90,6 +90,11 @@ function __mcActivate(api: McApi): void {
 - `ui:actions` 的右键菜单回调如果没有 `message:read`，只拿到消息元信息（`id/convId/senderId/msgType/createdAt/isRecalled`），拿不到正文；
 - `message:action` 只投递给注册了该动作的插件，不广播。
 
+> **权限在插件管理抽屉里按能力分组展示**：读取数据 / 发送与写入 / 界面 / 网络与存储四组，
+> 高风险权限（`message:send`、`conv:write`、`ui:host`、`file:upload`、`net`、`ai`）用 warning 色标出，
+> 安装与升级确认弹窗里同样按组分行并加「（高风险）」后缀。分组只是把同一份 manifest 讲清楚，
+> **既不放宽也不收紧白名单**——判定仍在服务端 `ValidPermissions` 与前端 `API_PERMISSION` 表。
+>
 > **依赖裸 `fetch` 的插件已失效，必须改用 `mc.request`。**
 > 仓库注入的 SDK 对象名是 `api`，所以代码里写 `api.request(url, opts)`（`McApi` 类型）；`mc.request` 指的就是这个方法。
 > 原因：沙箱 iframe 没有 `allow-same-origin`，origin 是 opaque（`Origin: null`），目标站点的 CORS 通常不放行；同时 CSP `connect-src` 只允许 `allowedHosts`，未声明时是 `'none'`。

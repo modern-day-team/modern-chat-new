@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decodeAgentEnvelope, encodeAgentEnvelope } from './envelope'
+import { decodeAgentEnvelope, encodeAgentEnvelope } from './agentEnvelope'
 
 describe('agent envelope', () => {
   it('round-trips agent text and metadata', () => {

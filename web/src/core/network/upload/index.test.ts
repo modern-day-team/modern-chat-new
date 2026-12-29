@@ -12,7 +12,7 @@ vi.mock('@/stores/site', () => ({
   useSiteStore: () => ({ config: { uploadRelayFallback: false } }),
 }))
 
-import { UploadNetworkError, postToPresigned, withUploadRetry } from './uploadWithProgress'
+import { UploadNetworkError, postToPresigned, withUploadRetry } from './index'
 
 /** 最小 XHR 替身：可脚本化触发 onerror（网络层失败）或 onload（服务端应答）。 */
 class FakeXHR {

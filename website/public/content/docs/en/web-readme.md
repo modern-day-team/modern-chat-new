@@ -27,17 +27,19 @@ npm run format     # prettier for src/
 src/
 ├── main.ts                 # app assembly: pinia / i18n / router
 ├── App.vue                 # root: RouterView + global styles + unread badge
-├── core/
+├── core/                   # kernel: sync-importable, no third-party crypto and no browser-only APIs
 │   ├── network/            # network layer (single outbound; business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token/session
-│   │   ├── endpoints.ts    # domain API registry: auth/user/friend/conv/sticker/media/favorite/search/
-│   │   │                   #   moderation/push/invite/plugin/admin/system/e2ee/agent…
+│   │   ├── upload/         # upload layer: task / xhr / retry / presign / env / tracked
+│   │   ├── endpoints/      # domain API registry: auth/user/conv/media/favorite/search/plugin/admin/e2ee/agent…
 │   │   ├── ws.ts           # WS transport kernel (connect/heartbeat/full-jitter reconnect/graceful 1001)
 │   │   └── safeRedirect.ts # in-site redirect whitelist
-│   ├── crypto/             # E2EE: X25519 identity, conversation key wrapping, AES-GCM envelope, passphrase backup
-│   ├── ondevice/           # on-device Agent: encrypted envelope & built-in browser model adapter
-│   └── agentPreset.ts      # Agent market deep-link parsing
-├── api/uploadWithProgress.ts # XHR helper with upload progress
+│   ├── codec/bytes.ts      # base64url / UTF-8 / byte concat (zero dependencies)
+│   ├── message/            # envelope (enc1./enc2. detection) + agentEnvelope (on-device Agent JSON)
+│   └── storage/idb.ts      # IndexedDB opener
+├── optional/               # optional layer: dynamic import() only, never in the main bundle
+│   ├── e2ee/               # X25519 identity, conversation key wrapping, AES-GCM envelope (noble split out)
+│   └── agent/              # ondevice/ (built-in browser model adapter) + preset.ts (market deep link)
 ├── i18n/                   # index.ts / zh-CN.ts / en-US.ts / errors.ts (Chinese errors → English)
 ├── features/               # module boundaries (chat / contacts / settings, each has README)
 ├── stores/

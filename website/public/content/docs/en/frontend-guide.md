@@ -33,17 +33,19 @@ Design principle: **keep the kernel thin**. Accounts / friends / conversations /
 web/src/
 ├── main.ts                 # App assembly: pinia / i18n / router; no component-library plugin registration (see §7)
 ├── App.vue                 # Root: RouterView + global styles + unread badge
-├── core/
+├── core/                   # kernel: sync-importable, no third-party crypto and no browser-only APIs
 │   ├── network/            # single outbound network layer (business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token
-│   │   ├── uploadWithProgress.ts # XHR upload helper with progress / cancel / retry
+│   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / tracked
 │   │   ├── endpoints/      # REST use-case registry split by domain: types.ts holds types, index.ts is the barrel
 │   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/handshake stats
 │   │   └── safeRedirect.ts # in-site redirect whitelist
-│   ├── crypto/             # E2EE: X25519 identity, conversation key wrapping, AES-GCM envelope, passphrase backup
-│   ├── ondevice/           # on-device Agent: encrypted envelope and built-in browser model adapter
-│   ├── agentPreset.ts      # Agent market deep-link parsing
+│   ├── codec/bytes.ts      # base64url / UTF-8 / byte concat (zero dependencies)
+│   ├── message/            # envelope (enc1./enc2. detection) + agentEnvelope (on-device Agent JSON codec)
 │   └── storage/idb.ts      # IndexedDB opener shared by message/upload/poster caches (keys stay isolated)
+├── optional/               # optional layer: dynamic import() only, never in the main bundle
+│   ├── e2ee/               # X25519 identity, conversation key wrapping, AES-GCM envelope (noble split out)
+│   └── agent/              # ondevice/ (built-in browser model adapter) + preset.ts (market deep link)
 ├── features/               # business modules (each has README boundary rules: chat / contacts / settings)
 ├── stores/                 # Pinia (see §3): auth / ws / conversations / friends / favorites / e2ee / agents / badge /
 │                           # plugins / layout / site / prefs
@@ -60,7 +62,7 @@ web/src/
 │   └── useAppI18n.ts       # t / te (error message mapping)
 ├── components/
 │   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane / MessageRow /
-│   │                       # MessageComposer / DetailPanel / PluginDrawer / FavoriteDrawer / NotificationDrawer /
+│   │                       # MessageComposer / DetailPanel / PluginDrawer (+ pluginDeps / pluginSettings pure logic) / FavoriteDrawer / NotificationDrawer /
 │   │                       # AnnouncementDialog / VoiceMessage / VideoPlayer / MergeForwardCard / ProfileCard /
 │   │                       # AddFriendDialog / UploadProgressStack / E2EEPanel / AgentManagerDialog / AgentApprovalDialog
 │   ├── common/             # AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer /
@@ -83,10 +85,29 @@ web/src/
 ```
 views / features/*        business layer: only calls stores and endpoints use cases; never builds URLs or bare-fetches
 stores / composables      state & composition layer: state machines, side-effect orchestration; cross-module abilities exposed via stores
-core/network              network layer: REST transport (http), use-case registry (endpoints), WS transport kernel (ws)
+core/                     kernel: sync-importable, no third-party crypto libs and no browser-only APIs
+optional/                 optional layer: dynamic import() only, downloaded on demand
 components/ui             shared widget layer: tokenized styles
 components/declarative    plugin declarative-UI renderer (kernel)
 ```
+
+**Kernel / optional-layer split (`core/` ↔ `optional/`)**
+
+The kernel should stay thin, but that does not mean pushing everything into `optional/` — the dividing line is *sync availability*:
+
+| Criterion | Home |
+|---|---|
+| Must be judged synchronously while rendering (cipher prefix, Agent envelope JSON) | `core/` |
+| Zero-dependency pure helpers (base64url / UTF-8 / byte concat) | `core/` |
+| Transport, contracts, error normalization | `core/` |
+| Third-party crypto (noble curves), Web Crypto encryption | `optional/e2ee/` |
+| Browser-only APIs (`window.ai` / `LanguageModel`) | `optional/agent/` |
+
+Rules and gate:
+
+- **`core/` must not statically import `optional/`**; `optional/` may depend on `core/` (the direction only ever points inward). `import type` and dynamic `import()` are allowed; test files are exempt.
+- Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job. `core/` has no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
+- Result today: the noble curves ship as their own chunk (`ed25519-*.js`) and the on-device Agent implementation as another (`agent-*.js`); neither appears in the main entry's chunk list.
 
 - **Single network outlet**: REST goes through `http()` in `core/network/http` (Bearer injection, error normalization, 401 clears token); every endpoint is registered in the typed use-case registry `core/network/endpoints`; the WS transport (connect / heartbeat / exponential-backoff reconnect / handshake-failure stats) lives in `WsChannel` in `core/network/ws`, business-free. The business WS state machine (online set, offline banner, kicked sign-out, session probe) stays in `stores/ws.ts` and drives the channel through callbacks — dependencies always point `business → core`.
 - **Business modules don't invade each other**: `features/{chat,contacts,settings}` each carry a README (ownership list + boundary rules + known coupling). Modules may reach each other only through shared layers (stores / core/ / components/ui / endpoint use cases); navigation between modules uses the router and events, never direct mutation of another module's component state. New files land directly in `features/<module>/`; existing files migrate per the README lists. Known coupling (ConvSidebar carries both conversations and contacts; DetailPanel inlines friend actions) is listed in each README — isolation requires designing the inter-module interfaces before moving files.
@@ -258,7 +279,8 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 - **Send pipeline**: all `image` / `audio` / `sticker` / `file` / `video` uploads first request `/api/upload/presign`, then PUT directly to object storage (`withCredentials=false` to avoid CORS credential preflight failures) and use the returned `publicUrl` (the configured CDN domain); multipart is only the fallback. The upload card reads XHR `upload.onprogress` to show live bytes/percent. → `convStore.sendMedia(convId, 'image'|'audio'|'sticker'|'video', url)` → the WS `chat` frame carries only the URL.
 - **Images**: after picking, compress via canvas (max edge 1600, webp q0.82); skip compression below 300 KB, keep the original if compression makes it larger, fall back to the original on failure. Click opens a lightbox, `Esc` closes it.
-- **Audio**: recorded with `MediaRecorder`, **click to start / click again to stop** (press-and-hold conflicts with scrolling on mobile), 60s limit, recordings <1s discarded. The bubble width follows duration, the progress bar uses `scaleX` (no layout), and only one clip plays at a time; webm's `duration=Infinity` is resolved by seeking to force the real value.
+- **Audio**: recorded with `MediaRecorder`, **click to start / click again to stop** (press-and-hold conflicts with scrolling on mobile), 60s limit, recordings <1s discarded. The bubble width follows duration (148–236 px), the waveform is 24 peak bars, and only one clip plays at a time; webm's `duration=Infinity` is resolved by seeking to force the real value.
+- **Voice waveform and drag-to-seek**: the waveform area is `.mc-voice__wave` with `role="slider"`, and bar heights come from the peak percentages in `voiceWaveform.ts` (silent segments keep a 12% floor). It is **never decoded eagerly** — before the first click only equal-height placeholder bars are rendered (zero requests); the first play or first drag does `fetch` → `decodeAudioData` → per-bucket absolute peak, normalised to 0–100, and closes the AudioContext immediately. Peaks are cached per URL in localStorage (`mc_voice_waveform`, max 200 entries) so re-entering a conversation shows the real waveform with no request. Dragging uses `pointerdown/move/up` (listeners on window so the pointer can leave the bubble; `touch-action: none` stops the page from hijacking the gesture), pauses on press and resumes on release only if it was playing. Keyboard: `←/→` (and `↑/↓`) ±1s, `Home/End` for start/end. Decode failure or a missing `AudioContext` only degrades to placeholder bars; playback is unaffected.
 - **Video**: the "video" button in the input area picks a local file (`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`); the frontend first checks size against `site.maxVideoMB`, then `upload(kind=video)`; **no frontend transcoding** (browser transcoding needs WASM and blocks the main thread for a long time — far less value than image compression). The bubble uses the `LazyVideo` custom player and **does not use a native `<video controls>`** (native control chrome cannot be styled and Chrome overlays its "download this media" button): no `src` is bound before the first click (zero pre-requests, only a placeholder play button), then it loads and plays automatically; the control bar has play/pause, a draggable progress bar, current/total duration, mute and fullscreen, shows on hover and auto-hides while playing, supports Space/←→/↑↓/m/f shortcuts, and pauses other media when it starts. The container stays fixed at `16:9` (`object-fit: contain`, portrait videos get black bars) — `DynamicScroller` relies on measured height, so expanding only after metadata arrives would make the list jump.
 - **Rendering**: `MessageRow` branches on `msgType` (`image` → image + lightbox; `audio` → `VoiceMessage`; `video` → `LazyVideo` custom player; `sticker` → sticker; `chatcard` → summary card + detail drawer). Video right-click goes through the generic message menu (no "view full image / save image" specific entries).
 - **Images**: bubbles use `content` directly (the main image). The browser already compresses to max edge 1600 / webp q0.82 before upload and the server no longer derives `_t.jpg` thumbnails, so bubble, lightbox, save and download share one file — no 404 fallback path is needed. Emoji stickers skip thumbnails as well.
@@ -323,6 +345,22 @@ These two modules are the **only** allowed entry points; new pages must not re-i
 - **`format.ts`**: `formatHm` (HH:mm), `formatMonthDay` (M/D), `formatMonthDayHm` (M/D HH:mm), `formatFullHm` (YYYY/M/D HH:mm), `formatYmd`, `formatLocaleDateTime` (admin tables — `—` for empty, raw text for unparsable input), `formatDateLabel` (message date separators; the today/yesterday labels are passed in by the caller so i18n stays in charge), `formatDuration` (mm:ss) and `dayOffset` (0=today / 1=yesterday / -1=older). All of them accept an ISO string, a timestamp or a `Date`, and return an empty string instead of `Invalid Date`. Before this batch the same `padStart` snippet was duplicated in 10 places and `toLocaleString` in 3, so a format change was easy to miss.
 - **`clipboard.ts`**: `copyText(text): Promise<boolean>`. `navigator.clipboard` only exists in a secure context (https / localhost) and is `undefined` on plain `http://` intranets — six call sites called it directly and only the message bubble had an `execCommand` fallback, so every other "Copy" button failed there. The helper now tries the async API first and falls back to `document.execCommand('copy')` (temporary textarea, cleaned up afterwards); callers only branch on the boolean result.
 - **Avatar fallback colours** live in `config/avatar.ts` (`AVATAR_FALLBACK_COLOR` brand blue / `GROUP_AVATAR_COLOR` group green) instead of being scattered across component templates.
+
+---
+
+### 8.9 Mobile & Safe Areas (<768)
+
+A set of rules that regress easily on phones; follow them whenever the chat page is touched:
+
+- **One source of truth for breakpoints**: 480 / 768 / 1024 / 1280 (`assets/grid.css` + `ui-design.md` §3.6). Write media queries as **`(max-width: 767px)` / `(min-width: 768px)`** (complementary, no 1px gap). **Never `max-width: 768px`** — at exactly 768px the back button shows while both columns are still laid out, which is neither layout. When JS needs the same breakpoint use `composables/useMediaQuery.ts` instead of duplicating the number
+- **Safe areas**: `index.html` sets `viewport-fit=cover` + `interactive-widget=resizes-content`; `main.css` defines `--mc-safe-top/right/bottom/left` from `env(safe-area-inset-*, 0px)` and applies them once on `body`, so the header, composer and drawers stay clear of the notch and home indicator. **`position: fixed` overlays do not inherit that body padding** (`UiDialog` / `UiDrawer` / `UiMessageHost` / forward picker / upload stack) — new full-screen overlays must reference the tokens themselves (`padding: max(24px, var(--mc-safe-top)) …` or `padding-bottom: var(--mc-safe-bottom)`)
+- **Use `dvh` for viewport height**: `html/body/#app` carry both `height: 100%` and `height: 100dvh` (older browsers ignore the latter); same for dialogs, drawers and the fullscreen video player. On phones `100vh` is the height *after* the URL bar hides, so the composer ends up behind it
+- **Form controls need `font-size >= 16px`**: iOS Safari zooms the whole page when a smaller control gets focus and never zooms back. The mobile media query in `main.css` raises `input/textarea/select` to 16px — the selector deliberately carries two `:not([type=…])` to reach specificity (0,2,1) and beat UnoCSS `text-[13px]` (0,1,0); the composer textarea has its own rule. Input wrappers need `min-w-0` as well, otherwise the enlarged intrinsic width blows out flex rows such as “search field + button”
+- **Single-column mutual exclusion**: below 768px `ChatLayout` uses the `has-conv` class to show either the list or the message pane. The list must be `flex: 1 1 auto; width: auto` (it is otherwise fixed to 300px via `--mc-w-conv`, which leaves a bare strip on 390px screens and clips its right half on 320px ones); with `not(.has-conv)` the whole main column is `display: none` — hiding only its children leaves a dozen-pixel sliver
+- **Hide the resizer together with its pane**: when the group pane collapses (<1024) or the conversation pane does (<768), the matching `PaneResizer` (`.mc-resizer--group` / `.mc-resizer--conv`) must be `display: none` too, otherwise a dead 6px drag handle stays on screen
+- **Rail width is a token**: `--mc-rail-w` is 56px on desktop and 48px below 768px; `AppRail` width and the drawer's `left` offset both read it — do not hardcode it
+- **Header actions go through a slot, not a floating overlay**: the call / detail entries at the top right of a conversation render through `MessagePane`'s `#actions` slot and take part in the flex layout (the title truncates first). Historically they were three absolutely positioned buttons (`right: 90/52/14px`) that ran over long group names and, with a docked detail pane, floated above the detail column — do not reintroduce that
+- **Narrow screens must expose the detail entry**: below `lg` the detail pane is force-collapsed and only exists as a drawer; with `panes.detail.drawer === false`, `layout.open('detail')` returns early (tapping does nothing). `ChatLayout.openDetailPane()` calls `setDrawer('detail', true)` first, and the entry is shown when `drawer || narrow`. The drawer also gets an explicit close button (there is no Esc on a phone)
 
 ---
 
@@ -432,7 +470,7 @@ The three zones of the chat page (group pane / conversation list / detail panel)
 
 Media travels as URLs over HTTP Range, never through WS (64 KB frames carry URLs only). `/uploads` uses the stdlib `FileServer` for Range/206, with `private, max-age=31536000, immutable` caching and an ETag derived from mtime+size. Uploads are already streaming (`MultipartReader` → `SaveStream` → atomic rename), with no whole-file `io.ReadAll`.
 
-Audio uses `preload="none"` and binds `src` only on first click — history voice messages issue zero metadata requests. Durations are cached per URL in localStorage (max 200 entries) so bubbles don't jump from 96 px, and the webm `Infinity` seek hack remains. Video uses a `LazyVideo` cover (click to load + autoplay) with a fixed 16:9 placeholder; merged-forward media also uses `preload="none"`. Images/stickers show a skeleton container then fade in on decode (opacity only, no reflow). The @-mention member warm-up runs in `requestIdleCallback` so it doesn't compete with first-screen media.
+Audio uses `preload="none"` and binds `src` only on first click — history voice messages issue zero metadata requests (waveforms likewise decode only on first play/drag). Durations and waveform peaks are cached per URL in localStorage (max 200 entries each, both on the shared bounded cache in `core/storage/boundedCache.ts`: writes refresh recency, the oldest entry is evicted past the cap, and corrupt JSON / private mode / quota errors degrade silently) so bubbles don't jump, and the webm `Infinity` seek hack remains. Video uses a `LazyVideo` cover (click to load + autoplay) with a fixed 16:9 placeholder; merged-forward media also uses `preload="none"`. Images/stickers show a skeleton container then fade in on decode (opacity only, no reflow). The @-mention member warm-up runs in `requestIdleCallback` so it doesn't compete with first-screen media.
 
 Not done (poor benefit/risk): server-side video transcoding/multi-bitrate, image thumbnail tiers (the `_t.jpg` derivation was deliberately removed), and content-hash instant upload — all require storage/protocol changes and are separate work items.
 
@@ -469,7 +507,7 @@ Register-form email/invite fields still appear with the site config, but switchi
 #### 14.3.2 On-device Agent (P4)
 
 - **Model backend (confirmed 2026-12-15)**: the browser's built-in AI is the default; no WebGPU/WASM weights are bundled, and a deterministic echo is used when unavailable.
-- `core/ondevice/envelope.ts` defines the pre-encryption Agent envelope `{v:1,kind:"agent",agent,text}`; `core/ondevice/agent.ts` prefers the browser's built-in AI (`window.ai.languageModel` / `LanguageModel`) and falls back to a deterministic echo, always without network requests.
+- `core/message/agentEnvelope.ts` defines the pre-encryption Agent envelope `{v:1,kind:"agent",agent,text}`; `optional/agent/ondevice/agent.ts` prefers the browser's built-in AI (`window.ai.languageModel` / `LanguageModel`) and falls back to a deterministic echo, always without network requests.
 - `stores/conversations.ts` `sendAgentLocal`: sends the prompt as a normal E2EE message first, then decrypts local history, generates the reply, wraps it in the envelope, encrypts via `wireContent` and sends it as a normal `chat`; `pushAgentEnvelope`'s optimistic message carries `senderKind='agent'` and sender snapshots, preserved when the server echoes ciphertext.
 - All decrypt paths go through `applyPlainToMessage`: an envelope sets `senderKind/senderAgentName/senderAgentAvatarColor`, otherwise plain text. `MessageRow`'s `mine` is false for Agent bubbles so they render on the left.
 - **Zero-plaintext guard**: `pushAgentEnvelope` requires `isCipher(wire)` before sending; on failure it marks the message failed and sends no frame. The backend integration test `TestE2EEAgentEnvelopeStoresOnlyCiphertext` asserts no plaintext in DB, search or preview.
@@ -477,6 +515,6 @@ Register-form email/invite fields still appear with the site config, but switchi
 
 #### 14.3.3 Agent market deep link (P5)
 
-- `core/agentPreset.ts` parses `/app/chat?agent-name=&agent-prompt=` and clamps to server limits; `ChatLayout` consumes it on mount and query changes, calls `agents.openManager(preset)` and strips the query.
+- `optional/agent/preset.ts` parses `/app/chat?agent-name=&agent-prompt=` and clamps to server limits; `ChatLayout` consumes it on mount and query changes, calls `agents.openManager(preset)` and strips the query.
 - `managerOpen/managerPreset` in `stores/agents.ts` are shared state; `AgentManagerDialog` in `MessageComposer` reads them, prefills name/system prompt but never auto-creates — the user clicks Create to persist and bind to the current conversation.
 - Market data lives in `plugins/agents.json`, synced to `website/public/content/plugins/agents.json` by `scripts/sync-plugins.mjs`; `index.json` stays plugins-only. `PluginsView` fetches both files, renders the Agent section and generates the deep link. The link carries metadata only, never code.

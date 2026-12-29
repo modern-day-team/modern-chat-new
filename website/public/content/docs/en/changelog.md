@@ -8,6 +8,53 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+**Voice message waveform and drag-to-seek** — voice bubbles swap the thin progress line for a 24-bar peak waveform you can click, drag and step through with the keyboard
+- **Lazy decoding**: history voice messages still use `preload="none"`; before the first click only equal-height placeholder bars are drawn and no request is made. The first play or first drag does `fetch` → `decodeAudioData` → peak extraction and closes the `AudioContext` right away
+- **Waveform cache**: peaks are cached per audio URL (max 200 entries) in localStorage, so re-entering a conversation renders the real waveform on first paint with no extra request; a corrupt cache or undecodable audio silently falls back to placeholder bars without affecting playback
+- **Drag to seek**: the waveform area is a `role="slider"`; clicking or dragging jumps playback, dragging pauses and releasing resumes only if it was playing, and the pointer keeps tracking outside the bubble (listeners on window, `touch-action: none` on touch devices)
+- **Keyboard accessible**: `←/→` (and `↑/↓`) ±1s, `Home/End` for start/end, with `aria-valuemin/valuemax/valuenow/valuetext`
+- **Logic extracted**: peak extraction / resampling / caching live in `web/src/components/chat/voiceWaveform.ts` (with tests) and `VoiceMessage.vue` only renders and handles interaction; bubble width now runs 148–236 px (was 96–220 px) to make room for the waveform
+
+**More usable “plugin settings” in the plugin manager drawer** — permissions, dependencies and the list used to be flat chips, which became both unfindable and unreadable once a few plugins were installed
+- **Permission grouping and risk flags**: permissions are grouped by capability (data reading / sending & writing / interface / network & storage), in the drawer and in the install/update confirmation dialog; `message:send`, `conv:write`, `ui:host`, `file:upload`, `net` and `ai` are flagged high risk. All 15 permission labels now exist in both languages (previously `ui:actions`, `conv:read`, `conv:write`, `ui:host`, `file:upload`, `ui:page`, `data` and `ai` rendered as raw ids)
+- **Search and status filter**: search by name / description / permission / domain / dependency, with counted “All / Enabled / Disabled / Needs attention” filters; the empty state distinguishes “no plugins installed” from “nothing matched the filter”
+- **Clickable dependency chips**: coloured by readiness (missing / version mismatch / not enabled are danger) and a click clears the filter, scrolls to the required plugin and highlights it briefly
+- **Reverse dependencies before uninstalling**: the confirmation dialog lists plugins that depend on the target (and whether they are running), so removing a foundation no longer breaks other plugins at next start
+- **Logic extracted**: grouping / filtering / reverse dependencies live in `web/src/components/chat/pluginSettings.ts` (with tests) as in `pluginDeps.ts`; the component only renders and no permission decision changed
+
+**Website docs reader: on-page contents / heading anchors / code copy / sidebar filter** — the ops manual and API spec run into thousands of lines, so Ctrl+F was the only way around, and the 24 sidebar links did not fit one screen either
+
+- **On-page contents**: built from `h2` / `h3` once the body renders, pinned on the right at ≥1360px and highlighted while scrolling; narrower screens collapse it into a `<details>` drawer with its own scrolling; when no heading sits in the trigger band the previous item stays active, so the highlight does not vanish at the end of a long section
+- **Heading anchors**: stable ids for `h2` / `h3` (Chinese characters kept, punctuation folded to `-`, duplicates get a suffix), shown only on hover or keyboard focus, so a link to a specific section is shareable; opening a doc with a hash re-scrolls after the async body lands (the router's `scrollBehavior` runs before the content exists)
+- **Code copy**: a “Copy code” button on every code block, with the result mirrored into a `role="status"` region for screen readers and always visible on touch devices
+- **Sidebar filter**: filters by title, description or file name as you type, hides empty groups entirely and shows a hint when nothing matches
+- **Two layout bugs fixed along the way**: `.doc` used the `padding` shorthand, which wiped the container's inline gutter so body text and headings hugged the screen edge (most visible on narrow screens); the sidebar was taller than a viewport, so once sticky its last entries could never be reached (it now scrolls on its own)
+
+- **Rust enters the stack: the first pilot is a Rust + Wasmtime build of agentd (`agentd/`)**: the Agent tool sandbox gains a Rust implementation whose process boundary and HTTP contract match `server/cmd/agentd` item for item (`/healthz`, `/metrics`, `/v1/execute`, constant-time Bearer auth, the same three metrics, the same `AGENTD_*` variables and defaults), so the main service switches — and rolls back — with zero changes (point `AGENTD_ADDR` at it). The execution surface follows Wasmtime idioms: modules are cached in-process by `mtime` + length and warmed up at startup (replacing a module no longer needs a restart), timeouts use epoch interruption (100 ms granularity), the memory cap uses `StoreLimits`, `proc_exit(0)` counts as success, and a failed compile drops the cache instead of serving the old version; `tiny_http` with one thread per request reproduces "no HTTP concurrency cap + 8-slot gate + busy after 1s in queue". Ships 27 unit/end-to-end tests (HTTP contract and auth, real WASI echo, the three output-cap shapes, `proc_exit` semantics, epoch timeout interruption, a broken module replaced by a good one) and its own CI job; the pilot is excluded from version checks and the release package — see `agentd/README.md`
+
+### Fixed
+
+**agentd (Rust pilot): the output cap was misreported as "execution failed", and shutdown cut running tools off**
+- **Output-cap check was broken**: the stdout pipe was one byte larger than the cap, so the last chunk of a chunked write got rejected wholesale and the buffer stopped exactly at the cap — "output exceeds limit" came out as "tool execution failed". The pipe is now cap + 64 KiB and both "pipe full + execution error" and "contents above cap" map to the output cap, matching the Go build's `cappedWriter` semantics (new `tools/fill-wasi` covers exact / slightly over / pipe-full)
+- **Gate slot leak**: concurrency slots are returned by an RAII permit (`GatePermit`), so a panic on the execution path can no longer hold a slot forever
+- **Shutdown cut off running tools**: on SIGTERM/SIGINT the process stops accepting requests, waits for in-flight executions (budget + 10 s) and then exits, instead of turning the call the main service is waiting on into "agentd request failed" (matching the Go build's `srv.Shutdown`)
+- **Thread pile-up**: the in-flight cap (256) is now enforced in the accept loop instead of after the thread is created, so slow clients cannot stack OS threads
+
+### Performance
+
+**Server request-plane fixed overhead: zero-boxing log attributes, lock-free metric counters** — the middleware chain does not scale with traffic volume, but every request pays it
+- **Logger drops the `[]any` boxing**: `attrs := []any{...}` plus `append([]any{"request_id", id}, attrs...)` allocated two slices per request and boxed numbers; replaced by a stack `[10]slog.Attr` with `LogAttrs`, keeping fields and order byte-identical (4.9–5.3 µs / 656 B / 3 allocs → 2.8–3.1 µs / 80 B / 1 alloc, about 1.6–1.75x)
+- **Metric counter tables move to `sync.Map`**: `ObserveHTTP` / `ObserveHTTPLatency` each took an `RWMutex.RLock` per request and contended with `/api/metrics` rendering; the read path is now lock-free and `insertMu` only guards first-series creation, keeping the 512-series cap and dropped semantics (about 1.4x at 4 cores in parallel)
+- Full chain (empty handler + complete middleware chain): 29 allocs / 1738 B → 24 allocs / 1498 B; new `BenchmarkPlaneFull` plus two A/B benchmarks serve as regression guards
+- **Tried and reverted**: batching the RequestID random bytes (a shared buffer + mutex was 3.4x slower than per-request `crypto/rand.Read` at 8 cores; `sync.Pool` chunks were only 1.2x single-core and a wash at 4 cores). Since Go 1.24 `crypto/rand` is an in-process DRBG, so it stays as is and only a concurrency-uniqueness case was added
+
+**agentd (Rust pilot): WASI linker and `InstancePre` reuse, one compile per concurrent cold start**
+- The 40+ WASI function definitions are built once per process instead of being registered on every execution, and the module cache holds an `InstancePre` (compile + import linking), so execution only instantiates
+- One compile lock per tool: 8 concurrent first calls went from "each compiles its own copy" to "one compile, the rest hit the cache"
+- Measured locally in release (Windows/MinGW): single echo call 241 µs → 187 µs, 8-way throughput 7.0k → 8.9k calls/s, 8-way cold start 155 ms → 54 ms
+
 ### Refactored
 
 **Naive UI removed from the web app; the UI layer is fully in-house**: UI controls used to live in two worlds — the in-house `components/ui/Ui*` set and the remaining Naive UI pieces (forms, tables, declarative nodes) — and the latter needed `naiveTheme.ts` to hand-align with `--td-*` tokens, so token changes never propagated
@@ -15,6 +62,32 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Login/register/forgot password**: forms now use a native `<form>` plus the new `UiFormField` (a field shell that only renders the control and the error line) with an in-house `validators` map matching the old rules (validate one field on blur, all on submit, clear resolved errors as values change); `UiInput` gained a `blur` event
 - **Admin tables**: new `UiTable` (native table + generic SFC, keeping the `colKey`/`title`/`width`/named-slot/`row-click`/`#empty` contract) and `UiPagination` (first and last page always visible, one neighbour each side, at most 7 cells); the five user/plugin/server-plugin/audit/group tables needed no template rewrite
 - **Removed**: the `naive-ui` dependency (21 transitive packages), `NaiveConfig.vue`, `naiveTheme.ts` and `NaiveTable.vue`; the admin `AdminView` chunk drops from **154.6 to 24.4 KB gzip**, total output gzip **503.8 → 377.5 KB**
+
+**Kernel slimming: E2EE and the on-device Agent moved down to an optional layer (`web/src/optional/`)** — the design doc has always said "keep the kernel thin", yet both implementations sat next to `http.ts` under `core/`, accounting for 18% of kernel code
+- **Moved down**: `core/crypto` → `optional/e2ee`, `core/ondevice` → `optional/agent/ondevice`, `core/agentPreset.ts` → `optional/agent/preset.ts`; `runOnDeviceAgent` and `readAgentPresetQuery` became dynamic imports, so the on-device Agent no longer reaches the main bundle (`agent-*.js` is its own chunk)
+- **Moved up**: cipher-prefix detection → `core/message/envelope.ts` (rendering needs it synchronously and it carries no crypto primitives), Agent envelope JSON → `core/message/agentEnvelope.ts`, base64url/UTF-8 → `core/codec/bytes.ts` (zero dependencies)
+- **Gate**: new `scripts/check-layers.mjs` wired into CI forbids `core/` from statically importing `optional/`; `import type` and dynamic imports stay allowed, and exceptions are registered in `ALLOW` with a stated reason
+
+**Two oversized modules split up** — no behaviour change, only separated responsibilities and explicit module boundaries
+- **Upload layer**: `core/network/uploadWithProgress.ts` (646 lines) → six modules under `core/network/upload/` (task / xhr / retry / presign / env / tracked) plus a barrel, removing the "file name equals exported function name" ambiguity
+- **Conversation store**: `stores/conversations.ts` (2241 → 2069 lines) gave up `conversations/indexing.ts` (hot-path indexes plus the IndexedDB cache queue), `conversations/drafts.ts` (debounced drafts and composer state) and `conversations/members.ts` (member cache); send / frame handling / Agent streaming (~1400 lines) stay put until frame-handling regression tests exist
+
+### Fixed
+
+**AI PR review no longer goes red on a single network blip**: Gatekeeper 0.9.x is single-endpoint and single-key, so an occasional `token.sensenova.cn` connect failure from a GitHub runner (`APITimeoutError` / `ConnectTimeout`) made `--fail-closed` fail the whole gate, leaving the PR stuck on "review failed" until a human re-ran it (PR #230 in 2026-12, and repeatedly across the `feat/server-plugin-db-read` branch chain)
+- **Preflight**: probe `${GATEKEEPER_LLM_BASE_URL}/models` with `curl` up to 5 times (10s timeout each); `000` means unreachable, 401/404 count as reachable. Unreachable fails fail-closed immediately instead of burning 7 minutes on a doomed review
+- **Bounded retry**: retry only on "execution error / no verdict in `--json`", at most 3 attempts with 45s → 90s backoff. Once a real verdict exists it is used as-is — a retry can never flip a BLOCK to green and never burns tokens twice; exit code 3 (missing key) is not retried
+- **Decisions come from `--json`, not exit codes**: execution errors under `--fail-closed` actually exit 2 (the 1 in the ops manual predates 0.9.0), so `degraded` / `verdict` drive the retry decision; the job `timeout-minutes` moved 30 → 40 to fit 3 attempts and `pip install` became its own step so retries do not re-install
+
+**Mobile (<768) usability pass on the chat page** — the chat page had only ever been accepted on desktop browsers, so phones had a set of "works but feels broken" issues
+- **iOS zoomed the whole page when an input gained focus**: Safari magnifies the page for controls below 16px and never zooms back (composer 14px, search box 13px). The mobile media query raises `input/textarea/select` to 16px; `UiInput`'s wrapper gained `min-w-0`, otherwise the larger intrinsic width pushed the "search field + new button" row out of its container (the button was clipped at 320px)
+- **Notch / gesture bar covered the header and composer**: the viewport now carries `viewport-fit=cover` and `interactive-widget=resizes-content`; new `--mc-safe-*` tokens (`env(safe-area-inset-*)`) are applied once on `body`, and `position: fixed` overlays (dialogs, drawers, toasts, forward picker, upload stack) reference them individually. `html/body/#app`, dialogs, drawers and the fullscreen video player also get `100dvh`, so the URL bar no longer pushes the composer off screen
+- **The detail pane was unreachable on phones**: below `lg` the pane is force-collapsed into drawer form, yet the entry button only showed when that form was already set — with default settings group members / group settings could not be opened at all. Narrow screens now always show the entry, and tapping it switches to drawer form first (`openDetailPane`); the drawer also gained an explicit close button (phones have no Esc)
+- **Call / detail buttons sat on top of long group names**: the three absolutely positioned overlay buttons became `MessagePane`'s `#actions` slot, taking part in the header flex layout so the title truncates with its own ellipsis; this also fixed the buttons floating above a docked detail pane. On phones they shrink to 28px squares with a 2px gap, leaving 84px for the title even at 320px
+- **Single-column mode left gaps and clipped content**: below 768px the conversation list became `flex: 1 1 auto` (it used to be pinned at 300px, leaving a bare strip on 390px screens and clipping its right half at 320px); with no conversation selected the whole main column is hidden (hiding only its children left a slim sliver); hidden panes now hide their 6px drag handles too
+- **Composer tools overlapped the send button at 320px**: six tools plus send overflowed; the tool row now scrolls horizontally (scrollbar hidden) with tighter gaps below 480px, and needs no scrolling from 390px up
+- **Breakpoint 768 / 767 mismatch**: `MessagePane` and `MessageComposer` used `max-width: 768px`; now `767px`, complementary with `ChatLayout`'s `<768`, so the 768px column no longer shows a back button with both panes still laid out
+- **Other mobile adjustments**: icon rail 56 → 48px (new `--mc-rail-w` token, shared with the drawer `left` offset), message header 56 → 52px tall with 20 → 12px side padding, message list padding 20 → 12px, back button touch target 28 → 40px, tighter padding inside the empty-state card
 
 ---
 

@@ -50,7 +50,7 @@ const prefs = usePrefsStore()
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  background-color: var(--mc-scene-color, #123a5c);
+  background-color: var(--mc-scene-color);
   /* 全站背景同样叠加在认证场景上（层叠由 prefs.applyAppBg 生成）；
    * 存在 login-bg.jpg 时会被自定义图片层覆盖。 */
   background-image: var(--mc-scene-bg-stack, none);

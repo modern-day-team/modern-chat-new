@@ -33,17 +33,22 @@
 web/src/
 ├── main.ts                 # 应用装配：pinia / i18n / router；不注册任何组件库插件（见 §7）
 ├── App.vue                 # 根组件：RouterView + 全局样式
-├── core/
+├── core/                   # 【内核】同步可用、不含密码学库与浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token
-│   │   ├── uploadWithProgress.ts # 带上传进度的 XHR 封装（进度条 / 取消 / 重试）
+│   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
+│   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ tracked（主流程）
 │   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连/握手统计
 │   │   └── safeRedirect.ts # 站内跳转白名单
-│   ├── crypto/             # E2EE：X25519 身份、会话密钥包装、消息信封、PBKDF2 备份
-│   ├── ondevice/           # 端侧 Agent：加密信封与浏览器内置模型适配
-│   ├── agentPreset.ts      # Agent 市场深链解析
+│   ├── codec/bytes.ts      # base64url / UTF-8 / 字节拼接（零依赖，E2EE 与上传共用）
+│   ├── message/            # 消息信封的**判定与解析**（无密码学原语）
+│   │   ├── envelope.ts     # enc1./enc2. 前缀与 isEncrypted（渲染必须同步判断）
+│   │   └── agentEnvelope.ts# 端侧 Agent 回复信封的 JSON 编解码
 │   └── storage/idb.ts      # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
+├── optional/               # 【可选层】只能被动态 import，不进主包
+│   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）
+│   └── agent/              # 端侧 Agent：ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
 ├── features/               # 业务模块（独立开发、互不侵入，各含 README 边界规则）
 │   ├── chat/               # 聊天（现有 components/chat 逐步迁入）
 │   ├── contacts/           # 联系人（好友关系；现嵌在聊天侧栏呈现）
@@ -52,6 +57,8 @@ web/src/
 │   ├── auth.ts             # token + 当前用户 + isAdmin
 │   ├── ws.ts               # WS 业务状态机：在线集合、断线横幅、帧分发、会话探测
 │   ├── conversations.ts    # 会话列表、消息缓存、未读、筛选、发送与乐观消息
+│   ├── conversations/      # 从 conversations.ts 抽出的子系统：indexing（索引与缓存队列）/
+│   │                       #   drafts（草稿去抖与输入态）/ members（成员缓存）
 │   ├── friends.ts          # 好友与申请
 │   ├── favorites.ts        # 收藏 id 集合与抽屉数据
 │   ├── e2ee.ts             # E2EE 身份私钥、会话密钥环、加解密与开关
@@ -77,7 +84,7 @@ web/src/
 │   └── useAppI18n.ts       # t / te（错误消息映射）
 ├── components/
 │   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane /
-│   │                       # MessageComposer / MessageRow / DetailPanel / PluginDrawer / FavoriteDrawer /
+│   │                       # MessageComposer / MessageRow / DetailPanel / PluginDrawer (+ pluginDeps / pluginSettings 纯逻辑) / FavoriteDrawer /
 │   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage / VideoPlayer /
 │   │                       # MergeForwardCard / ProfileCard / AddFriendDialog / E2EEPanel /
 │   │                       # AgentManagerDialog / AgentApprovalDialog / UploadProgressStack
@@ -106,10 +113,33 @@ web/src/
 ```
 views / features/*        业务层：只调用 stores 与 endpoints 用例，不拼 URL、不发裸 fetch
 stores / composables      状态与组合层：状态机、副作用编排；跨模块能力经 store 暴露
-core/network              网络层：REST 传输（http）、用例清单（endpoints）、WS 传输内核（ws）
+core/                     内核：同步可 import，不含第三方密码学库与浏览器专有 API
+optional/                 可选层：只允许动态 import()，按需下载
 components/ui             自研控件层：所有页面共享，令牌化样式
 components/declarative    插件声明式 UI 渲染器（内核）
 ```
+
+**内核 / 可选层分层（`core/` ↔ `optional/`）**
+
+内核要薄，但不是把所有功能都扔进 `optional/`——分界线是「同步可用性」：
+
+| 判据 | 归属 |
+|---|---|
+| 渲染时必须同步判断（密文前缀、Agent 信封 JSON） | `core/` |
+| 零依赖纯工具（base64url / UTF-8 / 字节拼接） | `core/` |
+| 传输、契约、错误归一化 | `core/` |
+| 第三方密码学库（noble 曲线）、Web Crypto 加解密 | `optional/e2ee/` |
+| 浏览器专有 API（`window.ai` / `LanguageModel`） | `optional/agent/` |
+
+规则与闸门：
+
+- **`core/` 不得静态 import `optional/`**，`optional/` 可以静态依赖 `core/`（方向只能由外向内）。
+  `import type` 与动态 `import()` 放行，测试文件不参与校验。
+- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）。`core/` 无豁免通道；
+  `stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`——会话密钥环
+  需要同步调用 AES-GCM 信封，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
+- 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），
+  两者都不在主入口 chunk 的引用列表里。
 
 - **网络层统一出口**：REST 走 `core/network/http` 的 `http()`（Bearer 注入、错误归一化、401 清 token），
   端点一律登记在 `core/network/endpoints` 用例清单里（typed，即业务可用例）；WS 传输
@@ -293,7 +323,8 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 - **发送链路**：`mediaApi.upload()`（multipart，**不能复用 `http.request`**——那里写死 `Content-Type: application/json`，FormData 必须让浏览器补 boundary）→ 拿到 URL → `convStore.sendMedia(convId, 'image'|'audio'|'sticker'|'video', url)` → WS `chat` 帧只带 URL。
 - **图片**：选图后先 canvas 压缩（最大边 1600、webp q0.82），小于 300 KB 不压、压完更大则用原图、失败回退原图。点击弹出灯箱，`Esc` 关闭。
-- **语音**：`MediaRecorder` 录制，**点击开始 / 再点结束**（按住模式在移动端与滚动冲突），60 秒上限、<1 秒丢弃。气泡宽度随时长变化、进度条用 `scaleX`（不触发布局）、同一时刻只播一条；webm 的 `duration=Infinity` 用 seek 逼出真实值。
+- **语音**：`MediaRecorder` 录制，**点击开始 / 再点结束**（按住模式在移动端与滚动冲突），60 秒上限、<1 秒丢弃。气泡宽度随时长变化（148–236px）、波形用 24 根峰值柱、同一时刻只播一条；webm 的 `duration=Infinity` 用 seek 逼出真实值。
+- **语音波形与拖动 seek**：波形区是 `role="slider"` 的 `.mc-voice__wave`，柱子高度来自 `voiceWaveform.ts` 的峰值百分比（静音段留 12% 底）。**不自动解码**——未点击前只画等高占位柱（零请求），首次播放或首次拖动才 `fetch` → `decodeAudioData` → 按桶取绝对峰值并全局归一化到 0–100，解码完立刻 `close()` AudioContext；结果按 URL 写 localStorage（`mc_voice_waveform`，最多 200 条），重进会话首屏直接出图。拖动用 `pointerdown/move/up`（监听挂 window，拖出气泡也跟随；`touch-action: none` 防滚动抢手势），按下即暂停、松手按原播放态续播；键盘 `←/→`（含 `↑/↓`）±1s、`Home/End` 首尾。解码失败或 `AudioContext` 不可用只降级为占位柱，不影响播放。
 - **视频**：输入区「视频」按钮选本地文件（`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`），前端按 `site.maxVideoMB` 先拦体积，再 `upload(kind=video)`；**不做前端转码**（浏览器转码要 WASM + 长时间占主线程，收益远低于图片压缩）。气泡用 `LazyVideo` 自研播放器，**不使用原生 `<video controls>`**（原生控制条样式不可控，Chrome 还会在上面叠「下载此媒体」按钮）：未点击前不绑定 `src`（零预请求，只渲染占位播放键），点击后才加载并自动播放；控制条为播放/暂停、可拖动进度条、当前时间/总时长、静音、全屏，悬停才显示、播放中自动淡出，支持空格/←→/↑↓/m/f 快捷键，播放时自动暂停其它音视频。容器固定 `16:9`（`object-fit: contain`，竖屏留黑边）——`DynamicScroller` 依赖测量高度，等元数据到达再撑开会让列表跳动。
 - **上传链路**：`image` / `audio` / `sticker` / `file` / `video` 都先请求 `/api/upload/presign`，成功后优先用响应里的 `postUrl` + `postFields` 发 POST multipart（`file` 字段最后，`withCredentials=false`）——服务端 policy 已签 `content-length-range`，客户端自称的大小无法绕过上限；没有 `postFields` 的旧服务端才回退到无长度约束的 PUT `uploadUrl`。消息里使用响应中的 `publicUrl`（后台配置的 CDN 域名）；仅在存储不支持、预签名失败或直传失败时回退 multipart。上传卡片通过 XHR `upload.onprogress` 实时显示已传字节与百分比。
 - **渲染**：`MessageRow` 按 `msgType` 分支（`image` → 图片 + 灯箱；`audio` → `VoiceMessage`；`video` → `LazyVideo` 自研播放器；`sticker` → 贴纸；`chatcard` → 摘要卡片 + 详情抽屉）。视频右键走通用消息菜单（无「查看大图 / 保存图片」专属项）。
@@ -359,6 +390,22 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - **`format.ts`**：`formatHm`（HH:mm）、`formatMonthDay`（M/D）、`formatMonthDayHm`（M/D HH:mm）、`formatFullHm`（YYYY/M/D HH:mm）、`formatYmd`、`formatLocaleDateTime`（后台表格，空值给 `—`、非法值原样返回）、`formatDateLabel`（消息日期分隔，今天/昨天的文案由调用方传入以适配 i18n）、`formatDuration`（mm:ss）、`dayOffset`（0=今天 / 1=昨天 / -1=更早）。入参统一接受 ISO 串 / 时间戳 / `Date`，非法时间返回空串而不是 `Invalid Date`。重构前同一套 `padStart` 在 10 处复制、`toLocaleString` 在 3 处复制，改口径极易漏改。
 - **`clipboard.ts`**：`copyText(text): Promise<boolean>`。`navigator.clipboard` 只在安全上下文（https / localhost）可用，内网 `http://` 部署下调用会抛错——重构前全站 6 处直接调用，只有消息气泡一处做了 `execCommand` 回退，导致其余「复制」按钮在内网必然失败。现在统一为先异步 API、失败退回 `document.execCommand('copy')`（临时 textarea 复制后清理 DOM），调用方只按返回值决定成功/失败提示。
 - **头像兜底色**在 `config/avatar.ts`（`AVATAR_FALLBACK_COLOR` 品牌蓝 / `GROUP_AVATAR_COLOR` 群聊绿），不再散落在各组件模板里。
+
+---
+
+### 8.9 移动端与安全区（<768）
+
+手机浏览器 + 单栏布局有一批很容易回归的点，改聊天页时按这套口径来：
+
+- **断点只有一个真源**：480 / 768 / 1024 / 1280（`assets/grid.css` + `UI设计方案.md` §3.6）。媒体查询写 **`(max-width: 767px)` / `(min-width: 768px)`**（互补，不留 1px 缝），**不要再写 `max-width: 768px`**——第 768px 那一列会出现「返回按钮显示但两栏仍并存」的双栏怪状态。JS 侧需要同一断点时用 `composables/useMediaQuery.ts`，不要在组件里再存一份断点数值
+- **安全区**：`index.html` 的 viewport 带 `viewport-fit=cover` + `interactive-widget=resizes-content`；`main.css` 的 `--mc-safe-top/right/bottom/left` 取 `env(safe-area-inset-*, 0px)`，统一补在 `body` 上，顶栏 / 输入区 / 抽屉因此避开刘海与手势条。**`position: fixed` 的浮层不跟 body 内边距走**（`UiDialog` / `UiDrawer` / `UiMessageHost` / 转发面板 / 上传浮层），新增全屏浮层必须自己引令牌：`padding: max(24px, var(--mc-safe-top)) …` 或 `padding-bottom: var(--mc-safe-bottom)`
+- **视口高度用 `dvh`**：`html/body/#app` 是 `height: 100%` 与 `height: 100dvh` 双写（旧浏览器自动忽略后者），对话框 / 抽屉 / 全屏播放器同理。手机上的 `100vh` 是「地址栏隐藏后」的高度，输入区会被顶到地址栏后面
+- **输入框字号 ≥16px**：iOS Safari 聚焦 `font-size < 16px` 的输入框会整页放大且失焦不还原。`main.css` 的手机媒体查询把 `input/textarea/select` 提到 16px——选择器刻意带两个 `:not([type=…])` 把特异度抬到 (0,2,1)，才能压过 UnoCSS 的 `text-[13px]`（类选择器 (0,1,0)）；`MessageComposer` 的输入框另有单独声明。表单控件包装层要带 `min-w-0`，否则 16px 后的固有宽度会把「搜索框 + 按钮」这种 flex 行撑出容器
+- **单栏互斥**：`<768` 由 `ChatLayout` 的 `has-conv` 在「列表栏 / 消息区」之间切换，同一时刻只显示一栏。列表栏要 `flex: 1 1 auto; width: auto`（它平时按 `--mc-w-conv` 固定 300px，否则 390px 屏右侧空一条底纹、320px 屏直接截掉右半边）；`not(.has-conv)` 时主区整个 `display: none`，只隐藏里面的子元素会留十几像素的窄条
+- **隐藏面板必须同时隐藏分隔条**：`<1024` 收起分组栏、`<768` 收起会话栏时，对应的 `PaneResizer`（`.mc-resizer--group` / `.mc-resizer--conv`）要一起 `display: none`，否则屏幕上留一条拖不动的 6px 空白
+- **图标栏宽度是令牌**：`--mc-rail-w` 桌面 56px、`<768` 收 48px，`AppRail` 宽度与抽屉 `left` 偏移都读它，不要写死数值
+- **会话头动作用插槽，不要浮层**：右上角的通话 / 详情入口通过 `MessagePane` 的 `#actions` 插槽渲染，参与 flex 布局（标题先用自己的省略号截断）。历史上它们是 `position: absolute; right: 90/52/14px` 的三颗浮层按钮——长群名会被压在按钮下面，详情面板常驻时还会浮到详情栏上方，不要改回这种写法
+- **窄屏必须给详情入口**：`<lg` 布局把详情面板强制收起，只剩抽屉形态；若 `panes.detail.drawer` 为 false，`layout.open('detail')` 会直接 return（点了没反应）。`ChatLayout.openDetailPane()` 先 `setDrawer('detail', true)` 再 `open`，入口显示条件是 `drawer || narrow`；抽屉右上角另有显式关闭按钮（手机上没有 Esc）
 
 ---
 
@@ -487,11 +534,11 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **流式与传输**：媒体只走 URL + HTTP Range，不经 WS（上行帧上限 64KB，只够发 URL）。`/uploads/*` 由标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`；文件名随机不可变，缓存升级为 `private, max-age=31536000, immutable` 并补 ETag（mtime+size）。上传链路本身已是流式（multipart `MultipartReader` → `SaveStream` → 临时文件原子改名），无整文件 `io.ReadAll`。
 
-**延迟 / 按需加载**：语音 `preload="none"` + 首次点击才绑定 src，历史语音不预取元数据；视频用 `LazyVideo` 覆盖层，点击才加载并自动播放；合并转发的 audio/video 同样 `preload="none"`。@ 成员列表预热放 `requestIdleCallback`，不与首屏媒体争带宽。
+**延迟 / 按需加载**：语音 `preload="none"` + 首次点击才绑定 src，历史语音不预取元数据（波形同理，首次播放/拖动才解码）；视频用 `LazyVideo` 覆盖层，点击才加载并自动播放；合并转发的 audio/video 同样 `preload="none"`。@ 成员列表预热放 `requestIdleCallback`，不与首屏媒体争带宽。
 
 **分层加载**：图片/表情先显示容器骨架底色，解码完成后只改 `opacity` 淡入（不触发重排）。视频固定 16:9 占位、语音气泡宽度用缓存时长预先确定，避免虚拟列表高度跳变。
 
-**稳定渲染补充**：语音时长按 URL 缓存到 localStorage（最多 200 条），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
+**稳定渲染补充**：语音时长与波形峰值都按 URL 缓存到 localStorage（各最多 200 条），共用 `core/storage/boundedCache.ts` 的带上限缓存（写入即刷新顺序、超上限淘汰最早写入、JSON 损坏 / 隐私模式 / 配额不足一律静默降级），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
 
 **未做（收益/风险不划算）**：服务端视频转码/多码率、图片缩略图分层（历史上主动移除了 `_t.jpg` 派生）、内容 hash 秒传——均需改存储结构与消息协议，列为独立分项。
 

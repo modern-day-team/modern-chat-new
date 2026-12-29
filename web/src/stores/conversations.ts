@@ -7,7 +7,6 @@ import type {
   AgentApprovalState,
   AgentRun,
   Conversation,
-  ConversationMember,
   Message,
   ReplyBrief,
   SearchHit,
@@ -17,30 +16,34 @@ import { useAuthStore } from './auth'
 import { useAgentsStore } from './agents'
 import { useBadgeStore } from './badge'
 import { extractUploadRefs, useE2EEStore } from './e2ee'
-import { isEncrypted as isCipher } from '@/core/crypto/message'
+import { isEncrypted as isCipher } from '@/core/message/envelope'
 import {
   decodeAgentEnvelope,
   encodeAgentEnvelope,
   type AgentEnvelope,
-} from '@/core/ondevice/envelope'
-import { runOnDeviceAgent } from '@/core/ondevice/agent'
+} from '@/core/message/agentEnvelope'
+// 可选层加载器：端侧 Agent 实现只在用户真的触发提问时下载（含浏览器 AI 探测与回退
+// 逻辑），不进入主包。见 docs/frontend/前端技术方案.md「内核 / 可选层分层」。
 import {
   detectMentionIds,
   isMediaMsgType,
   recallNoticeVisible,
 } from '@/components/chat/messageRules'
-import { reorderConversationList, sortSidebarConversations } from './conversationOrder'
 import { useSiteStore } from './site'
-import {
-  clearMessageCache,
-  loadAllCachedMessages,
-  loadCachedMessages,
-  saveCachedMessages,
-} from './messageCache'
-import { createMessageCacheQueue } from './messageCacheQueue'
+import { clearMessageCache, loadAllCachedMessages, loadCachedMessages } from './messageCache'
+import { createDrafts } from './conversations/drafts'
+import { createIndexing } from './conversations/indexing'
+import { createMembers } from './conversations/members'
 import { mergeServerMessages } from './messageMerge'
 import { contentMatches, searchableMessage } from './localSearch'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
+
+// 可选层加载器：端侧 Agent 实现只在用户真的触发提问时下载（含浏览器 AI 探测与回退
+// 逻辑），不进入主包。见 docs/frontend/前端技术方案.md「内核 / 可选层分层」。
+let onDeviceAgentPromise: Promise<typeof import('@/optional/agent/ondevice/agent')> | null = null
+function loadOnDeviceAgent() {
+  return (onDeviceAgentPromise ??= import('@/optional/agent/ondevice/agent'))
+}
 
 // 乐观消息本地 id：同毫秒连发时 -Date.now() 会碰撞并污染 msgIdx。
 // 时间戳放大 1000 倍再叠加进程内自增序号，既保持负数语义又保证短时间唯一。
@@ -98,25 +101,12 @@ export const useConversationsStore = defineStore('conversations', () => {
   const conversations = ref<Conversation[]>([])
   const orderedConversations = shallowRef<Conversation[]>([])
   const currentConvId = ref<number | null>(null)
-  /**
-   * 各会话的未发送草稿。
-   * 切换会话时 MessagePane 会随 :key 重建，输入框组件被销毁；
-   * 若不把内容提到 store，用户打了一半的话会静默丢失。
-   */
-  const drafts = reactive<Record<number, string>>({})
   const messagesByConv = reactive<Record<number, Message[]>>({})
   // 历史上翻页数上限：loadMore 是前置插入，不能复用 trimMessages（会裁掉刚加载的旧消息）。
   // 20 页 × 30 条 = 600 条历史，加上最近 800 条缓存，单会话内存有确定上界。
   const HISTORY_PAGE_CAP = 20
   const historyPagesByConv = reactive<Record<number, number>>({})
 
-  // ===== 消息与会话索引 =====
-  // messagesByConv / conversations 的伴随索引：每帧 WS 消息的热路径此前要做
-  // 多次全表线性扫（去重、回显定位、已读游标、撤回/表情/送达定位），群突发时
-  // 成本 O(5n)。索引在唯一的几个写入口同步维护；存的是 reactive 数组里的
-  // 代理对象，帧处理器经索引拿到引用后原地修改，视图照常响应。
-  const msgIdx = new Map<number, Map<number, Message>>() // convId -> (id -> msg)
-  const msgByClient = new Map<string, Message>() // clientMsgId -> msg（全局唯一）
   // Agent 流式气泡：runId -> 临时消息（负 id，结束时换成服务端 messageId）。
   // agentStreamByClient 用 prompt 的 clientMsgId 关联，最终 message 帧到达时替换。
   const agentStreams = reactive<Record<number, Message>>({})
@@ -125,10 +115,6 @@ export const useConversationsStore = defineStore('conversations', () => {
   const agentApprovals = reactive<Record<number, AgentApprovalState>>({})
   /** 每个增量递增，MessagePane 据此在贴底时自动滚动（临时消息 id 不变） */
   const streamTick = ref(0)
-  const maxIdByConv = new Map<number, number>() // convId -> 最大已落库消息 id
-  const convIdx = new Map<number, Conversation>() // convId -> conv
-  /** 会话列表结构变化计数（整表拉取/增删/替换）：convById 的读取方据此重算 */
-  const convListTick = ref(0)
 
   // 浏览器标签页未读角标：写入轻量 badge store，App 入口不再依赖本模块。
   // 免打扰会话不计入；会话对象上的 unreadCount 是原地修改，watch 的 getter
@@ -140,24 +126,6 @@ export const useConversationsStore = defineStore('conversations', () => {
     { immediate: true },
   )
 
-  function rebuildMsgIndex(convId: number) {
-    const list = messagesByConv[convId]
-    let idx = msgIdx.get(convId)
-    if (!idx) {
-      idx = new Map<number, Message>()
-      msgIdx.set(convId, idx)
-    }
-    idx.clear()
-    let max = 0
-    for (const [k, v] of msgByClient) if (v.conversationId === convId) msgByClient.delete(k)
-    for (const m of list ?? []) {
-      idx.set(m.id, m)
-      if (m.id > max) max = m.id
-      if (m.clientMsgId) msgByClient.set(m.clientMsgId, m)
-    }
-    maxIdByConv.set(convId, max)
-  }
-
   // 消息本地缓存（IndexedDB）：落库/解密后防抖写入，刷新后直接读本地，不再重复向服务器拉取与解密
   const DECRYPT_PENDING_TEXT = '正在解密…'
 
@@ -165,153 +133,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     return `u:${auth.user?.id ?? 0}`
   }
 
-  const messageCacheQueue = createMessageCacheQueue({
-    currentScope: cacheScope,
-    write: (scope, id) => {
-      if (!loadedFirstPageByConv[id]) return
-      const list = messagesByConv[id] ?? []
-      const cacheable = list
-        .filter((m) => !m.pending && !(m.decrypting && !m.cipherContent))
-        .map((m) =>
-          m.decrypting && m.cipherContent
-            ? { ...m, content: m.cipherContent, decrypting: false }
-            : m,
-        )
-      void saveCachedMessages(scope, id, cacheable, !!hasMoreByConv[id])
-    },
-  })
 
-  function schedulePersistMessages(convId: number) {
-    messageCacheQueue.schedule(convId)
-  }
-
-  function indexMsg(convId: number, m: Message | undefined) {
-    if (!m) return
-    let idx = msgIdx.get(convId)
-    if (!idx) {
-      idx = new Map<number, Message>()
-      msgIdx.set(convId, idx)
-    }
-    idx.set(m.id, m)
-    if (m.clientMsgId) msgByClient.set(m.clientMsgId, m)
-    if (m.id > (maxIdByConv.get(convId) ?? 0)) maxIdByConv.set(convId, m.id)
-    schedulePersistMessages(convId)
-  }
-
-  function unindexMsg(m: Message | undefined) {
-    if (!m) return
-    msgIdx.get(m.conversationId)?.delete(m.id)
-    if (m.clientMsgId && msgByClient.get(m.clientMsgId) === m) msgByClient.delete(m.clientMsgId)
-  }
-
-  /** 会话消息缓存整体丢弃（移除会话/登出） */
-  function dropMsgIndex(convId: number) {
-    msgIdx.delete(convId)
-    maxIdByConv.delete(convId)
-    delete historyPagesByConv[convId]
-    for (const [k, v] of msgByClient) if (v.conversationId === convId) msgByClient.delete(k)
-  }
-
-  function rebuildConvIndex() {
-    convIdx.clear()
-    for (const c of conversations.value) convIdx.set(c.id, c)
-    convListTick.value++
-  }
-
-  /** 会话定位（热路径替代 conversations.find）：列表结构变化时读取方经 convListTick 重算 */
-  function convById(convId: number | null | undefined): Conversation | undefined {
-    void convListTick.value
-    if (convId == null) return undefined
-    return convIdx.get(convId)
-  }
-
-  function rebuildConversationOrder() {
-    orderedConversations.value = sortSidebarConversations(conversations.value)
-  }
-
-  /**
-   * 单个会话的最后消息/置顶状态变化后，只移动这一项。
-   * 侧栏不再在 computed 里对整表排序；调用点都是本 store 的写入口，
-   * 避免每个 WS 帧重新扫描/排序 500 个会话。
-   */
-  function reorderConversation(convId: number) {
-    const conv = convById(convId)
-    if (!conv) return
-    // 顺序没变时返回 null：不复制数组、不触发侧栏整表 diff。
-    // 活跃会话通常已在顶部，绝大多数消息帧都属于这种情况。
-    const next = reorderConversationList(orderedConversations.value, conv)
-    if (!next) return
-    orderedConversations.value = next
-  }
-
-  /** 消息定位（热路径替代 list.find(m => m.id === ...)） */
-  function msgById(convId: number, id: number): Message | undefined {
-    return msgIdx.get(convId)?.get(id)
-  }
-
-  /**
-   * 草稿写入去抖：打字是最热的前端事件，每个按键都写响应式 drafts，
-   * 侧栏每一行都读 draftOf（「有草稿」指示），等于按打字频率整表重渲。
-   * 写入先落 pending，300ms 后才进响应式 drafts；读取走 draftOf（保持纯读，
-   * 切会话时由输入框组件在卸载前调 flushDraft 落定，保证不丢字）。
-   */
-  const draftTimers = new Map<number, ReturnType<typeof setTimeout>>()
-  const pendingDrafts = new Map<number, string>()
-  const DRAFT_DEBOUNCE_MS = 300
-  /** 外部（插件）写入草稿后 bump，输入框据此同步内容；普通打字不触发避免回环 */
-  const draftRevision = ref(0)
-
-  /** 记录/清除草稿（空串即清除）。打字路径用，写入去抖 */
-  function setDraft(convId: number, text: string) {
-    pendingDrafts.set(convId, text)
-    const t = draftTimers.get(convId)
-    if (t) clearTimeout(t)
-    draftTimers.set(
-      convId,
-      setTimeout(() => flushDraft(convId), DRAFT_DEBOUNCE_MS),
-    )
-  }
-
-  /** 立即落定某会话的未决草稿（空串即清除）。切换会话/发送前调用 */
-  function flushDraft(convId: number | null | undefined) {
-    if (!convId) return
-    const t = draftTimers.get(convId)
-    if (t) {
-      clearTimeout(t)
-      draftTimers.delete(convId)
-    }
-    const text = pendingDrafts.get(convId)
-    if (text === undefined) return
-    pendingDrafts.delete(convId)
-    if (text) drafts[convId] = text
-    else delete drafts[convId]
-  }
-
-  /** 插件等外部来源写草稿：立即落定并通知输入区，空串即清除 */
-  function setExternalDraft(convId: number, text: string) {
-    setDraft(convId, text)
-    flushDraft(convId)
-    draftRevision.value += 1
-  }
-
-  /**
-   * 待引用的消息。
-   * 放在 store 而不是 MessagePane 本地：输入区（Composer）是同级组件，
-   * 右键「引用」要跨组件传，走 store 比一路 emit 干净。
-   */
-  const replyTarget = ref<Message | null>(null)
-  /** 搜索结果待定位的消息 id；MessagePane 渲染到该条后会自动滚动并高亮 */
-  const pendingJumpId = ref<number | null>(null)
-  /** 正在编辑的消息；输入区据此切换为「编辑模式」 */
-  const editingMessage = ref<Message | null>(null)
-
-  function setEditingMessage(m: Message | null) {
-    editingMessage.value = m
-  }
-
-  function setReplyTarget(m: Message | null) {
-    replyTarget.value = m
-  }
 
   // ===== 会话置顶 / 免打扰（服务端个人设置，跨设备一致）=====
   //
@@ -397,41 +219,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     await loadConversations()
   }
 
-  // ===== 会话成员缓存（@ 选人 / 引用摘要里的昵称）=====
 
-  const membersByConv = reactive<Record<number, ConversationMember[]>>({})
-  const membersLoading = reactive<Record<number, boolean>>({})
-  /**
-   * 会话元信息变更计数（成员/群名/公告）。
-   * 详情面板与输入区用它触发重拉——它们不是 WS 帧的直接接收方，
-   * 靠这个计数感知「当前会话变了」。
-   */
-  const convChangeTick = ref(0)
-
-  async function loadMembers(convId: number, force = false): Promise<ConversationMember[]> {
-    if (!force && membersByConv[convId]) return membersByConv[convId]
-    if (membersLoading[convId]) return membersByConv[convId] ?? []
-    membersLoading[convId] = true
-    try {
-      const list = await convApi.members(convId)
-      membersByConv[convId] = Array.isArray(list) ? list : []
-      return membersByConv[convId]
-    } catch {
-      return membersByConv[convId] ?? []
-    } finally {
-      membersLoading[convId] = false
-    }
-  }
-
-  /** 按 userId 取昵称；未加载时返回空串（调用方自行兜底） */
-  function memberNickname(convId: number, userId: number): string {
-    return membersByConv[convId]?.find((m) => m.user.id === userId)?.user.nickname ?? ''
-  }
-
-  /** 读回草稿 */
-  function draftOf(convId: number): string {
-    return drafts[convId] ?? ''
-  }
   const loadingMessages = ref(false)
   const hasMoreByConv = reactive<Record<number, boolean>>({})
   /**
@@ -444,6 +232,53 @@ export const useConversationsStore = defineStore('conversations', () => {
   const typingByConv = reactive<Record<number, Record<number, number>>>({})
   /** convId -> userId -> 已读到的消息 id */
   const readByConv = reactive<Record<number, Record<number, number>>>({})
+
+  // ===== 子系统装配 =====
+  // 索引是消息热路径的伴随结构，草稿与成员缓存各自独立：三者从本文件抽出后
+  // 在这里组装，对外键名保持不变（调用方只认 useConversationsStore() 的导出）。
+  const {
+    msgIdx,
+    msgByClient,
+    maxIdByConv,
+    convIdx,
+    convListTick,
+    messageCacheQueue,
+    rebuildMsgIndex,
+    schedulePersistMessages,
+    indexMsg,
+    unindexMsg,
+    dropMsgIndex,
+    rebuildConvIndex,
+    convById,
+    rebuildConversationOrder,
+    reorderConversation,
+    msgById,
+  } = createIndexing({
+    conversations,
+    orderedConversations,
+    messagesByConv,
+    historyPagesByConv,
+    hasMoreByConv,
+    loadedFirstPageByConv,
+    cacheScope,
+  })
+
+  const {
+    drafts,
+    draftRevision,
+    setDraft,
+    flushDraft,
+    setExternalDraft,
+    draftOf,
+    resetDrafts,
+    replyTarget,
+    pendingJumpId,
+    editingMessage,
+    setEditingMessage,
+    setReplyTarget,
+  } = createDrafts()
+
+  const { membersByConv, convChangeTick, loadMembers, memberNickname } = createMembers()
 
   const currentConv = computed(() => convById(currentConvId.value) ?? null)
   const currentMessages = computed(() =>
@@ -921,6 +756,7 @@ export const useConversationsStore = defineStore('conversations', () => {
                 : '成员'
           return `${who}: ${m.content}`
         })
+      const { runOnDeviceAgent } = await loadOnDeviceAgent()
       const result = await runOnDeviceAgent(trimmed, history)
       const env: AgentEnvelope = {
         v: 1,
@@ -2156,9 +1992,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     pendingTimers.clear()
     for (const t of readDebounce.values()) clearTimeout(t)
     readDebounce.clear()
-    for (const t of draftTimers.values()) clearTimeout(t)
-    draftTimers.clear()
-    pendingDrafts.clear()
+    resetDrafts()
     lastReportedReadByConv.clear()
   }
 

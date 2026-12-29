@@ -95,6 +95,41 @@ jobs:
         working-directory: server
         run: go test -tags integration ./tests/integration/ -count=1
 
+  rust-agentd:
+    name: 后端（Rust agentd 试点）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agentd
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Rust 工具链（含 wasm32-wasip1 与 fmt/clippy）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-wasip1
+      - name: 缓存 cargo 产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agentd
+      - name: fmt 检查（agentd 与示例工具）
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --all --manifest-path tools/echo-wasi/Cargo.toml \
+            -- --check
+          cargo fmt --all --manifest-path tools/fill-wasi/Cargo.toml \
+            -- --check
+      - name: clippy（警告即失败）
+        run: cargo clippy --all-targets -- -D warnings
+      - name: 构建示例 WASI 工具（回显 / 输出上限）
+        run: |
+          cargo build --release --target wasm32-wasip1 \
+            --manifest-path tools/echo-wasi/Cargo.toml
+          cargo build --release --target wasm32-wasip1 \
+            --manifest-path tools/fill-wasi/Cargo.toml
+      - name: 单元与端到端测试（含真实 WASI、输出上限、proc_exit 与 epoch 超时）
+        run: cargo test --all-targets
+
   web:
     name: 前端（web）
     runs-on: ubuntu-latest
@@ -119,6 +154,8 @@ jobs:
       - name: 单元测试（插件内核：UI 校验 / CSP / 转义 / 权限表）
         working-directory: web
         run: npm test
+      - name: 内核分层校验（core 不得静态依赖 optional 可选层）
+        run: node scripts/check-layers.mjs
       - name: 契约 schema 校验（ws-frames.json 逐帧结构）
         working-directory: web
         run: npm run check:contracts

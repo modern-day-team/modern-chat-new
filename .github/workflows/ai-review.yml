@@ -26,7 +26,9 @@ jobs:
       github.event.sender.type != 'Bot' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 30 → 40：下面给「执行异常」加了最多 3 次带退避的重试，单次审查实测约 7 分钟，
+    # 3 次最坏情况约 23 分钟，留出排队与预检余量。
+    timeout-minutes: 40
     steps:
       - name: 检查 Gatekeeper 访问 Key
         id: secret
@@ -47,13 +49,89 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Gatekeeper review
+      - name: 安装 Gatekeeper CLI
         if: steps.secret.outputs.enabled == 'true'
-        # 不用额外的门禁脚本：--ci + --fail-closed 保证 critical 与执行异常都返回非 0，
-        # 只有「审查完成且无 critical」才算绿；规则文件从基线分支读取。
+        # 独立成步：重试只重跑审查本身，不重复装依赖（pip 装在审查步里会被重试 N 次）。
         run: |
           pip install -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple gatekeeper==0.9.2
-          gatekeeper review --ci --fail-closed --json
+
+      # 上游模型网关（token.sensenova.cn）偶发连不上，0.9.x 又是单线路、单 key，
+      # 一次 TCP ConnectTimeout 就把整条门禁刷红（2026-12 多次复现：PR #230 一次失败即
+      # 卡住自动合并，只能人工重跑）。这里补两层容错，但不放弃 fail-closed 语义：
+      #   1) curl 预检网关可达性 —— 别在 gatekeeper 里白等 7 分钟才超时；
+      #   2) 只有「执行异常 / 拿不到结论」才重试（最多 3 次，退避 45s→90s）；
+      #      一旦拿到真实结论就直接用它：绝不重试 BLOCK，否则一次 critical 会被重试刷成绿，
+      #      也会重复烧 token。
+      # 判定依据是 `--json` 的 degraded / verdict 字段，而不是退出码：fail-closed 下执行异常
+      # 实测退出码为 2（0.9.0 之前观测到的是 1），退出码既区分不了也靠不住。
+      - name: Gatekeeper review
+        if: steps.secret.outputs.enabled == 'true'
+        run: |
+          set -uo pipefail
+
+          # %{http_code} 在连不上时输出 000；401/404 都说明 TCP+TLS 通，算可达。
+          gateway_code() {
+            curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+              "${GATEKEEPER_LLM_BASE_URL%/}/models" 2>/dev/null || true
+          }
+
+          code="000"
+          for probe in 1 2 3 4 5; do
+            code="$(gateway_code)"
+            case "$code" in
+              000|'')
+                echo "::warning::模型网关预检失败（第 ${probe} 次连不上 ${GATEKEEPER_LLM_BASE_URL}），15 秒后重试"
+                sleep 15
+                ;;
+              *)
+                echo "模型网关可达（HTTP ${code}，未认证时 401 同样算可达）"
+                break
+                ;;
+            esac
+          done
+          case "$code" in
+            000|'')
+              echo "::error::模型网关 ${GATEKEEPER_LLM_BASE_URL} 连续 5 次不可达，本次不发起审查（fail-closed），请稍后重跑"
+              exit 1
+              ;;
+          esac
+
+          attempts=3
+          attempt=1
+          while :; do
+            log="$(mktemp)"
+            status=0
+            gatekeeper review --ci --fail-closed --json >"$log" 2>&1 || status=$?
+            cat "$log"
+
+            # 0 = 审查完成且无 critical
+            [ "$status" -eq 0 ] && exit 0
+
+            # 3 = 访问 key 缺失或无效，重试没有意义
+            if [ "$status" -eq 3 ]; then
+              echo "::error::GATEKEEPER_ACCESS_KEY 缺失或无效（exit 3），请仓库管理员检查 Secret"
+              exit 3
+            fi
+
+            # 有真实结论（critical 或其它 policy 阻断）就不再重试
+            if grep -Eq '"degraded"[[:space:]]*:[[:space:]]*true' "$log" \
+              || ! grep -Eq '"verdict"[[:space:]]*:' "$log"; then
+              :
+            else
+              echo "::error::Gatekeeper 已给出审查结论（exit ${status}），按结论处理，不重试"
+              exit "$status"
+            fi
+
+            if [ "$attempt" -ge "$attempts" ]; then
+              echo "::error::Gatekeeper 连续 ${attempts} 次执行异常（多为上游模型网关不可达），请稍后重跑；本次仍按 fail-closed 阻断"
+              exit "$status"
+            fi
+
+            wait_s=$(( attempt * 45 ))
+            echo "::warning::Gatekeeper 第 ${attempt}/${attempts} 次执行异常（exit ${status}），${wait_s} 秒后重试"
+            sleep "$wait_s"
+            attempt=$(( attempt + 1 ))
+          done
         env:
           # 0.9.x 模型接口为显式单值：base_url / model / api_key 必填，其余请求参数统一走 LLM_EXTRA；
           # 0.7~0.8 的多 key / 多线路故障转移、流式输出与 CALL/TOTAL 预算环境变量已移除。

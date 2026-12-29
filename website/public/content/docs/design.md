@@ -47,7 +47,7 @@
 - **消息可靠分发**：`message_outbox` 同事务写入 + 后台 worker 至少一次投递、死信查询与重放、有界异步队列；单实例拓扑决策见 ADR-0001
 
 **本期不做（二期）**
-- 图片多选发送、语音波形与拖动进度（一对一语音/视频通话已实现 WebRTC，见 §7）
+- 图片多选发送（一对一语音/视频通话已实现 WebRTC，见 §7）
 - 视频的进阶能力：拍摄即传、前端转码/压缩、封面帧（poster）、播放进度记忆
 - 插件市场的运营体系（安装量 / 评分 / 第三方入驻审核）——官网市场「一键装进应用」深链与 `index.json` 单一真源已实现（2026-11-26，`scripts/sync-plugins.mjs`），剩余为运营层
 - 水平扩展（本期单实例，见 §9）
@@ -153,13 +153,14 @@ modernchat-new/
 ├── scripts/                install.sh / package-release.sh / update.sh / update-release.sh / uninstall.sh / coverage.sh /
 │                           dev-plugin.mjs / sync-plugins.mjs / check-contracts.mjs / check-version.sh / baseline-ws.k6.js / agent-slo-bench.mjs
 ├── docker-compose.yml      MySQL + 后端一键环境
+├── agentd/                 Rust + Wasmtime 版 Agent 工具沙箱（试点）：与 server/cmd/agentd 同 HTTP 契约
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
 │   ├── migrations/                 版本化 SQL（0001…0049，生产用，ExpectedVersion=49）
 │   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
 │   ├── cmd/server/main.go          入口
-│   ├── cmd/agentd/                 Agent WASM 工具沙箱独立进程
+│   ├── cmd/agentd/                 Agent WASM 工具沙箱独立进程（Go + wazero）
 │   ├── cmd/wsbench/                单机万连接 WS 基线工具
 │   └── internal/
 │       ├── config/                 环境变量解析
@@ -183,13 +184,14 @@ modernchat-new/
     ├── uno.config.ts               # 原子类配置：颜色/圆角映射到 CSS 变量
     ├── scripts/precompress.mjs     # 构建后生成 .gz / .br
     └── src/
-        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / endpoints/ 按域分文件 / ws.ts）
+        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / upload/ 六模块 / endpoints/ 按域分文件 / ws.ts）
+        ├── core/codec/             # base64url / UTF-8 / 字节拼接（零依赖工具）
+        ├── core/message/            # 密文前缀判定（envelope）与端侧 Agent 信封 JSON 解析（agentEnvelope）
         ├── core/storage/           # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
-        ├── core/crypto/            # E2EE 身份密钥 / 会话密钥包装 / 消息信封
-        ├── core/ondevice/          # 端侧 Agent 信封与本地模型适配
-        ├── core/agentPreset.ts     # Agent 市场深链解析
+        ├── optional/e2ee/          # 【可选层·动态 import】E2EE 身份密钥 / 会话密钥包装 / 消息信封
+        ├── optional/agent/         # 【可选层·动态 import】端侧 Agent 本地模型适配与市场深链解析
         ├── features/               # 业务模块边界（chat / contacts / settings）
-        ├── stores/                 # auth/ws/conversations/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge
+        ├── stores/                 # auth/ws/conversations(+indexing/drafts/members)/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge
         ├── composables/            # useWebSocket / usePluginHost / plugin / notifications / announcement / localCache / useOverlay / format / clipboard
         ├── components/
         │   ├── ui/                 # 15 个 Ui* 控件 + SettingsRow / SettingsSegmented
@@ -1087,6 +1089,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **审批联动**：`sandbox_echo` 在注册表中是 `external` 风险，必须经 P1 的审批卡片批准后才调用 agentd；拒绝/超时不执行。调用结果作为工具消息回给模型。
 - **运维**：`/healthz` 探活、`/metrics` 导出 `agentd_tool_total/errors/active`；主服务日志只记录「沙箱执行失败」，不记录输入正文。
 - **边界**：agentd 与主服务共享数据库之外的进程资源，不做跨机调度；没有模块签名/来源校验（管理员自行放置模块并重启）；没有 per-module 配额（只有进程级闸门/内存/超时）；Sabotage/多租户隔离留待 P2 后续。慢工具只占用 agentd 的并发位与主服务 run goroutine，不阻塞 Hub 的消息分发。
+- **Rust + Wasmtime 试点（`agentd/`）**：同一进程边界与 HTTP 契约（`/healthz`、`/metrics`、`/v1/execute` + Bearer + 三个同名指标）用 Rust + Wasmtime 重写，作为「引入 Rust」的第一条技术栈试点：主服务零改动，`AGENTD_ADDR` 指过去即可切换，出问题整进程回退。执行面差异是有意的——模块按 mtime + 长度在进程内缓存并在启动预热（Go 版每次重编译）、超时改 Wasmtime epoch 中断（100ms 粒度，`timeout_ticks` 向上取整）、内存上限改 `StoreLimits`、编译失败清缓存不留旧模块、`proc_exit(0)` 视为成功。HTTP 层用 `tiny_http` + 一请求一线程，复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。契约与差异清单见 `agentd/README.md`；试点期不纳入 `check-version.sh` 与发行包。
 
 ### 13.36 Agent SLO 指标（P5 第一批，2026-12-15）
 
@@ -1363,3 +1366,41 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - 安全口径的测试同步扩写：`TestParseTokenFastPathIsApplicable`（规范头一旦变化会失败并提示更新常量）、`TestParseTokenFastPathMatchesLib`（快慢路径差分）、`TestParseTokenFastPathRejects`（空 token / 段数不对 / 篡改载荷 / `alg:none` / 过期 / 缺 `uid`·`tv`·`exp` / `nbf` 未到 / 错误密钥 / 空密钥）、`TestParseTokenFallsBackForNonCanonicalHeader`；限流侧保留「淘汰最久未访问」「键表有界」「并发只放行突发数」三条。
 
 **未做（有意）**：`metrics` 的每请求 `RWMutex` 计数、`Logger` 中间件的 `slog` 属性切片、`ws.Dispatch` 的 `json.Unmarshal` 都还能再压，但单次成本都在 100ns 量级，相对一次数据库往返可以忽略，且改动面与其收益不成比例；等有真实 CPU profile 指向它们时再动，避免凭猜测改写正确性敏感的代码。
+
+### 14.9 后端请求平面固定开销（2026-12-28）
+
+§14.8 结尾点名的三项里，`metrics` 的每请求 `RWMutex` 与 `Logger` 的 `slog` 属性切片在本轮处理了。起因是把「不含业务 handler 的完整中间件链」单独拿来量（`BenchmarkPlaneFull`）：空 handler 也要 29 allocs / 1.7KB，CPU profile 里 Logger 与 RequestID 是主要来源——它们不随业务量变，但乘以 QPS 就是固定成本。零契约变更、零迁移，可用 `git revert` 单独回滚。
+
+**1. Logger：`slog.Attr` + `LogAttrs`，去掉 `[]any` 装箱与二次切片（`middleware/logger.go`）**
+
+- **问题**：`attrs := []any{...}` 每个请求分配一次，`request_id` 要插到最前又走 `append([]any{"request_id", id}, attrs...)` 复制一次；数字还要装箱成 `any`，`slog.Log` 再逐个转回 `Attr`。
+- **改法**：栈上 `[10]slog.Attr` + `slog.Default().LogAttrs`，一次装配零额外切片；字段、顺序、级别判定与慢请求标记逐字不变（新增 `TestLoggerAttrsOrderAndFields` 锁字段与顺序、`TestLoggerWithoutRequestID` 锁「没有关联 ID 时不留空字段」）。
+- **基准**（`BenchmarkLoggerAttrs` vs `BenchmarkLoggerAnyArgs`）：4.9–5.3µs / 656B / 3 allocs → 2.8–3.1µs / 80B / 1 alloc，**约 1.6–1.75x**。
+
+**2. 指标计数表去全局读写锁（`metrics/metrics.go`）**
+
+- **问题**：`ObserveHTTP` 与 `ObserveHTTPLatency` 每个请求各拿一次 `RWMutex.RLock`，且与 `/api/metrics` 的渲染互斥——与 §14.8 已改的限流键表同款问题。
+- **改法**：`httpCounts` / `latencies` 换 `sync.Map`，读路径只 `Load` + 原子自增；`insertMu` 只保护「首次建 series」（每个 series 一生一次），`latencySeries` 原子计数维持 512 条上限与 dropped 语义（超限仍丢弃新序列并计数，不随机淘汰）。渲染侧改为 `Range` 取键后排序，输出逐字不变。
+- **基准**（`BenchmarkObserveHTTPLatency` vs `BenchmarkObserveHTTPLatencyLegacy`，`RunParallel`）：`-cpu=4` 下 202–212ns → 132–163ns，**约 1.4x**；单核持平（`sync.Map` 的读路径优势要跨核并行才显出来）。
+
+**整体**（`BenchmarkPlaneFull`，空 handler + 完整中间件链）：29 allocs / 1738 B → 24 allocs / 1498 B；剩余开销里 Logger 的 `slog` 文本格式化仍是大头（占请求平面约三分之一），要再压得换 handler，不在本轮范围。
+
+**试过但撤回：RequestID 批量取随机（`middleware/requestid.go` 保持原样）**
+
+profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试过两种批量方案，都不划算：
+
+- **共享缓冲 + 互斥锁**（一次 `crypto/rand.Read` 取 512 字节切 32 个 ID）：单核 365–397ns → 178–224ns 看着是 2x，但 `RunParallel` 下 4 核 293ns、8 核 343ns，反而慢于逐请求取（4 核 140ns、8 核 101ns）——全局锁把并行请求串起来了，是净回退。
+- **`sync.Pool` 分块**（每 goroutine 一小把 128 字节，无全局锁）：单核 311–316ns vs 375–390ns（约 1.2x），4 核 116–153ns vs 120–138ns 打平，还多一次堆分配。
+
+结论：Go 1.24+ 的 `crypto/rand` 已是进程内 DRBG（逐请求 100–400ns，随核数扩展），批量取的收益来自「省掉它的锁」，而任何共享缓冲都会把这份锁换个地方放回去。保持逐请求 `crypto/rand.Read`，只补一条并发唯一性用例（`TestNewRequestIDConcurrent`）。
+
+**回归护栏**
+
+- `BenchmarkPlaneFull` / `BenchmarkPlaneNoLogger`（`internal/middleware/plane_bench_test.go`）：全链路固定开销（空 handler + 完整中间件链）
+- `BenchmarkLoggerAttrs` / `BenchmarkLoggerAnyArgs`（`internal/middleware/plane_bench_test.go`）
+- `BenchmarkObserveHTTPLatency` / `BenchmarkObserveHTTPLatencyLegacy`（`internal/metrics/observe_bench_test.go`，用 `-cpu=1,4` 看是否又回到全局串行）
+- 语义护栏：`TestLoggerAttrsOrderAndFields` / `TestLoggerWithoutRequestID`、`TestNewRequestIDConcurrent`（16 goroutine × 200 个 ID，`-race` 下无重复无竞态）；指标侧沿用既有用例（series 上限、并发不丢计数、渲染排序与格式）。
+
+**仍未做（有意）**：`ws.Dispatch` 的 `json.Unmarshal`、`SecurityHeaders` 的 `Header().Set` 规范化扫描（profile 里占请求平面约 8%，但改成直写 header map 会牺牲安全头的可读性与可测性）——等有真实 CPU profile 指向它们时再说。
+
+

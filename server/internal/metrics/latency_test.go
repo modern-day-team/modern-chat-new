@@ -13,10 +13,7 @@ import (
 
 // resetLatency 清空路由级耗时序列，避免用例之间互相污染。
 func resetLatency() {
-	latencyMu.Lock()
-	latencies = map[latencyKey]*hist{}
-	latencyMu.Unlock()
-	latencyDropped.Store(0)
+	resetLatencySeries()
 }
 
 // TestHTTPLatencyPerRoute 同一路由的多次观测要累加到同一条 series 上，
@@ -58,10 +55,7 @@ func TestHTTPLatencySeriesCap(t *testing.T) {
 	for i := 0; i < maxLatencySeries+20; i++ {
 		ObserveHTTPLatency(http.MethodGet, "/api/dyn/"+strings.Repeat("x", i%5)+string(rune('a'+i%26))+itoa(i), time.Millisecond)
 	}
-	latencyMu.RLock()
-	n := len(latencies)
-	latencyMu.RUnlock()
-	if n > maxLatencySeries {
+	if n := latencySeries.Load(); n > maxLatencySeries {
 		t.Fatalf("series 数 %d 超过上限 %d", n, maxLatencySeries)
 	}
 	if got := latencyDropped.Load(); got == 0 {
@@ -85,16 +79,15 @@ func TestMiddlewareRecordsLatency(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/conversations/"+id, nil))
 	}
-	latencyMu.RLock()
-	defer latencyMu.RUnlock()
-	if len(latencies) != 1 {
-		t.Fatalf("三条不同 id 的请求应聚合成 1 条 series，实际 %d", len(latencies))
+	if n := latencySeries.Load(); n != 1 {
+		t.Fatalf("三条不同 id 的请求应聚合成 1 条 series，实际 %d", n)
 	}
-	for k := range latencies {
-		if k.Path != "/api/conversations/:id" {
-			t.Fatalf("series path = %q，应为路由模板", k.Path)
+	latencies.Range(func(k, _ any) bool {
+		if key := k.(latencyKey); key.Path != "/api/conversations/:id" {
+			t.Fatalf("series path = %q，应为路由模板", key.Path)
 		}
-	}
+		return true
+	})
 }
 
 // TestMiddlewareConcurrentSafe 并发写同一 series 不能丢计数或竞态
@@ -110,10 +103,11 @@ func TestMiddlewareConcurrentSafe(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	latencyMu.RLock()
-	h := latencies[latencyKey{Method: http.MethodGet, Path: "/api/concurrent"}]
-	latencyMu.RUnlock()
-	if h == nil || h.total.Load() != 64 {
+	v, ok := latencies.Load(latencyKey{Method: http.MethodGet, Path: "/api/concurrent"})
+	if !ok {
+		t.Fatal("并发观测没有建立 series")
+	}
+	if h := v.(*hist); h.total.Load() != 64 {
 		t.Fatalf("并发观测丢失：total = %v，want 64", h.total.Load())
 	}
 }

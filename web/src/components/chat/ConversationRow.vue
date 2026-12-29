@@ -160,7 +160,7 @@ const displayTime = computed(() => {
 }
 
 .mc-conv-item.active {
-  background: var(--td-bg-color-container-active, #ebebeb);
+  background: var(--td-bg-color-container-active);
 }
 
 .mc-conv-item.active :deep(.mc-avatar) {

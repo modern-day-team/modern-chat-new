@@ -4,14 +4,14 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { bytesToBase64Url, base64UrlToBytes } from '@/core/crypto/encoding'
+import { bytesToBase64Url, base64UrlToBytes } from '@/core/codec/bytes'
 import {
   clearCryptoKeyCache,
   decryptContent,
   encryptContent,
   envelopeKeyId,
   isEncrypted,
-} from '@/core/crypto/message'
+} from '@/optional/e2ee/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
 import { useAuthStore } from './auth'
 
@@ -24,19 +24,19 @@ export function extractUploadRefs(content: string): string[] {
 const IDB_NAME = 'modernchat-e2ee'
 const IDB_STORE = 'identity'
 
-type IdentityCrypto = typeof import('@/core/crypto/identity')
-type ConversationCrypto = typeof import('@/core/crypto/conversation')
+type IdentityCrypto = typeof import('@/optional/e2ee/identity')
+type ConversationCrypto = typeof import('@/optional/e2ee/conversation')
 type ConvKeyInfo = Awaited<ReturnType<typeof e2eeApi.getConvKey>>
 
 let identityCryptoPromise: Promise<IdentityCrypto> | null = null
 let conversationCryptoPromise: Promise<ConversationCrypto> | null = null
 
 function loadIdentityCrypto(): Promise<IdentityCrypto> {
-  return (identityCryptoPromise ??= import('@/core/crypto/identity'))
+  return (identityCryptoPromise ??= import('@/optional/e2ee/identity'))
 }
 
 function loadConversationCrypto(): Promise<ConversationCrypto> {
-  return (conversationCryptoPromise ??= import('@/core/crypto/conversation'))
+  return (conversationCryptoPromise ??= import('@/optional/e2ee/conversation'))
 }
 
 interface LocalIdentityRecord {

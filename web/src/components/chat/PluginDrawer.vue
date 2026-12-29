@@ -4,7 +4,8 @@ import UiDrawer from '@/components/ui/UiDrawer.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiTag from '@/components/ui/UiTag.vue'
-import { computed, ref, watch } from 'vue'
+import SettingsSegmented from '@/components/ui/SettingsSegmented.vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 
@@ -16,7 +17,18 @@ import { useAuthStore } from '@/stores/auth'
 import { usePluginsStore } from '@/stores/plugins'
 import type { PageDesc, Plugin } from '@/types/proto'
 import * as market from './pluginMarket'
-import { sdkRequirement, unmetDeps } from './pluginDeps'
+import { satisfies, sdkRequirement, splitDependency, unmetDeps } from './pluginDeps'
+import {
+  dependentsOf,
+  describePermissions,
+  filterCounts,
+  filterPlugins,
+  findPluginByName,
+  isHighRiskPerm,
+  isRunning,
+  permGroupOf,
+  type PluginFilter,
+} from './pluginSettings'
 
 const visible = defineModel<boolean>({ default: false })
 /** 市场一键安装深链预填：URL 永久生效，名称只做提示横幅 */
@@ -168,8 +180,10 @@ async function installConfirm(action: () => Promise<{ plugin: Plugin; updated: b
     void MessagePlugin.error(te(e))
   }
 
+  // 权限按能力分组，高风险条目后缀标注：用户在弹窗里做的是「授权决定」，
+  // 一行逗号串起来的权限名读不出风险，分组后才知道自己放出去的是什么。
   const permText = plugin.permissions.length
-    ? plugin.permissions.map((p) => permLabel(p)).join(', ')
+    ? describePermissions(plugin.permissions, permLabel, permGroupLabel, t('plugin.permRiskSuffix'))
     : t('plugin.noPerm')
   const hostText = plugin.allowedHosts.length ? plugin.allowedHosts.join(', ') : t('plugin.noPerm')
   // 危险升级：插件正启用，而新代码的权限 / 域名白名单与用户上次授权不同。
@@ -264,6 +278,100 @@ function permLabel(perm: string): string {
   return label === key ? perm : label
 }
 
+/** 权限分组名（i18n 缺键时退回原始分组 id，不让整段文案空掉） */
+function permGroupLabel(group: string): string {
+  const key = `plugin.permGroups.${group}`
+  const label = t(key)
+  return label === key ? group : label
+}
+
+/** 标签悬浮说明：原始权限名 + 所属分组 + 高风险提醒（正文不重复长解释） */
+function permTitle(perm: string): string {
+  const base = `${perm} · ${permGroupLabel(permGroupOf(perm))}`
+  return isHighRiskPerm(perm) ? `${base}\n${t('plugin.permRiskTip')}` : base
+}
+
+// ===== 搜索 / 筛选 / 定位 =====
+// 插件装到十几个以后，列表只能靠滚；搜索覆盖名称/描述/权限/域名/依赖，
+// 用户记得的往往是「那个能联网的插件」而不是名字。
+
+const query = ref('')
+const filter = ref<PluginFilter>('all')
+/** 依赖标签定位后的短暂高亮（1.8s 后自动褪去，不需要额外状态机） */
+const highlightId = ref<number | null>(null)
+let highlightTimer: ReturnType<typeof setTimeout> | undefined
+
+const counts = computed(() => filterCounts(pluginsStore.plugins, pluginsStore.plugins))
+
+const filterOptions = computed(() => [
+  { value: 'all', label: `${t('plugin.filterAll')} ${counts.value.all}` },
+  { value: 'enabled', label: `${t('plugin.filterEnabled')} ${counts.value.enabled}` },
+  { value: 'disabled', label: `${t('plugin.filterDisabled')} ${counts.value.disabled}` },
+  { value: 'attention', label: `${t('plugin.filterAttention')} ${counts.value.attention}` },
+])
+
+const shownPlugins = computed(() =>
+  filterPlugins(pluginsStore.plugins, pluginsStore.plugins, query.value, filter.value),
+)
+
+const filtering = computed(() => query.value.trim() !== '' || filter.value !== 'all')
+
+function resetFilters() {
+  query.value = ''
+  filter.value = 'all'
+}
+
+/** SettingsSegmented 只发 string，这里收窄回联合类型（非法值退回 all） */
+function onFilterChange(value: string) {
+  filter.value = isPluginFilter(value) ? value : 'all'
+}
+
+function isPluginFilter(value: string): value is PluginFilter {
+  return value === 'all' || value === 'enabled' || value === 'disabled' || value === 'attention'
+}
+
+onBeforeUnmount(() => {
+  if (highlightTimer) clearTimeout(highlightTimer)
+})
+
+/** 依赖标签点击：清掉可能把目标藏起来的搜索/筛选，再滚过去短暂高亮 */
+function focusPlugin(name: string) {
+  const target = findPluginByName(name, pluginsStore.plugins)
+  if (!target) {
+    void MessagePlugin.warning(t('plugin.depMissing', { name }))
+    return
+  }
+  resetFilters()
+  highlightId.value = target.id
+  void nextTick(() => {
+    document
+      .getElementById(`mc-plugin-${target.id}`)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
+  if (highlightTimer) clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => {
+    highlightId.value = null
+  }, 1800)
+}
+
+/**
+ * 单条依赖的就绪状态，规则与 pluginDeps.unmetDeps 一致（服务端启用校验的镜像）：
+ * 未安装 / 版本不符 / 装了但没启用，都算没就绪。
+ */
+function depState(raw: string): 'ok' | 'missing' | 'version' | 'disabled' {
+  const { name, requirement } = splitDependency(raw)
+  const dep = findPluginByName(name, pluginsStore.plugins)
+  if (!dep) return 'missing'
+  if (!satisfies(dep.version, requirement)) return 'version'
+  if (!isRunning(dep)) return 'disabled'
+  return 'ok'
+}
+
+/** 依赖标签配色：就绪 success（可点过去），未就绪 danger（点过去看原因） */
+function depTheme(raw: string): 'success' | 'danger' {
+  return depState(raw) === 'ok' ? 'success' : 'danger'
+}
+
 // ===== 依赖与兼容性 =====
 // 服务端在启用时用同一套规则把关（403 + 原因）；这里只提前把「还差什么」摆出来，
 // 免得用户点一次开关才看到错误。
@@ -300,9 +408,19 @@ async function toggle(plugin: Plugin, enabled: boolean) {
 }
 
 async function uninstall(plugin: Plugin) {
+  // 反向依赖：卸载「地基」会让依赖它的插件在下次启动时炸掉，
+  // 先在确认弹窗里点名，比事后报错好解释。
+  const dependents = dependentsOf(plugin.name, pluginsStore.plugins)
+  const depWarn = dependents.length
+    ? t('plugin.uninstallDependents', {
+        list: dependents
+          .map((d) => `${d.plugin.name}${d.running ? t('plugin.depRunningMark') : ''}`)
+          .join(t('plugin.depSep')),
+      })
+    : ''
   const dialog = DialogPlugin.confirm({
     header: t('plugin.uninstallTitle'),
-    body: t('plugin.uninstallBody', { name: plugin.name }),
+    body: [t('plugin.uninstallBody', { name: plugin.name }), depWarn].filter(Boolean).join('\n\n'),
     confirmBtn: { content: t('plugin.uninstallBtn'), theme: 'danger' },
     // DialogPlugin 未传 cancelBtn 时不渲染取消按钮，卸载这种不可逆操作只剩
     // 一个危险按钮；这里显式补上取消入口（默认值在 feedback.ts，属公共文件）。
@@ -386,28 +504,75 @@ async function uninstall(plugin: Plugin) {
         </div>
       </div>
 
+      <!-- 搜索与筛选：插件多了以后按状态收敛，避免一屏滚到底 -->
+      <div class="mc-plugins__toolbar">
+        <UiInput
+          v-model="query"
+          :placeholder="t('plugin.searchPlaceholder')"
+          :aria-label="t('plugin.searchPlaceholder')"
+          clearable
+          size="small"
+        />
+        <SettingsSegmented
+          :model-value="filter"
+          :options="filterOptions"
+          :aria-label="t('plugin.filterLabel')"
+          @update:model-value="onFilterChange"
+        />
+        <div class="mc-plugins__summary text-placeholder">
+          <span>{{ t('plugin.summary', { all: counts.all, enabled: counts.enabled }) }}</span>
+          <button v-if="filtering" type="button" class="mc-plugins__reset" @click="resetFilters">
+            {{ t('plugin.resetFilters') }}
+          </button>
+        </div>
+      </div>
+
       <!-- 列表 -->
-      <div v-for="p in pluginsStore.plugins" :key="p.id" class="mc-plugins__item">
+      <div
+        v-for="p in shownPlugins"
+        :id="`mc-plugin-${p.id}`"
+        :key="p.id"
+        class="mc-plugins__item"
+        :class="{ 'is-highlight': highlightId === p.id }"
+      >
         <div class="mc-plugins__head">
           <span class="mc-plugins__name">
             {{ p.name }}
             <span class="text-placeholder num">v{{ p.version }}</span>
           </span>
           <UiSwitch
-            :value="p.enabled && !p.globalDisabled"
+            :value="isRunning(p)"
             :disabled="p.globalDisabled || (!p.enabled && hasUnmetDeps(p))"
             @change="(v: unknown) => toggle(p, v as boolean)"
           />
         </div>
         <div class="mc-plugins__desc text-secondary">{{ p.description || t('plugin.noDesc') }}</div>
         <div class="mc-plugins__tags">
-          <UiTag v-for="perm in p.permissions" :key="perm" size="small" theme="primary" variant="light">
+          <!-- 高风险权限用 warning 色 + 悬浮说明：一眼能看出哪些插件能代你发言/外发内容 -->
+          <UiTag
+            v-for="perm in p.permissions"
+            :key="perm"
+            size="small"
+            :theme="isHighRiskPerm(perm) ? 'warning' : 'primary'"
+            variant="light"
+            :title="permTitle(perm)"
+          >
             {{ permLabel(perm) }}
           </UiTag>
           <UiTag v-for="h in p.allowedHosts" :key="h" size="small" variant="outline">{{ h }}</UiTag>
-          <UiTag v-for="d in p.dependencies" :key="`dep-${d}`" size="small" variant="outline">
-            ⟵ {{ d }}
-          </UiTag>
+          <!-- 依赖标签可点：跳到被依赖的插件，不满/未启用用 danger 色标出 -->
+          <button
+            v-for="d in p.dependencies"
+            :key="`dep-${d}`"
+            type="button"
+            class="mc-plugins__dep"
+            :title="t('plugin.depGoTip')"
+            @click="focusPlugin(splitDependency(d).name)"
+          >
+            <UiTag size="small" :theme="depTheme(d)" variant="light">
+              ⟵ {{ d }}
+            </UiTag>
+          </button>
           <UiTag v-if="sdkRequirement(p)" size="small" variant="outline">
             SDK {{ sdkRequirement(p) }}
           </UiTag>
@@ -426,6 +591,14 @@ async function uninstall(plugin: Plugin) {
 
       <div v-if="!pluginsStore.plugins.length" class="text-placeholder mc-plugins__empty">
         {{ t('plugin.empty') }}
+      </div>
+      <!-- 空态要分清「没装插件」和「筛没了」：后者得给一条回到全量的路 -->
+      <div v-else-if="!shownPlugins.length" class="mc-plugins__empty mc-plugins__empty--match">
+        <div>{{ t('plugin.noMatch') }}</div>
+        <div class="text-placeholder">{{ t('plugin.noMatchHint') }}</div>
+        <UiButton variant="outline" size="small" @click="resetFilters">
+          {{ t('plugin.resetFilters') }}
+        </UiButton>
       </div>
     </div>
   </UiDrawer>
@@ -446,6 +619,49 @@ async function uninstall(plugin: Plugin) {
   border: 1px dashed var(--td-component-border);
   border-radius: var(--mc-radius-lg);
   background: var(--td-bg-color-secondarycontainer);
+}
+
+.mc-plugins__toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mc-plugins__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--mc-fs-caption);
+}
+
+.mc-plugins__reset {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--td-brand-color);
+  font: inherit;
+  font-size: var(--mc-fs-caption);
+  cursor: pointer;
+}
+
+.mc-plugins__reset:hover {
+  text-decoration: underline;
+}
+
+.mc-plugins__dep {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: var(--mc-radius-sm);
+}
+
+.mc-plugins__dep:focus-visible {
+  outline: 2px solid var(--td-brand-color);
+  outline-offset: 2px;
 }
 
 .mc-plugins__upload input {
@@ -526,6 +742,12 @@ async function uninstall(plugin: Plugin) {
   box-shadow: var(--mc-shadow-1);
 }
 
+/* 依赖标签跳转后的定位高亮：只改 color/shadow，不动尺寸，避免列表跳动 */
+.mc-plugins__item.is-highlight {
+  border-color: var(--td-brand-color);
+  box-shadow: 0 0 0 2px var(--td-brand-color-2);
+}
+
 .mc-plugins__head {
   display: flex;
   justify-content: space-between;
@@ -560,7 +782,7 @@ async function uninstall(plugin: Plugin) {
   font-size: 12px;
   line-height: 1.5;
   /* warning token：提示但不抢过 danger 的视觉权重 */
-  color: var(--td-warning-color, #ed9f11);
+  color: var(--td-warning-color);
 }
 
 .mc-plugins__ops {
@@ -582,5 +804,13 @@ async function uninstall(plugin: Plugin) {
   text-align: center;
   padding: 48px 0;
   font-size: 13px;
+}
+
+.mc-plugins__empty--match {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 0;
 }
 </style>

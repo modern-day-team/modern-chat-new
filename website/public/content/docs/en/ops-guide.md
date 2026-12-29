@@ -710,7 +710,7 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.9.2` f
 3. Review rules live in `docs/collaboration/代码审查技能.md`, loaded via `GATEKEEPER_RULE_FILES` from the **base branch**; edit that file instead of the workflow.
 4. The gate policy lives in `.gatekeeper.yml` (also read from the base branch): `block_on: [critical]`, `require_approval_on: []`, `max_risk: null`, keeping the "critical-only" gate. 0.4.1 defaults to requiring approval for warnings (exit 4); this file overrides it back to critical-only.
 5. The old `AI_REVIEW_API_KEY`, `AI_REVIEW_API_BASE`, `AI_REVIEW_MODEL` and `.pr_agent.toml` are no longer needed.
-6. When a model call or execution fails, `--fail-closed` fails the job instead of auto-merging a PR that never got a verdict; re-run once the upstream recovers. 0.9.x uses a single endpoint and a single key, so `GATEKEEPER_LLM_FAILOVER_AFTER` is no longer configured, and failure reasons are still written to the comment and `--json`.
+6. When a model call or execution fails, `--fail-closed` fails the job instead of auto-merging a PR that never got a verdict. 0.9.x uses a single endpoint and a single key, so `GATEKEEPER_LLM_FAILOVER_AFTER` is no longer configured, and failure reasons are still written to the comment and `--json`. The workflow adds two layers of tolerance of its own (Gatekeeper semantics unchanged): before reviewing it probes `${GATEKEEPER_LLM_BASE_URL}/models` with `curl` up to 5 times (10s timeout each, `000` means unreachable while 401/404 count as reachable) and fails fail-closed immediately when unreachable instead of waiting 7 minutes for a timeout; the review itself is retried at most 3 times (45s → 90s backoff) only on "execution error / no verdict in `--json`", and never once a real verdict exists (a critical can never be retried green); exit code 3 (missing key) is not retried either.
 7. The workflow's top-level `permissions` must include `checks: write`: Gatekeeper needs it to read check-runs; without it the logs show 403. `--fail-closed` still blocks the merge, but the gate signal itself is missing.
 8. Model parameters are all explicit: `GATEKEEPER_LLM_BASE_URL=https://token.sensenova.cn/v1`, `GATEKEEPER_LLM_MODEL=sensenova-6.9-flash`, `GATEKEEPER_LLM_EXTRA={"reasoning_effort":"low","timeout":300}` (SenseNova accepts `reasoning_effort` to shorten reasoning; a 300s per-request timeout with 2 SDK retries still stays under the 20-minute job limit); `GATEKEEPER_FILE_CONTEXT=0` is kept; the second deep-review pass runs for every PR (no `GATEKEEPER_DEEP_REVIEW_PATHS` filter), and `GATEKEEPER_VERIFY_PASSES=3` requires three votes to confirm a critical candidate, reducing light-model false positives. The 0.8.x `GATEKEEPER_LLM_TOTAL_SECONDS` / `CALL_SECONDS` / `FAILOVER_AFTER` / `REASONING_EFFORT` variables and multi-key chain no longer exist in 0.9.x. The `ignore` list in `.gatekeeper.yml` skips generated copies (`website/public/content/docs/*.md`, `website/public/content/plugins/**`, `contracts/*.sha256`); their sources (`docs/`, `plugins/examples/` and the contract files) are still reviewed, and the config is read from the base branch. Oversized diffs over 1 MiB return 2 without calling the model (`GATEKEEPER_MAX_DIFF_BYTES`).
 
@@ -719,7 +719,8 @@ The repo uses `.github/workflows/ai-review.yml` to install `gatekeeper==0.9.2` f
 - Triggers on project-member same-repository PRs (`opened` / `reopened` / `ready_for_review` / `synchronize`); draft, Bot and fork PRs are skipped.
 - `Merge Authorization` is a required check: it only passes for same-repository PRs authored by a `DEVELOPERS` project member. Fork / external PRs fail immediately and never enter AI review or auto-merge.
 - Runs `gatekeeper review --ci --fail-closed --json`: posts an idempotent Chinese comment and emits machine-readable JSON with degradation reasons and coverage.
-- Exit codes: 0 = review completed with no critical findings; 1 = critical findings, or (under `--fail-closed`) an execution/config error, blocking merge; 3 = missing/invalid access key.
+- Exit codes: 0 = review completed with no critical findings; 1 = critical findings, or (under `--fail-closed`) an execution/config error, blocking merge; 2 = the observed exit code for execution errors under `--fail-closed` (a network timeout on 0.9.2 lands here; the 1 previously documented came from pre-0.9.0 builds); 3 = missing/invalid access key. Retry decisions never look at the exit code, only at `degraded` / `verdict` in `--json`: the same 2 can be a network timeout (retryable) or a crash (also retryable), while a 1 may be a critical (never retryable).
+- Upstream model network flakiness (`APITimeoutError` / `ConnectTimeout`, usually `token.sensenova.cn` being unreachable from GitHub runners) no longer turns the gate red on the first try: reachability is probed first, then up to 3 retries with backoff; only when all fail does the gate block fail-closed and ask for a re-run. The job `timeout-minutes` is 40, enough for 3 attempts (about 7 minutes each).
 - Why `--fail-closed`: plain `--ci` degrades execution errors to success, so during an upstream model outage a PR could be auto-merged without a review verdict. Failing and re-running is preferred; the admin bypass remains the break-glass path.
 - There is no separate comment-scraping gate anymore: critical decisions come from Gatekeeper CLI only.
 - A new push cancels the previous run (`concurrency`) to control duplicate cost.
@@ -788,10 +789,28 @@ AGENTD_TOKEN=<the same random string>
 AGENTD_TIMEOUT_SECONDS=15
 ```
 
+**Rust + Wasmtime build (pilot)**
+
+The same process boundary also has a Rust + Wasmtime implementation (repo-root `agentd/`), the first pilot for bringing Rust into the stack. Its HTTP contract, `AGENTD_*` environment variables and three metric names are item-for-item identical to the Go build, so **the main service can switch or roll back without any change**; the sandbox boundary is unchanged and the differences are execution-surface only: modules are cached in-process by mtime and warmed up at startup (replacing a module no longer needs a restart), each tool has one compile lock (a concurrent cold start compiles once), the cache holds an `InstancePre` (no repeated import linking per execution), timeouts use Wasmtime epoch interruption (100 ms granularity), the memory cap uses `StoreLimits`, and on SIGTERM it stops accepting and waits for in-flight executions to finish (matching the Go build's `srv.Shutdown`). See `agentd/README.md` for the build, the difference list and the security boundaries.
+
+```bash
+cd agentd
+cargo build --release
+AGENTD_TOKEN='<the same random string as the main service>' \
+AGENTD_ADDR=127.0.0.1:8091 \
+AGENTD_WASM_DIR=/var/lib/modernchat/agent-tools \
+AGENTD_ALLOWED_TOOLS=echo \
+  ./target/release/agentd
+```
+
+- Rollback: point `AGENTD_ADDR` back at the Go build, or just stop the Rust process (`sandbox_echo` then returns "agentd not configured" while the built-in `conv_search` / `conv_send` keep working).
+- During the pilot the Rust artifacts are **not** part of the release package, and `scripts/check-version.sh` does not check its crate version (the product version baseline is still `CHANGELOG.md`).
+- Building on Linux needs a C toolchain (Wasmtime's fiber build script invokes `cc` + `make`); the CI `Rust agentd pilot` job runs `fmt` / `clippy` / tests and builds the sample WASI tool.
+
 **Security boundaries**
 - Bind agentd only to loopback/internal interfaces, never the public internet; an empty token makes the process refuse to start.
 - Each execution gets a fresh Runtime, a 64 MiB memory cap (configurable), a 10s default timeout (configurable), an 8-slot concurrency gate (configurable) and a 64 KiB output cap; WASI has no network or host filesystem access by default.
-- Tool names allow only `[a-z0-9_-]{1,64}` and module paths must stay under `AGENTD_WASM_DIR`; restart agentd after replacing a module (the compilation cache keys on bytecode, so versions do not mix).
+- Tool names allow only `[a-z0-9_-]{1,64}` and module paths must stay under `AGENTD_WASM_DIR`; the Go build needs a restart after replacing a module (the compilation cache keys on bytecode, so versions do not mix), while the Rust build recompiles on mtime change without a restart — a failed compile drops the cache entry instead of serving the old module.
 - `sandbox_echo` is `external` risk and still requires human approval; rejection/timeout never executes it.
 
 **Observability and triage**

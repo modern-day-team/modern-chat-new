@@ -726,7 +726,7 @@ watch(autoLoadPending, (pending) => {
 }
 
 .mc-video:focus-visible {
-  box-shadow: 0 0 0 2px var(--td-brand-color, #0052d9);
+  box-shadow: 0 0 0 2px var(--td-brand-color);
 }
 
 .mc-video__media {
@@ -995,13 +995,15 @@ watch(autoLoadPending, (pending) => {
 }
 
 .mc-video__track-play {
-  background: var(--td-brand-color, #0052d9);
+  background: var(--td-brand-color);
 }
 
 /* ===== 全屏 ===== */
 .mc-video:fullscreen {
   width: 100vw;
   height: 100vh;
+  /* 手机上 100vh 是「地址栏隐藏后」的高度，全屏播放器会超出可视区；dvh 跟随当前视口 */
+  height: 100dvh;
   aspect-ratio: auto;
   border-radius: 0;
   background: var(--mc-video-stage);

@@ -54,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { cancelUpload, dismissUpload, retryUpload, uploadTasks } from '@/core/network/uploadWithProgress'
+import { cancelUpload, dismissUpload, retryUpload, uploadTasks } from '@/core/network/upload'
 
 function formatSize(bytes: number): string {
   if (!bytes) return '0 B'
@@ -67,13 +67,15 @@ function formatSize(bytes: number): string {
 <style scoped>
 .upload-stack {
   position: fixed;
-  right: 18px;
-  bottom: 96px;
+  /* 固定定位不跟 body 安全区：横屏时避开右侧刘海，底部避开手势条 */
+  right: calc(18px + var(--mc-safe-right));
+  bottom: calc(96px + var(--mc-safe-bottom));
   z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 260px;
+  /* 窄屏上 260px 固定宽会贴上左边缘，改为跟视口收缩 */
+  width: min(260px, calc(100vw - 36px));
   pointer-events: none;
 }
 
@@ -82,17 +84,17 @@ function formatSize(bytes: number): string {
   padding: 10px 12px;
   border-radius: 12px;
   /* 深浅主题都跟随设计令牌容器色；fallback 只在令牌缺失时兜底，避免出现固定深色小窗。 */
-  background: var(--td-bg-color-container, #fff);
+  background: var(--td-bg-color-container);
   border: 1px solid var(--td-border-level-1-color, rgba(0, 0, 0, 0.08));
   box-shadow: var(--mc-shadow-2);
-  color: var(--td-text-color-primary, #1f2329);
+  color: var(--td-text-color-primary);
   font-size: 12px;
 }
 
 :global(html[theme-mode='dark']) .upload-card {
-  background: var(--td-bg-color-container, #1f2126);
+  background: var(--td-bg-color-container);
   border-color: var(--td-border-level-1-color, rgba(255, 255, 255, 0.12));
-  color: var(--td-text-color-primary, #e8e9ed);
+  color: var(--td-text-color-primary);
 }
 
 .upload-card__head {

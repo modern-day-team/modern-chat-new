@@ -48,7 +48,7 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 - **Reliable message delivery**: `message_outbox` written in the same transaction + at-least-once background worker, dead-letter list & replay, bounded async queue; single-instance decision in ADR-0001
 
 **Out of scope (v2)**
-- Full horizontal scaling (Redis shared rate limiting and cross-instance kicks exist, but outbox fan-out remains single-instance — see ADR-0001), image multi-select, voice waveform and seek, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented.
+- Full horizontal scaling (Redis shared rate limiting and cross-instance kicks exist, but outbox fan-out remains single-instance — see ADR-0001), image multi-select, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented.
 - Advanced video capabilities: capture-and-send, frontend transcoding/compression, poster frame, playback progress memory
 - Horizontal scaling (single instance this phase, see §9)
 
@@ -143,6 +143,7 @@ modernchat-new/
 ├── docs/                   design / backend spec / frontend tech plan / ops manual / UI design / plugin dev / protocol body
 ├── deploy/                 nginx.conf.example (bare metal)  nginx.compose.conf (containers)
 ├── contracts/              cross-client contract gold samples (ws-frames.json / rest-samples.json + .sha256)
+├── agentd/                 Rust + Wasmtime build of the Agent tool sandbox (pilot): same HTTP contract as server/cmd/agentd
 ├── website/                Marketing site (landing / docs / plugin & Agent market)
 │   ├── public/content/     docs copies / plugins copies, index.json, agents.json
 │   └── scripts/            sync-docs.sh / sync-docs.ps1 / check-docs-sync.mjs
@@ -158,7 +159,7 @@ modernchat-new/
 │   ├── migrations/                 versioned SQL (0001…0049, production, ExpectedVersion=49)
 │   ├── tests/integration/          integration tests (//go:build integration)
 │   ├── data/uploads/               uploaded media (local storage; gitignored)
-│   ├── cmd/server/main.go / cmd/agentd/ / cmd/wsbench/
+│   ├── cmd/server/main.go / cmd/agentd/ (Go + wazero) / cmd/wsbench/
 │   └── internal/
 │       ├── config/ version/ model/ store/ httpx/ middleware/
 │       ├── api/<domain>/           auth/admin/chat/plugin/upload/site/user/migrate
@@ -168,9 +169,10 @@ modernchat-new/
 │       ├── service/ logx/ metrics/ router/
 └── web/
     └── src/
-        ├── core/network/ core/storage/ core/crypto/ core/ondevice/ core/agentPreset.ts
+        ├── core/network/ core/codec/ core/message/ core/storage/  (kernel: sync-importable)
+        ├── optional/e2ee/ optional/agent/                           (optional layer: dynamic import only)
         ├── features/ (chat / contacts / settings)
-        ├── stores/ (auth/ws/conversations/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge)
+        ├── stores/ (auth/ws/conversations + indexing/drafts/members/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge)
         ├── composables/ (useWebSocket/usePluginHost/plugin/notifications/announcement/localCache/useOverlay/format/clipboard)
         ├── components/ ui (15 Ui* + 2 settings helpers) / chat / common / call / declarative (22 components incl. markdown) / admin
         ├── types/proto.ts
@@ -917,7 +919,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 ### 13.29 E2EE full-stack rollout (2026-12-13)
 - **Principle**: zero protocol-field changes. Ciphertext is self-described by the `enc1.` content prefix; golden contracts and desktop/mobile copies need no sync.
 - **Server**: migration 0042 creates `e2ee_identities` / `e2ee_conv_keys` / `e2ee_protected_urls` and adds `e2ee_enabled` to `conversations` (ExpectedVersion 41→42); seven REST endpoints with membership checks and strict public-key validation; WS handleChat/handleEdit skip profanity/card/media checks for ciphertext, clear mentions, cap length by bytes; encrypted previews are synthesized as `msgType=encrypted`; search excludes `enc1.%`; orphan GC skips client-reported protected URLs.
-- **Frontend**: `core/crypto/` implements X25519/HKDF/AES-GCM; `stores/e2ee.ts` manages the keyring; send/edit async-encrypt and receive async-decrypt while preserving optimistic plaintext; `E2EEPanel.vue` offers passphrase setup, restore, toggle and key re-distribution; ciphertext shows placeholders in bubbles, previews and favorites.
+- **Frontend**: `optional/e2ee/` implements X25519/HKDF/AES-GCM; `stores/e2ee.ts` manages the keyring; send/edit async-encrypt and receive async-decrypt while preserving optimistic plaintext; `E2EEPanel.vue` offers passphrase setup, restore, toggle and key re-distribution; ciphertext shows placeholders in bubbles, previews and favorites.
 - **Validation**: Go build/vet/test all green (new public-key and cipher-detection tests); frontend vue-tsc/oxlint/eslint/vitest 169 passed; bilingual docs and CHANGELOG synced.
 - **Not done**: automatic key re-distribution (manual button for now), forward secrecy / double ratchet, GC reporting for URLs embedded in merged-forward cards (first version covers direct media only).
 
@@ -1007,6 +1009,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Approval integration**: `sandbox_echo` is `external` risk and only runs after the P1 approval card is approved; rejection/timeout skips execution. Its result returns to the model as a tool message.
 - **Operations**: `/healthz` for probes and `/metrics` for `agentd_tool_total/errors/active`; the main service logs only "sandbox execution failed", never the input body.
 - **Boundaries**: agentd shares no database with the main service and does no cross-host scheduling; there is no module signature/source verification (admins place modules and restart); no per-module quota beyond the process gate/memory/timeout. Slow tools occupy only agentd slots and the run goroutine, not Hub message dispatch.
+- **Rust + Wasmtime pilot (`agentd/`)**: the same process boundary and HTTP contract (`/healthz`, `/metrics`, `/v1/execute` + Bearer + the three identically named metrics) rewritten in Rust + Wasmtime, as the first pilot for bringing Rust into the stack: the main service stays untouched, pointing `AGENTD_ADDR` at it is the whole switch, and failing over means killing that one process. Execution-surface differences are deliberate — modules are cached in-process by mtime + length and warmed up at startup (the Go build recompiles every call), timeouts use Wasmtime epoch interruption (100 ms granularity, `timeout_ticks` rounds up), the memory cap uses `StoreLimits`, a failed compile drops the cache instead of serving the old module, and `proc_exit(0)` counts as success. The HTTP layer uses `tiny_http` with one thread per request, reproducing "no HTTP concurrency cap + 8-slot gate + busy after 1s in queue". See `agentd/README.md` for the contract and the full difference list; the pilot is not covered by `check-version.sh` or the release package.
 
 ### 13.36 Agent SLO metrics (P5, first slice, 2026-12-15)
 
@@ -1029,7 +1032,7 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 ### 13.38 Agent market deep link (P5, second slice, 2026-12-15)
 
 - **Single source**: `plugins/agents.json` holds the Agent market data (id/name/description/systemPrompt/quota/deepLink) and is copied verbatim to `website/public/content/plugins/agents.json` by `scripts/sync-plugins.mjs`; `index.json` stays plugins-only so the plugin market fingerprint check is unaffected, and `--check` now guards both sources.
-- **Deep link**: `/app/chat?agent-name=<name>&agent-prompt=<system prompt>`. `core/agentPreset.ts` only parses and clamps (name≤30, prompt≤4000), never navigates or persists; `ChatLayout` consumes it and strips the query so a refresh does not reopen it.
+- **Deep link**: `/app/chat?agent-name=<name>&agent-prompt=<system prompt>`. `optional/agent/preset.ts` only parses and clamps (name≤30, prompt≤4000), never navigates or persists; `ChatLayout` consumes it and strips the query so a refresh does not reopen it.
 - **Human confirmation**: the deep link only prefills `AgentManagerDialog`; the user must click Create to POST `/api/agents`, and the new Agent is bound to the current conversation. A deep link cannot bypass owner/quota/approval checks.
 - **Market page**: the website `/plugins` page now renders an Agent section from `agents.json`, showing name/description/prompt and generating deep links; unauthenticated deep links may lose the query through login redirect (currently consumed only on the logged-in chat page); no third-party Agent code is installed, only metadata is prefilled.
 
@@ -1265,3 +1268,39 @@ Phases 1 and 2 were about structure (splitting files, moving layers); this phase
 - `BenchmarkMemberLookup` (`tests/integration/perf_bench_test.go`, requires real MySQL)
 - Security-side tests were extended alongside: `TestParseTokenFastPathIsApplicable` (fails and points at the constant if the canonical header ever changes), `TestParseTokenFastPathMatchesLib` (fast/slow differential), `TestParseTokenFastPathRejects` (empty token / wrong segment count / tampered payload / `alg:none` / expired / missing `uid`·`tv`·`exp` / `nbf` in the future / wrong secret / empty secret), `TestParseTokenFallsBackForNonCanonicalHeader`; the limiter keeps "evict oldest first", "table stays bounded" and "concurrency admits exactly the burst".
 **Not done (intentionally)**: The `metrics` per-request `RWMutex`, the `Logger` middleware's `slog` attribute slice and `ws.Dispatch`'s `json.Unmarshal` could all be squeezed further, but each costs on the order of 100ns — negligible next to a database round trip, and not worth the diff surface. They stay untouched until a real CPU profile points at them.
+
+### 14.9 Backend request-plane fixed overhead (2026-12-28)
+
+Of the three items §14.8 left on the table, the per-request `RWMutex` in `metrics` and the `slog` attribute slice in `Logger` are handled in this round. The trigger was measuring the **complete middleware chain with no business handler** (`BenchmarkPlaneFull`): even an empty handler costs 29 allocs / 1.7 KB, and the CPU profile put `Logger` and `RequestID` at the top — they do not scale with traffic volume, but they multiply by QPS into a fixed cost. Zero contract changes, zero migrations; each part reverts on its own with `git revert`.
+
+**1. Logger: `slog.Attr` + `LogAttrs`, dropping the `[]any` boxing and the second slice (`middleware/logger.go`)**
+
+- **Problem**: `attrs := []any{...}` allocated once per request, and putting `request_id` first via `append([]any{"request_id", id}, attrs...)` copied the whole slice again; numbers were boxed into `any` and then converted back to `Attr` by `slog.Log`.
+- **Change**: a stack `[10]slog.Attr` plus `slog.Default().LogAttrs` — one assembly, no extra slice. Fields, order, level selection and the slow-request flag are byte-identical (new `TestLoggerAttrsOrderAndFields` locks the fields and their order, `TestLoggerWithoutRequestID` locks "no empty field when there is no request id").
+- **Benchmark** (`BenchmarkLoggerAttrs` vs `BenchmarkLoggerAnyArgs`): 4.9–5.3 µs / 656 B / 3 allocs → 2.8–3.1 µs / 80 B / 1 alloc, **about 1.6–1.75x**.
+
+**2. Metrics counter tables lose the global lock (`metrics/metrics.go`)**
+
+- **Problem**: `ObserveHTTP` and `ObserveHTTPLatency` each took an `RWMutex.RLock` per request, and both contended with `/api/metrics` rendering — the same shape §14.8 already fixed in the limiter table.
+- **Change**: `httpCounts` / `latencies` became `sync.Map`, so the read path is just `Load` plus an atomic increment; `insertMu` only guards "create the first series" (once per series per process), and the atomic `latencySeries` counter keeps the 512-series cap and the dropped semantics (over the cap new series are dropped and counted, never randomly evicted). Rendering collects keys with `Range` and sorts; the output is unchanged.
+- **Benchmark** (`BenchmarkObserveHTTPLatency` vs `BenchmarkObserveHTTPLatencyLegacy`, `RunParallel`): at `-cpu=4` 202–212 ns → 132–163 ns, **about 1.4x**; single-core is flat (the `sync.Map` read-path advantage only shows across cores).
+
+**Overall** (`BenchmarkPlaneFull`, empty handler + full middleware chain): 29 allocs / 1738 B → 24 allocs / 1498 B. `slog` text formatting in `Logger` is still the largest remaining piece (about a third of the request plane); squeezing further means replacing the handler, which is out of scope here.
+
+**Tried and reverted: batching the RequestID random bytes (`middleware/requestid.go` unchanged)**
+
+RequestID is also a major cost in the request plane (about 16% in the profile). Two batching variants were tried and neither paid off:
+
+- **Shared buffer + mutex** (one `crypto/rand.Read` of 512 bytes sliced into 32 IDs): 365–397 ns → 178–224 ns single-core looked like 2x, but under `RunParallel` it was 293 ns at 4 cores and 343 ns at 8 cores — slower than per-call generation (140 ns / 101 ns). The global lock serialized parallel requests; a net regression.
+- **`sync.Pool` chunks** (a small 128-byte handful per goroutine, no global lock): 311–316 ns vs 375–390 ns single-core (about 1.2x), 116–153 ns vs 120–138 ns at 4 cores (a wash), plus one extra heap allocation.
+
+Conclusion: since Go 1.24 `crypto/rand` is an in-process DRBG (100–400 ns per call, scaling with cores), so batching only wins by removing its lock — and any shared buffer puts that lock back somewhere else. Keep per-request `crypto/rand.Read`, and add only a concurrency-uniqueness case (`TestNewRequestIDConcurrent`).
+
+**Regression guards**
+
+- `BenchmarkPlaneFull` / `BenchmarkPlaneNoLogger` (`internal/middleware/plane_bench_test.go`): full-chain fixed overhead (empty handler + complete middleware chain)
+- `BenchmarkLoggerAttrs` / `BenchmarkLoggerAnyArgs` (`internal/middleware/plane_bench_test.go`)
+- `BenchmarkObserveHTTPLatency` / `BenchmarkObserveHTTPLatencyLegacy` (`internal/metrics/observe_bench_test.go`; run with `-cpu=1,4` to catch a return to global serialization)
+- Semantic guards: `TestLoggerAttrsOrderAndFields` / `TestLoggerWithoutRequestID`, `TestNewRequestIDConcurrent` (16 goroutines × 200 IDs, no duplicates and no race under `-race`); the metrics side keeps its existing cases (series cap, no lost counts under concurrency, render ordering and format).
+
+**Still not done (intentionally)**: `ws.Dispatch`'s `json.Unmarshal` and the `Header().Set` canonicalization scan in `SecurityHeaders` (about 8% of the request plane in the profile, but writing the header map directly would cost the security headers their readability and testability) — they wait until a real CPU profile points at them.

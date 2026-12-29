@@ -7,7 +7,7 @@ The `website/` app is the public marketing site, docs reader and plugin market. 
 ## Routes
 
 - `/` — landing page
-- `/docs/:file?` — docs reader
+- `/docs/:file?` — docs reader (filterable sidebar, on-page table of contents, heading anchors, code copy)
 - `/plugins` — plugin and Agent market (reads `index.json` and `agents.json`)
 
 ## Commands
@@ -23,6 +23,17 @@ npm run lint         # oxlint + eslint, check-only
 
 Chinese docs are copied from the repository root into `public/content/docs/` by `website/scripts/sync-docs.ps1` (Windows) or `sync-docs.sh` (Unix). When you add or rename a doc, update **three** places: the source file under `docs/`, both sync-script maps, and the `DOCS` table in `src/views/DocsView.vue`; run `node website/scripts/check-docs-sync.mjs` to verify mappings, Chinese mirrors and dead links. English mirrors under `public/content/docs/en/` need manual updates.
 
+## Docs reader behaviour
+
+Long documents (ops manual, API spec) cannot be read with Ctrl+F alone, so `/docs/:file` does more than render markdown — all inside `DocsView.vue`, no extra dependencies:
+
+- **On-page table of contents**: built from `h2` / `h3` after the body renders, pinned on the right at ≥1360px and highlighted while scrolling (the last active section is kept when no heading sits in the trigger band); narrower screens collapse it into a `<details>` block with its own scrolling. Below 1360px the layout stays two columns.
+- **Heading anchors**: stable ids per heading (Chinese characters kept, punctuation folded to `-`, duplicates get a suffix), shown only on hover or keyboard focus, so `/docs/design.md#3-architecture`-style links are shareable. Opening a doc with a hash re-scrolls after the async body lands, because the router's `scrollBehavior` runs before the content exists.
+- **Code copy**: a “Copy code” button on every `pre`, using `navigator.clipboard`, with the result mirrored into a `role="status"` region for screen readers; always visible on touch devices.
+- **Sidebar filter**: filters by title, description or file name; groups with no match are hidden entirely.
+
+All structural tweaks (ids, table of contents, copy buttons) run on the **already sanitized** DOM via `DOMParser` — never by concatenating HTML strings.
+
 ## Keeping the plugin and Agent markets in sync
 
 Do not edit generated copies by hand: run `node scripts/sync-plugins.mjs` to generate `public/content/plugins/` copies, `index.json` and `agents.json` from `plugins/examples/` and `plugins/agents.json` (CI runs `--check`). When registering a new sample plugin, add its copy via the script and add its localized copy to the `PLUGINS` table in `src/views/PluginsView.vue`; names, versions and permissions come from the manifest. The Agent section reads `agents.json` and builds `/app/chat?agent-name=&agent-prompt=` deep links.
@@ -32,3 +43,4 @@ Do not edit generated copies by hand: run `node scripts/sync-plugins.mjs` to gen
 - Never place static assets in a directory with the same name as a route (`/docs`, `/plugins`) — the static server would shadow the SPA route.
 - In vue-i18n strings, escape `@`, `|` and `{}` or the page will white-screen at render time.
 - Icons are inline SVG (`UiIcon.vue`), never emoji.
+- The docs page sits on top of `.mc-container`: give `.doc` only `padding-block`. A `padding` shorthand wipes the container's `padding-inline` gutter and the article touches the screen edge.

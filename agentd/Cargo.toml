@@ -1,0 +1,40 @@
+[package]
+name = "agentd"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.0"
+description = "ModernChat Agent WASM 工具沙箱（Rust + Wasmtime 版，试点）"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "agentd"
+path = "src/main.rs"
+
+[dependencies]
+# 只开必要的特性：cranelift 编译器 + 运行时 + std。关掉 wasmtime 默认特性里的
+# 组件模型 / GC / threads 等，缩短构建时间（试点阶段以「能编译、能跑」优先）。
+wasmtime = { version = "47", default-features = false, features = [
+  "cranelift",
+  "runtime",
+  "std",
+] }
+# WASI Preview1（wasi_snapshot_preview1）宿主实现，模块用 `_start` 入口。
+wasmtime-wasi = "47"
+# 同步 HTTP/1.1 服务端：无 tokio runtime 依赖，与 Wasmtime 的阻塞执行模型一致。
+tiny_http = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 常量时间比较 Bearer token（与 Go 版 subtle.ConstantTimeCompare 对齐）。
+subtle = "2"
+ctrlc = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# 本 crate 自成一个 workspace：tools/echo-wasi 是独立示例 crate，
+# 避免 `cargo build` 把它当作 workspace 成员编译。
+[workspace]

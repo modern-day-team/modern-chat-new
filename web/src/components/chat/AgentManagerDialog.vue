@@ -13,7 +13,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import { formatMonthDayHm } from '@/composables/format'
 import { workflowApi, type AgentWorkflowInput } from '@/core/network/endpoints'
 import { useAgentsStore } from '@/stores/agents'
-import type { AgentPreset } from '@/core/agentPreset'
+import type { AgentPreset } from '@/optional/agent/preset'
 import type { Agent, AgentWorkflow } from '@/types/proto'
 
 const props = defineProps<{

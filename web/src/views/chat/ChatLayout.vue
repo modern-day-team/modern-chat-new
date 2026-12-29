@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
-import { isEncrypted as isCipher } from '@/core/crypto/message'
+import { isEncrypted as isCipher } from '@/core/message/envelope'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
-import { CallIcon, CameraIcon, UsergroupIcon } from '@/components/ui/icons'
+import { CallIcon, CameraIcon, CloseIcon, UsergroupIcon } from '@/components/ui/icons'
 
 import AppRail from '@/components/chat/AppRail.vue'
 import ConvSidebar from '@/components/chat/ConvSidebar.vue'
 import GroupPane from '@/components/chat/GroupPane.vue'
 import MessagePane from '@/components/chat/MessagePane.vue'
 import { readPluginInstallQuery } from '@/components/chat/pluginMarket'
-import { readAgentPresetQuery } from '@/core/agentPreset'
 import PaneResizer from '@/components/common/PaneResizer.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { lastSeenAnnouncementId, markAnnouncementSeen } from '@/composables/announcement'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { showMessageNotification } from '@/composables/notifications'
 import { startPluginHost, stopPluginHost } from '@/composables/pluginHostLazy'
 import { useWebSocket } from '@/composables/useWebSocket'
@@ -89,14 +89,18 @@ watch(
 )
 
 /** 消费 Agent 市场深链：预填管理弹窗，不自动创建（用户点「创建」才落库） */
-function consumeAgentPreset() {
-  const preset = readAgentPresetQuery(route.query as Record<string, unknown>)
-  if (!preset) return
-  useAgentsStore().openManager(preset)
-  const q = { ...route.query }
-  delete q['agent-name']
-  delete q['agent-prompt']
-  void router.replace({ query: q }).catch(() => undefined)
+// Agent 深链解析属可选层，按需加载（首屏不背 Agent 功能的分发）。
+function consumeAgentPreset(): void {
+  void (async () => {
+    const { readAgentPresetQuery } = await import('@/optional/agent/preset')
+    const preset = readAgentPresetQuery(route.query as Record<string, unknown>)
+    if (!preset) return
+    useAgentsStore().openManager(preset)
+    const q = { ...route.query }
+    delete q['agent-name']
+    delete q['agent-prompt']
+    void router.replace({ query: q }).catch(() => undefined)
+  })()
 }
 
 watch(
@@ -239,6 +243,20 @@ function startCallWithPeer(peerId: number, mediaType: 'audio' | 'video' = 'video
 }
 const callPeerId = computed(() => convStore.currentConv?.peer?.id ?? 0)
 
+/** 窄屏（<lg）：布局把详情面板强制收起，只看得见抽屉形态 */
+const narrow = useMediaQuery('(max-width: 1023px)')
+
+/**
+ * 打开详情面板。
+ * 窄屏下详情面板只以抽屉形态存在，用户之前没在设置里切过抽屉时 `drawer=false`，
+ * 直接 `layout.open('detail')` 会被 `open()` 开头的判断直接 return（点了没反应），
+ * 所以先切成抽屉形态再展开。
+ */
+function openDetailPane() {
+  if (!layout.panes.detail.drawer) layout.setDrawer('detail', true)
+  layout.open('detail')
+}
+
 /** 帧监听与全局快捷键只绑定一次，重试引导不会重复注册 */
 function bindGlobalListeners() {
   if (listenersBound) return
@@ -324,7 +342,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mc-layout" :style="layout.vars" :class="{ 'has-conv': !!convStore.currentConv }">
+  <div
+    class="mc-layout"
+    :style="layout.vars"
+    :class="{ 'has-conv': !!convStore.currentConv }"
+  >
     <!-- 断线提示：重连成功即消失；期间消息会进失败态，可直接点「重发」 -->
     <div v-if="offline" class="mc-layout__offline" role="status">
       {{ t('chat.reconnecting') }}
@@ -353,6 +375,7 @@ onUnmounted(() => {
       />
       <PaneResizer
         v-if="!layout.panes.group.drawer"
+        class="mc-resizer--group"
         :model-value="layout.panes.group.width"
         :min="PANE_LIMITS.group.min"
         :max="PANE_LIMITS.group.max"
@@ -372,6 +395,7 @@ onUnmounted(() => {
     />
     <PaneResizer
       v-if="!layout.panes.conv.drawer"
+      class="mc-resizer--conv"
       :model-value="layout.panes.conv.width"
       :min="PANE_LIMITS.conv.min"
       :max="PANE_LIMITS.conv.max"
@@ -384,7 +408,48 @@ onUnmounted(() => {
            标签页在后台/不可见时 rAF 被节流，空态元素会永远卡在 leave-active，
            新会话面板始终不挂载 —— 表现为「选了会话但主区不动、发消息像没反应」。
            聊天区切换是高频操作，瞬时切换比过渡动画更可靠。 -->
-      <MessagePane v-if="convStore.currentConv" :key="convStore.currentConv.id" />
+      <MessagePane v-if="convStore.currentConv" :key="convStore.currentConv.id">
+        <!-- 右上角动作区（语音 / 视频通话 + 详情入口）：作为头部插槽渲染，
+             由消息头自己占位。以前是绝对定位浮在主区上，
+             窄屏下会直接压在群名上，详情面板常驻时还会浮到详情栏上方。 -->
+        <template #actions>
+          <UiButton
+            v-if="callPeerId && site.config.call.enabled"
+            variant="text"
+            size="small"
+            shape="square"
+            :aria-label="t('call.startAudio')"
+            :title="t('call.startAudio')"
+            @click="startCallWithPeer(callPeerId, 'audio')"
+          >
+            <CallIcon size="16px" />
+          </UiButton>
+          <UiButton
+            v-if="callPeerId && site.config.call.enabled"
+            variant="text"
+            size="small"
+            shape="square"
+            :aria-label="t('call.startVideo')"
+            :title="t('call.startVideo')"
+            @click="startCallWithPeer(callPeerId, 'video')"
+          >
+            <CameraIcon size="16px" />
+          </UiButton>
+          <!-- 详情入口：宽屏下详情面板常驻时无需入口；窄屏（<lg）布局把它强制收起，
+               所以那一段必须给出入口，否则手机上根本打不开群成员 / 群设置 -->
+          <UiButton
+            v-if="showDetail && (layout.panes.detail.drawer || narrow)"
+            variant="text"
+            size="small"
+            shape="square"
+            :aria-label="t('layout.openDetail')"
+            :title="t('layout.openDetail')"
+            @click="openDetailPane"
+          >
+            <UsergroupIcon size="16px" />
+          </UiButton>
+        </template>
+      </MessagePane>
         <div v-else class="mc-layout__empty">
           <div class="mc-empty">
             <div class="mc-empty__mark" aria-hidden="true">
@@ -413,41 +478,6 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-      <!-- 单聊语音/视频通话入口（浮在主区右上角，与详情入口并排） -->
-      <UiButton
-        v-if="callPeerId && site.config.call.enabled"
-        class="mc-layout__call-toggle mc-layout__call-toggle--audio"
-        variant="text"
-        size="small"
-        :aria-label="t('call.startAudio')"
-        :title="t('call.startAudio')"
-        @click="startCallWithPeer(callPeerId, 'audio')"
-      >
-        <CallIcon size="16px" />
-      </UiButton>
-      <UiButton
-        v-if="callPeerId && site.config.call.enabled"
-        class="mc-layout__call-toggle"
-        variant="text"
-        size="small"
-        :aria-label="t('call.startVideo')"
-        :title="t('call.startVideo')"
-        @click="startCallWithPeer(callPeerId, 'video')"
-      >
-        <CameraIcon size="16px" />
-      </UiButton>
-      <!-- 详情抽屉形态下的入口按钮（浮在主区右上角） -->
-      <UiButton
-        v-if="showDetail && layout.panes.detail.drawer"
-        class="mc-layout__detail-toggle"
-        variant="text"
-        size="small"
-        :aria-label="t('layout.openDetail')"
-        :title="t('layout.openDetail')"
-        @click="layout.open('detail')"
-      >
-        <UsergroupIcon size="16px" />
-      </UiButton>
     </div>
 
     <!-- 详情面板：可拖拽调宽；双击分隔条切换「常驻 / 抽屉」 -->
@@ -470,6 +500,17 @@ onUnmounted(() => {
       class="mc-pane mc-pane--right"
       :class="{ 'is-drawer': layout.panes.detail.drawer }"
     >
+      <!-- 抽屉形态下的显式关闭入口：手机上没有 Esc，只靠点击遮罩边角不够好发现 -->
+      <button
+        v-if="layout.panes.detail.drawer"
+        type="button"
+        class="mc-pane__close"
+        :aria-label="t('common.close')"
+        :title="t('common.close')"
+        @click="layout.close('detail')"
+      >
+        <CloseIcon size="16px" />
+      </button>
       <DetailPanel />
     </div>
     <PluginDrawer
@@ -520,7 +561,8 @@ onUnmounted(() => {
 }
 
 .mc-pane--left.is-drawer {
-  left: 56px; /* 贴着图标栏右侧 */
+  /* 贴着图标栏右侧（宽度随断点变化，见 main.css 的 --mc-rail-w） */
+  left: var(--mc-rail-w, 56px);
 }
 
 .mc-pane--right.is-drawer {
@@ -533,6 +575,39 @@ onUnmounted(() => {
   display: flex;
   flex-shrink: 0;
   min-height: 0;
+}
+
+/* 抽屉形态的关闭按钮：贴右上角（面板顶部右侧是空白区，不会压住标题与搜索框） */
+.mc-pane__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 31;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--mc-radius-sm);
+  background: var(--mc-material);
+  backdrop-filter: var(--mc-blur);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  transition:
+    color var(--mc-dur-fast) var(--mc-ease-out),
+    background-color var(--mc-dur-fast) var(--mc-ease-out);
+}
+
+.mc-pane__close:hover {
+  color: var(--td-text-color-primary);
+  background: var(--td-bg-color-container-hover);
+}
+
+.mc-pane__close:focus-visible {
+  outline: 2px solid var(--td-brand-color);
+  outline-offset: 1px;
 }
 
 /* 断线提示：浮在顶部居中，重连后自动消失 */
@@ -578,23 +653,6 @@ onUnmounted(() => {
   inset: 0;
   z-index: 25;
   background: var(--mc-overlay);
-}
-
-/* 详情抽屉的入口（浮在主区右上角） */
-.mc-layout__detail-toggle {
-  position: absolute;
-  top: 10px;
-  right: 14px;
-  z-index: 12;
-}
-.mc-layout__call-toggle {
-  position: absolute;
-  top: 10px;
-  right: 52px;
-  z-index: 12;
-}
-.mc-layout__call-toggle--audio {
-  right: 90px;
 }
 
 @keyframes mc-drawer-in {
@@ -761,7 +819,8 @@ onUnmounted(() => {
   }
 
   /* 面板已经隐藏了，分隔条也要一起消失，否则屏幕上留一根拖不动的空白条 */
-  .mc-layout > .mc-resizer--detail {
+  .mc-layout > .mc-resizer--detail,
+  .mc-layout > .mc-resizer--group {
     display: none;
   }
 }
@@ -785,6 +844,35 @@ onUnmounted(() => {
   .mc-layout:not(.has-conv) :deep(.mc-msgpane),
   .mc-layout:not(.has-conv) .mc-layout__empty {
     display: none;
+  }
+
+  /* 没有选中会话时主区整个让出来：只隐藏里面的子元素会留下一条 1-2 十 px 的窄条，
+     宽屏看不出来，手机上就是列表右侧多出的一块底纹。 */
+  .mc-layout:not(.has-conv) .mc-layout__main {
+    display: none;
+  }
+
+  /* 单栏模式：列表栏占满整行。它平时按 --mc-w-conv（默认 300px）固定宽，
+     手机只剩这一栏时右侧会空出一条底纹，320px 屏还会直接截掉列表右半边。 */
+  .mc-layout :deep(.mc-sidebar:not(.is-drawer)) {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: 100%;
+    border-right: none;
+  }
+
+  /* 会话栏的拖拽手柄在单栏模式下没有意义，留着只是图标栏右侧的一条空白色带 */
+  .mc-layout > .mc-resizer--conv {
+    display: none;
+  }
+
+  /* 空态卡片让出边距，把有限的竖向空间留给文案与动作 */
+  .mc-layout__empty {
+    padding: 16px;
+  }
+
+  .mc-layout .mc-empty {
+    padding: 24px 20px 22px;
   }
 }
 </style>
