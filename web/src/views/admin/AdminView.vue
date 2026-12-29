@@ -29,16 +29,18 @@ import {
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import AdminGroupsPanel from '@/views/admin/AdminGroupsPanel.vue'
+import AdminAuditsPanel from './AdminAuditsPanel.vue'
+import AdminInvitesPanel from './AdminInvitesPanel.vue'
+import AdminPluginsPanel from './AdminPluginsPanel.vue'
+import AdminServerPluginsPanel from './AdminServerPluginsPanel.vue'
+import { confirmDialog } from './confirmDialog'
 import { ApiError } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { markAnnouncementSeen } from '@/composables/announcement'
-import { formatLocaleDateTime, formatMonthDayHm } from '@/composables/format'
-import { copyText } from '@/composables/clipboard'
+import { formatLocaleDateTime } from '@/composables/format'
 import {
   adminApi,
   systemApi,
-  type AdminAudit,
-  type AdminPluginRow,
   type AdminStats,
   type AdminUpdateCheck,
   type AdminUpdateJob,
@@ -46,8 +48,6 @@ import {
   type AdminUpdateStatus,
   type AdminUserDetail,
   type AdminUserRow,
-  type InviteCode,
-  type ServerPluginRow,
   type VersionInfo,
 } from '@/core/network/endpoints'
 import { useAuthStore } from '@/stores/auth'
@@ -77,22 +77,26 @@ const tabIcons: Record<AdminTab, Component> = {
  * 会造成明显的卡顿甚至页面无响应。改用轻量页签 + v-if 只挂载当前面板。
  */
 const settingsPanelRef = ref<InstanceType<typeof AdminSettingsPanel> | null>(null)
+/** 已拆出为独立面板（邀请码 / 审计 / 用户插件 / 服务端插件）的 ref，用于写后刷新审计 */
+const auditsPanelRef = ref<InstanceType<typeof AdminAuditsPanel> | null>(null)
+
+/** 各面板自报的条数（面板标题的「共 N 项」标签用；面板自己拉数据自己报数） */
+const panelCounts = reactive({
+  users: 0,
+  plugins: 0,
+  serverPlugins: 0,
+  audits: 0,
+  invites: 0,
+})
 
 function switchTab(next: AdminTab) {
   if (tab.value === next) return
   // 切换时先清掉上一条请求的 loading：请求若被代理/扩展挂住，
   // 表格的遮罩会跟着页签一起残留，看起来像「一直转圈」。
   loading.value = false
-  pluginsLoading.value = false
-  serverPluginsLoading.value = false
-  auditsLoading.value = false
   tab.value = next
-  // 数据按页签懒加载：打开页面时只拉当前页签需要的内容，减少首屏请求与渲染压力
-  if (next === 'plugins') void fetchPlugins()
-  if (next === 'serverPlugins') void fetchServerPlugins()
-  // 审计记录会随操作持续增长，进入页签时重新拉取，避免显示旧数据
-  if (next === 'audits') void fetchAudits()
-  if (next === 'invites') void fetchInvites()
+  // 邀请码 / 审计 / 用户插件 / 服务端插件已是独立面板组件：按页签 v-if 挂载，
+  // 进入页签时由组件 onMounted 自己拉数据（进入审计页签也会重新拉，记录持续增长）。
   // 设置只加载一次：反复拉取会把用户尚未保存的修改覆盖掉。
   // 面板是 v-if 懒挂载，ref 要等本次渲染完成才可用，因此放到 nextTick。
   if (next === 'settings') {
@@ -144,75 +148,19 @@ const panelMeta = computed(() => {
 const panelCount = computed<number | null>(() => {
   switch (tab.value) {
     case 'users':
-      return pagination.value.total
+      return panelCounts.users
     case 'plugins':
-      return pluginPagination.value.total
+      return panelCounts.plugins
     case 'serverPlugins':
-      return serverPlugins.value.length
+      return panelCounts.serverPlugins
     case 'audits':
-      return auditPagination.value.total
+      return panelCounts.audits
     case 'invites':
-      return invites.value.length
+      return panelCounts.invites
     default:
       return null
   }
 })
-
-// ---- 注册邀请码 ----
-const invites = ref<InviteCode[]>([])
-const invitesLoading = ref(false)
-const inviteForm = reactive({ maxUses: 1, expiresDays: 7, count: 1 })
-
-async function fetchInvites() {
-  invitesLoading.value = true
-  try {
-    const list = await adminApi.invites()
-    invites.value = Array.isArray(list) ? list : []
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  } finally {
-    invitesLoading.value = false
-  }
-}
-
-async function createInvites() {
-  try {
-    const created = await adminApi.createInvites({
-      maxUses: inviteForm.maxUses,
-      expiresDays: inviteForm.expiresDays,
-      count: inviteForm.count,
-    })
-    invites.value = [...(Array.isArray(created) ? created : []), ...invites.value]
-    void MessagePlugin.success(t('admin.inviteCreated', { n: created?.length ?? 0 }))
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-}
-
-async function toggleInvite(row: InviteCode) {
-  try {
-    await adminApi.disableInvite(row.id, !row.disabled)
-    row.disabled = !row.disabled
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-}
-
-async function copyInvite(code: string) {
-  const ok = await copyText(code)
-  if (ok) void MessagePlugin.success(t('admin.inviteCopied'))
-  else void MessagePlugin.error(t('admin.inviteCopyFailed'))
-}
-
-function inviteExpired(row: InviteCode): boolean {
-  if (!row.expiresAt) return false
-  return new Date(row.expiresAt).getTime() <= Date.now()
-}
-
-function fmtInviteDate(s: string | null): string {
-  if (!s) return t('admin.inviteNeverExpires')
-  return formatMonthDayHm(s)
-}
 
 // ---- 全站公告 ----
 const announceText = ref('')
@@ -1014,39 +962,10 @@ function fmtBytes(n: number): string {
 
 // ---- 邮件模板 / 保存设置 / 测试邮件（已移入 AdminSettingsPanel）----
 
-// ---- 操作审计 ----
-const audits = ref<AdminAudit[]>([])
-const auditsLoading = ref(false)
-const auditPagination = ref({ current: 1, pageSize: 20, total: 0 })
-
+// ---- 用户列表 ----
 const loading = ref(false)
 const users = ref<AdminUserRow[]>([])
 const pagination = ref({ current: 1, pageSize: 20, total: 0 })
-
-// ---- 插件聚合管理 ----
-const pluginsLoading = ref(false)
-const plugins = ref<AdminPluginRow[]>([])
-const pluginPagination = ref({ current: 1, pageSize: 20, total: 0 })
-
-// ---- 服务端插件（manifest 安装 + 全站页面/接口） ----
-const serverPlugins = ref<ServerPluginRow[]>([])
-const serverPluginsLoading = ref(false)
-const manifestText = ref('')
-const manifestInstalling = ref(false)
-/** WASM 插件安装时选中的二进制；可留空用于声明式插件 */
-const wasmFile = ref<File | null>(null)
-const wasmInput = ref<HTMLInputElement | null>(null)
-
-function onWasmFileChange(e: Event) {
-  const input = e.target as HTMLInputElement
-  wasmFile.value = input.files?.[0] ?? null
-}
-
-/** 安装完成后清空选择：ref 置空只改了展示，原生控件里还留着文件名，必须一起清掉 */
-function resetWasmFile() {
-  wasmFile.value = null
-  if (wasmInput.value) wasmInput.value.value = ''
-}
 
 // 当前构建版本（升级后刷新本页即可确认是否生效）
 const buildInfo = ref<VersionInfo | null>(null)
@@ -1125,12 +1044,6 @@ const detailForm = reactive({ nickname: '', email: '' })
 // 列定义保持宽松结构（UiTable 封装按 colKey 渲染插槽），避免表格泛型递归过深
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const columns = ref<any[]>([])
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const pluginColumns = ref<any[]>([])
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const auditColumns = ref<any[]>([])
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const serverPluginColumns = ref<any[]>([])
 
 function buildColumns() {
   columns.value = [
@@ -1139,32 +1052,6 @@ function buildColumns() {
     { colKey: 'role', title: t('admin.colRole'), width: 90 },
     { colKey: 'status', title: t('admin.colStatus'), width: 160 },
     { colKey: 'ops', title: t('admin.colOps'), width: 300 },
-  ]
-  pluginColumns.value = [
-    { colKey: 'name', title: t('admin.colPlugin'), width: 220 },
-    { colKey: 'version', title: t('admin.colVersion'), width: 100 },
-    { colKey: 'installCount', title: t('admin.colInstalls'), width: 100 },
-    { colKey: 'enabledCount', title: t('admin.colEnabled'), width: 100 },
-    { colKey: 'globalStatus', title: t('admin.colGlobal'), width: 120 },
-    { colKey: 'ops', title: t('admin.colOps'), width: 160 },
-  ]
-  serverPluginColumns.value = [
-    { colKey: 'name', title: t('admin.serverColName'), width: 200 },
-    { colKey: 'version', title: t('admin.serverColVersion'), width: 100 },
-    { colKey: 'runtime', title: t('admin.serverColRuntime'), width: 100 },
-    { colKey: 'enabled', title: t('admin.serverColEnabled'), width: 100 },
-    { colKey: 'pages', title: t('admin.serverColPages'), width: 90 },
-    { colKey: 'routes', title: t('admin.serverColRoutes'), width: 90 },
-    { colKey: 'events', title: t('admin.serverColEvents'), width: 90 },
-    { colKey: 'jobs', title: t('admin.serverColJobs'), width: 90 },
-    { colKey: 'ops', title: t('admin.serverColOps'), width: 180 },
-  ]
-  auditColumns.value = [
-    { colKey: 'createdAt', title: t('admin.auditTime'), width: 170 },
-    { colKey: 'action', title: t('admin.auditAction'), width: 120 },
-    { colKey: 'targetName', title: t('admin.auditTarget'), width: 140 },
-    { colKey: 'detail', title: t('admin.auditDetail') },
-    { colKey: 'ip', title: t('admin.auditIp'), width: 130 },
   ]
 }
 
@@ -1184,8 +1071,6 @@ onMounted(() => {
     .catch(() => undefined)
 })
 
-// 切到「审计」页签时重新拉取（见 switchTab）
-
 async function fetchUsers() {
   loading.value = true
   try {
@@ -1196,6 +1081,7 @@ async function fetchUsers() {
     })
     users.value = page.users ?? []
     pagination.value.total = page.total
+    panelCounts.users = page.total
   } catch (e) {
     void MessagePlugin.error(te(e))
   } finally {
@@ -1218,7 +1104,8 @@ function onPageChange(info: { current: number; pageSize: number }) {
  */
 function refreshAfterWrite() {
   void fetchStats()
-  void fetchAudits()
+  // 审计面板可能没挂载（不在审计页签）：reload 是空操作，下次进入页签会自己拉新数据
+  auditsPanelRef.value?.reload()
 }
 
 async function fetchStats() {
@@ -1336,6 +1223,7 @@ async function kick(row: AdminUserRow) {
   }
 }
 
+/** 日期展示（用户详情里的注册时间；审计面板自带一份） */
 function formatDate(iso: string): string {
   return formatLocaleDateTime(iso)
 }
@@ -1361,23 +1249,6 @@ async function doAnnounce() {
 }
 
 // ---- 角色调整 ----
-
-function confirmDialog(header: string, body: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const d = DialogPlugin.confirm({
-      header,
-      body,
-      onConfirm: () => {
-        d.hide()
-        resolve(true)
-      },
-      onClose: () => {
-        d.hide()
-        resolve(false)
-      },
-    })
-  })
-}
 
 // 角色展示与可编辑性：站长 > 管理员 > 用户。
 // 站长身份由后端 owner 标记给出（DB 里 role=owner，接口归一成 admin + owner:true），
@@ -1415,171 +1286,6 @@ async function setRole(row: AdminUserRow) {
   } catch (e) {
     void MessagePlugin.error(te(e))
   }
-}
-
-// ---- 强制卸载插件 ----
-
-async function purgePlugin(row: AdminPluginRow) {
-  const ok = await confirmDialog(
-    t('admin.purgeTitle'),
-    t('admin.purgeBody', { name: row.name, n: row.installCount }),
-  )
-  if (!ok) return
-  try {
-    const r = await adminApi.purgePlugin(row.name)
-    void MessagePlugin.success(t('admin.purgeOk', { n: r.affected }))
-    refreshAfterWrite()
-    void fetchPlugins()
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-}
-
-// ---- 审计 ----
-
-async function fetchAudits() {
-  auditsLoading.value = true
-  try {
-    const page = await adminApi.audits(
-      auditPagination.value.current,
-      auditPagination.value.pageSize,
-    )
-    audits.value = page.audits ?? []
-    auditPagination.value.total = page.total
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  } finally {
-    auditsLoading.value = false
-  }
-}
-
-function onAuditPageChange(info: { current: number; pageSize: number }) {
-  auditPagination.value.current = info.current
-  auditPagination.value.pageSize = info.pageSize
-  void fetchAudits()
-}
-
-/** 动作名 → 可读文案 */
-function actionLabel(action: string): string {
-  const map: Record<string, string> = {
-    ban: t('admin.actBan'),
-    unban: t('admin.actUnban'),
-    kick: t('admin.actKick'),
-    reset_password: t('admin.actResetPassword'),
-    set_role: t('admin.actSetRole'),
-    update_user: t('admin.editUser'),
-    purge_plugin: t('admin.actPurgePlugin'),
-    disable_plugin: t('admin.actDisablePlugin'),
-    restore_plugin: t('admin.actRestorePlugin'),
-    announce: t('admin.actAnnounce'),
-    web_update: t('admin.actWebUpdate'),
-    auto_update: t('admin.actAutoUpdate'),
-  }
-  return map[action] ?? action
-}
-
-async function fetchPlugins() {
-  pluginsLoading.value = true
-  try {
-    const page = await adminApi.plugins(
-      pluginPagination.value.current,
-      pluginPagination.value.pageSize,
-    )
-    // 后端空列表历史上可能序列化成 null（Go nil slice），表格拿到 null 会抛错
-    plugins.value = page.plugins ?? []
-    pluginPagination.value.total = page.total
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  } finally {
-    pluginsLoading.value = false
-  }
-}
-
-function onPluginPageChange(info: { current: number; pageSize: number }) {
-  pluginPagination.value.current = info.current
-  pluginPagination.value.pageSize = info.pageSize
-  void fetchPlugins()
-}
-
-// ---- 服务端插件 ----
-async function fetchServerPlugins() {
-  serverPluginsLoading.value = true
-  try {
-    const list = await adminApi.serverPlugins.list()
-    serverPlugins.value = Array.isArray(list) ? list : []
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  } finally {
-    serverPluginsLoading.value = false
-  }
-}
-
-async function installServerPlugin() {
-  const raw = manifestText.value.trim()
-  if (!raw) return
-  try {
-    JSON.parse(raw)
-  } catch {
-    void MessagePlugin.error(t('admin.serverManifestInvalid'))
-    return
-  }
-  manifestInstalling.value = true
-  try {
-    const row = await adminApi.serverPlugins.install(raw)
-    if (wasmFile.value) {
-      try {
-        await adminApi.serverPlugins.uploadWasm(row.id, wasmFile.value)
-      } catch (e) {
-        // 两步是「先落 manifest、再传 wasm」：第二步失败会留下一个半装插件，
-        // 管理员既看不出状态、重装 manifest 还会产生重复记录。这里删除刚创建的
-        // manifest 回滚到安装前，保证安装动作的原子性；回滚失败也不掩盖原始错误。
-        await adminApi.serverPlugins.remove(row.id).catch(() => undefined)
-        await fetchServerPlugins()
-        throw e
-      }
-    }
-    void MessagePlugin.success(t('admin.serverInstallOk'))
-    manifestText.value = ''
-    resetWasmFile()
-    await fetchServerPlugins()
-    refreshAfterWrite()
-  } catch (e) {
-    // 安装失败也让列表回到服务端真实状态（含上面的回滚）
-    await fetchServerPlugins()
-    void MessagePlugin.error(te(e))
-  } finally {
-    manifestInstalling.value = false
-  }
-}
-
-async function toggleServerPlugin(row: ServerPluginRow) {
-  try {
-    await adminApi.serverPlugins.toggle(row.id, !row.enabled)
-    row.enabled = !row.enabled
-    void MessagePlugin.success(t('admin.serverToggleOk'))
-    refreshAfterWrite()
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-}
-
-function removeServerPlugin(row: ServerPluginRow) {
-  const dlg = DialogPlugin.confirm({
-    header: t('admin.serverRemoveTitle'),
-    body: t('admin.serverRemoveBody', { name: row.name }),
-    confirmBtn: { content: t('admin.serverRemove'), theme: 'danger' },
-    onConfirm: async () => {
-      try {
-        await adminApi.serverPlugins.remove(row.id)
-        void MessagePlugin.success(t('admin.serverRemoveOk'))
-        await fetchServerPlugins()
-        refreshAfterWrite()
-      } catch (e) {
-        void MessagePlugin.error(te(e))
-      }
-      dlg.destroy()
-    },
-  })
 }
 
 // ===== 封禁 =====
@@ -1643,30 +1349,6 @@ async function resetPassword(row: AdminUserRow) {
 
 function isBanned(row: AdminUserRow): boolean {
   return !!row.bannedUntil && new Date(row.bannedUntil).getTime() > Date.now()
-}
-
-async function toggleGlobalDisabled(row: AdminPluginRow) {
-  const next = !row.globalDisabled
-  const dialog = DialogPlugin.confirm({
-    header: next ? t('admin.disableTitle') : t('admin.enableTitle'),
-    body: next
-      ? t('admin.disableBody', { name: row.name, n: row.installCount })
-      : t('admin.enableBody', { name: row.name }),
-    confirmBtn: next ? { content: t('admin.disableBtn'), theme: 'danger' } : t('admin.enableBtn'),
-    onConfirm: async () => {
-      try {
-        const r = await adminApi.setPluginGlobalDisabled(row.name, next)
-        void MessagePlugin.success(
-          next ? t('admin.disabledOk', { n: r.affected }) : t('admin.enabledOk'),
-        )
-        refreshAfterWrite()
-        await fetchPlugins()
-      } catch (e) {
-        void MessagePlugin.error(te(e))
-      }
-      dialog.destroy()
-    },
-  })
 }
 </script>
 
@@ -1897,215 +1579,26 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
         <AdminGroupsPanel />
       </div>
 
-      <div v-if="tab === 'plugins'" class="mc-admin__panel" role="tabpanel">
-        <p class="mc-admin__hint">{{ t('admin.pluginHint') }}</p>
-        <UiTable
-          row-key="name"
-          :data="plugins"
-          :columns="pluginColumns"
-          :loading="pluginsLoading"
-          :pagination="pluginPagination"
-          @page-change="onPluginPageChange"
-        >
-          <template #empty>
-            <div class="mc-admin__empty">
-              <ExtensionIcon />
-              <p>{{ t('admin.emptyPlugins') }}</p>
-            </div>
-          </template>
+      <AdminPluginsPanel
+        v-if="tab === 'plugins'"
+        @count="(n) => (panelCounts.plugins = n)"
+        @written="refreshAfterWrite"
+      />
 
-          <template #name="{ row }">
-            <span class="mc-admin__plugin-name">{{ row.name }}</span>
-          </template>
-          <template #installCount="{ row }">
-            <span class="mc-admin__num">{{ row.installCount }}</span>
-          </template>
-          <template #enabledCount="{ row }">
-            <span class="mc-admin__num">{{ row.enabledCount }}</span>
-          </template>
-          <template #globalStatus="{ row }">
-            <UiTag v-if="row.globalDisabled" theme="danger" variant="light" size="small">
-              {{ t('admin.disabledTag') }}
-            </UiTag>
-            <UiTag v-else theme="success" variant="light" size="small">{{
-              t('admin.globalNormal')
-            }}</UiTag>
-          </template>
-          <template #ops="{ row }">
-            <div class="mc-admin__ops">
-              <UiButton variant="text" size="small" @click="toggleGlobalDisabled(row)">
-                {{ row.globalDisabled ? t('admin.globalEnable') : t('admin.globalDisable') }}
-              </UiButton>
-              <UiButton variant="text" theme="danger" size="small" @click="purgePlugin(row)">
-                {{ t('admin.purge') }}
-              </UiButton>
-            </div>
-          </template>
-        </UiTable>
-      </div>
+      <AdminServerPluginsPanel
+        v-if="tab === 'serverPlugins'"
+        @count="(n) => (panelCounts.serverPlugins = n)"
+        @written="refreshAfterWrite"
+      />
 
-      <!-- 服务端插件：管理员安装 manifest，为全站提供页面与静态接口 -->
-      <div v-if="tab === 'serverPlugins'" class="mc-admin__panel" role="tabpanel">
-        <div class="mc-serverplugins__install">
-          <label class="mc-serverplugins__field">
-            <span>{{ t('admin.serverManifestLabel') }}</span>
-            <textarea
-              v-model="manifestText"
-              class="mc-serverplugins__textarea"
-              :placeholder="t('admin.serverManifestPlaceholder')"
-              rows="8"
-              spellcheck="false"
-            />
-          </label>
-          <label class="mc-serverplugins__field">
-            <span>{{ t('admin.serverWasmLabel') }}</span>
-            <!-- 原生 file 控件各浏览器样式不一（深色页面里会出现白底方块），
-                 这里整体隐藏原生控件、用同尺寸的外框展示文件名与按钮，视觉与 textarea 一致。 -->
-            <span class="mc-serverplugins__file" :class="{ 'is-empty': !wasmFile }">
-              <span class="mc-serverplugins__filename">
-                {{ wasmFile ? wasmFile.name : t('admin.serverNoFile') }}
-              </span>
-              <span class="mc-serverplugins__filebtn">{{ t('admin.serverChooseFile') }}</span>
-              <input
-                ref="wasmInput"
-                type="file"
-                accept=".wasm,application/wasm"
-                class="mc-serverplugins__fileinput"
-                @change="onWasmFileChange"
-              />
-            </span>
-          </label>
-          <UiButton theme="primary" :loading="manifestInstalling" @click="installServerPlugin">
-            {{ t('admin.serverInstall') }}
-          </UiButton>
-        </div>
+      <!-- 审计面板只读：没有 written，刷新由其它页签的 written → auditsPanelRef.reload() 触发 -->
+      <AdminAuditsPanel
+        v-if="tab === 'audits'"
+        ref="auditsPanelRef"
+        @count="(n) => (panelCounts.audits = n)"
+      />
 
-        <UiTable
-          row-key="id"
-          :data="serverPlugins"
-          :columns="serverPluginColumns"
-          :loading="serverPluginsLoading"
-        >
-          <template #empty>
-            <div class="mc-admin__empty">
-              <ServerIcon />
-              <p>{{ t('admin.serverEmpty') }}</p>
-            </div>
-          </template>
-          <template #name="{ row }">
-            <span class="mc-admin__plugin-name">{{ row.name }}</span>
-          </template>
-          <template #enabled="{ row }">
-            <UiTag v-if="row.enabled" theme="success" variant="light" size="small">
-              {{ t('admin.serverEnabled') }}
-            </UiTag>
-            <UiTag v-else variant="outline" size="small">{{ t('admin.serverDisabled') }}</UiTag>
-          </template>
-          <template #pages="{ row }"><span class="mc-admin__num">{{ row.pages }}</span></template>
-          <template #routes="{ row }"><span class="mc-admin__num">{{ row.routes }}</span></template>
-          <template #events="{ row }"><span class="mc-admin__num">{{ row.events }}</span></template>
-          <template #jobs="{ row }"><span class="mc-admin__num">{{ row.jobs }}</span></template>
-          <template #ops="{ row }">
-            <div class="mc-admin__ops">
-              <UiButton variant="text" size="small" @click="toggleServerPlugin(row)">
-                {{ row.enabled ? t('admin.serverDisable') : t('admin.serverEnable') }}
-              </UiButton>
-              <UiButton variant="text" theme="danger" size="small" @click="removeServerPlugin(row)">
-                {{ t('admin.serverRemove') }}
-              </UiButton>
-            </div>
-          </template>
-        </UiTable>
-      </div>
-
-      <div v-if="tab === 'audits'" class="mc-admin__panel" role="tabpanel">
-        <p class="mc-admin__hint text-placeholder">{{ t('admin.auditHint') }}</p>
-        <UiTable
-          row-key="id"
-          :data="audits"
-          :columns="auditColumns"
-          :loading="auditsLoading"
-          :pagination="auditPagination"
-          @page-change="onAuditPageChange"
-        >
-          <template #empty>
-            <div class="mc-admin__empty">
-              <DashboardIcon />
-              <p>{{ t('admin.emptyAudits') }}</p>
-            </div>
-          </template>
-
-          <template #createdAt="{ row }">{{ formatDate(row.createdAt) }}</template>
-          <template #action="{ row }">
-            <UiTag variant="outline" size="small">{{ actionLabel(row.action) }}</UiTag>
-          </template>
-          <template #targetName="{ row }">
-            {{ row.targetName || '—' }}
-          </template>
-          <template #detail="{ row }">
-            <span class="mc-admin__audit-detail">{{ row.detail || '—' }}</span>
-          </template>
-          <template #ip="{ row }">
-            <span class="text-placeholder num">{{ row.ip || '—' }}</span>
-          </template>
-        </UiTable>
-      </div>
-
-      <div v-if="tab === 'invites'" class="mc-admin__panel" role="tabpanel">
-        <p class="mc-admin__hint text-placeholder">{{ t('admin.invitesHint') }}</p>
-
-        <div class="mc-invites__create">
-          <label class="mc-settings__field">
-            <span>{{ t('admin.inviteMaxUses') }}</span>
-            <UiInputNumber v-model="inviteForm.maxUses" :min="1" :max="1000" :step="1" />
-          </label>
-          <label class="mc-settings__field">
-            <span>{{ t('admin.inviteExpiresDays') }}</span>
-            <UiInputNumber v-model="inviteForm.expiresDays" :min="0" :max="365" :step="1" />
-          </label>
-          <label class="mc-settings__field">
-            <span>{{ t('admin.inviteCount') }}</span>
-            <UiInputNumber v-model="inviteForm.count" :min="1" :max="20" :step="1" />
-          </label>
-          <UiButton theme="primary" :loading="invitesLoading" @click="createInvites">
-            {{ t('admin.inviteGenerate') }}
-          </UiButton>
-        </div>
-        <p class="mc-settings__warn">{{ t('admin.inviteExpiresHint') }}</p>
-
-        <div v-if="invites.length" class="mc-invites__list">
-          <div v-for="row in invites" :key="row.id" class="mc-invites__row">
-            <button
-              type="button"
-              class="mc-invites__code num"
-              :title="t('admin.inviteCopy')"
-              @click="copyInvite(row.code)"
-            >
-              {{ row.code }}
-            </button>
-            <span class="mc-invites__uses text-placeholder num">{{ row.uses }}/{{ row.maxUses }}</span>
-            <span class="mc-invites__date text-placeholder">{{ fmtInviteDate(row.expiresAt) }}</span>
-            <span class="mc-invites__creator text-placeholder">{{ row.creator }}</span>
-            <UiTag
-              v-if="row.disabled"
-              theme="default"
-              variant="light"
-            >{{ t('admin.inviteDisabled') }}</UiTag>
-            <UiTag
-              v-else-if="inviteExpired(row) || row.uses >= row.maxUses"
-              theme="warning"
-              variant="light"
-            >{{ t('admin.inviteExhausted') }}</UiTag>
-            <UiTag v-else theme="success" variant="light">{{ t('admin.inviteActive') }}</UiTag>
-            <UiButton size="small" variant="text" @click="toggleInvite(row)">
-              {{ row.disabled ? t('admin.inviteEnable') : t('admin.inviteDisable') }}
-            </UiButton>
-          </div>
-        </div>
-        <p v-else-if="!invitesLoading" class="mc-invites__empty text-placeholder">
-          {{ t('admin.invitesEmpty') }}
-        </p>
-      </div>
+      <AdminInvitesPanel v-if="tab === 'invites'" @count="(n) => (panelCounts.invites = n)" />
 
       <div v-if="tab === 'settings'" class="mc-admin__panel" role="tabpanel">
         <AdminSettingsPanel
@@ -2882,7 +2375,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   padding: var(--mc-sp-8) var(--mc-gutter) var(--mc-sp-12);
 }
 
-
 .mc-admin__header {
   display: flex;
   justify-content: space-between;
@@ -2891,14 +2383,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin-bottom: 20px;
 }
 
-
 .mc-admin__brand {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
 }
-
 
 .mc-admin__brand-icon {
   width: 40px;
@@ -2912,12 +2402,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-brand-color);
 }
 
-
 .mc-admin__brand-icon > svg {
   width: 20px;
   height: 20px;
 }
-
 
 .mc-admin__header h2 {
   margin: 0;
@@ -2926,20 +2414,17 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   letter-spacing: -0.01em;
 }
 
-
 .mc-admin__brand p {
   margin: 2px 0 0;
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
 
-
 .mc-admin__header-right {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
 
 .mc-admin__build {
   display: inline-flex;
@@ -2953,13 +2438,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
 }
 
-
 .mc-admin__user {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-
 
 .mc-admin__ops {
   display: flex;
@@ -2968,16 +2451,13 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 2px 4px;
 }
 
-
 .mc-admin__ops > * {
   flex-shrink: 0;
 }
 
-
 .mc-admin__tabs {
   margin-top: 4px;
 }
-
 
 /* 分段页签：选中态是唯一品牌重心，未选中降为次级文字 */
 .mc-admin__tabbar {
@@ -2990,7 +2470,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-radius: var(--mc-radius-md);
   background: var(--td-bg-color-secondarycontainer);
 }
-
 
 .mc-admin__tab {
   display: inline-flex;
@@ -3011,19 +2490,16 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     opacity var(--mc-dur-instant) var(--mc-ease-out);
 }
 
-
 .mc-admin__tab > svg {
   width: 15px;
   height: 15px;
 }
-
 
 .mc-admin__tab:hover {
   color: var(--td-text-color-primary);
   background: var(--td-bg-color-container-hover);
   opacity: 1;
 }
-
 
 .mc-admin__tab.is-active {
   color: var(--td-text-color-anti);
@@ -3033,12 +2509,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   box-shadow: var(--mc-shadow-1);
 }
 
-
 .mc-admin__tab:focus-visible {
   outline: 2px solid var(--td-brand-color);
   outline-offset: 2px;
 }
-
 
 .mc-admin__panel-head {
   display: flex;
@@ -3050,14 +2524,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
-
 .mc-admin__panel-heading {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
-
 
 .mc-admin__panel-icon {
   width: 18px;
@@ -3066,13 +2538,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-brand-color);
 }
 
-
 .mc-admin__panel-head h3 {
   margin: 0;
   font-size: var(--mc-fs-title);
   font-weight: 600;
 }
-
 
 .mc-admin__panel-head p {
   margin: 2px 0 0;
@@ -3080,14 +2550,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-secondary);
 }
 
-
 .mc-admin__panel-meta {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
 }
-
 
 .mc-admin__role-pill {
   display: inline-flex;
@@ -3101,12 +2569,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
 }
 
-
 .mc-admin__role-pill > svg {
   width: 13px;
   height: 13px;
 }
-
 
 /* 每个页签的内容收进一块卡片，页面背景变化时仍有稳定的阅读面 */
 .mc-admin__panel {
@@ -3117,7 +2583,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   box-shadow: var(--mc-shadow-1);
 }
 
-
 .mc-admin__empty {
   display: flex;
   flex-direction: column;
@@ -3127,140 +2592,21 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-placeholder);
 }
 
-
-/* 服务端插件 manifest 安装区 */
-.mc-serverplugins__install {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  margin: 4px 0 16px;
-}
-
-
-.mc-serverplugins__field {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: var(--mc-fs-sm);
-  color: var(--td-text-color-secondary);
-}
-
-
-.mc-serverplugins__textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--mc-hairline);
-  border-radius: var(--mc-radius-md);
-  padding: 10px 12px;
-  font: inherit;
-  font-size: var(--mc-fs-body);
-  font-family: var(--mc-font-mono);
-  line-height: 1.5;
-  resize: vertical;
-  background: var(--td-bg-color-page);
-  color: var(--td-text-color-primary);
-}
-
-
-/* 自绘文件选择框：外框与 textarea 同风格，原生 input 整层透明覆盖，点击即选文件 */
-.mc-serverplugins__file {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-sizing: border-box;
-  height: 40px;
-  padding: 0 6px 0 12px;
-  border: 1px solid var(--mc-hairline);
-  border-radius: var(--mc-radius-md);
-  background: var(--td-bg-color-page);
-  font-size: var(--mc-fs-body);
-  transition:
-    border-color 0.2s,
-    box-shadow 0.2s;
-}
-
-
-.mc-serverplugins__file:hover,
-.mc-serverplugins__file:focus-within {
-  border-color: var(--td-brand-color);
-  box-shadow: 0 0 0 2px var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
-}
-
-
-.mc-serverplugins__filename {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--td-text-color-primary);
-}
-
-
-.mc-serverplugins__file.is-empty .mc-serverplugins__filename {
-  color: var(--td-text-color-placeholder);
-}
-
-
-.mc-serverplugins__filebtn {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-brand-color-light);
-  color: var(--td-brand-color);
-  font-size: var(--mc-fs-sm);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-
-.mc-serverplugins__fileinput {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
-
 .mc-admin__empty > svg {
   width: 24px;
   height: 24px;
 }
-
 
 .mc-admin__empty p {
   margin: 0;
   font-size: var(--mc-fs-sm);
 }
 
-
-.mc-admin__plugin-name {
-  font-weight: 500;
-}
-
-
-/* 数字列右对齐 + 等宽 */
-.mc-admin__num {
-  display: block;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-
 .mc-admin__ban {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-
 
 /* ===== 概览统计 ===== */
 .mc-admin__stats {
@@ -3271,11 +2617,9 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   transition: opacity var(--mc-dur-fast) var(--mc-ease-out);
 }
 
-
 .mc-admin__stats.is-loading {
   opacity: 0.55;
 }
-
 
 .mc-admin__stat {
   --stat-accent: var(--td-brand-color);
@@ -3294,27 +2638,22 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     box-shadow var(--mc-dur-fast) var(--mc-ease-out);
 }
 
-
 .mc-admin__stat--success {
   --stat-accent: var(--td-success-color);
 }
-
 
 .mc-admin__stat--warning {
   --stat-accent: var(--td-warning-color);
 }
 
-
 .mc-admin__stat--danger {
   --stat-accent: var(--td-error-color);
 }
-
 
 .mc-admin__stat:hover {
   border-color: var(--stat-accent);
   box-shadow: var(--mc-shadow-1);
 }
-
 
 .mc-admin__stat-head {
   display: flex;
@@ -3323,7 +2662,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 8px;
 }
 
-
 .mc-admin__stat-icon {
   width: 16px;
   height: 16px;
@@ -3331,12 +2669,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--stat-accent);
 }
 
-
 .mc-admin__stat-label {
   font-size: 12px;
   color: var(--td-text-color-secondary);
 }
-
 
 .mc-admin__stat-value {
   font-size: var(--mc-fs-display);
@@ -3345,12 +2681,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-variant-numeric: tabular-nums;
 }
 
-
 .mc-admin__stat-sub {
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
-
 
 .mc-admin__stat-accent {
   position: absolute;
@@ -3362,7 +2696,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--stat-accent);
   opacity: 0.55;
 }
-
 
 /* ===== 筛选栏 ===== */
 .mc-admin__filters {
@@ -3377,89 +2710,21 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--td-bg-color-page);
 }
 
-
 .mc-admin__search {
   flex: 1;
   min-width: 200px;
   max-width: 360px;
 }
 
-
 .mc-admin__filter-select {
   width: 132px;
   flex-shrink: 0;
 }
 
-
 @media (max-width: 479px) {
   .mc-admin__filter-select {
     width: 100%;
   }}
-
-
-/* 邀请码管理 */
-.mc-invites__create {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(120px, 1fr)) auto;
-  align-items: end;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-
-.mc-invites__list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 16px;
-}
-
-
-.mc-invites__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--mc-hairline);
-  font-size: var(--mc-fs-sm);
-}
-
-
-.mc-invites__code {
-  flex: 1;
-  min-width: 0;
-  padding: 2px 0;
-  border: none;
-  background: transparent;
-  font: inherit;
-  font-family: var(--mc-font-mono);
-  color: var(--td-brand-color);
-  text-align: left;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-
-.mc-invites__code:hover {
-  text-decoration: underline;
-}
-
-
-.mc-invites__uses,
-.mc-invites__date,
-.mc-invites__creator {
-  flex-shrink: 0;
-  font-size: var(--mc-fs-caption);
-}
-
-
-.mc-invites__empty {
-  margin: 40px 0;
-  text-align: center;
-}
-
 
 /* ===== 全站公告 ===== */
 .mc-admin__announce {
@@ -3475,7 +2740,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
     var(--td-bg-color-container);
 }
 
-
 .mc-admin__announce-icon {
   width: 32px;
   height: 32px;
@@ -3488,12 +2752,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-brand-color);
 }
 
-
 .mc-admin__announce-body {
   flex: 1;
   min-width: 0;
 }
-
 
 .mc-admin__announce-head h3 {
   margin: 0;
@@ -3501,13 +2763,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-weight: 600;
 }
 
-
 .mc-admin__announce-head p {
   margin: 2px 0 10px;
   font-size: var(--mc-fs-sm);
   color: var(--td-text-color-secondary);
 }
-
 
 .mc-admin__announce-form {
   display: flex;
@@ -3515,12 +2775,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   gap: 10px;
 }
 
-
 .mc-admin__announce-form > :first-child {
   flex: 1;
   min-width: 0;
 }
-
 
 /* ===== 审计详情列（超长省略） ===== */
 .mc-admin__audit-detail {
@@ -3531,7 +2789,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   white-space: nowrap;
   vertical-align: bottom;
 }
-
 
 /* ===== 在线更新 ===== */
 .mc-admin__update-block {
@@ -3684,7 +2941,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-radius: var(--mc-radius-md);
 }
 
-
 /* ===== 用户详情 ===== */
 .mc-admin__detail-head {
   display: flex;
@@ -3694,14 +2950,12 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-bottom: 1px solid var(--mc-hairline);
 }
 
-
 .mc-admin__detail-edit {
   display: grid;
   gap: 10px;
   padding: 14px 0;
   border-bottom: 1px solid var(--mc-hairline);
 }
-
 
 .mc-admin__detail-field {
   display: grid;
@@ -3710,13 +2964,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   font-size: 12px;
 }
 
-
 .mc-admin__detail-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
-
 
 .mc-admin__detail-id {
   display: flex;
@@ -3726,11 +2978,9 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   min-width: 0;
 }
 
-
 .mc-admin__detail-id strong {
   font-size: 16px;
 }
-
 
 .mc-admin__detail-grid {
   display: grid;
@@ -3739,13 +2989,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin: 16px 0 0;
 }
 
-
 .mc-admin__detail-grid dt {
   font-size: 12px;
   color: var(--mc-text-faint);
   margin-bottom: 2px;
 }
-
 
 .mc-admin__detail-grid dd {
   margin: 0;
@@ -3763,12 +3011,10 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   line-height: 1.6;
 }
 
-
 @media (max-width: 1023px) {
   .mc-admin__stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }}
-
 
 @media (max-width: 479px) {
   .mc-admin {
@@ -3816,22 +3062,16 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 /* ===== 系统设置（AdminSettingsPanel 子组件共用，故不使用 scoped） ===== */
 <style>
 
-.mc-settings__grid--policy {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
 @media (max-width: 720px) {
   .mc-settings__grid--policy {
     grid-template-columns: 1fr;
   }}
-
 
 .mc-admin__hint {
   margin: 0 0 12px;
   font-size: 12px;
   line-height: 1.5;
 }
-
 
 /* ===== 系统设置 ===== */
 .mc-settings {
@@ -3842,11 +3082,9 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   background: var(--td-bg-color-page);
 }
 
-
 .mc-settings:last-of-type {
   margin-bottom: 0;
 }
-
 
 .mc-settings__head {
   display: flex;
@@ -3855,13 +3093,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin-bottom: 4px;
 }
 
-
 .mc-settings__title {
   margin: 0;
   font-size: var(--mc-fs-emphasis);
   font-weight: 600;
 }
-
 
 .mc-settings__desc {
   margin: 0 0 12px;
@@ -3869,13 +3105,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   line-height: 1.5;
 }
 
-
 .mc-settings__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px 16px;
 }
-
 
 .mc-settings__field {
   display: flex;
@@ -3885,7 +3119,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   color: var(--td-text-color-secondary);
 }
 
-
 /* UiInput 根元素会带上本组件的 scope id，可直接命中。
    设置页的输入框密排在卡片上，bg-surface 与卡片同色、8% 白的边框几乎看不见，
    改成"凹下"的底色 + 更明显的描边，边界才清楚。 */
@@ -3894,138 +3127,11 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   border-color: var(--td-component-border);
 }
 
-
-.mc-settings__textarea {
-  width: 100%;
-  min-height: 100px;
-  resize: vertical;
-  padding: 8px 10px;
-  border: 1px solid var(--td-component-border);
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-bg-color-container);
-  color: var(--td-text-color-primary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  outline: none;
-}
-
-
-.mc-settings__textarea:focus {
-  /* 聚焦态由边框色承担（输入类控件的等价 ring），故上面去默认轮廓 */
-  border-color: var(--td-brand-color);
-}
-
-
-.mc-settings__field--wide {
-  grid-column: 1 / -1;
-}
-
-
-/* 运维：附件统计与备份列表 */
-.mc-ops__stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-  margin-top: 4px;
-}
-
-
-.mc-ops__stat {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--td-component-border);
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-bg-color-container);
-}
-
-
-.mc-ops__stat span {
-  font-size: 12px;
-  color: var(--td-text-color-secondary);
-}
-
-
-.mc-ops__stat b {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--td-text-color-primary);
-}
-
-
-.mc-ops__dir {
-  margin: 10px 0 0;
-  font-size: 12px;
-  word-break: break-all;
-}
-
-
-.mc-ops__backups {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
-}
-
-
-.mc-ops__backup {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 10px;
-  border-radius: var(--mc-radius-sm);
-  background: var(--td-bg-color-container);
-  font-size: 13px;
-}
-
-
-.mc-ops__backup-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-
-.mc-settings__actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-
-.mc-settings__test-to {
-  width: 260px;
-}
-
-
 .mc-settings__warn {
   margin: 10px 0 0;
   font-size: var(--mc-fs-sm);
   color: var(--td-warning-color);
 }
-
-
-/* 密钥已设置：浅色小字，避免与「必填」类提示混淆 */
-.mc-settings__hint {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--td-success-color);
-}
-
-
-/* 说明性小字：中性色，与上面「密钥已设置」的绿色成功态区分 */
-.mc-settings__note {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--td-text-color-placeholder);
-}
-
 
 /* 开关 + 说明文字同行 */
 .mc-settings__switch-row {
@@ -4037,100 +3143,4 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 }
 
 
-.mc-settings__save {
-  padding-top: 16px;
-}
-
-
-/* 邮件模板列表（SMTP 本地 HTML） */
-.mc-settings__loading {
-  padding: var(--mc-sp-3) 0;
-}
-
-
-.mail-template-list {
-  display: grid;
-  gap: var(--mc-sp-3);
-  margin: var(--mc-sp-3) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-
-.mail-template-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--mc-sp-3);
-  padding-bottom: var(--mc-sp-3);
-  border-bottom: 1px solid var(--mc-hairline);
-}
-
-
-.mail-template-row:last-child {
-  padding-bottom: 0;
-  border-bottom: none;
-}
-
-
-.mail-template-row__info {
-  display: flex;
-  flex: 1 1 12rem;
-  align-items: baseline;
-  gap: var(--mc-sp-3);
-  min-width: 0;
-}
-
-
-.mail-template-row__title {
-  font-size: var(--mc-fs-body);
-  color: var(--td-text-color-primary);
-}
-
-
-.mail-template-row__file {
-  font-family: var(--mc-font-mono);
-  font-size: var(--mc-fs-caption);
-  color: var(--mc-text-faint);
-}
-
-
-.mail-template-row__state {
-  font-size: var(--mc-fs-caption);
-  color: var(--mc-text-faint);
-}
-
-
-.mail-template-row__state.is-ok {
-  color: var(--td-success-color);
-}
-
-
-.mail-template-status {
-  font-size: var(--mc-fs-caption);
-  color: var(--td-text-color-secondary);
-}
-
-
-.settings-skeleton {
-  height: 88px;
-  border-radius: var(--mc-radius-md);
-  background: var(--td-bg-color-secondarycontainer);
-  animation: mail-template-pulse 1.6s var(--mc-ease-out) infinite;
-}
-
-
-@keyframes mail-template-pulse {
-  50% {
-    opacity: 0.55;
-  }
-}
-
-
-@media (prefers-reduced-motion: reduce) {
-  .settings-skeleton {
-    animation: none;
-  }}
-
 </style>
-
