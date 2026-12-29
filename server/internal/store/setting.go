@@ -120,6 +120,7 @@ var knownKeys = map[string]bool{
 	KeySiteName: true, KeySiteAllowRegister: true,
 	KeySiteMaintenanceMode: true, KeySiteMaintenanceMsg: true, KeySiteRequireInviteCode: true,
 	KeySiteRequireEmailVerify: true, KeySiteCallEnabled: true,
+	KeySiteCallQuotaMinutes: true, KeySiteCallForceRelay: true, KeySiteCallStunServers: true,
 	KeyE2EEEnabled:       true,
 	KeyChatMaxMessageLen: true, KeyChatRecallMinutes: true, KeyChatMaxGroupMembers: true,
 	KeyChatBlockedWords: true,
