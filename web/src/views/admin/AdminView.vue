@@ -1591,11 +1591,11 @@ function isBanned(row: AdminUserRow): boolean {
         @written="refreshAfterWrite"
       />
 
+      <!-- 审计面板只读：没有 written，刷新由其它页签的 written → auditsPanelRef.reload() 触发 -->
       <AdminAuditsPanel
         v-if="tab === 'audits'"
         ref="auditsPanelRef"
         @count="(n) => (panelCounts.audits = n)"
-        @written="refreshAfterWrite"
       />
 
       <AdminInvitesPanel v-if="tab === 'invites'" @count="(n) => (panelCounts.invites = n)" />
@@ -3142,15 +3142,5 @@ function isBanned(row: AdminUserRow): boolean {
   font-size: var(--mc-fs-sm);
 }
 
-@keyframes mail-template-pulse {
-  50% {
-    opacity: 0.55;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .settings-skeleton {
-    animation: none;
-  }}
 
 </style>
