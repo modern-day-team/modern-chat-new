@@ -270,6 +270,20 @@ func TestLogoutOthersBumpsRevokesAndKicks(t *testing.T) {
 	}
 }
 
+// tv+1 失败（写语句影响 0 行 / DB 报错）：这是最关键的安全路径——若实现
+// 吞掉错误继续 revoke/kick 后返回 200，调用方以为「已登出其他设备」，但旧 JWT
+// 的 tv 未变、仍通过鉴权。契约：必须返回 5xx，不能宣称成功。
+func TestLogoutOthersFailsWhenTokenVersionBumpFails(t *testing.T) {
+	// 预置查询 Match 全部不命中：让 UPDATE `users` SET `token_version` 的
+	// Exec 没有预置结果，driver 返回错误，handler 必须回 5xx
+	r, _, h := newUserTestRouter(t, nil)
+	h.SetSessions(&fakeRevoker{})
+	code, body := doUserRequest(t, r, http.MethodPost, "/logout-others")
+	if code < 500 {
+		t.Fatalf("tv+1 失败时必须返回 5xx（不能宣称登出成功），实际 %d, body=%s", code, body)
+	}
+}
+
 // 会话撤销失败不阻断：tv+1 本身已让旧 token 失效，此时返回 500 会让用户以为没退出成功。
 func TestLogoutOthersToleratesRevokeFailure(t *testing.T) {
 	kick := &kickRecorder{}

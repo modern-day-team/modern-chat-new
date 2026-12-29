@@ -190,6 +190,52 @@ func TestPluginDataKeyBoundaryAccepted(t *testing.T) {
 	}
 }
 
+// 本人插件的写入成功路径：写语句必须同时限定 user_id 与 plugin_id，
+// 绑定参数前两项是当前用户与插件 id（与 Delete 同一作用域边界——写入方向
+// 漏绑 user_id 会覆盖到同一 plugin_id+key 下别人的数据）。
+func TestPluginDataSetScopesWriteToOwnerAndPlugin(t *testing.T) {
+	own := pluginRow(pluginTestPluginID, "weather", "1.0.0", true, false, pluginTestUID, "")
+	// Set 走事务：锁用户行 → 计数 → upsert，写语句在事务内
+	r, calls := newPluginDataTestRouter(t, []dbkit.Query{
+		pluginByIDQuery(own),
+		dbkit.Query{Match: func(sql string) bool {
+			return strings.Contains(sql, "FROM users") && strings.Contains(sql, "FOR UPDATE")
+		}},
+		dbkit.Query{Match: func(sql string) bool {
+			return strings.Contains(sql, "count(*)") && strings.Contains(sql, "`key` = ?")
+		}},
+		dbkit.Query{Match: func(sql string) bool {
+			return strings.Contains(sql, "count(*)") && !strings.Contains(sql, "`key`")
+		}},
+		dbkit.ExecOn("INSERT INTO `plugin_user_data`", 1),
+	})
+	code, body := doPluginDataRequest(t, r, http.MethodPut, "/plugins/21/data", `{"key":"k","value":"v"}`)
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", code, body)
+	}
+	if strings.TrimSpace(string(body)) != `{"ok":true}` {
+		t.Errorf("响应 = %s", body)
+	}
+	// 写语句必须限定 user_id + plugin_id，且绑定参数前两项是本人与本插件
+	var write *dbkit.Call
+	for i, c := range calls.All() {
+		if c.Kind == dbkit.KindExec {
+			write = &calls.All()[i]
+		}
+	}
+	if write == nil {
+		t.Fatal("没有下发写语句")
+	}
+	// upsert 的作用域由列清单 + 参数保证（ON DUPLICATE KEY 的冲突键就是
+	// user_id+plugin_id+key 三列），列清单必须带 user_id 与 plugin_id
+	if !strings.Contains(write.Query, "`user_id`") || !strings.Contains(write.Query, "`plugin_id`") {
+		t.Errorf("写入必须同时写入 user_id 与 plugin_id 列：%s", write.Query)
+	}
+	if len(write.Args) < 2 || write.Args[0] != int64(pluginTestUID) || write.Args[1] != int64(pluginTestPluginID) {
+		t.Errorf("写入参数 = %v, want 前两项 [%d %d]", write.Args, pluginTestUID, pluginTestPluginID)
+	}
+}
+
 // Delete 必须同时限定 user_id 与 plugin_id（否则能删掉别人的键）。
 func TestPluginDataDeleteScopesToOwnerAndPlugin(t *testing.T) {
 	own := pluginRow(pluginTestPluginID, "weather", "1.0.0", true, false, pluginTestUID, "")
