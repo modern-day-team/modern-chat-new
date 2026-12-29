@@ -15,7 +15,7 @@ import (
 // 携带同一 ETag 的后续请求必须 304 且没有响应体。
 func TestSiteGetETagAnd304(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	h := NewSiteHandler(nil, nil, nil, config.CallConfig{})
+	h := NewSiteHandler(nil, nil, nil, config.CallConfig{}, nil, nil)
 	r := gin.New()
 	r.GET("/api/site", h.Get)
 
