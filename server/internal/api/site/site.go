@@ -13,8 +13,10 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
+	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
 )
 
 // SiteHandler 公开的站点信息（无需登录）。
@@ -27,6 +29,9 @@ type SiteHandler struct {
 	mailer   *service.Mailer
 	users    *store.UserStore
 	call     config.CallConfig
+	voice    *voicegw.Client
+	// callQuota 语音通话月度配额（可为 nil：不限时长）。
+	callQuota *store.CallQuotaStore
 	// hasUsersSeen 单向记忆化「站点已有账号」：该事实只会 false→true，
 	// 一旦观测到 true 就不再查库。前端每 30 秒轮询 /api/site，在线用户越多
 	// 这条 EXISTS 查询越频繁；而首个账号之外的场景永远返回 true。
@@ -46,8 +51,8 @@ type SiteHandler struct {
 // 立即失效；TTL 只兜 hasUsers / SMTP 就绪这类非配置字段的短期变化。
 const siteCacheTTL = 2 * time.Second
 
-func NewSiteHandler(settings *store.SettingStore, mailer *service.Mailer, users *store.UserStore, call config.CallConfig) *SiteHandler {
-	return &SiteHandler{settings: settings, mailer: mailer, users: users, call: call}
+func NewSiteHandler(settings *store.SettingStore, mailer *service.Mailer, users *store.UserStore, call config.CallConfig, voice *voicegw.Client, callQuota *store.CallQuotaStore) *SiteHandler {
+	return &SiteHandler{settings: settings, mailer: mailer, users: users, call: call, voice: voice, callQuota: callQuota}
 }
 
 // Get GET /api/site
@@ -173,24 +178,117 @@ func (h *SiteHandler) build() ([]byte, string, error) {
 // CallConfig GET /api/call/config（需登录）。
 // TURN 凭据只经此接口下发给登录用户，不写日志、不放公开接口。
 func (h *SiteHandler) CallConfig(c *gin.Context) {
-	enabled := store.DefaultOps().CallEnabled
+	ops := store.DefaultOps()
 	if h.settings != nil {
-		enabled = h.settings.Ops().CallEnabled
+		ops = h.settings.Ops()
 	}
-	if !enabled {
+	if !ops.CallEnabled {
 		c.JSON(http.StatusForbidden, gin.H{"error": "站点已关闭语音/视频通话"})
 		return
 	}
-	servers := []gin.H{}
-	if h.call.STUNServer != "" {
-		servers = append(servers, gin.H{"urls": h.call.STUNServer})
+
+	servers := make([]gin.H, 0, 4)
+
+	stunList := ops.CallStunServers
+	if len(stunList) == 0 && h.call.STUNServer != "" {
+		stunList = []string{h.call.STUNServer}
 	}
-	if h.call.TurnEnabled() {
+	if len(stunList) > 0 {
+		servers = append(servers, gin.H{"urls": stunList})
+	}
+
+	var (
+		turnIssued bool
+		turnURLs   []string
+		username   string
+		credential string
+	)
+
+	if h.voice != nil {
+		var u *model.User
+		if v, ok := c.Get("user"); ok {
+			if m, ok2 := v.(*model.User); ok2 {
+				u = m
+			}
+		}
+		if u == nil {
+			u = &model.User{}
+		}
+		name := u.Username
+		if name == "" {
+			name = fmt.Sprintf("u%d", u.ID)
+		}
+		if cred, err := h.voice.Issue(c.Request.Context(), name, u.Role, 3600); err == nil {
+			turnIssued = true
+			turnURLs = cred.URLs
+			username = cred.Username
+			credential = cred.Credential
+		} else {
+			slog.Warn("voicegw issue failed", "err", err.Error())
+		}
+	}
+	if !turnIssued && h.call.TurnEnabled() {
+		turnIssued = true
+		turnURLs = []string{h.call.TURNServer}
+		username = h.call.TURNUser
+		credential = h.call.TURNPass
+	}
+	if turnIssued {
 		servers = append(servers, gin.H{
-			"urls":       h.call.TURNServer,
-			"username":   h.call.TURNUser,
-			"credential": h.call.TURNPass,
+			"urls":       turnURLs,
+			"username":   username,
+			"credential": credential,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"enabled": enabled, "iceServers": servers})
+
+	c.JSON(http.StatusOK, gin.H{
+		"enabled":    true,
+		"iceServers": servers,
+		"forceRelay": ops.CallForceRelay,
+	})
+}
+
+// CallQuota GET /api/call/quota（需登录）。返回当前用户本月剩余通话时长。
+func (h *SiteHandler) CallQuota(c *gin.Context) {
+	ops := store.DefaultOps()
+	if h.settings != nil {
+		ops = h.settings.Ops()
+	}
+
+	var u *model.User
+	if v, ok := c.Get("user"); ok {
+		if m, ok2 := v.(*model.User); ok2 {
+			u = m
+		}
+	}
+
+	limitMinutes := ops.CallQuotaMinutes
+	if limitMinutes <= 0 {
+		limitMinutes = 300
+	}
+	limit := limitMinutes * 60
+	if u == nil {
+		u = &model.User{}
+	}
+	exempt := u.Role == "admin" || u.Role == "owner"
+
+	used := 0
+	if !exempt && h.callQuota != nil {
+		v, err := h.callQuota.Get(uint64(u.ID), store.Period(time.Now()))
+		if err != nil {
+			slog.Warn("call quota read failed", "err", err.Error(), "user", u.ID)
+		} else {
+			used = int(v)
+		}
+	}
+	remaining := limit - used
+	if remaining < 0 {
+		remaining = 0
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"limitSeconds":     limit,
+		"usedSeconds":      used,
+		"remainingSeconds": remaining,
+		"exempt":           exempt,
+	})
 }

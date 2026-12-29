@@ -389,6 +389,7 @@ func main() {
 		Tools:     toolRegistry,
 		MCP:       mcpManager,
 		Workflows: store.NewAgentWorkflowStore(db),
+		CallQuota: store.NewCallQuotaStore(db),
 	}
 	if clusterBus != nil {
 		hubDeps.Broadcaster = clusterBus

@@ -8,7 +8,8 @@ export type CallState = 'idle' | 'incoming' | 'connecting' | 'active' | 'ended'
 export type MediaType = 'audio' | 'video'
 
 export interface IceServer {
-  urls: string
+  /** ICE 服务器地址，可给多个；后端按 STUN/TURN 分组下发。 */
+  urls: string | string[]
   username?: string
   credential?: string
 }

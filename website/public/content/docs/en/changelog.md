@@ -10,6 +10,15 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Added
 
+
+**Voice calls: TURN credential gateway and monthly talk-time quota** — regular users get 300 minutes of voice call time per month by default; admins and the site owner are exempt
+
+- **Per-user TURN credentials**: new `voicegw` client and a voice credential gateway (HMAC-SHA256 signed). `/api/call/config` issues TURN REST short-lived credentials per signed-in user (`username = <expiry>:<username>`), replacing the static account. Credentials are only returned by the authenticated endpoint and never logged
+- **ICE selection**: multiple STUN servers can be configured; the client measures latency and keeps the fastest one (skipped when only one is configured). Connections still follow local network → P2P → STUN/TURN relay
+- **Force relay**: admins can turn on "force all voice calls through relay" in system settings (`iceTransportPolicy: relay`) for restricted networks
+- **Monthly quota**: new `call_quota` table tracks used seconds per billing period. Quota is checked when inviting and accepting; a warning shows at 30 and 10 minutes remaining, then a persistent countdown, and the call ends automatically with "Your monthly talk time is used up!" when exhausted
+- **Admin settings**: three new items — force relay, STUN server list, and monthly minutes for regular users
+
 **Voice message waveform and drag-to-seek** — voice bubbles swap the thin progress line for a 24-bar peak waveform you can click, drag and step through with the keyboard
 - **Lazy decoding**: history voice messages still use `preload="none"`; before the first click only equal-height placeholder bars are drawn and no request is made. The first play or first drag does `fetch` → `decodeAudioData` → peak extraction and closes the `AudioContext` right away
 - **Waveform cache**: peaks are cached per audio URL (max 200 entries) in localStorage, so re-entering a conversation renders the real waveform on first paint with no extra request; a corrupt cache or undecodable audio silently falls back to placeholder bars without affecting playback
