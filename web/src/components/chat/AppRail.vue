@@ -276,7 +276,7 @@ function setView(v: 'chats' | 'contacts') {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--td-error-color, #d54941);
+  background: var(--td-error-color);
 }
 
 /* 手机（<md）：图标栏收窄到 48px（--mc-rail-w 在 main.css 里按断点切换）

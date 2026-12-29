@@ -3557,7 +3557,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 }
 
 .mc-admin__watch-warn-count {
-  color: var(--td-error-color, #d54941);
+  color: var(--td-error-color);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3623,7 +3623,7 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   padding: 10px 14px;
   border-radius: var(--mc-radius-md);
   background: var(--td-warning-color-1, rgba(255, 184, 0, 0.12));
-  color: var(--td-warning-color, #b7791f);
+  color: var(--td-warning-color);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -3757,8 +3757,8 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
   margin: 16px 0 0;
   padding: 10px 12px;
   border-radius: var(--mc-radius-sm);
-  background: var(--td-error-color-1, #fff0ed);
-  color: var(--td-error-color, #d54941);
+  background: var(--td-error-color-1);
+  color: var(--td-error-color);
   font-size: 13px;
   line-height: 1.6;
 }
