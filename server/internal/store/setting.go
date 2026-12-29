@@ -473,6 +473,22 @@ func OpsFrom(all map[string]string) Ops {
 	if strings.TrimSpace(all[KeySiteCallEnabled]) == "false" {
 		out.CallEnabled = false
 	}
+
+	if v := strings.TrimSpace(all[KeySiteCallQuotaMinutes]); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			out.CallQuotaMinutes = n
+		}
+	}
+	if strings.TrimSpace(all[KeySiteCallForceRelay]) == "true" {
+		out.CallForceRelay = true
+	}
+	if v := strings.TrimSpace(all[KeySiteCallStunServers]); v != "" {
+		for _, s := range strings.Split(v, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				out.CallStunServers = append(out.CallStunServers, s)
+			}
+		}
+	}
 	// 默认开：只有显式写 "false" 才关闭端到端加密
 	if strings.TrimSpace(all[KeyE2EEEnabled]) == "false" {
 		out.E2EEEnabled = false
