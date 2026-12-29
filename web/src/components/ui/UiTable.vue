@@ -90,16 +90,21 @@ function cellText(row: T, key: string) {
   return value === null || value === undefined ? '' : String(value)
 }
 
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target.closest('a, button, input, select, textarea, [role="button"]') !== null
+}
+
 function onRowClick(row: T, event: MouseEvent, index: number) {
   if (!clickable()) return
+  if (isInteractiveTarget(event.target)) return
   emit('row-click', { row, event, index })
 }
 
 function onRowKeydown(row: T, event: KeyboardEvent, index: number) {
   if (!clickable()) return
   if (event.key !== 'Enter' && event.key !== ' ') return
-  const target = event.target as HTMLElement | null
-  if (target && target.closest('a, button, input, select, textarea')) return
+  if (isInteractiveTarget(event.target)) return
   event.preventDefault()
   emit('row-click', { row, event, index })
 }
@@ -153,7 +158,6 @@ function onPageSizeChange(pageSize: number) {
               class="mc-uitable__row"
               :class="{ 'is-clickable': clickable() }"
               :tabindex="clickable() ? 0 : undefined"
-              :role="clickable() ? 'button' : undefined"
               @keydown="onRowKeydown(row, $event, index)"
               @click="onRowClick(row, $event, index)"
             >
