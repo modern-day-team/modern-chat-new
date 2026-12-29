@@ -16,6 +16,7 @@ export default {
     close: 'Close',
     refresh: 'Refresh',
     perPage: 'per page',
+  pagination: 'Pagination',
     prevPage: 'Previous page',
     nextPage: 'Next page',
   },

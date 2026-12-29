@@ -26,7 +26,7 @@ function mountPopup(props: Record<string, unknown> = {}) {
 afterEach(() => {
   mountedApp?.unmount()
   mountedApp = null
-  document.body.innerHTML = ''
+  document.body.replaceChildren()
 })
 
 describe('UiPopup', () => {

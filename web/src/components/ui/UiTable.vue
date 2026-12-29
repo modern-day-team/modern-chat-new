@@ -45,7 +45,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'page-change', info: { current: number; pageSize: number }): void
-  (e: 'row-click', ctx: { row: T; event: MouseEvent; index: number }): void
+  (e: 'row-click', ctx: { row: T; event: MouseEvent | KeyboardEvent; index: number }): void
 }>()
 
 // 单元格插槽按 colKey 动态命名，用索引签名统一声明 props，
@@ -62,7 +62,7 @@ const slots = useSlots()
 
 // 只有调用方真的监听 row-click 时才给手型光标，否则用户表会凭空多一个「看起来能点」的错觉
 const instance = getCurrentInstance()
-const clickable = computed(() => typeof instance?.vnode.props?.onRowClick === 'function')
+const clickable = () => typeof instance?.vnode.props?.onRowClick === 'function'
 
 const normColumns = computed(() =>
   props.columns.map((c) => ({ ...c, key: c.colKey ?? c.key ?? '' })),
@@ -91,7 +91,16 @@ function cellText(row: T, key: string) {
 }
 
 function onRowClick(row: T, event: MouseEvent, index: number) {
-  if (!clickable.value) return
+  if (!clickable()) return
+  emit('row-click', { row, event, index })
+}
+
+function onRowKeydown(row: T, event: KeyboardEvent, index: number) {
+  if (!clickable()) return
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  const target = event.target as HTMLElement | null
+  if (target && target.closest('a, button, input, select, textarea')) return
+  event.preventDefault()
   emit('row-click', { row, event, index })
 }
 
@@ -142,7 +151,10 @@ function onPageSizeChange(pageSize: number) {
               v-for="(row, index) in rows"
               :key="keyOf(row, index)"
               class="mc-uitable__row"
-              :class="{ 'is-clickable': clickable }"
+              :class="{ 'is-clickable': clickable() }"
+              :tabindex="clickable() ? 0 : undefined"
+              :role="clickable() ? 'button' : undefined"
+              @keydown="onRowKeydown(row, $event, index)"
               @click="onRowClick(row, $event, index)"
             >
               <td

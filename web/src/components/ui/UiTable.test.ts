@@ -33,7 +33,7 @@ function mountTable(
 afterEach(() => {
   app?.unmount()
   app = null
-  document.body.innerHTML = ''
+  document.body.replaceChildren()
 })
 
 const columns = [
@@ -117,5 +117,43 @@ describe('UiTable', () => {
     const host = mountTable({ data: [{ name: '甲' }, { name: '乙' }], columns })
     await nextTick()
     expect(host.querySelectorAll('tbody tr')).toHaveLength(2)
+  })
+
+  it('可点击行支持键盘触发：Enter 与空格抛出 row-click', async () => {
+    const events: { row: unknown; index: number }[] = []
+    const host = mountTable({
+      data: [{ id: 1, name: '甲' }],
+      columns,
+      onRowClick: (ctx: { row: unknown; index: number }) => events.push(ctx),
+    })
+    await nextTick()
+
+    const row = host.querySelector('tbody tr') as HTMLElement
+    expect(row.getAttribute("tabindex")).toBe("0")
+    expect(row.getAttribute("role")).toBe("button")
+
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(1)
+
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(2)
+
+    row.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(2)
+  })
+
+  it('未监听行点击时行不可聚焦，也不响应键盘', async () => {
+    const host = mountTable({
+      data: [{ id: 1, name: '甲' }],
+      columns,
+    })
+    await nextTick()
+
+    const row = host.querySelector('tbody tr') as HTMLElement
+    expect(row.getAttribute("tabindex")).toBeNull()
+    expect(row.getAttribute("role")).toBeNull()
   })
 })
