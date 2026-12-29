@@ -276,11 +276,39 @@ func TestLogoutOthersBumpsRevokesAndKicks(t *testing.T) {
 func TestLogoutOthersFailsWhenTokenVersionBumpFails(t *testing.T) {
 	// 预置查询 Match 全部不命中：让 UPDATE `users` SET `token_version` 的
 	// Exec 没有预置结果，driver 返回错误，handler 必须回 5xx
-	r, _, h := newUserTestRouter(t, nil)
-	h.SetSessions(&fakeRevoker{})
+	rev := &fakeRevoker{}
+	kick := &kickRecorder{}
+	r, calls, h := newUserTestRouter(t, nil, kick)
+	h.SetSessions(rev)
 	code, body := doUserRequest(t, r, http.MethodPost, "/logout-others")
 	if code < 500 {
 		t.Fatalf("tv+1 失败时必须返回 5xx（不能宣称登出成功），实际 %d, body=%s", code, body)
+	}
+	// 失败响应必须给出错误语义，不能夹带成功标记
+	if strings.Contains(string(body), `"ok":true`) {
+		t.Errorf("失败响应不应含 ok:true：%s", body)
+	}
+	if msg := decodeUserError(t, body); msg != "服务器开小差了，请稍后再试" {
+		t.Errorf("error = %q，应为统一内部错误文案", msg)
+	}
+	// 关键副作用：tv 没改成功 → 旧 JWT 仍然有效，所以不能撤销会话、不能踢线
+	// （否则用户被踢下线但 token 还能用，与 5xx 自相矛盾）；失败时除那句失败的
+	// tv+1 写语句外，不应再下发任何其它语句。
+	if rev.hits != 0 {
+		t.Errorf("tv+1 失败时不应撤销会话，实际 hits=%d", rev.hits)
+	}
+	if kick.hits != 0 {
+		t.Errorf("tv+1 失败时不应踢线，实际 hits=%d", kick.hits)
+	}
+	// 用 calls.All() 而不是 calls.Queries()：后者过滤掉写语句，而 dbkit 先记录
+	// 再匹配预置，失败的 tv+1 这句本身会被记录，只断言查询列表恒真、发现不了
+	// 失败后多下发的写语句。这里要求全部下发只有一条，且它就是失败的 tv+1。
+	all := calls.All()
+	if len(all) != 1 {
+		t.Fatalf("失败路径只应有 tv+1 这一条写语句（且它失败），实际 %d 条：%+v", len(all), all)
+	}
+	if all[0].Kind != dbkit.KindExec || !strings.Contains(all[0].Query, "UPDATE `users` SET `token_version`") {
+		t.Errorf("唯一的下发应是 tv+1 写语句：%+v", all[0])
 	}
 }
 

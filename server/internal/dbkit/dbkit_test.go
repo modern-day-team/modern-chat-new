@@ -84,6 +84,49 @@ func TestTxRollbackKeepsCallRecords(t *testing.T) {
 	}
 }
 
+// TxID 区分「同一事务」与「先后两个独立事务」：InTx 只能回答在不在事务里，
+// 两次写各自被 gorm 默认事务包住时都是 true，需要事务序号才能断言它们不是
+// 同一个事务（例如卸载插件与清理共享数据各自提交，清理失败无法回滚卸载）。
+func TestTxIDDistinguishesTransactions(t *testing.T) {
+	calls := &Calls{}
+	db := sql.OpenDB(&connector{queries: []Query{txQuery()}, calls: calls})
+	t.Cleanup(func() { _ = db.Close() })
+
+	// 一个事务内下发两条查询
+	runTx := func(n int) {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatalf("开启事务失败: %v", err)
+		}
+		for i := 0; i < n; i++ {
+			rows, err := tx.Query("SELECT id FROM `tx_probe` WHERE id = ?", i)
+			if err != nil {
+				t.Fatalf("事务内查询失败: %v", err)
+			}
+			rows.Close()
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("提交事务失败: %v", err)
+		}
+	}
+	runTx(2)
+	runTx(1)
+
+	all := calls.All()
+	if len(all) != 3 {
+		t.Fatalf("应下发 3 条查询，实际 %d: %+v", len(all), all)
+	}
+	if all[0].TxID == 0 || all[0].TxID != all[1].TxID {
+		t.Errorf("同一事务内的两条查询应带相同非零 TxID: %+v", all[:2])
+	}
+	if all[2].TxID == 0 || all[2].TxID == all[0].TxID {
+		t.Errorf("另一个独立事务应带不同的非零 TxID: %+v", all[2])
+	}
+	if all[0].InTx != true || all[2].InTx != true {
+		t.Errorf("事务内查询的 InTx 应为 true: %+v", all)
+	}
+}
+
 // 核心不变量：命不中任何预置的 SQL 必须报错，而不是兜底返回空结果——否则
 // 「忘了预置结果」会被当成「查不到数据」，期望 404 / 空数组的用例静默通过，
 // 这是本包被上提为共享测试基础设施的关键理由（包注释与 Query 文档都这么写）。
