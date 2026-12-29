@@ -144,9 +144,10 @@ export const DeclarativeNodes = defineComponent({
           return h(UiSelect, {
             size: 'small',
             placeholder: str('placeholder'),
+            clearable: p.clearable === true || p.clearable === 'true',
             modelValue: str('value'),
             options: options.map((o) => ({ label: o, value: o })),
-            onChange: (v: string | number) =>
+            'onUpdate:modelValue': (v: string | number) =>
               props.onAction?.(String(node.action ?? 'select'), String(v ?? '')),
           })
         }

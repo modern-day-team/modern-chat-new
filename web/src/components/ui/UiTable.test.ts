@@ -11,6 +11,8 @@ import UiTable from './UiTable.vue'
  * 覆盖插槽/字段两条单元格路径、空态、分页事件与行点击（含「未监听时不触发」）。
  */
 
+type RowClickCtx = { row: { id: number; name: string }; event: MouseEvent | KeyboardEvent; index: number }
+
 let app: App | null = null
 
 /** 测试插槽：行类型由各用例自己决定，这里不追求精确描述 */
@@ -33,7 +35,7 @@ function mountTable(
 afterEach(() => {
   app?.unmount()
   app = null
-  document.body.innerHTML = ''
+  document.body.replaceChildren()
 })
 
 const columns = [
@@ -117,5 +119,63 @@ describe('UiTable', () => {
     const host = mountTable({ data: [{ name: '甲' }, { name: '乙' }], columns })
     await nextTick()
     expect(host.querySelectorAll('tbody tr')).toHaveLength(2)
+  })
+
+  it('可点击行支持键盘触发：Enter 与空格抛出 row-click', async () => {
+    const events: RowClickCtx[] = []
+    const host = mountTable({
+      data: [{ id: 1, name: '甲' }],
+      columns,
+      onRowClick: (ctx: RowClickCtx) => events.push(ctx),
+    })
+    await nextTick()
+
+    const row = host.querySelector('tbody tr') as HTMLElement
+    expect(row.getAttribute('tabindex')).toBe('0')
+
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(1)
+
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(2)
+
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(2)
+  })
+
+  it('未监听行点击时行不可聚焦，也不响应键盘', async () => {
+    const host = mountTable({
+      data: [{ id: 1, name: '甲' }],
+      columns,
+    })
+    await nextTick()
+
+    const row = host.querySelector('tbody tr') as HTMLElement
+    expect(row.getAttribute('tabindex')).toBeNull()
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await nextTick()
+  })
+
+  it('行内交互元素不触发行点击与键盘回调', async () => {
+    const events: RowClickCtx[] = []
+    const host = mountTable({
+      data: [{ id: 1, name: '甲' }],
+      columns,
+      onRowClick: (ctx: RowClickCtx) => events.push(ctx),
+    })
+    await nextTick()
+
+    const row = host.querySelector('tbody tr') as HTMLElement
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    row.appendChild(btn)
+
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await nextTick()
+    expect(events).toHaveLength(0)
   })
 })

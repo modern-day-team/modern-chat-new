@@ -16,6 +16,7 @@ export default {
     close: '关闭',
     refresh: '刷新',
     perPage: '条/页',
+  pagination: '分页',
     prevPage: '上一页',
     nextPage: '下一页',
   },

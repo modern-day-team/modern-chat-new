@@ -29,6 +29,7 @@ const emit = defineEmits<{
 const { t } = useAppI18n()
 
 const pageCount = computed(() => Math.max(1, Math.ceil(props.itemCount / props.pageSize)))
+const clampedPage = computed(() => Math.min(Math.max(1, props.page), pageCount.value))
 
 /**
  * 页码窗口：首尾恒在，当前页两侧各留 1 页，中间折叠为省略号，最多 7 格。
@@ -36,7 +37,7 @@ const pageCount = computed(() => Math.max(1, Math.ceil(props.itemCount / props.p
  */
 const pageItems = computed<(number | 'gap')[]>(() => {
   const total = pageCount.value
-  const current = Math.min(Math.max(1, props.page), total)
+  const current = Math.min(clampedPage.value, total)
   const span = 7
   if (total <= span) return Array.from({ length: total }, (_, i) => i + 1)
 
@@ -87,24 +88,24 @@ const pageCls = (active: boolean) => [
 </script>
 
 <template>
-  <nav class="flex items-center justify-end gap-1 flex-wrap" :aria-label="t('common.perPage')">
+  <nav class="flex items-center justify-end gap-1 flex-wrap" :aria-label="t('common.pagination')">
     <button
       type="button"
-      :class="arrowCls(page <= 1)"
-      :disabled="page <= 1"
+      :class="arrowCls(clampedPage <= 1)"
+      :disabled="clampedPage <= 1"
       :aria-label="t('common.prevPage')"
-      @click="go(page - 1)"
+      @click="go(clampedPage - 1)"
     >
       <ChevronRightIcon class="text-[14px] rotate-180" />
     </button>
 
-    <template v-for="(item, i) in pageItems" :key="i">
+    <template v-for="(item, i) in pageItems" :key="typeof item === 'number' ? 'p' + item : 'gap' + i">
       <span v-if="item === 'gap'" class="inline-flex items-center justify-center w-7 h-7 text-[12px] text-ink-3">…</span>
       <button
         v-else
         type="button"
-        :class="pageCls(item === page)"
-        :aria-current="item === page ? 'page' : undefined"
+        :class="pageCls(item === clampedPage)"
+        :aria-current="item === clampedPage ? 'page' : undefined"
         @click="go(item)"
       >
         {{ item }}
@@ -113,10 +114,10 @@ const pageCls = (active: boolean) => [
 
     <button
       type="button"
-      :class="arrowCls(page >= pageCount)"
-      :disabled="page >= pageCount"
+      :class="arrowCls(clampedPage >= pageCount)"
+      :disabled="clampedPage >= pageCount"
       :aria-label="t('common.nextPage')"
-      @click="go(page + 1)"
+      @click="go(clampedPage + 1)"
     >
       <ChevronRightIcon class="text-[14px]" />
     </button>
