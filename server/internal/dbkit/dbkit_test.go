@@ -35,7 +35,7 @@ func TestTxMarksStatementsInsideTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("事务内查询失败: %v", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("提交事务失败: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestTxRollbackKeepsCallRecords(t *testing.T) {
 	if err != nil {
 		t.Fatalf("事务内查询失败: %v", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := tx.Rollback(); err != nil {
 		t.Fatalf("回滚失败: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestTxIDDistinguishesTransactions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("事务内查询失败: %v", err)
 			}
-			rows.Close()
+			_ = rows.Close()
 		}
 		if err := tx.Commit(); err != nil {
 			t.Fatalf("提交事务失败: %v", err)
@@ -171,7 +171,7 @@ func TestAllReturnsIndependentCopies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	first := calls.All()
 	if len(first) != 1 || len(first[0].Args) != 1 {
