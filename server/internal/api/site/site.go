@@ -205,11 +205,14 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 	)
 
 	if h.voice != nil {
-		var u model.User
+		var u *model.User
 		if v, ok := c.Get("user"); ok {
-			if m, ok2 := v.(model.User); ok2 {
+			if m, ok2 := v.(*model.User); ok2 {
 				u = m
 			}
+		}
+		if u == nil {
+			u = &model.User{}
 		}
 		name := u.Username
 		if name == "" {
@@ -252,9 +255,9 @@ func (h *SiteHandler) CallQuota(c *gin.Context) {
 		ops = h.settings.Ops()
 	}
 
-	var u model.User
+	var u *model.User
 	if v, ok := c.Get("user"); ok {
-		if m, ok2 := v.(model.User); ok2 {
+		if m, ok2 := v.(*model.User); ok2 {
 			u = m
 		}
 	}
@@ -264,6 +267,9 @@ func (h *SiteHandler) CallQuota(c *gin.Context) {
 		limitMinutes = 300
 	}
 	limit := limitMinutes * 60
+	if u == nil {
+		u = &model.User{}
+	}
 	exempt := u.Role == "admin" || u.Role == "owner"
 
 	used := 0
