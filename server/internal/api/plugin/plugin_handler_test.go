@@ -305,16 +305,55 @@ func TestPluginSetEnabledSucceedsWithDependency(t *testing.T) {
 		t.Errorf("响应字段不符: %+v", view)
 	}
 	execs := 0
+	enabledBound := false
 	for _, c := range calls.All() {
 		if c.Kind == dbkit.KindExec {
 			execs++
 			if !strings.Contains(c.Query, "UPDATE `plugins`") {
 				t.Errorf("应更新 plugins 行：%s", c.Query)
 			}
+			// 响应里的 enabled=true 来自内存结构，不能证明落库值正确：
+			// UPDATE 的绑定参数里必须真的出现 true
+			for _, a := range c.Args {
+				if a == true {
+					enabledBound = true
+				}
+			}
 		}
 	}
 	if execs != 1 {
 		t.Errorf("应写库 1 次，实际 %d", execs)
+	}
+	if !enabledBound {
+		t.Errorf("启用 UPDATE 的绑定参数应含 enabled=true，实际 %v", calls.All())
+	}
+}
+
+// 落库失败必须返回 5xx，不能宣称启用成功：否则调用方以为已启用，重启后插件
+// 又变回停用（与停用路径「忘了 Save 仍返回 200」是同一类契约风险）。
+func TestPluginSetEnabledFailsWhenSaveFails(t *testing.T) {
+	r, calls, _, _ := newPluginTestRouter(t, []dbkit.Query{
+		pluginByIDQuery(pluginRow(pluginTestPluginID, "kit", "1.0.0", false, false, pluginTestUID, `["base@^1.0.0"]`)),
+		// 依赖已就绪（启用的前置门禁照常通过），但不预置 UPDATE `plugins` 的写
+		// 结果：假驱动命中不到预置会直接报错，等价于落库失败
+		pluginByUserQuery(pluginListRow(3, "base", "1.0.0", true, false, pluginTestUID, "")),
+	})
+	code, body, _ := doPluginRequest(t, r, http.MethodPatch, "/plugins/21/enabled", `{"enabled":true}`)
+	if code < 500 {
+		t.Fatalf("落库失败必须返回 5xx（不能宣称启用成功），实际 %d, body=%s", code, body)
+	}
+	if strings.Contains(string(body), `"enabled":true`) {
+		t.Errorf("落库失败时响应不应宣称 enabled=true：%s", body)
+	}
+	// 依赖门禁过了、写语句确实下发过（但没落成）
+	wrote := false
+	for _, c := range calls.All() {
+		if c.Kind == dbkit.KindExec && strings.Contains(c.Query, "UPDATE `plugins`") {
+			wrote = true
+		}
+	}
+	if !wrote {
+		t.Error("应尝试下发 UPDATE plugins（失败路径也要走到写库）")
 	}
 }
 
@@ -495,7 +534,11 @@ func TestPluginActiveFiltersEnabledAndNotDisabled(t *testing.T) {
 	if strings.TrimSpace(string(body)) == "[]" {
 		t.Fatalf("应有 1 条启用插件，body=%s", body)
 	}
-	q := calls.Queries()[0]
+	qs := calls.Queries()
+	if len(qs) == 0 {
+		t.Fatal("没有下发查询（Active 可能直接返回了空列表）")
+	}
+	q := qs[0]
 	if !strings.Contains(q.Query, "enabled = ?") || !strings.Contains(q.Query, "global_disabled = ?") {
 		t.Errorf("启用清单必须同时过滤 enabled 与 global_disabled：%s", q.Query)
 	}

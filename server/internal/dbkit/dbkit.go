@@ -119,12 +119,27 @@ func deepCopyValue(v sqldriver.Value) sqldriver.Value {
 	return v
 }
 
-// All 返回到目前为止的下发记录（副本）。
+// cloneCall 复制一条记录，Args 一并深拷贝。
+// All / Queries 承诺返回「副本」——浅拷贝只复制切片头，调用方改 Args 元素会
+// 污染内部记录，后续断言就会读到被篡改的参数；record 时已做过深拷贝，这里
+// 保持同一口径。
+func cloneCall(c Call) Call {
+	cp := make([]sqldriver.Value, len(c.Args))
+	for i, a := range c.Args {
+		cp[i] = deepCopyValue(a)
+	}
+	c.Args = cp
+	return c
+}
+
+// All 返回到目前为止的下发记录（副本：调用方改返回值不会影响内部记录）。
 func (c *Calls) All() []Call {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := make([]Call, len(c.list))
-	copy(out, c.list)
+	for i, item := range c.list {
+		out[i] = cloneCall(item)
+	}
 	return out
 }
 
@@ -142,7 +157,7 @@ func (c *Calls) Queries() []Call {
 	out := make([]Call, 0, len(c.list))
 	for _, item := range c.list {
 		if item.Kind == KindQuery {
-			out = append(out, item)
+			out = append(out, cloneCall(item))
 		}
 	}
 	return out
@@ -218,19 +233,21 @@ func (d *driver) Open(string) (sqldriver.Conn, error) {
 type conn struct {
 	queries []Query
 	calls   *Calls
-	// txState 指向当前事务（nil = 事务外）。Begin 时新建；Prepare 读它打标记。
+	// txState 指向当前事务（nil = 事务外）。Begin 时新建，Commit/Rollback 清空；
+	// 下发记录读它打 InTx 标记。
 	txState *txState
 }
 
-func (c *conn) Prepare(query string) (sqldriver.Stmt, error) {
-	return c.prepare(query, c.txState != nil), nil
-}
-
-func (c *conn) prepare(query string, inTx bool) *stmt {
-	return &stmt{query: query, queries: c.queries, calls: c.calls, inTx: inTx}
-}
-
 func (c *conn) Close() error { return nil }
+
+// Prepare 不提供预编译语句：conn 直接实现 ExecerContext / QueryerContext，
+// database/sql 的写与查都走这两条连接级路径（execDC / queryDC 都先看连接是否
+// 实现对应接口），不会回退到 Prepare。契约测试只关心「下发了什么 SQL、绑了
+// 什么参数」，预编译语句用不上，所以这里显式报错——万一将来有人打开 GORM 的
+// PrepareStmt，看到的是可读错误而不是 nil 语句解引用。
+func (c *conn) Prepare(query string) (sqldriver.Stmt, error) {
+	return nil, fmt.Errorf("dbkit: 不支持预编译语句: %s", query)
+}
 
 // Begin 支持事务：store 里有「先锁用户行再计数」这类必须在事务内完成的写入。
 func (c *conn) Begin() (sqldriver.Tx, error) {
@@ -243,10 +260,55 @@ func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, erro
 	return c.Begin()
 }
 
+// ExecContext 记录一条写语句：命中预置才返回结果，命不中直接报错
+// （「忘了预置结果」必须炸出来，不能被当成「影响 0 行」静默通过）。
+func (c *conn) ExecContext(_ context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Result, error) {
+	c.calls.record(KindExec, query, valueOf(args), c.txState != nil)
+	q, ok := c.match(query)
+	if !ok {
+		return nil, fmt.Errorf("dbkit: 写语句没有预置结果: %s", query)
+	}
+	return result{affected: q.Affected, lastID: q.LastInsertID}, nil
+}
+
+// QueryContext 记录一条查询：同样命不中即报错。
+func (c *conn) QueryContext(_ context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
+	c.calls.record(KindQuery, query, valueOf(args), c.txState != nil)
+	q, ok := c.match(query)
+	if !ok {
+		return nil, fmt.Errorf("dbkit: 查询语句没有预置结果: %s", query)
+	}
+	return &rows{columns: q.Columns, rows: q.Rows}, nil
+}
+
+// valueOf 把连接级调用的 NamedValue 摊平成绑定值（顺序即序号顺序）。
+func valueOf(args []sqldriver.NamedValue) []sqldriver.Value {
+	out := make([]sqldriver.Value, len(args))
+	for i, a := range args {
+		out[i] = a.Value
+	}
+	return out
+}
+
+func (c *conn) match(query string) (Query, bool) {
+	for _, q := range c.queries {
+		// Match 为 nil 的预置永不命中（兜底预置会把「忘了预置」吞掉，
+		// 显式 Contains / ExecOn 才是常规写法）
+		if q.Match == nil {
+			continue
+		}
+		if q.Match(query) {
+			return q, true
+		}
+	}
+	return Query{}, false
+}
+
 // tx 记录事务边界：Commit/Rollback 是空实现（不模拟数据回滚），但事务内
 // 下发的调用会打 InTx 标记，便于断言「这条写发生在事务里」。
 //
-// txState 连接与事务的共享状态：conn.Prepare 靠它知道自己在不在事务里。
+// txState 连接与事务的共享状态：conn 的 ExecContext / QueryContext 靠它知道
+// 自己在不在事务里。
 type txState struct {
 	conn *conn
 }
@@ -265,11 +327,6 @@ func (t *tx) Rollback() error {
 	return nil
 }
 
-// Prepare 事务内的语句（database/sql 的 Tx 建 stmt 兜底路径）。
-func (t *tx) Prepare(query string) (sqldriver.Stmt, error) {
-	return t.state.conn.prepare(query, true), nil
-}
-
 type result struct {
 	affected int64
 	lastID   int64
@@ -277,48 +334,6 @@ type result struct {
 
 func (r result) LastInsertId() (int64, error) { return r.lastID, nil }
 func (r result) RowsAffected() (int64, error) { return r.affected, nil }
-
-type stmt struct {
-	query   string
-	queries []Query
-	calls   *Calls
-	inTx    bool
-}
-
-func (s *stmt) Close() error  { return nil }
-func (s *stmt) NumInput() int { return -1 }
-
-func (s *stmt) Exec(args []sqldriver.Value) (sqldriver.Result, error) {
-	s.calls.record(KindExec, s.query, args, s.inTx)
-	q, ok := s.match()
-	if !ok {
-		return nil, fmt.Errorf("dbkit: 写语句没有预置结果: %s", s.query)
-	}
-	return result{affected: q.Affected, lastID: q.LastInsertID}, nil
-}
-
-func (s *stmt) Query(args []sqldriver.Value) (sqldriver.Rows, error) {
-	s.calls.record(KindQuery, s.query, args, s.inTx)
-	q, ok := s.match()
-	if !ok {
-		return nil, fmt.Errorf("dbkit: 查询语句没有预置结果: %s", s.query)
-	}
-	return &rows{columns: q.Columns, rows: q.Rows}, nil
-}
-
-func (s *stmt) match() (Query, bool) {
-	for _, q := range s.queries {
-		// Match 为 nil 的预置永不命中（兜底预置会把「忘了预置」吞掉，
-		// 显式 Contains / ExecOn 才是常规写法）
-		if q.Match == nil {
-			continue
-		}
-		if q.Match(s.query) {
-			return q, true
-		}
-	}
-	return Query{}, false
-}
 
 type rows struct {
 	columns []string
@@ -337,3 +352,16 @@ func (r *rows) Next(dest []sqldriver.Value) error {
 	r.i++
 	return nil
 }
+
+// 编译期确认这些类型确实满足 database/sql/driver 的接口（接口一旦改名或方法
+// 签名变化，这里先炸，而不是等到某个测试莫名失败）。
+var (
+	_ sqldriver.Connector      = (*connector)(nil)
+	_ sqldriver.Driver         = (*driver)(nil)
+	_ sqldriver.Conn           = (*conn)(nil)
+	_ sqldriver.ExecerContext  = (*conn)(nil)
+	_ sqldriver.QueryerContext = (*conn)(nil)
+	_ sqldriver.Tx             = (*tx)(nil)
+	_ sqldriver.Rows           = (*rows)(nil)
+	_ sqldriver.Result         = result{}
+)

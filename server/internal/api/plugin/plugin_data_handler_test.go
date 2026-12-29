@@ -216,15 +216,48 @@ func TestPluginDataSetScopesWriteToOwnerAndPlugin(t *testing.T) {
 	if strings.TrimSpace(string(body)) != `{"ok":true}` {
 		t.Errorf("响应 = %s", body)
 	}
+	// 先取一次快照：All() 每次都重新复制整个记录列表，循环里反复取既浪费又
+	// 依赖两次返回的长度一致（期间记录有变化 i 还会越界）
+	all := calls.All()
 	// 写语句必须限定 user_id + plugin_id，且绑定参数前两项是本人与本插件
 	var write *dbkit.Call
-	for i, c := range calls.All() {
-		if c.Kind == dbkit.KindExec {
-			write = &calls.All()[i]
+	for i := range all {
+		if all[i].Kind == dbkit.KindExec {
+			write = &all[i]
 		}
 	}
 	if write == nil {
 		t.Fatal("没有下发写语句")
+	}
+	// 「先锁用户行 → 配额计数 → upsert」三步都必须在事务内：只断言状态码与
+	// 响应的话，store 去掉 db.Transaction 或用例注释那样「以为在事务里」时，
+	// 这些用例照样通过，掩盖并发写入绕过插件 KV 条数与体积上限的竞态。
+	if !write.InTx {
+		t.Errorf("upsert 必须在事务内: %+v", *write)
+	}
+	var (
+		locked  bool
+		counted int
+	)
+	for _, c := range all {
+		switch {
+		case c.Kind == dbkit.KindQuery && strings.Contains(c.Query, "FROM users") && strings.Contains(c.Query, "FOR UPDATE"):
+			locked = true
+			if !c.InTx {
+				t.Errorf("锁用户行必须在事务内: %+v", c)
+			}
+		case c.Kind == dbkit.KindQuery && strings.Contains(c.Query, "count(*)"):
+			counted++
+			if !c.InTx {
+				t.Errorf("配额计数必须在事务内: %+v", c)
+			}
+		}
+	}
+	if !locked {
+		t.Error("没有下发锁用户行查询（FROM users ... FOR UPDATE）")
+	}
+	if counted != 2 {
+		t.Errorf("应下发 2 次配额计数（本 key 是否已存在 + 该插件键数），实际 %d", counted)
 	}
 	// upsert 的作用域由列清单 + 参数保证（ON DUPLICATE KEY 的冲突键就是
 	// user_id+plugin_id+key 三列），列清单必须带 user_id 与 plugin_id
@@ -250,10 +283,11 @@ func TestPluginDataDeleteScopesToOwnerAndPlugin(t *testing.T) {
 	if strings.TrimSpace(string(body)) != `{"ok":true}` {
 		t.Errorf("响应 = %s", body)
 	}
+	all := calls.All()
 	var del *dbkit.Call
-	for i, c := range calls.All() {
-		if c.Kind == dbkit.KindExec {
-			del = &calls.All()[i]
+	for i := range all {
+		if all[i].Kind == dbkit.KindExec {
+			del = &all[i]
 			break
 		}
 	}
