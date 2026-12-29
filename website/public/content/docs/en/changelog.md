@@ -10,6 +10,13 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Added
 
+**Voice message waveform and drag-to-seek** — voice bubbles swap the thin progress line for a 24-bar peak waveform you can click, drag and step through with the keyboard
+- **Lazy decoding**: history voice messages still use `preload="none"`; before the first click only equal-height placeholder bars are drawn and no request is made. The first play or first drag does `fetch` → `decodeAudioData` → peak extraction and closes the `AudioContext` right away
+- **Waveform cache**: peaks are cached per audio URL (max 200 entries) in localStorage, so re-entering a conversation renders the real waveform on first paint with no extra request; a corrupt cache or undecodable audio silently falls back to placeholder bars without affecting playback
+- **Drag to seek**: the waveform area is a `role="slider"`; clicking or dragging jumps playback, dragging pauses and releasing resumes only if it was playing, and the pointer keeps tracking outside the bubble (listeners on window, `touch-action: none` on touch devices)
+- **Keyboard accessible**: `←/→` (and `↑/↓`) ±1s, `Home/End` for start/end, with `aria-valuemin/valuemax/valuenow/valuetext`
+- **Logic extracted**: peak extraction / resampling / caching live in `web/src/components/chat/voiceWaveform.ts` (with tests) and `VoiceMessage.vue` only renders and handles interaction; bubble width now runs 148–236 px (was 96–220 px) to make room for the waveform
+
 **More usable “plugin settings” in the plugin manager drawer** — permissions, dependencies and the list used to be flat chips, which became both unfindable and unreadable once a few plugins were installed
 - **Permission grouping and risk flags**: permissions are grouped by capability (data reading / sending & writing / interface / network & storage), in the drawer and in the install/update confirmation dialog; `message:send`, `conv:write`, `ui:host`, `file:upload`, `net` and `ai` are flagged high risk. All 15 permission labels now exist in both languages (previously `ui:actions`, `conv:read`, `conv:write`, `ui:host`, `file:upload`, `ui:page`, `data` and `ai` rendered as raw ids)
 - **Search and status filter**: search by name / description / permission / domain / dependency, with counted “All / Enabled / Disabled / Needs attention” filters; the empty state distinguishes “no plugins installed” from “nothing matched the filter”
