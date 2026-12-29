@@ -2,6 +2,7 @@ package plugin
 
 import (
 	sqldriver "database/sql/driver"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -147,32 +148,41 @@ func TestPluginDataKeyValidation(t *testing.T) {
 		name   string
 		method string
 		path   func(key string) string
-		body   func(key string) string
+		body   func(t *testing.T, key string) string
 	}{
 		{
 			name:   "GET",
 			method: http.MethodGet,
 			path:   func(key string) string { return "/plugins/21/data?key=" + url.QueryEscape(key) },
-			body:   func(string) string { return "" },
+			body:   func(*testing.T, string) string { return "" },
 		},
 		{
 			name:   "PUT",
 			method: http.MethodPut,
 			path:   func(string) string { return "/plugins/21/data" },
-			body:   func(key string) string { return `{"key":"` + key + `","value":"v"}` },
+			body: func(t *testing.T, key string) string {
+				t.Helper()
+				// 用 json.Marshal 而不是字符串拼接：今后若 key 用例加入引号、反斜杠，
+				// 拼接出的请求体会变成非法 JSON，400 会被误当作长度校验生效。
+				raw, err := json.Marshal(map[string]string{"key": key, "value": "v"})
+				if err != nil {
+					t.Fatalf("构造 PUT 请求体失败: %v", err)
+				}
+				return string(raw)
+			},
 		},
 		{
 			name:   "DELETE",
 			method: http.MethodDelete,
 			path:   func(key string) string { return "/plugins/21/data?key=" + url.QueryEscape(key) },
-			body:   func(string) string { return "" },
+			body:   func(*testing.T, string) string { return "" },
 		},
 	}
 	for _, rq := range reqs {
 		for _, tc := range keys {
 			t.Run(rq.name+"/"+tc.name, func(t *testing.T) {
 				r, calls := newPluginDataTestRouter(t, []dbkit.Query{pluginByIDQuery(own)})
-				code, body := doPluginDataRequest(t, r, rq.method, rq.path(tc.key), rq.body(tc.key))
+				code, body := doPluginDataRequest(t, r, rq.method, rq.path(tc.key), rq.body(t, tc.key))
 				if code != http.StatusBadRequest {
 					t.Fatalf("status = %d, want 400（body=%s）", code, body)
 				}

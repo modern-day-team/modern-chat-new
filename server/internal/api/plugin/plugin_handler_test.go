@@ -78,7 +78,7 @@ func setArg(t *testing.T, c dbkit.Call, column string) any {
 	i := strings.Index(c.Query, setSep)
 	w := strings.Index(c.Query, " WHERE ")
 	if i < 0 || w < i {
-		t.Fatalf("不是 gorm Save 形状的 UPDATE：%s", c.Query)
+		t.Fatalf("不是 gorm Save 形状的语句（缺 SET/WHERE 子句）：%s", c.Query)
 	}
 	idx := -1
 	for k, col := range strings.Split(c.Query[i+len(setSep):w], ",") {
@@ -92,10 +92,10 @@ func setArg(t *testing.T, c dbkit.Call, column string) any {
 		}
 	}
 	if idx < 0 {
-		t.Fatalf("UPDATE 的 SET 子句没有 %s 列：%s", column, c.Query)
+		t.Fatalf("Save 语句的 SET 子句没有 %s 列：%s", column, c.Query)
 	}
 	if idx >= len(c.Args) {
-		t.Fatalf("UPDATE 参数个数 %d 少于 %s 列下标 %d：%v", len(c.Args), column, idx, c.Args)
+		t.Fatalf("绑定参数个数 %d 少于 %s 列的下标 %d：%v", len(c.Args), column, idx, c.Args)
 	}
 	return c.Args[idx]
 }
@@ -524,6 +524,44 @@ func TestPluginRemoveClearsSharedDataScopedToPlugin(t *testing.T) {
 	}
 	if len(all[1].Args) != 1 || all[1].Args[0] != int64(pluginTestPluginID) {
 		t.Errorf("清理参数 = %v, want [%d]", all[1].Args, pluginTestPluginID)
+	}
+}
+
+// 卸载时清理共享 KV 是「尽力而为」：handler 先删插件行并提交，成功后再清
+// plugin_user_data；第二步失败只记 warning，不回滚、仍返回卸载成功。这条用例固定
+// 该取舍：不让「插件已删、数据残留但返回成功」被静默掩盖，也避免将来改成事务或
+// 失败返回 5xx 时契约漂移无人察觉（届时需同步改本断言与相关文档）。
+func TestPluginRemoveCleanupFailureStillReturnsOK(t *testing.T) {
+	// 只预置删除插件行的写语句；不预置 plugin_user_data 的清理语句，dbkit 对未命中
+	// 预置的写语句返回错误，正好模拟第二步清理失败。
+	r, calls, h, db := newPluginTestRouter(t, []dbkit.Query{pluginDeleteQuery(1)})
+	h.SetPluginData(store.NewPluginDataStore(db))
+	code, body, _ := doPluginRequest(t, r, http.MethodDelete, "/plugins/21", "")
+	if code != http.StatusOK {
+		t.Fatalf("清理失败不应影响卸载结果：status = %d, body = %s", code, body)
+	}
+	if strings.TrimSpace(string(body)) != `{"ok":true}` {
+		t.Errorf("响应 = %s", body)
+	}
+	all := calls.All()
+	if len(all) != 2 {
+		t.Fatalf("仍应尝试清理共享数据（共 2 条语句），实际 %d: %+v", len(all), all)
+	}
+	for i, c := range all {
+		if c.Kind != dbkit.KindExec {
+			t.Errorf("第 %d 条应为写语句：%+v", i, c)
+		}
+	}
+	if !strings.Contains(all[1].Query, "plugin_user_data") {
+		t.Errorf("第二条应是清理共享数据的语句：%s", all[1].Query)
+	}
+	// 两条写各自被 gorm 的默认事务包住，但 TxID 不同 = 不是同一个事务：删除插件行
+	// 已提交，第二步清理失败无法回滚它（残留是当前已知取舍，不是不漏测的假设）。
+	if all[0].TxID == 0 || all[1].TxID == 0 {
+		t.Errorf("两条写语句都应各自在事务内（gorm 默认事务）：%+v", all)
+	}
+	if all[0].TxID == all[1].TxID {
+		t.Errorf("两次写不应共享同一个事务（清理失败不能回滚已提交的卸载）：%+v", all)
 	}
 }
 

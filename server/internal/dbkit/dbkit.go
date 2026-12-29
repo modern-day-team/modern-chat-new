@@ -90,15 +90,28 @@ type Call struct {
 	// InTx 表示该下发发生在事务内（Commit/Rollback 都是空实现，事务边界仅
 	// 用于断言「这条写语句是否在事务里」，不模拟数据回滚）。
 	InTx bool
+	// TxID 是事务序号（0 表示不在事务内）。多段写各自被 gorm 默认事务包住时
+	// InTx 都是 true，无法区分「同一事务」与「先后两个独立事务」；例如卸载插件
+	// 与清理共享 KV 是否同属一个事务，只能靠 TxID 断言。
+	TxID int
 }
 
 // Calls 按时间顺序记录所有下发（指针语义：Open 返回它，测试断言它）。
 type Calls struct {
-	mu   sync.Mutex
-	list []Call
+	mu    sync.Mutex
+	list  []Call
+	txSeq int
 }
 
-func (c *Calls) record(kind Kind, query string, args []sqldriver.Value, inTx bool) {
+// allocTxID 为一次新事务分配递增序号（从 1 开始，0 留给事务外）。
+func (c *Calls) allocTxID() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.txSeq++
+	return c.txSeq
+}
+
+func (c *Calls) record(kind Kind, query string, args []sqldriver.Value, txID int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cp := make([]sqldriver.Value, len(args))
@@ -107,7 +120,7 @@ func (c *Calls) record(kind Kind, query string, args []sqldriver.Value, inTx boo
 		// 后续调用覆盖，浅拷贝只复制切片头，断言会读到被篡改的参数。
 		cp[i] = deepCopyValue(a)
 	}
-	c.list = append(c.list, Call{Kind: kind, Query: query, Args: cp, InTx: inTx})
+	c.list = append(c.list, Call{Kind: kind, Query: query, Args: cp, InTx: txID > 0, TxID: txID})
 }
 
 // deepCopyValue 对 sqldriver.Value 做深拷贝（[]byte 需要复制底层数组，
@@ -251,9 +264,17 @@ func (c *conn) Prepare(query string) (sqldriver.Stmt, error) {
 
 // Begin 支持事务：store 里有「先锁用户行再计数」这类必须在事务内完成的写入。
 func (c *conn) Begin() (sqldriver.Tx, error) {
-	st := &txState{conn: c}
+	st := &txState{conn: c, id: c.calls.allocTxID()}
 	c.txState = st
 	return &tx{state: st}, nil
+}
+
+// txID 返回当前事务序号（不在事务中为 0）。
+func (c *conn) txID() int {
+	if c.txState == nil {
+		return 0
+	}
+	return c.txState.id
 }
 
 func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, error) {
@@ -263,7 +284,7 @@ func (c *conn) BeginTx(context.Context, sqldriver.TxOptions) (sqldriver.Tx, erro
 // ExecContext 记录一条写语句：命中预置才返回结果，命不中直接报错
 // （「忘了预置结果」必须炸出来，不能被当成「影响 0 行」静默通过）。
 func (c *conn) ExecContext(_ context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Result, error) {
-	c.calls.record(KindExec, query, valueOf(args), c.txState != nil)
+	c.calls.record(KindExec, query, valueOf(args), c.txID())
 	q, ok := c.match(query)
 	if !ok {
 		return nil, fmt.Errorf("dbkit: 写语句没有预置结果: %s", query)
@@ -273,7 +294,7 @@ func (c *conn) ExecContext(_ context.Context, query string, args []sqldriver.Nam
 
 // QueryContext 记录一条查询：同样命不中即报错。
 func (c *conn) QueryContext(_ context.Context, query string, args []sqldriver.NamedValue) (sqldriver.Rows, error) {
-	c.calls.record(KindQuery, query, valueOf(args), c.txState != nil)
+	c.calls.record(KindQuery, query, valueOf(args), c.txID())
 	q, ok := c.match(query)
 	if !ok {
 		return nil, fmt.Errorf("dbkit: 查询语句没有预置结果: %s", query)
@@ -311,6 +332,8 @@ func (c *conn) match(query string) (Query, bool) {
 // 自己在不在事务里。
 type txState struct {
 	conn *conn
+	// id 是本次事务的序号（来自 Calls.allocTxID），同一次事务内的下发布标记相同。
+	id int
 }
 
 type tx struct {
