@@ -11,14 +11,16 @@
  * 便于单测覆盖；浏览器不可用时由调用方退化成等高占位柱，不影响播放与 seek。
  */
 
+import { BOUNDED_CACHE_LIMIT, readBoundedEntry, writeBoundedEntry } from '@/core/storage/boundedCache'
+
 /** 波形柱数：气泡宽度 148–236px，24 根在窄气泡里仍能看清间隙。 */
 export const WAVEFORM_BARS = 24
 
 /** localStorage 键：与 `mc_voice_duration` 分开，互不挤占。 */
 export const WAVEFORM_CACHE_KEY = 'mc_voice_waveform'
 
-/** 波形缓存条数上限，超出按最早写入淘汰（与时长缓存同口径）。 */
-export const WAVEFORM_CACHE_LIMIT = 200
+/** 波形缓存条数上限，超出按最早写入淘汰（与时长缓存共用 boundedCache 的默认上限）。 */
+export const WAVEFORM_CACHE_LIMIT = BOUNDED_CACHE_LIMIT
 
 /** 柱高百分比：静音段也留 12% 的底，视觉上仍是一根完整的波形。 */
 export function peakHeightPercent(value: number): number {
@@ -78,47 +80,27 @@ export function resamplePeaks(values: number[], count = WAVEFORM_BARS): number[]
   return out
 }
 
-function readCacheMap(): Record<string, number[]> {
-  try {
-    if (typeof localStorage === 'undefined') return {}
-    const raw = localStorage.getItem(WAVEFORM_CACHE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number[]>) : {}
-  } catch {
-    return {}
-  }
-}
-
 /** 读缓存；数据损坏（非数组 / 非数字）时返回 null，交给重新解码。 */
 export function readCachedWaveform(key: string): number[] | null {
-  if (!key) return null
-  const raw = readCacheMap()[key]
-  if (!Array.isArray(raw) || raw.length === 0) return null
-  const peaks = raw
-    .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-    .map((v) => Math.min(100, Math.max(0, Math.round(v))))
-  return peaks.length ? resamplePeaks(peaks) : null
+  return readBoundedEntry<number[]>(WAVEFORM_CACHE_KEY, key, (raw) => {
+    if (!Array.isArray(raw) || raw.length === 0) return null
+    const peaks = raw
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .map((v) => Math.min(100, Math.max(0, Math.round(v))))
+    return peaks.length ? resamplePeaks(peaks) : null
+  })
 }
 
 /** 写缓存；隐私模式 / 配额不足时静默忽略，不影响播放。 */
+/** 写缓存；隐私模式 / 配额不足时静默忽略，不影响播放。 */
 export function writeCachedWaveform(key: string, peaks: number[]): void {
   if (!key || peaks.length === 0) return
-  try {
-    if (typeof localStorage === 'undefined') return
-    // 对象键按插入顺序遍历：先删再写，本次写入的条目总在最末，淘汰最早的即可。
-    const map = readCacheMap()
-    delete map[key]
-    map[key] = peaks.map((v) => Math.min(100, Math.max(0, Math.round(v))))
-    const keys = Object.keys(map)
-    for (let i = 0; i < keys.length - WAVEFORM_CACHE_LIMIT; i++) {
-      const victim = keys[i]
-      if (victim !== undefined) delete map[victim]
-    }
-    localStorage.setItem(WAVEFORM_CACHE_KEY, JSON.stringify(map))
-  } catch {
-    /* 隐私模式忽略 */
-  }
+  writeBoundedEntry(
+    WAVEFORM_CACHE_KEY,
+    key,
+    peaks.map((v) => Math.min(100, Math.max(0, Math.round(v)))),
+    WAVEFORM_CACHE_LIMIT,
+  )
 }
 
 interface AudioBufferLike {
