@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { readBoundedEntry, writeBoundedEntry } from '@/core/storage/boundedCache'
 import { WAVEFORM_BARS, loadWaveform, peakHeightPercent, readCachedWaveform } from './voiceWaveform'
 
 /**
@@ -35,31 +36,19 @@ let waveformLoading = false
 /** 占位柱高度：未解码波形时所有柱子等高，保持气泡宽度稳定 */
 const PLACEHOLDER_HEIGHT = 32
 
-/** 按 URL 缓存时长：同一条语音重进会话不再跳宽 */
+/** 时长缓存的 localStorage 键（与波形缓存分开，互不挤占） */
+const DURATION_CACHE_KEY = 'mc_voice_duration'
+
+/** 按 URL 缓存时长：同一条语音重进会话不再跳宽；条数上限与淘汰交给 boundedCache */
 function cachedDuration(): number {
-  try {
-    const raw = localStorage.getItem('mc_voice_duration')
-    if (!raw) return 0
-    const map = JSON.parse(raw) as Record<string, number>
-    const cached = map[props.src]
-    return cached !== undefined && Number.isFinite(cached) ? cached : 0
-  } catch {
-    return 0
-  }
+  const cached = readBoundedEntry<number>(DURATION_CACHE_KEY, props.src, (v) =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null,
+  )
+  return cached ?? 0
 }
 function rememberDuration(sec: number) {
   if (!Number.isFinite(sec) || sec <= 0) return
-  try {
-    const raw = localStorage.getItem('mc_voice_duration')
-    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {}
-    map[props.src] = sec
-    // 只保留最近 200 条，避免 localStorage 无限增长
-    const keys = Object.keys(map)
-    if (keys.length > 200 && keys[0]) delete map[keys[0]]
-    localStorage.setItem('mc_voice_duration', JSON.stringify(map))
-  } catch {
-    /* 隐私模式忽略 */
-  }
+  writeBoundedEntry(DURATION_CACHE_KEY, props.src, sec)
 }
 duration.value = cachedDuration()
 peaks.value = readCachedWaveform(props.src)

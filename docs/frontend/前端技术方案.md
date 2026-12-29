@@ -538,7 +538,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **分层加载**：图片/表情先显示容器骨架底色，解码完成后只改 `opacity` 淡入（不触发重排）。视频固定 16:9 占位、语音气泡宽度用缓存时长预先确定，避免虚拟列表高度跳变。
 
-**稳定渲染补充**：语音时长与波形峰值都按 URL 缓存到 localStorage（各最多 200 条），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
+**稳定渲染补充**：语音时长与波形峰值都按 URL 缓存到 localStorage（各最多 200 条），共用 `core/storage/boundedCache.ts` 的带上限缓存（写入即刷新顺序、超上限淘汰最早写入、JSON 损坏 / 隐私模式 / 配额不足一律静默降级），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
 
 **未做（收益/风险不划算）**：服务端视频转码/多码率、图片缩略图分层（历史上主动移除了 `_t.jpg` 派生）、内容 hash 秒传——均需改存储结构与消息协议，列为独立分项。
 
