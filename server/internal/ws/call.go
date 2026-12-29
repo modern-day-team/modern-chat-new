@@ -477,6 +477,9 @@ func (h *Hub) handleCallHangup(c *Client, f *clientFrame) {
 
 const defaultCallQuotaMinutes = 300
 
+// maxCallQuotaMinutes 上限，避免配置异常导致 uint32 溢出。
+const maxCallQuotaMinutes = 100000
+
 // quotaExemptUser 判断用户是否免受通话时长限制（管理员、站长）。
 func (h *Hub) quotaExemptUser(userID uint64) bool {
 	if h.deps == nil || h.deps.Users == nil {
@@ -491,12 +494,16 @@ func (h *Hub) quotaExemptUser(userID uint64) bool {
 
 // callQuotaLimitSeconds 返回普通用户每月可用的通话秒数。
 func (h *Hub) callQuotaLimitSeconds() uint32 {
+	limit := defaultCallQuotaMinutes
 	if h.deps != nil && h.deps.Settings != nil {
 		if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
-			return uint32(v) * 60
+			limit = v
 		}
 	}
-	return defaultCallQuotaMinutes * 60
+	if limit > maxCallQuotaMinutes {
+		limit = maxCallQuotaMinutes
+	}
+	return uint32(limit) * 60
 }
 
 // callQuotaRemaining 返回用户本月剩余可用秒数；第二个返回值为 false 表示额度已用尽。
