@@ -782,7 +782,7 @@ async function uninstall(plugin: Plugin) {
   font-size: 12px;
   line-height: 1.5;
   /* warning token：提示但不抢过 danger 的视觉权重 */
-  color: var(--td-warning-color, #ed9f11);
+  color: var(--td-warning-color);
 }
 
 .mc-plugins__ops {

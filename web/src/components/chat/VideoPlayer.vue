@@ -726,7 +726,7 @@ watch(autoLoadPending, (pending) => {
 }
 
 .mc-video:focus-visible {
-  box-shadow: 0 0 0 2px var(--td-brand-color, #0052d9);
+  box-shadow: 0 0 0 2px var(--td-brand-color);
 }
 
 .mc-video__media {
@@ -995,7 +995,7 @@ watch(autoLoadPending, (pending) => {
 }
 
 .mc-video__track-play {
-  background: var(--td-brand-color, #0052d9);
+  background: var(--td-brand-color);
 }
 
 /* ===== 全屏 ===== */

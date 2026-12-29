@@ -96,7 +96,7 @@ watch(
   right: 0;
   bottom: 0;
   border-radius: 50%;
-  background: var(--td-success-color, #2ba471);
-  border: 2px solid var(--td-bg-color-container, #fff);
+  background: var(--td-success-color);
+  border: 2px solid var(--td-bg-color-container);
 }
 </style>

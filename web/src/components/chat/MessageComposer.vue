@@ -1218,12 +1218,12 @@ function onKeydown(e: KeyboardEvent) {
 .mc-composer__mute {
   margin-bottom: 8px;
   padding: 5px 9px;
-  border-left: 2px solid var(--td-error-color, #d54941);
+  border-left: 2px solid var(--td-error-color);
   border-radius: 4px;
   background: var(--td-bg-color-secondarycontainer);
   font-size: var(--mc-fs-sm);
   line-height: 1.4;
-  color: var(--td-error-color, #d54941);
+  color: var(--td-error-color);
 }
 
 /* ===== 编辑态 ===== */
@@ -1233,7 +1233,7 @@ function onKeydown(e: KeyboardEvent) {
   gap: 8px;
   margin-bottom: 8px;
   padding: 5px 9px;
-  border-left: 2px solid var(--td-warning-color, #ed7b2f);
+  border-left: 2px solid var(--td-warning-color);
   border-radius: 4px;
   background: var(--td-bg-color-secondarycontainer);
   font-size: var(--mc-fs-sm);

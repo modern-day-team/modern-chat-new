@@ -1185,7 +1185,7 @@ onBeforeUnmount(clearPressTimer)
   margin: 6px 0 0;
   font-size: 11px;
   line-height: 1.5;
-  color: var(--td-warning-color, #e37318);
+  color: var(--td-warning-color);
 }
 
 .mc-msg__file-link {

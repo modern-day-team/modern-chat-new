@@ -1551,13 +1551,13 @@ async function leave() {
 }
 
 .mc-detail__badge.is-admin {
-  background: color-mix(in srgb, var(--td-success-color, #2ba471) 12%, transparent);
-  color: var(--td-success-color, #2ba471);
+  background: color-mix(in srgb, var(--td-success-color) 12%, transparent);
+  color: var(--td-success-color);
 }
 
 .mc-detail__badge.is-muted {
-  background: color-mix(in srgb, var(--td-error-color, #d54941) 12%, transparent);
-  color: var(--td-error-color, #d54941);
+  background: color-mix(in srgb, var(--td-error-color) 12%, transparent);
+  color: var(--td-error-color);
 }
 
 .mc-detail__member-ops {

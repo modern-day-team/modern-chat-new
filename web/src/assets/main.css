@@ -93,6 +93,10 @@ a {
   --mc-video-backdrop-strong: rgba(0, 0, 0, 0.58);
   --mc-video-scrim: linear-gradient(to top, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
   --mc-video-stage: #000;
+  /* 登录页 / 全站背景基色：prefs.applyScene 会把用户选的颜色写到 documentElement
+     的同一个变量上，这里给默认值（与 prefs.DEFAULT_SCENE_COLOR 一致），避免 JS
+     接管前首帧漏底；组件直接 var(--mc-scene-color) 消费，不再各写一份 fallback */
+  --mc-scene-color: #123a5c;
   /* 等宽字体：日志、ID、代码类文案统一从这里取值 */
   --mc-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
 

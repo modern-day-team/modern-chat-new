@@ -264,7 +264,7 @@ function goSettings() {
 }
 
 .profile-card__menu button.is-danger {
-  color: var(--td-error-color, #d54941);
+  color: var(--td-error-color);
 }
 
 .profile-card__menu button.is-danger:hover {
