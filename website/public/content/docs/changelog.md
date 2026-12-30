@@ -63,6 +63,11 @@
 
 ### 性能
 
+**AI PR Review 升级 Gatekeeper 0.9.4**：移除 0.9.3 起不再需要的 access key 门禁，用上并发审查与请求复用
+- **工作流升级**：`ai-review.yml` 固定版本 0.9.2 → 0.9.4（wheelhouse key / 下载 / 安装三处），`cache-warm.yml` 同步；删除「检查 Gatekeeper 访问 Key」step、所有 `steps.secret` 条件、`GATEKEEPER_ACCESS_KEY` 环境变量与退出码 3 分支，仓库只需 `SENSENOVA_API_KEY`
+- **0.9.4 内置并发与复用**：第一遍 / 第二遍专项审查并发（按 `finding_key` 去重）；critical 多票校验跨 finding 共享 4 路并发池；变更文件上下文并发读取；OSV 依赖扫描与模型调用重叠；GitHub PR 元数据与 diff 并发、评论 id 复用、基线配置 / ledger / rules 并行；OpenAI SDK 自动重试显式关闭（`max_retries=0`）
+- **文档与缓存**：`运维手册` §9 与英文镜像同步删除 access key 配置 / 退出码 3 说明并更新版本；合并后运行 `gh workflow run cache-warm.yml --ref main` 预热 0.9.4 wheelhouse
+
 **AI PR Review 按风险分档推理**：非高风险 PR 关闭思考，单次审查从 2~4 分钟压到数十秒
 - **推理分档**：`ai-review.yml` 新增「判断推理档位」step，按 PR 改动文件是否命中 `GATEKEEPER_DEEP_REVIEW_PATHS` 或补充安全路径（`.github/**`、`agentd/**`、`web/src/optional/**`、`.gatekeeper.yml`、`docs/collaboration/代码审查技能.md`）选择 `GATEKEEPER_LLM_EXTRA`：高风险保持 `reasoning_effort=low` + 第二遍专项审查，其余用 `reasoning_effort=none` 关闭思考、只跑主审查；路径列表移到 job 级 env 供第二遍与推理分档共用
 - **依据**：实测单遍 `completion_tokens` 1~2 万且绝大多数是推理 token，关闭思考后只剩实际 findings 文本，审查耗时预计降到数十秒级；确定性安全/依赖扫描与 critical 3 票校验保持不变，取不到文件列表时按高风险处理（fail-safe）；快速档未产出有效 verdict 时不消耗重试配额、立即回退 `reasoning_effort=low` 重跑一次，保证门禁不因提速选项失效
