@@ -1,6 +1,9 @@
 # ============================================================================
 # 自动发版：推送 v* tag → 校验版本一致性 → 打包双架构发行附件 → 发布 GitHub Release
 #
+# 仅处理正式版 tag（vX.Y.Z）；带 `-` 的预发行 tag（vX.Y.Z-pre.N）由 prerelease.yml 负责，
+# 即使被手动推送，本 workflow 的 job 也会直接跳过。
+#
 # 产物（由 scripts/package-release.sh 生成，作为 Release 附件上传）：
 #   modernchat-<版本>-linux-amd64.tar.gz + .sha256
 #   modernchat-<版本>-linux-arm64.tar.gz + .sha256
@@ -29,6 +32,8 @@ concurrency:
 
 jobs:
   release:
+    # 预发行 tag（含 `-`，如 v0.16.0261226-pre.259）不走正式发版流水线
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -1,0 +1,289 @@
+# ============================================================================
+# 预发行版：每次 PR 合并进 main 自动发布一个 GitHub Pre-release
+#
+# 触发路径（三条互补，缺一不可）：
+#   1. workflow_run["AI PR Review"] completed：Auto Merge 用 GITHUB_TOKEN 合并 PR 后
+#      GitHub 不会派生 push 工作流，因此靠这条路径等 PR 合并后发布；
+#   2. push main：人工合并 / 直接推送时由 push 事件触发（GITHUB_TOKEN 合并不会触发）；
+#   3. workflow_dispatch：手动补发 / 强制重打（勾选 force）。
+#
+# 版本号：v<CHANGELOG 最新正式版>-pre.<PR 号>（无关联 PR 的提交用 -pre.g<短 sha>），
+# 不写回 package.json / links.ts；正式发版仍由 vX.Y.Z tag 触发 release.yml。
+# 预发行版标记 prerelease=true：GitHub /releases/latest 与后台在线更新不会选中它，
+# 安装 / 更新脚本可用显式 tag（RELEASE_TAG=... / ./scripts/update.sh <tag>）验证。
+#
+# 产物与正式版相同：dist-release/modernchat-<版本>-linux-{amd64,arm64}.tar.gz + .sha256
+# ============================================================================
+name: Pre-release
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ["AI PR Review"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "同 tag 预发行版已存在且附件齐全时仍强制重打"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+
+jobs:
+  resolve:
+    name: Resolve merged PR
+    # workflow_run 只在 AI PR Review 成功完成后解析；失败 / 取消的运行不发布
+    if: |
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      # 同一 PR 多次审查成功 / 同一提交重复触发时只保留最新一次解析
+      group: prerelease-resolve-${{ github.event.workflow_run.pull_requests[0].number || github.sha || github.run_id }}
+      cancel-in-progress: true
+    outputs:
+      skip: ${{ steps.meta.outputs.skip }}
+      tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
+      pr: ${{ steps.meta.outputs.pr }}
+      title: ${{ steps.meta.outputs.title }}
+      author: ${{ steps.meta.outputs.author }}
+      url: ${{ steps.meta.outputs.url }}
+      base: ${{ steps.meta.outputs.base }}
+    steps:
+      - name: 解析合并提交与版本号
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PUSH_SHA: ${{ github.sha }}
+          WF_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+          repo="$REPO"
+          # 默认跳过；只有确认要发布时才改写为 false
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+
+          pr=""
+          sha=""
+          title=""
+          author=""
+          url=""
+
+          case "$EVENT_NAME" in
+            workflow_run)
+              pr="${WF_PR:-}"
+              if [ -z "$pr" ] && [ -n "${WF_BRANCH:-}" ]; then
+                pr=$(gh pr list --repo "$repo" --head "$WF_BRANCH" --state all --json number --jq '.[0].number // empty')
+              fi
+              if [ -z "$pr" ]; then
+                echo "未找到关联 PR，跳过"
+                exit 0
+              fi
+              deadline=$(( $(date +%s) + 1200 ))
+              while :; do
+                info=$(gh pr view "$pr" --repo "$repo" --json state,mergeCommit,number,title,author,url)
+                state=$(printf '%s' "$info" | jq -r '.state')
+                if [ "$state" = "MERGED" ]; then
+                  sha=$(printf '%s' "$info" | jq -r '.mergeCommit.oid // empty')
+                  if [ -z "$sha" ]; then
+                    sha=$(gh api "repos/$repo/pulls/$pr" --jq '.merge_commit_sha // empty')
+                  fi
+                  title=$(printf '%s' "$info" | jq -r '.title // empty')
+                  author=$(printf '%s' "$info" | jq -r '.author.login // empty')
+                  url=$(printf '%s' "$info" | jq -r '.url // empty')
+                  break
+                fi
+                if [ "$state" = "CLOSED" ]; then
+                  echo "PR #$pr 已关闭未合并，跳过"
+                  exit 0
+                fi
+                if [ "$(date +%s)" -ge "$deadline" ]; then
+                  echo "等待 PR #$pr 合并超时（20 分钟），跳过；人工合并时 push 事件会补发"
+                  exit 0
+                fi
+                sleep 20
+              done
+              ;;
+            push|workflow_dispatch)
+              sha="${PUSH_SHA:-}"
+              if [ -z "$sha" ]; then
+                echo "缺少提交 SHA，跳过"
+                exit 0
+              fi
+              pr=$(gh api "repos/$repo/commits/$sha/pulls" \
+                -H 'Accept: application/vnd.github+json' \
+                --jq '.[0].number // empty' 2>/dev/null || true)
+              if [ -n "$pr" ]; then
+                info=$(gh pr view "$pr" --repo "$repo" --json state,number,title,author,url)
+                title=$(printf '%s' "$info" | jq -r '.title // empty')
+                author=$(printf '%s' "$info" | jq -r '.author.login // empty')
+                url=$(printf '%s' "$info" | jq -r '.url // empty')
+              else
+                # 无关联 PR（直接推送 / 手动补发）：回退到提交标题
+                title=$(gh api "repos/$repo/commits/$sha" --jq '.commit.message | split("\n")[0]')
+                author=$(gh api "repos/$repo/commits/$sha" --jq '.author.login // .commit.author.name // "unknown"')
+                url="https://github.com/$repo/commit/$sha"
+              fi
+              ;;
+            *)
+              echo "未支持的触发方式 $EVENT_NAME，跳过"
+              exit 0
+              ;;
+          esac
+
+          if [ -z "$sha" ]; then
+            echo "未解析到合并提交 SHA，跳过"
+            exit 0
+          fi
+          # 单行化，避免标题里的换行破坏 GITHUB_OUTPUT
+          title=$(printf '%s' "$title" | tr '\r\n\t' '   ')
+          author=$(printf '%s' "$author" | tr '\r\n\t' '   ')
+
+          # 基准版本取该合并提交上的 CHANGELOG，避免后续提交改版导致 tag 漂移
+          changelog=$(gh api "repos/$repo/contents/CHANGELOG.md?ref=$sha" \
+            -H 'Accept: application/vnd.github.raw')
+          # 用 here-string 而非管道：避免 set -o pipefail 下上游 SIGPIPE 误判失败
+          base=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit }' <<< "$changelog")
+          if [ -z "$base" ]; then
+            echo "::error::无法从 $sha 的 CHANGELOG.md 解析最新正式版本"
+            exit 1
+          fi
+
+          if [ -n "$pr" ]; then
+            tag="v${base}-pre.${pr}"
+          else
+            tag="v${base}-pre.g${sha:0:7}"
+          fi
+
+          # 幂等：同 tag 已存在且四个附件齐全则跳过（workflow_dispatch 勾选 force 可强制重打）
+          force="${FORCE:-false}"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            have=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            version="${tag#v}"
+            complete=1
+            for arch in amd64 arm64; do
+              for suffix in ".tar.gz" ".tar.gz.sha256"; do
+                name="modernchat-${version}-linux-${arch}${suffix}"
+                grep -Fxq "$name" <<< "$have" || complete=0
+              done
+            done
+            if [ "$complete" = "1" ] && [ "$force" != "true" ]; then
+              echo "预发行版 $tag 已存在且附件齐全，跳过（需要重打请用 workflow_dispatch 并勾选 force）"
+              exit 0
+            fi
+          fi
+
+          echo "解析结果：tag=$tag sha=$sha pr=${pr:-none} base=$base"
+          {
+            echo "skip=false"
+            echo "tag=$tag"
+            echo "sha=$sha"
+            echo "pr=$pr"
+            echo "title=$title"
+            echo "author=$author"
+            echo "url=$url"
+            echo "base=$base"
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Build & publish pre-release
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true' && needs.resolve.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    concurrency:
+      # 同一 tag 重复触发时串行；不同 tag 并行构建（全局串行会丢弃排队中的 PR）
+      group: prerelease-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          # 仓库根没有 go.sum，显式指向子目录才能命中 Go 构建/模块缓存
+          cache-dependency-path: server/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 版本一致性校验
+        run: sh scripts/check-version.sh
+
+      - name: 打包预发行附件
+        env:
+          TAG_NAME: ${{ needs.resolve.outputs.tag }}
+        run: bash scripts/package-release.sh "$TAG_NAME"
+
+      - name: 发布 GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ needs.resolve.outputs.tag }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
+          PR_TITLE: ${{ needs.resolve.outputs.title }}
+          PR_AUTHOR: ${{ needs.resolve.outputs.author }}
+          PR_URL: ${{ needs.resolve.outputs.url }}
+          BASE_VERSION: ${{ needs.resolve.outputs.base }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${TAG_NAME#v}"
+          assets=(
+            "dist-release/modernchat-${version}-linux-amd64.tar.gz"
+            "dist-release/modernchat-${version}-linux-amd64.tar.gz.sha256"
+            "dist-release/modernchat-${version}-linux-arm64.tar.gz"
+            "dist-release/modernchat-${version}-linux-arm64.tar.gz.sha256"
+          )
+          for asset in "${assets[@]}"; do
+            [ -f "$asset" ] || { echo "::error::缺少发行资产 $asset"; exit 1; }
+          done
+          ls -la dist-release/
+
+          if [ -n "${PR_NUMBER:-}" ]; then
+            subject="PR #${PR_NUMBER}：${PR_TITLE}（@${PR_AUTHOR}）"
+          else
+            subject="${PR_TITLE:-合并提交}（@${PR_AUTHOR:-unknown}）"
+          fi
+          {
+            printf 'main 分支合并自动生成的预发行版，仅用于测试与验证，不进入「最新正式版」更新通道。\n\n'
+            printf -- '- 变更：%s\n' "$subject"
+            printf -- '- 合并提交：`%s`\n' "$SHA"
+            printf -- '- 链接：%s\n' "$PR_URL"
+            printf -- '- 基线正式版：v%s\n' "$BASE_VERSION"
+            printf -- '- 对比：https://github.com/%s/compare/v%s...%s\n' "$REPO" "$BASE_VERSION" "$SHA"
+            printf '\n安装 / 更新到该预发行版（仅测试环境）：\n\n'
+            printf -- '- 安装：`RELEASE_TAG=%s bash install.sh`\n' "$TAG_NAME"
+            printf -- '- 更新：`./scripts/update.sh %s`\n' "$TAG_NAME"
+          } > notes.md
+
+          title="$TAG_NAME"
+          if [ -n "${PR_TITLE:-}" ]; then
+            title="${TAG_NAME} · ${PR_TITLE}"
+          fi
+
+          # Release 已存在（重跑 / 强制重打）时改为覆盖附件，保证可重复执行
+          if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" --repo "$REPO" --prerelease --title "$title" --notes-file notes.md
+            gh release upload "$TAG_NAME" --repo "$REPO" --clobber "${assets[@]}"
+          else
+            gh release create "$TAG_NAME" --repo "$REPO" --target "$SHA" --prerelease \
+              --title "$title" --notes-file notes.md "${assets[@]}"
+          fi

@@ -238,7 +238,14 @@ DB_MODE=external DB_HOST=127.0.0.1 DB_PORT=3306 DB_ROOT_USER=root DB_ROOT_PASS=x
 RELEASE_TAG=latest bash install.sh
 ```
 
-**Release flow** (publishing a new version for install / update):
+**Pre-releases** (published automatically on every PR merge): after a PR merges into `main`, `.github/workflows/prerelease.yml` packages and publishes a GitHub Pre-release with tag `v<latest formal CHANGELOG version>-pre.<PR number>` (or `-pre.g<short sha>` for commits without an associated PR) and the same assets as a formal release (`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`). Pre-releases are marked `prerelease`; GitHub `/releases/latest` only returns the latest formal release, so the installer's default `latest`, the console's online update and auto-updates never pick them. Use an explicit tag only in test environments:
+
+```bash
+RELEASE_TAG=v0.16.0261226-pre.259 bash install.sh   # install a specific pre-release
+./scripts/update.sh v0.16.0261226-pre.259           # update a release deployment to a specific pre-release
+```
+
+**Formal release flow** (publishing a new version for install / update):
 
 1. Update `CHANGELOG.md` to finalize the version, align the `package.json` / `package-lock.json` of `web/` and `website/` plus the official site hero badge to the same version; run `sh scripts/check-version.sh` and make it pass (the baseline is the latest stable version in CHANGELOG);
 2. Tag (e.g. `v0.10.3`) and push — **pushing the tag triggers GitHub Actions to do the next two steps automatically** (`.github/workflows/release.yml`: verify version consistency → run `scripts/package-release.sh` to package dual-arch assets → publish the GitHub Release and upload assets);
