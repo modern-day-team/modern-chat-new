@@ -56,9 +56,6 @@ jobs:
       skip: ${{ steps.meta.outputs.skip }}
       sha: ${{ steps.meta.outputs.sha }}
       pr: ${{ steps.meta.outputs.pr }}
-      title: ${{ steps.meta.outputs.title }}
-      author: ${{ steps.meta.outputs.author }}
-      url: ${{ steps.meta.outputs.url }}
     steps:
       - name: 解析合并提交与版本号
         id: meta
@@ -77,9 +74,6 @@ jobs:
 
           pr=""
           sha=""
-          title=""
-          author=""
-          url=""
 
           case "$EVENT_NAME" in
             workflow_run)
@@ -93,16 +87,13 @@ jobs:
               fi
               deadline=$(( $(date +%s) + 1200 ))
               while :; do
-                info=$(gh pr view "$pr" --repo "$repo" --json state,mergeCommit,number,title,author,url)
+                info=$(gh pr view "$pr" --repo "$repo" --json state,mergeCommit)
                 state=$(printf '%s' "$info" | jq -r '.state')
                 if [ "$state" = "MERGED" ]; then
                   sha=$(printf '%s' "$info" | jq -r '.mergeCommit.oid // empty')
                   if [ -z "$sha" ]; then
                     sha=$(gh api "repos/$repo/pulls/$pr" --jq '.merge_commit_sha // empty')
                   fi
-                  title=$(printf '%s' "$info" | jq -r '.title // empty')
-                  author=$(printf '%s' "$info" | jq -r '.author.login // empty')
-                  url=$(printf '%s' "$info" | jq -r '.url // empty')
                   break
                 fi
                 if [ "$state" = "CLOSED" ]; then
@@ -125,17 +116,6 @@ jobs:
               pr=$(gh api "repos/$repo/commits/$sha/pulls" \
                 -H 'Accept: application/vnd.github+json' \
                 --jq '.[0].number // empty' 2>/dev/null || true)
-              if [ -n "$pr" ]; then
-                info=$(gh pr view "$pr" --repo "$repo" --json state,number,title,author,url)
-                title=$(printf '%s' "$info" | jq -r '.title // empty')
-                author=$(printf '%s' "$info" | jq -r '.author.login // empty')
-                url=$(printf '%s' "$info" | jq -r '.url // empty')
-              else
-                # 无关联 PR（直接推送 / 手动补发）：回退到提交标题
-                title=$(gh api "repos/$repo/commits/$sha" --jq '.commit.message | split("\n")[0]')
-                author=$(gh api "repos/$repo/commits/$sha" --jq '.author.login // .commit.author.name // "unknown"')
-                url="https://github.com/$repo/commit/$sha"
-              fi
               ;;
             *)
               echo "未支持的触发方式 $EVENT_NAME，跳过"
@@ -147,18 +127,12 @@ jobs:
             echo "未解析到合并提交 SHA，跳过"
             exit 0
           fi
-          # 单行化，避免标题里的换行破坏 GITHUB_OUTPUT
-          title=$(printf '%s' "$title" | tr '\r\n\t' '   ')
-          author=$(printf '%s' "$author" | tr '\r\n\t' '   ')
 
           echo "解析结果：sha=$sha pr=${pr:-none}"
           {
             echo "skip=false"
             echo "sha=$sha"
             echo "pr=$pr"
-            echo "title=$title"
-            echo "author=$author"
-            echo "url=$url"
           } >> "$GITHUB_OUTPUT"
 
   publish:
@@ -329,10 +303,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ steps.tag.outputs.tag }}
           SHA: ${{ needs.resolve.outputs.sha }}
-          PR_NUMBER: ${{ needs.resolve.outputs.pr }}
-          PR_TITLE: ${{ needs.resolve.outputs.title }}
-          PR_AUTHOR: ${{ needs.resolve.outputs.author }}
-          PR_URL: ${{ needs.resolve.outputs.url }}
           BASE_VERSION: ${{ steps.tag.outputs.base }}
           REPO: ${{ github.repository }}
         run: |
@@ -349,16 +319,9 @@ jobs:
           done
           ls -la dist-release/
 
-          if [ -n "${PR_NUMBER:-}" ]; then
-            subject="PR #${PR_NUMBER}：${PR_TITLE}（@${PR_AUTHOR}）"
-          else
-            subject="${PR_TITLE:-合并提交}（@${PR_AUTHOR:-unknown}）"
-          fi
           {
             printf 'main 分支合并自动生成的预发行版，仅用于测试与验证，不进入「最新正式版」更新通道。\n\n'
-            printf -- '- 变更：%s\n' "$subject"
             printf -- '- 合并提交：`%s`\n' "$SHA"
-            printf -- '- 链接：%s\n' "$PR_URL"
             printf -- '- 基线正式版：v%s\n' "$BASE_VERSION"
             printf -- '- 对比：https://github.com/%s/compare/v%s...%s\n' "$REPO" "$BASE_VERSION" "$SHA"
             printf '\n安装 / 更新到该预发行版（仅测试环境）：\n\n'
@@ -367,9 +330,6 @@ jobs:
           } > notes.md
 
           title="$TAG_NAME"
-          if [ -n "${PR_TITLE:-}" ]; then
-            title="${TAG_NAME} · ${PR_TITLE}"
-          fi
 
           # Release 已存在（重跑 / 强制重打）时改为覆盖附件，保证可重复执行
           if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
