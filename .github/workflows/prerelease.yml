@@ -7,7 +7,7 @@
 #   2. push main：人工合并 / 直接推送时由 push 事件触发（GITHUB_TOKEN 合并不会触发）；
 #   3. workflow_dispatch：手动补发 / 强制重打（勾选 force）。
 #
-# 版本号：v<CHANGELOG 最新正式版>-<NNN>，前段为稳定版本号，后段为三位预发布编号
+# 版本号：v<CHANGELOG 最新正式版>-pre.<NNN>，前段为稳定版本号，后段为 `pre.` + 三位预发布编号
 # （从 000 开始按该稳定版递增）；publish 作业查询同基线已有 tag 后原子创建下一个 tag 预留，
 # 同一合并提交重跑复用同 tag。不写回 package.json / links.ts；正式发版仍由 vX.Y.Z tag 触发 release.yml。
 # 预发行版标记 prerelease=true：GitHub /releases/latest 与后台在线更新不会选中它，
@@ -199,17 +199,17 @@ jobs:
 
           existing_sha=""
           max_n=-1
-          # 扫描同基线已有数字预发行 tag（忽略历史 -pre.* 等非数字后缀），
+          # 扫描同基线已有 pre.<数字> 预发行 tag（仅匹配 pre. 后全为数字的后缀），
           # 同时记录指向当前合并提交的已有 tag 以便幂等复用。
           scan_tags() {
             existing_sha=""
             max_n=-1
             local tags tsha tref tag_name suffix n
-            tags="$(git ls-remote --tags origin "refs/tags/v${base}-*")"
+            tags="$(git ls-remote --tags origin "refs/tags/v${base}-pre.*")"
             while IFS=$'\t' read -r tsha tref; do
               [ -n "$tref" ] || continue
               tag_name="${tref#refs/tags/}"
-              suffix="${tag_name#v${base}-}"
+              suffix="${tag_name#v${base}-pre.}"
               case "$suffix" in
                 ''|*[!0-9]*) continue ;;
               esac
@@ -226,7 +226,7 @@ jobs:
           if [ -z "$tag" ]; then
             # 原子创建 tag ref 作为编号预留；并发冲突时重查并递增，保证每个 PR 编号唯一
             for attempt in 1 2 3 4 5 6 7 8; do
-              candidate="$(printf 'v%s-%03d' "$base" $((max_n + 1)))"
+              candidate="$(printf 'v%s-pre.%03d' "$base" $((max_n + 1)))"
               if gh api -X POST "repos/$repo/git/refs" \
                    -f "ref=refs/tags/$candidate" -f "sha=$sha" >/dev/null 2>&1; then
                 tag="$candidate"
