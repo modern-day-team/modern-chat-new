@@ -69,10 +69,12 @@
 
 ### 性能
 
-**AI PR 审查提速：只按生产代码分档、压缩网关等待**：高风险代码审查深度不变（完整推理 + 双遍 + critical 3 票 + fail-closed + 增量审查条件），纯文档 / 镜像 / 测试 PR 不再付双遍成本
-- **按实际代码动态分档**：「判断推理档位」先用 `GATEKEEPER_NON_CODE_PATHS` 剔除 `*.md` / 英文镜像 / `*_test.go` / `*.test.ts` / 锁文件，`.github/**`、`.gatekeeper.yml` 与审查技能清单仍豁免并走完整推理；第二遍专项审查开关由 `GATEKEEPER_DEEP_REVIEW` 静态 1 改为按生产代码是否命中 deep 路径动态输出 `deep=1/0`，取不到文件列表时仍按高风险处理
-- **忽略英文文档镜像**：`.gatekeeper.yml` 的 `ignore` 新增 `website/public/content/docs/en/*.md`，与已忽略的中文镜像对称，减少每次 PR 的送审 diff 体积
+**AI PR 审查提速：按生产代码分档、收缩送审 diff、压缩网关等待**：高风险生产代码审查深度不变（完整推理 + 双遍 + critical 3 票 + fail-closed + 增量审查条件），纯文档 / 镜像 / 测试不再消耗模型预算
+- **按实际代码动态分档**：「判断推理档位」先用 `GATEKEEPER_NON_CODE_PATHS` 剔除 `*.md` / `docs/*` / 官网镜像 / `*_test.go` / `*.test.ts` / 锁文件，`.github/**`、`.gatekeeper.yml` 与审查技能清单仍豁免并走完整推理；第二遍专项审查开关由 `GATEKEEPER_DEEP_REVIEW` 静态 1 改为按生产代码是否命中 deep 路径动态输出 `deep=1/0`，取不到文件列表时仍按高风险处理
+- **送审 diff 瘦身**：`.gatekeeper.yml` 的 `ignore` 在英文镜像 `website/public/content/docs/en/*.md` 之外，继续忽略 `CHANGELOG.md` / `docs/**` 与各类测试文件——文档一致性由 CI `repo` job、测试由 CI 单测保障；实测 PR #255 的 14 个改动文件只有 3 个生产代码文件进入 prompt（从 ~54k 字符大幅收缩），消除第二遍因长 prompt 300s 超时白等
+- **按档位设模型超时**：`GATEKEEPER_LLM_EXTRA.timeout` 由统一 300s 改为完整档 180s / 快速档 120s，避免超时长尾；实测正常审查约 2 分钟
 - **缩短网关空等**：可达性预检由 5 次 × 10s + 4 × 15s 退避（最坏 110s）压到 3 次 × 5s + 2 × 5s（最坏 25s）；执行异常重试由 3 次、退避 45s→90s 改为 2 次、10s→20s，拿到真实 verdict 仍直接采用不重试
+- **CI 与 AI 审查不再抢 runner**：`ci.yml` 的 filter 与 `scripts/pre-push-check.sh` 对齐，只改工作流定义（`*.yml`，除 `ci.yml` 自身）时不强制全组（应用代码未变，应用组按其他路径判定；常跑组与 Gatekeeper 照跑），改 `ci.yml` 或 `.github/` 其他路径仍全组（fail-safe）
 
 **WS 连接恢复提速与 E2EE 解密热路径**：断网/切后台恢复不再干等退避，密文消息不再重复解码与重复取钥
 - **握手超时**：`WsChannel` 新增 10s 握手超时，`CONNECTING` 卡死（代理静默丢包等）时主动关闭并进入重连，不会永久停在连接中

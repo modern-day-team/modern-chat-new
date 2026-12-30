@@ -4,6 +4,8 @@
 # 条件触发（filter job）：PR 上只跑与改动路径相关的应用组（后端 / 前端 / 官网 /
 # Rust agentd / E2E / nginx），纯文档 / 变更日志 / 根目录脚本的 PR 只等
 # 「版本一致性」+ Gatekeeper + Merge Authorization；push main 时全组照跑，保证主干健康。
+# 仅改 .github/workflows/*.yml（除 ci.yml 自身）时应用组同样跳过：应用代码未变，
+# 把 runner 让给 AI 审查；改 ci.yml 或 .github/ 其他未知路径仍全组（fail-safe）。
 # 被跳过的 job 上报为 "Success"，不阻塞必过检查（GitHub 官方语义）；6 个必过
 # check 名在每个 PR 上都有上报。切勿改成按 paths 拆 workflow：整个 workflow
 # 不跑时 check 变「未上报」，PR 会永久卡红。
@@ -36,7 +38,9 @@ jobs:
   #   website: website/
   #   rust:    agentd/
   #   nginx:   deploy/
-  # .github/ 自身变更强制全组（流水线改动影响所有链路）；docs/、plugins/、
+  # .github/ 自身变更按文件细分：只改工作流定义（*.yml，除 ci.yml 自身）时应用
+  # 代码未变，6 个应用组跳过以把 runner 让给 Gatekeeper（工作流本身与 AI 审查照跑）；
+  # 改 ci.yml 或 .github/ 下其他未知路径仍强制全组（fail-safe）。docs/、plugins/、
   # 根级脚本与文档由「版本一致性」job（常跑）的四个 --check 覆盖，不占应用组。
   # 容错：任何异常（取不到 diff 等）→ 全组置 true，等价旧全量行为，不静默漏检。
   # 注意：应用 job 的 if 必须保留 always() 前缀（见 server job 注释）——filter 在
@@ -84,7 +88,18 @@ jobs:
           hit '^website/' && website=true
           hit '^agentd/' && rust=true
           hit '^deploy/' && nginx=true
-          hit '^\.github/' && { server=true; web=true; website=true; rust=true; nginx=true; e2e=true; }
+          # .github/ 精细触发：仅改工作流 yaml（除 ci.yml）时不跑应用组，
+          # 避免与 AI 审查抢 runner；ci.yml 自身或 .github/ 其他未知路径仍全组。
+          github_files="$(printf '%s\n' "$files" | grep '^\.github/' || true)"
+          if [ -n "$github_files" ]; then
+            if printf '%s\n' "$github_files" | grep -qE '^\.github/workflows/ci\.yml$' ||
+               [ -n "$(printf '%s\n' "$github_files" | grep -vE '^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$' || true)" ]; then
+              echo "filter: .github/ 命中 ci.yml 自身或非工作流路径，强制全组"
+              server=true; web=true; website=true; rust=true; nginx=true; e2e=true
+            else
+              echo "filter: .github/ 仅工作流定义变更，不强制全组（应用组按其他改动路径判定）"
+            fi
+          fi
           for pair in "server=$server" "web=$web" "website=$website" "rust=$rust" "nginx=$nginx" "e2e=$e2e"; do
             echo "$pair" >> "$GITHUB_OUTPUT"
             echo "filter: $pair"

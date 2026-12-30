@@ -26,8 +26,8 @@ jobs:
       github.event.sender.type != 'Bot' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    # 30 → 40：下面给「执行异常」加了最多 3 次带退避的重试，单次审查实测约 7 分钟，
-    # 3 次最坏情况约 23 分钟，留出排队与预检余量。
+    # 40 分钟：快速档回退 + 最多 2 次执行异常重试，单次请求上限 180s（快速档 120s），
+    # 留出 runner 排队与预检余量；实际审查耗时由 diff 体积与模型响应决定。
     timeout-minutes: 40
     env:
       # 高风险路径（单一来源）：命中时同时启用「完整推理（low）+ 第二遍专项审查」；
@@ -40,7 +40,7 @@ jobs:
       # 落快速档并跳过第二遍（Gatekeeper 仍审 diff 与确定性扫描，CI 照跑），
       # 避免「后端 PR 补了几行测试/文档」也付 low 推理 + 双遍的 7 分钟成本。
       # 新增同步生成物时与 .gatekeeper.yml 的 ignore 两处一起维护。
-      GATEKEEPER_NON_CODE_PATHS: "*.md,*.txt,*.sha256,CHANGELOG.md,website/public/content/**,*_test.go,*.test.ts,*.spec.ts,web/e2e/**,**/__tests__/**,package-lock.json,go.sum,Cargo.lock"
+      GATEKEEPER_NON_CODE_PATHS: "*.md,*.txt,*.sha256,CHANGELOG.md,docs/*,website/public/content/**,*_test.go,*.test.ts,*.spec.ts,web/e2e/**,**/__tests__/**,package-lock.json,go.sum,Cargo.lock"
     steps:
       - name: 安装 Python 3.12
         # Gatekeeper 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
@@ -151,12 +151,12 @@ jobs:
             done <<< "$files"
           fi
           if [ "$high" = "true" ]; then
-            echo "推理档位：完整（reasoning_effort=low），第二遍专项审查：${deep}"
-            echo 'extra={"reasoning_effort":"low","timeout":300}' >> "$GITHUB_OUTPUT"
+            echo "推理档位：完整（reasoning_effort=low，timeout=180s），第二遍专项审查：${deep}"
+            echo 'extra={"reasoning_effort":"low","timeout":180}' >> "$GITHUB_OUTPUT"
             echo 'fast=false' >> "$GITHUB_OUTPUT"
           else
-            echo "推理档位：快速（关闭思考，reasoning_effort=none），第二遍专项审查：false"
-            echo 'extra={"reasoning_effort":"none","timeout":300}' >> "$GITHUB_OUTPUT"
+            echo "推理档位：快速（关闭思考，reasoning_effort=none，timeout=120s），第二遍专项审查：false"
+            echo 'extra={"reasoning_effort":"none","timeout":120}' >> "$GITHUB_OUTPUT"
             echo 'fast=true' >> "$GITHUB_OUTPUT"
           fi
           if [ "$deep" = "true" ]; then echo 'deep=1' >> "$GITHUB_OUTPUT"; else echo 'deep=0' >> "$GITHUB_OUTPUT"; fi
@@ -227,7 +227,7 @@ jobs:
             # 不消耗重试配额，立即回退完整推理（low）重跑，保证提速档不会让门禁失效。
             if [ "${GATEKEEPER_FAST_MODE:-false}" = "true" ]; then
               echo "::warning::快速档未产出审查结论（exit ${status}），立即回退完整推理（reasoning_effort=low）重试"
-              export GATEKEEPER_LLM_EXTRA='{"reasoning_effort":"low","timeout":300}'
+              export GATEKEEPER_LLM_EXTRA='{"reasoning_effort":"low","timeout":180}'
               export GATEKEEPER_FAST_MODE="false"
               continue
             fi
@@ -249,7 +249,9 @@ jobs:
           GATEKEEPER_LLM_BASE_URL: "https://token.sensenova.cn/v1"
           GATEKEEPER_LLM_MODEL: "sensenova-6.9-flash"
           GATEKEEPER_LLM_API_KEY: ${{ secrets.SENSENOVA_API_KEY }}
-          # 单次请求超时 300s（SDK 默认重试 2 次仍低于 job 上限）；推理档位由「判断推理档位」按改动路径选择：
+          # 单次请求超时按档位设置：高风险 180s、快速档 120s（0.9.4 关闭 SDK 自动重试，
+          # 实测正常完成约 2 分钟；此前 300s 在长 prompt 的第二遍上白等超时）。
+          # 推理档位由「判断推理档位」按改动路径选择：
           # 高风险 reasoning_effort=low + 第二遍专项审查；其余 reasoning_effort=none（关闭思考，大幅压缩耗时）。
           GATEKEEPER_LLM_EXTRA: ${{ steps.effort.outputs.extra }}
           # 快速档失败时回退完整推理（见 review step 内的 fallback）
