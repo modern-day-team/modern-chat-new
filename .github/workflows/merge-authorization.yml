@@ -13,7 +13,8 @@ permissions:
 
 concurrency:
   group: merge-auth-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  # 重算很快（约 3 秒）：同一 PR 连推时取消旧提交的运行，避免旧授权 job 排队拖慢最新提交
+  cancel-in-progress: true
 
 jobs:
   authorize:

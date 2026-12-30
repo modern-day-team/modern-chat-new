@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
+          # 仓库根没有 go.sum，显式指向子目录才能命中 Go 构建/模块缓存
+          cache-dependency-path: server/go.sum
 
       - uses: actions/setup-node@v4
         with:
