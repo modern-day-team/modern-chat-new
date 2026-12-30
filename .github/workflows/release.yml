@@ -124,7 +124,10 @@ jobs:
           else
             echo "$out"
             echo "::warning::gh release create 失败，退化为覆盖上传附件（重跑 / Release 已存在）"
-            gh release upload "$TAG_NAME" --clobber "${assets[@]}"
+            if ! gh release upload "$TAG_NAME" --clobber "${assets[@]}"; then
+              echo "::error::覆盖上传附件失败（Release ${TAG_NAME} 可能不存在或权限不足）"
+              exit 1
+            fi
             echo "已覆盖上传附件到 Release ${TAG_NAME}"
           fi
           echo "========================================="
