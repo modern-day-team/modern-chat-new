@@ -92,7 +92,7 @@ desktop / mobile 不属于服务端部署：版本经应用内协商接口获知
 - **版本协商**：各端启动请求 `GET /api/client/version?platform=&clientType=&appVersion=`（免鉴权），返回 `{version, minVersion, upgradeRequired, message?}`；客户端标识经 `X-Client-*` 头与 WS query 同步上报，服务端据此在会话列表区分设备（口径见《客户端接入指南》）。
 - **跨仓库契约变更的发版顺序**：主仓库先行（金样本 + proto.ts + 服务端同一提交）→ 客户端跟进（副本 + 实现）→ Hub adapter 如受影响同步。文档与代码同一提交更新（项目组铁律）。
 - **Hub 版本矩阵**：Hub 对已注册服务实例做健康 / 版本探测与更新编排——主仓库 `GET /api/health` + `/api/version`、sso `GET /healthz` + `/api/v1/version`；服务端更新编排主仓库与 sso 均已接入。desktop / mobile 版本走各自 Release，不经 Hub。
-- **预发行版**：主仓库每次 PR 合并进 `main` 自动发布 GitHub Pre-release（tag `v<CHANGELOG 最新正式版>-pre.<PR 号>`，双架构附件），供各端联调验证；正式版仍由 `vX.Y.Z` tag 发布，`latest` 更新通道只认正式版。
+- **预发行版**：主仓库每次 PR 合并进 `main` 自动发布 GitHub Pre-release（tag `v<CHANGELOG 最新正式版>-<NNN>`（三位预发布编号，从 `000` 开始递增），双架构附件），供各端联调验证；正式版仍由 `vX.Y.Z` tag 发布，`latest` 更新通道只认正式版。
 - **CHANGELOG**：每个仓库各自维护；涉及跨仓库契约的条目在双方 CHANGELOG 都要出现。
 
 ## §7 跨仓库协同流程约定

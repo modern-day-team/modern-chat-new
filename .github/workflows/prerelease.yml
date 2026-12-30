@@ -7,8 +7,9 @@
 #   2. push main：人工合并 / 直接推送时由 push 事件触发（GITHUB_TOKEN 合并不会触发）；
 #   3. workflow_dispatch：手动补发 / 强制重打（勾选 force）。
 #
-# 版本号：v<CHANGELOG 最新正式版>-pre.<PR 号>（无关联 PR 的提交用 -pre.g<短 sha>），
-# 不写回 package.json / links.ts；正式发版仍由 vX.Y.Z tag 触发 release.yml。
+# 版本号：v<CHANGELOG 最新正式版>-<NNN>，前段为稳定版本号，后段为三位预发布编号
+# （从 000 开始按该稳定版递增）；publish 作业查询同基线已有 tag 后原子创建下一个 tag 预留，
+# 同一合并提交重跑复用同 tag。不写回 package.json / links.ts；正式发版仍由 vX.Y.Z tag 触发 release.yml。
 # 预发行版标记 prerelease=true：GitHub /releases/latest 与后台在线更新不会选中它，
 # 安装 / 更新脚本可用显式 tag（RELEASE_TAG=... / ./scripts/update.sh <tag>）验证。
 #
@@ -53,13 +54,11 @@ jobs:
       cancel-in-progress: true
     outputs:
       skip: ${{ steps.meta.outputs.skip }}
-      tag: ${{ steps.meta.outputs.tag }}
       sha: ${{ steps.meta.outputs.sha }}
       pr: ${{ steps.meta.outputs.pr }}
       title: ${{ steps.meta.outputs.title }}
       author: ${{ steps.meta.outputs.author }}
       url: ${{ steps.meta.outputs.url }}
-      base: ${{ steps.meta.outputs.base }}
     steps:
       - name: 解析合并提交与版本号
         id: meta
@@ -70,7 +69,6 @@ jobs:
           PUSH_SHA: ${{ github.sha }}
           WF_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
           WF_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          FORCE: ${{ github.event.inputs.force }}
         run: |
           set -euo pipefail
           repo="$REPO"
@@ -153,63 +151,27 @@ jobs:
           title=$(printf '%s' "$title" | tr '\r\n\t' '   ')
           author=$(printf '%s' "$author" | tr '\r\n\t' '   ')
 
-          # 基准版本取该合并提交上的 CHANGELOG，避免后续提交改版导致 tag 漂移
-          changelog=$(gh api "repos/$repo/contents/CHANGELOG.md?ref=$sha" \
-            -H 'Accept: application/vnd.github.raw')
-          # 用 here-string 而非管道：避免 set -o pipefail 下上游 SIGPIPE 误判失败
-          base=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit }' <<< "$changelog")
-          if [ -z "$base" ]; then
-            echo "::error::无法从 $sha 的 CHANGELOG.md 解析最新正式版本"
-            exit 1
-          fi
-
-          if [ -n "$pr" ]; then
-            tag="v${base}-pre.${pr}"
-          else
-            tag="v${base}-pre.g${sha:0:7}"
-          fi
-
-          # 幂等：同 tag 已存在且四个附件齐全则跳过（workflow_dispatch 勾选 force 可强制重打）
-          force="${FORCE:-false}"
-          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-            have=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null || true)
-            version="${tag#v}"
-            complete=1
-            for arch in amd64 arm64; do
-              for suffix in ".tar.gz" ".tar.gz.sha256"; do
-                name="modernchat-${version}-linux-${arch}${suffix}"
-                grep -Fxq "$name" <<< "$have" || complete=0
-              done
-            done
-            if [ "$complete" = "1" ] && [ "$force" != "true" ]; then
-              echo "预发行版 $tag 已存在且附件齐全，跳过（需要重打请用 workflow_dispatch 并勾选 force）"
-              exit 0
-            fi
-          fi
-
-          echo "解析结果：tag=$tag sha=$sha pr=${pr:-none} base=$base"
+          echo "解析结果：sha=$sha pr=${pr:-none}"
           {
             echo "skip=false"
-            echo "tag=$tag"
             echo "sha=$sha"
             echo "pr=$pr"
             echo "title=$title"
             echo "author=$author"
             echo "url=$url"
-            echo "base=$base"
           } >> "$GITHUB_OUTPUT"
 
   publish:
     name: Build & publish pre-release
     needs: resolve
-    if: needs.resolve.outputs.skip != 'true' && needs.resolve.outputs.tag != ''
+    if: needs.resolve.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: write
     concurrency:
-      # 同一 tag 重复触发时串行；不同 tag 并行构建（全局串行会丢弃排队中的 PR）
-      group: prerelease-${{ needs.resolve.outputs.tag }}
+      # 同一 PR / 提交重复触发时串行（幂等跳过）；不同 PR 并行，由原子创建 tag 保证编号唯一
+      group: prerelease-${{ needs.resolve.outputs.pr || needs.resolve.outputs.sha }}
       cancel-in-progress: false
     steps:
       # 显式只检出默认分支（常量 ref，不含不可信输入）：workflow_run 触发的
@@ -235,36 +197,143 @@ jobs:
           git checkout --detach "$TARGET_SHA"
           echo "构建提交：$(git rev-parse HEAD)"
 
+      - name: 分配预发布编号并预留 tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          sha="$SHA"
+          repo="$REPO"
+          case "$sha" in
+            ''|*[!0-9a-f]*) echo "::error::非法提交 SHA：$sha"; exit 1 ;;
+          esac
+          if [ "${#sha}" -ne 40 ]; then
+            echo "::error::提交 SHA 长度异常：$sha"
+            exit 1
+          fi
+          # 基准正式版本直接读当前检出的合并提交上的 CHANGELOG.md（与构建内容同源）
+          base=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit }' CHANGELOG.md)
+          if [ -z "$base" ]; then
+            echo "::error::无法从 CHANGELOG.md 解析最新正式版本"
+            exit 1
+          fi
+
+          existing_sha=""
+          max_n=-1
+          # 扫描同基线已有数字预发行 tag（忽略历史 -pre.* 等非数字后缀），
+          # 同时记录指向当前合并提交的已有 tag 以便幂等复用。
+          scan_tags() {
+            existing_sha=""
+            max_n=-1
+            local tags tsha tref tag_name suffix n
+            tags="$(git ls-remote --tags origin "refs/tags/v${base}-*")"
+            while IFS=$'\t' read -r tsha tref; do
+              [ -n "$tref" ] || continue
+              tag_name="${tref#refs/tags/}"
+              suffix="${tag_name#v${base}-}"
+              case "$suffix" in
+                ''|*[!0-9]*) continue ;;
+              esac
+              n=$((10#$suffix))
+              if [ "$n" -gt "$max_n" ]; then max_n=$n; fi
+              if [ "$tsha" = "$sha" ] && [ -z "$existing_sha" ]; then
+                existing_sha="$tag_name"
+              fi
+            done <<< "$tags"
+          }
+
+          scan_tags
+          tag="$existing_sha"
+          if [ -z "$tag" ]; then
+            # 原子创建 tag ref 作为编号预留；并发冲突时重查并递增，保证每个 PR 编号唯一
+            for attempt in 1 2 3 4 5 6 7 8; do
+              candidate="$(printf 'v%s-%03d' "$base" $((max_n + 1)))"
+              if gh api -X POST "repos/$repo/git/refs" \
+                   -f "ref=refs/tags/$candidate" -f "sha=$sha" >/dev/null 2>&1; then
+                tag="$candidate"
+                echo "已预留预发布 tag：$tag → $sha"
+                break
+              fi
+              echo "预留 $candidate 失败（可能并发占用），重查已有 tag（第 ${attempt} 次）"
+              sleep 1
+              scan_tags
+              if [ -n "$existing_sha" ]; then
+                tag="$existing_sha"
+                echo "同提交已有预发布 tag：$tag，复用"
+                break
+              fi
+            done
+          fi
+          if [ -z "$tag" ]; then
+            echo "::error::无法分配预发布编号（连续 8 次预留失败）"
+            exit 1
+          fi
+
+          # 幂等：同 tag 的 Release 已存在且四个附件齐全则跳过（workflow_dispatch 勾选 force 可强制重打）
+          force="${FORCE:-false}"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            have=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' 2>/dev/null || true)
+            version="${tag#v}"
+            complete=1
+            for arch in amd64 arm64; do
+              for suffix in ".tar.gz" ".tar.gz.sha256"; do
+                name="modernchat-${version}-linux-${arch}${suffix}"
+                grep -Fxq "$name" <<< "$have" || complete=0
+              done
+            done
+            if [ "$complete" = "1" ] && [ "$force" != "true" ]; then
+              echo "预发行版 $tag 已存在且附件齐全，跳过（需要重打请用 workflow_dispatch 并勾选 force）"
+              exit 0
+            fi
+          fi
+
+          echo "预发布 tag：$tag（基准正式版 v$base）"
+          {
+            echo "skip=false"
+            echo "tag=$tag"
+            echo "base=$base"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-go@v5
+        if: steps.tag.outputs.skip != 'true'
         with:
           go-version-file: server/go.mod
           # 仓库根没有 go.sum，显式指向子目录才能命中 Go 构建/模块缓存
           cache-dependency-path: server/go.sum
 
       - uses: actions/setup-node@v4
+        if: steps.tag.outputs.skip != 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
 
       - name: 版本一致性校验
+        if: steps.tag.outputs.skip != 'true'
         run: sh scripts/check-version.sh
 
       - name: 打包预发行附件
+        if: steps.tag.outputs.skip != 'true'
         env:
-          TAG_NAME: ${{ needs.resolve.outputs.tag }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
         run: bash scripts/package-release.sh "$TAG_NAME"
 
       - name: 发布 GitHub Pre-release
+        if: steps.tag.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ needs.resolve.outputs.tag }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
           SHA: ${{ needs.resolve.outputs.sha }}
           PR_NUMBER: ${{ needs.resolve.outputs.pr }}
           PR_TITLE: ${{ needs.resolve.outputs.title }}
           PR_AUTHOR: ${{ needs.resolve.outputs.author }}
           PR_URL: ${{ needs.resolve.outputs.url }}
-          BASE_VERSION: ${{ needs.resolve.outputs.base }}
+          BASE_VERSION: ${{ steps.tag.outputs.base }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail

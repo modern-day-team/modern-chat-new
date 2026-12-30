@@ -12,7 +12,7 @@
 
 **每次 PR 合并进 main 自动发布预发行版**：`.github/workflows/prerelease.yml` 把「合并即出包」做成常态，测试环境不用等下一次正式发版
 - **触发**：`workflow_run`（AI PR Review 成功完成后轮询 PR 合并，覆盖 Auto Merge 用 `GITHUB_TOKEN` 合并后不触发 `push` 工作流的情况）+ `push main`（人工合并 / 直接推送）+ `workflow_dispatch`（手动补发，`force=true` 强制重打）；失败 / 取消 / 关闭未合并的 PR 跳过
-- **版本与产物**：tag 为 `v<CHANGELOG 最新正式版>-pre.<PR 号>`（无关联 PR 的提交用 `-pre.g<短 sha>`），基准版本取合并提交上的 `CHANGELOG.md`；复用 `scripts/package-release.sh` 打包双架构附件并发布 `prerelease=true` 的 GitHub Pre-release，发布说明带 PR 链接、合并提交、对比链接与测试环境安装 / 更新命令
+- **版本与产物**：tag 为 `v<CHANGELOG 最新正式版>-<NNN>`——前段为稳定版本号，后段为三位预发布编号（从 `000` 开始按该稳定版递增，如 `v0.16.0261226-000`）；编号由 publish 作业扫描同基线已有 tag 后原子创建 tag 预留，并发合并不撞号，同一合并提交重跑复用同 tag；基准版本取合并提交上的 `CHANGELOG.md`；复用 `scripts/package-release.sh` 打包双架构附件并发布 `prerelease=true` 的 GitHub Pre-release，发布说明带 PR 链接、合并提交、对比链接与测试环境安装 / 更新命令
 - **不影响正式通道**：预发行版不写回 `package.json` / `links.ts`；GitHub `/releases/latest` 只返回最新正式版，安装脚本默认 `latest`、后台在线更新与自动更新都不会选中预发行版；测试时用 `RELEASE_TAG=<预发行 tag> bash install.sh` 或 `./scripts/update.sh <预发行 tag>` 显式指定
 - **幂等与正式版隔离**：同一 PR 重跑 / 多次审查成功时，已存在且四个附件齐全则跳过（`workflow_dispatch` 勾选 `force` 强制重打）；`release.yml` 忽略含 `-` 的预发行 tag，`check-version.sh` 的最新 tag 提示也跳过预发行 tag
 

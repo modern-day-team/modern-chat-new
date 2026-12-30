@@ -260,11 +260,11 @@ DB_MODE=external DB_HOST=127.0.0.1 DB_PORT=3306 DB_ROOT_USER=root DB_ROOT_PASS=x
 RELEASE_TAG=latest bash install.sh
 ```
 
-**预发行版**（每次 PR 合并自动发布）：`.github/workflows/prerelease.yml` 在 PR 合并进 `main` 后自动打包并发布 GitHub Pre-release，tag 为 `v<CHANGELOG 最新正式版>-pre.<PR 号>`（无关联 PR 的提交为 `-pre.g<短 sha>`），附件与正式版同构（`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`）。预发行版标记为 `prerelease`，GitHub `/releases/latest` 只返回最新正式版，因此安装脚本默认 `latest`、后台在线更新与自动更新都不会选中它；只在测试环境用显式 tag 安装 / 更新：
+**预发行版**（每次 PR 合并自动发布）：`.github/workflows/prerelease.yml` 在 PR 合并进 `main` 后自动打包并发布 GitHub Pre-release，tag 为 `v<CHANGELOG 最新正式版>-<NNN>`——前段为稳定版本号，后段为三位预发布编号（从 `000` 开始按该稳定版递增，如 `v0.16.0261226-000`），附件与正式版同构（`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`）。预发行版标记为 `prerelease`，GitHub `/releases/latest` 只返回最新正式版，因此安装脚本默认 `latest`、后台在线更新与自动更新都不会选中它；只在测试环境用显式 tag 安装 / 更新：
 
 ```bash
-RELEASE_TAG=v0.16.0261226-pre.259 bash install.sh   # 安装指定预发行版
-./scripts/update.sh v0.16.0261226-pre.259           # 发行版更新到指定预发行版
+RELEASE_TAG=v0.16.0261226-000 bash install.sh   # 安装指定预发行版
+./scripts/update.sh v0.16.0261226-000           # 发行版更新到指定预发行版
 ```
 
 **正式发版流程**（发布新版本供安装 / 更新）：
