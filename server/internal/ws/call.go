@@ -527,10 +527,12 @@ func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
 			}
 		}
 	}
-	if minutes < 0 || minutes > maxCallQuotaMinutes {
-		minutes = maxCallQuotaMinutes
+	// 边界守卫必须直接包住转换分支，CodeQL 的 UpperBoundCheckGuard 才能识别；
+	// 仅在 if 里赋值钳制仍会被 go/incorrect-integer-conversion 判为缺少上界检查。
+	if minutes >= 0 && minutes <= maxCallQuotaMinutes {
+		return uint32(minutes) * 60
 	}
-	return uint32(minutes) * 60
+	return maxCallQuotaMinutes * 60
 }
 
 // recordCallUsage 把本次通话时长累加到双方当月的配额上。
