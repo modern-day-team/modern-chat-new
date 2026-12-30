@@ -61,9 +61,13 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set +e
+          # 结果必须写入 $GITHUB_OUTPUT（job outputs 只认这个，stdout 的 echo 不算）。
+          # 容错：任何异常（取不到 diff 等）→ 全组置 true，等价旧全量行为，不静默漏检。
           all_on() {
-            echo "server=true"; echo "web=true"; echo "website=true"
-            echo "rust=true"; echo "nginx=true"; echo "e2e=true"
+            for k in server web website rust nginx e2e; do
+              echo "$k=true" >> "$GITHUB_OUTPUT"
+              echo "filter(all_on): $k=true"
+            done
             exit 0
           }
           [ -n "$BASE_SHA" ] || all_on
@@ -79,8 +83,10 @@ jobs:
           hit '^agentd/' && rust=true
           hit '^deploy/' && nginx=true
           hit '^\.github/' && { server=true; web=true; website=true; rust=true; nginx=true; e2e=true; }
-          echo "server=$server"; echo "web=$web"; echo "website=$website"
-          echo "rust=$rust"; echo "nginx=$nginx"; echo "e2e=$e2e"
+          for pair in "server=$server" "web=$web" "website=$website" "rust=$rust" "nginx=$nginx" "e2e=$e2e"; do
+            echo "$pair" >> "$GITHUB_OUTPUT"
+            echo "filter: $pair"
+          done
 
   repo:
     name: 版本一致性
