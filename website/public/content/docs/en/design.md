@@ -1330,3 +1330,38 @@ Conclusion: since Go 1.24 `crypto/rand` is an in-process DRBG (100–400 ns per 
 - **Risk-tiered reasoning**: `reasoning_effort` is chosen from a job-level path list — paths hitting `GATEKEEPER_DEEP_REVIEW_PATHS` or extra security paths (`.github/**`, `agentd/**`, `web/src/optional/**`, `.gatekeeper.yml`, `docs/collaboration/代码审查技能.md`) keep full reasoning (`low` + the second deep-review pass); all other PRs (UI components / website / docs / dev scripts, etc.) disable thinking (`none`) and run a single main pass. If the fast tier produces no valid verdict it retries immediately with `low` without consuming a retry attempt; deterministic security/dependency scans and 3-vote critical verification are unchanged.
 - **Gatekeeper install and merge**: a default-branch `cache-warm.yml` workflow (weekly Monday schedule + manual dispatch) warms the private-PyPI wheelhouse into actions/cache; PR reviews restore it and install locally with `--no-index --find-links` (about 26s→4s per run). The `Auto Merge` job drops `needs: review` and runs in parallel, arming native auto-merge as soon as the PR event fires (actual merging is still governed by the required checks), so it Squashes 3-4 seconds after the last required check finishes.
 - **See also**: `docs/ops/运维手册.md` §9.
+
+### 14.12 Frontend kernel hardening and local cache (2026-12-30)
+
+Phases 1/2 put the structure and layering of the frontend kernel (`web/src/core`) in place; this round handles correctness on boundary inputs and repeated overhead in the kernel — zero contract / migration changes, each file independently `git revert`-able.
+
+**1. Caller cancellation semantics (`core/network/http.ts`)**
+
+- **Problem**: the `fetch` catch branch of `request()` translated every `AbortError` into "request timed out" (`ApiError(0, ...)`), so a caller-supplied `AbortSignal` (video metadata probe timeout, component unmount abandoning a request) never surfaced as `AbortError` and the "gave up vs. failed retry" check broke. `rawFetch()` spread `{ ...init, headers, signal: ctrl.signal }`, overwriting the caller's `signal` entirely so cancellation had no effect.
+- **Fix**: `request()` checks `opts.signal?.aborted` first in the catch branch and rethrows `AbortError`; `rawFetch()` reads `init.signal`, rejects immediately if pre-aborted, forwards an in-flight abort to the internal `AbortController`, prioritizes `AbortError` in the catch and 401 branches, and removes the caller listener in `finally`.
+
+**2. Upload network errors and listener cleanup (`core/network/upload/`)**
+
+- **`putToPresigned()`**: previously a bare `fetch` with no retry, so a network failure leaked the raw English `TypeError: Failed to fetch` into the upload card; now reuses `withUploadRetry` (same backoff retry as POST direct upload, retrying only network-layer errors) and translates the exhausted error into the `upload.directNetworkFailed` message, passing `AbortError` through.
+- **`confirmUpload()`**: a network failure now becomes the readable `upload.confirmFailed` message instead of exposing an English `TypeError`.
+- **`uploadWithProgress()`**: a `settle()` helper guarantees a single settle and removes the abort listener from `signal`, so finished / cancelled XHRs leave no callbacks behind (a shared signal in a retry chain would otherwise fire them again).
+
+**3. Late IndexedDB open results (`core/storage/idb.ts`)**
+
+- **Problem**: if `onsuccess` still arrived after `onblocked` / `onerror` had already settled the promise to `null`, the old code set `db.onversionchange` and left the connection unowned — the caller never receives it and it is never closed.
+- **Fix**: a `failed` flag makes a late `onsuccess` close the db immediately and return without registering `onversionchange`. Failures are still not cached (retried on the next call) and `onversionchange` still closes the db proactively.
+
+**4. WS channel lifecycle (`core/network/ws.ts`)**
+
+- **`visibilitychange` listener attached/detached with the connection**: the old constructor registered an anonymous listener on `document` and never removed it — recreated `WsChannel` instances (logout/login, new test instances) accumulated old closures. It is now a named `onVisibilityChange` field, attached in `connect()` and removed in `onclose` / `disconnect()`.
+- **Heartbeat unified in `sendPing()`**: the heartbeat timer and the foreground ping share one implementation; the pong timeout captures the current `socket` and only closes it if it is still the active connection, so it cannot close a newly reconnected socket; a pending timeout is cleared before being re-armed.
+
+**5. Local cache skips repeated parsing (`core/storage/boundedCache.ts`)**
+
+- **Problem**: voice durations and waveform peaks are stored per URL in localStorage (up to 200 entries each), and every `readBoundedEntry()` called `readBoundedMap()` to `JSON.parse` the whole map; re-entering a conversation or re-rendering the list re-parsed it, and `writeBoundedEntry()` also did a full parse before serializing.
+- **Fix**: a parsed mirror `{ raw, map }` is kept per `storageKey`; each read only compares the raw `localStorage.getItem` string (changed — another tab wrote, tests cleared — triggers a re-parse); writes mutate a shallow copy and only update the mirror after `setItem` succeeds (a throwing `setItem` cannot pollute memory); `readBoundedMap()` returns a copy so caller mutations cannot affect the cache. Semantics stay identical: write refreshes order, over-limit evicts the earliest entry, corrupt / private mode / quota failures silently degrade.
+
+**Verification and regression guards**
+
+- New / expanded cases: `http.test.ts` (in-flight cancel / pre-abort / rawFetch cancel / listener cleanup), `upload/index.test.ts` (PUT network-failure retry success / exhausted message / abort listener cleanup), `idb.test.ts` (late `onsuccess` after `onblocked` closes the db), `ws.reconnect.test.ts` (`visibilitychange` attach/detach), `boundedCache.test.ts` (external-change detection / copy isolation / private-mode isolation).
+- `npm test` 48 files / 459 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build`, `node scripts/check-layers.mjs` all green; `contracts/` fingerprints unchanged.
