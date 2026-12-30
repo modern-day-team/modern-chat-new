@@ -518,22 +518,19 @@ func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
 
 // quotaLimitSeconds 解析该用户本月可用的总秒数：limitMinutes<=0 表示沿用站点默认上限。
 func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
-	if limitMinutes > 0 {
-		if limitMinutes > maxCallQuotaMinutes {
-			limitMinutes = maxCallQuotaMinutes
-		}
-		return uint32(limitMinutes) * 60
-	}
-	limit := defaultCallQuotaMinutes
-	if h.deps != nil && h.deps.Settings != nil {
-		if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
-			limit = v
+	minutes := limitMinutes
+	if minutes <= 0 {
+		minutes = defaultCallQuotaMinutes
+		if h.deps != nil && h.deps.Settings != nil {
+			if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
+				minutes = v
+			}
 		}
 	}
-	if limit < 0 || limit > maxCallQuotaMinutes {
-		limit = maxCallQuotaMinutes
+	if minutes < 0 || minutes > maxCallQuotaMinutes {
+		minutes = maxCallQuotaMinutes
 	}
-	return uint32(limit) * 60
+	return uint32(minutes) * 60
 }
 
 // recordCallUsage 把本次通话时长累加到双方当月的配额上。
