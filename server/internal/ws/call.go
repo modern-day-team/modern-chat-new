@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
@@ -492,20 +493,6 @@ func (h *Hub) quotaExemptUser(userID uint64) bool {
 	return u.IsOwner || u.Role == "admin"
 }
 
-// callQuotaLimitSeconds 返回普通用户每月可用的通话秒数。
-func (h *Hub) callQuotaLimitSeconds() uint32 {
-	limit := defaultCallQuotaMinutes
-	if h.deps != nil && h.deps.Settings != nil {
-		if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
-			limit = v
-		}
-	}
-	if limit > maxCallQuotaMinutes {
-		limit = maxCallQuotaMinutes
-	}
-	return uint32(limit) * 60
-}
-
 // callQuotaRemaining 返回用户本月剩余可用秒数；第二个返回值为 false 表示额度已用尽。
 func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
 	if h.quotaExemptUser(userID) {
@@ -514,15 +501,38 @@ func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
 	if h.deps == nil || h.deps.CallQuota == nil {
 		return 0, true
 	}
-	used, err := h.deps.CallQuota.Get(userID, store.Period(time.Now()))
+	used, limitMinutes, err := h.deps.CallQuota.Limit(userID, store.Period(time.Now()))
 	if err != nil {
+		slog.Warn("call quota limit read failed", "err", err.Error(), "user", userID)
 		return 0, true
 	}
-	limit := h.callQuotaLimitSeconds()
+	if limitMinutes == model.CallQuotaUnlimited {
+		return 0, true
+	}
+	limit := h.quotaLimitSeconds(limitMinutes)
 	if used >= limit {
 		return 0, false
 	}
 	return limit - used, true
+}
+
+// quotaLimitSeconds 解析该用户本月可用的总秒数：limitMinutes<=0 表示沿用站点默认上限。
+func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
+	minutes := limitMinutes
+	if minutes <= 0 {
+		minutes = defaultCallQuotaMinutes
+		if h.deps != nil && h.deps.Settings != nil {
+			if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
+				minutes = v
+			}
+		}
+	}
+	// 边界守卫必须直接包住转换分支，CodeQL 的 UpperBoundCheckGuard 才能识别；
+	// 仅在 if 里赋值钳制仍会被 go/incorrect-integer-conversion 判为缺少上界检查。
+	if minutes >= 0 && minutes <= maxCallQuotaMinutes {
+		return uint32(minutes) * 60
+	}
+	return maxCallQuotaMinutes * 60
 }
 
 // recordCallUsage 把本次通话时长累加到双方当月的配额上。
