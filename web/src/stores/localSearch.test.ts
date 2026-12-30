@@ -94,5 +94,6 @@ describe('本地搜索扫描的性能对照（旧写法 vs 缓存写法）', () 
       `[search] ${TOTAL} 条消息 × 逐字 5 次：旧 ${(naiveMs / rounds).toFixed(2)}ms/次，` +
         `新 ${(cachedMs / rounds).toFixed(2)}ms/次，加速 ${(naiveMs / cachedMs).toFixed(2)}x`,
     )
-  })
+    // 性能对照基准：全量 npm test 并行跑 48 个文件时受 CPU 抢占影响会超过默认 5s，显式放宽超时
+  }, 30_000)
 })
