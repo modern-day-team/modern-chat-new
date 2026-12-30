@@ -36,6 +36,11 @@ jobs:
       GATEKEEPER_DEEP_REVIEW_PATHS: "server/internal/**,server/cmd/**,server/migrations/**,contracts/**,web/src/core/**,web/src/types/proto.ts,web/src/stores/e2ee.ts,deploy/**"
       # 未命中 deep path 也保持完整推理的安全敏感位置：工作流 / 沙箱运行时 / E2EE 可选层 / 门禁配置与规则。
       GATEKEEPER_FULL_REASONING_EXTRA_PATHS: ".github/**,agentd/**,web/src/optional/**,.gatekeeper.yml,docs/collaboration/代码审查技能.md"
+      # 不产生产代码风险的文件：纯文档、镜像副本、测试与锁文件。只改这些文件时
+      # 落快速档并跳过第二遍（Gatekeeper 仍审 diff 与确定性扫描，CI 照跑），
+      # 避免「后端 PR 补了几行测试/文档」也付 low 推理 + 双遍的 7 分钟成本。
+      # 新增同步生成物时与 .gatekeeper.yml 的 ignore 两处一起维护。
+      GATEKEEPER_NON_CODE_PATHS: "*.md,*.txt,*.sha256,CHANGELOG.md,website/public/content/**,*_test.go,*.test.ts,*.spec.ts,web/e2e/**,**/__tests__/**,package-lock.json,go.sum,Cargo.lock"
     steps:
       - name: 安装 Python 3.12
         # Gatekeeper 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
@@ -105,40 +110,62 @@ jobs:
           # 推理 token 是 AI 审查的主要耗时：实测单遍 completion 1~2 万 token（2~4 分钟）。
           # 非高风险 PR 关闭思考（reasoning_effort=none）把审查压到数十秒；高风险路径
           # （deep review 路径 + 工作流 / agentd / E2EE 可选层 / 门禁配置与规则）保持
-          # reasoning_effort=low 与第二遍专项审查不变。取不到文件列表时按高风险处理（fail-safe）。
+          # reasoning_effort=low 与第二遍专项审查不变。
+          # 先剔除纯文档 / 镜像 / 测试 / 锁文件，只看实际生产代码改动，避免「后端 PR 只补
+          # 测试或 changelog」也付完整推理 + 双遍成本。取不到文件列表时按高风险处理（fail-safe）。
           files="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" --paginate \
             --jq '.[].filename' 2>/dev/null || true)"
           high=false
+          deep=false
           if [ -z "$files" ]; then
             high=true
+            deep=true
           else
             # ** 折成 bash case 的 *（case 的 * 本就跨 /），与 deep review 路径共用同一份列表
-            patterns="${GATEKEEPER_DEEP_REVIEW_PATHS//\*\*/*},${GATEKEEPER_FULL_REASONING_EXTRA_PATHS//\*\*/*}"
-            IFS=',' read -ra globs <<< "$patterns"
+            to_case_glob() { printf '%s' "$1" | sed 's/\*\*/*/g'; }
+            IFS=',' read -ra non_code <<< "$(to_case_glob "$GATEKEEPER_NON_CODE_PATHS")"
+            IFS=',' read -ra deep_globs <<< "$(to_case_glob "$GATEKEEPER_DEEP_REVIEW_PATHS")"
+            IFS=',' read -ra extra_globs <<< "$(to_case_glob "$GATEKEEPER_FULL_REASONING_EXTRA_PATHS")"
             while IFS= read -r file; do
               [ -n "$file" ] || continue
-              for g in "${globs[@]}"; do
+              is_non_code=false
+              for g in "${non_code[@]}"; do
+                # shellcheck disable=SC2254
+                case "$file" in $g) is_non_code=true; break ;; esac
+              done
+              # 门禁规则与配置本身（.github/**、.gatekeeper.yml、审查技能清单）
+              # 始终按高风险处理，不被 *.md 等纯文档规则豁免。
+              case "$file" in
+                .github/*|.gatekeeper.yml|docs/collaboration/代码审查技能.md) is_non_code=false ;;
+              esac
+              [ "$is_non_code" = "true" ] && continue
+              for g in "${deep_globs[@]}"; do
+                # shellcheck disable=SC2254
+                case "$file" in $g) deep=true; high=true; break ;; esac
+              done
+              for g in "${extra_globs[@]}"; do
                 # shellcheck disable=SC2254
                 case "$file" in $g) high=true; break ;; esac
               done
-              [ "$high" = "true" ] && break
+              [ "$deep" = "true" ] && break
             done <<< "$files"
           fi
           if [ "$high" = "true" ]; then
-            echo "推理档位：完整（reasoning_effort=low）"
+            echo "推理档位：完整（reasoning_effort=low），第二遍专项审查：${deep}"
             echo 'extra={"reasoning_effort":"low","timeout":300}' >> "$GITHUB_OUTPUT"
             echo 'fast=false' >> "$GITHUB_OUTPUT"
           else
-            echo "推理档位：快速（关闭思考，reasoning_effort=none）"
+            echo "推理档位：快速（关闭思考，reasoning_effort=none），第二遍专项审查：false"
             echo 'extra={"reasoning_effort":"none","timeout":300}' >> "$GITHUB_OUTPUT"
             echo 'fast=true' >> "$GITHUB_OUTPUT"
           fi
+          if [ "$deep" = "true" ]; then echo 'deep=1' >> "$GITHUB_OUTPUT"; else echo 'deep=0' >> "$GITHUB_OUTPUT"; fi
 
       # 上游模型网关（token.sensenova.cn）偶发连不上，0.9.x 又是单线路、单 key，
       # 一次 TCP ConnectTimeout 就把整条门禁刷红（2026-12 多次复现：PR #230 一次失败即
       # 卡住自动合并，只能人工重跑）。这里补两层容错，但不放弃 fail-closed 语义：
       #   1) curl 预检网关可达性 —— 别在 gatekeeper 里白等 7 分钟才超时；
-      #   2) 只有「执行异常 / 拿不到结论」才重试（最多 3 次，退避 45s→90s）；
+      #   2) 只有「执行异常 / 拿不到结论」才重试（最多 2 次，退避 10s→20s）；
       #      一旦拿到真实结论就直接用它：绝不重试 BLOCK，否则一次 critical 会被重试刷成绿，
       #      也会重复烧 token。
       # 判定依据是 `--json` 的 verdict 字段，而不是退出码：fail-closed 下执行异常
@@ -150,18 +177,20 @@ jobs:
           set -uo pipefail
 
           # %{http_code} 在连不上时输出 000；401/404 都说明 TCP+TLS 通，算可达。
+          # 5 次 × 10s 超时 + 4 × 15s 退避最坏空等 110s；缩为 3 × 5s + 2 × 5s（最坏 25s），
+          # 正常路径仍只发 1 次探测，不增加模型调用。
           gateway_code() {
-            curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+            curl -sS --max-time 5 -o /dev/null -w '%{http_code}' \
               "${GATEKEEPER_LLM_BASE_URL%/}/models" 2>/dev/null || true
           }
 
           code="000"
-          for probe in 1 2 3 4 5; do
+          for probe in 1 2 3; do
             code="$(gateway_code)"
             case "$code" in
               000|'')
-                echo "::warning::模型网关预检失败（第 ${probe} 次连不上 ${GATEKEEPER_LLM_BASE_URL}），15 秒后重试"
-                sleep 15
+                echo "::warning::模型网关预检失败（第 ${probe} 次连不上 ${GATEKEEPER_LLM_BASE_URL}）"
+                [ "$probe" -lt 3 ] && { echo "5 秒后重试"; sleep 5; }
                 ;;
               *)
                 echo "模型网关可达（HTTP ${code}，未认证时 401 同样算可达）"
@@ -171,12 +200,12 @@ jobs:
           done
           case "$code" in
             000|'')
-              echo "::error::模型网关 ${GATEKEEPER_LLM_BASE_URL} 连续 5 次不可达，本次不发起审查（fail-closed），请稍后重跑"
+              echo "::error::模型网关 ${GATEKEEPER_LLM_BASE_URL} 连续 3 次不可达，本次不发起审查（fail-closed），请稍后重跑"
               exit 1
               ;;
           esac
 
-          attempts=3
+          attempts=2
           attempt=1
           while :; do
             log="$(mktemp)"
@@ -208,7 +237,7 @@ jobs:
               exit "$status"
             fi
 
-            wait_s=$(( attempt * 45 ))
+            wait_s=$(( attempt * 10 ))
             echo "::warning::Gatekeeper 第 ${attempt}/${attempts} 次执行异常（exit ${status}），${wait_s} 秒后重试"
             sleep "$wait_s"
             attempt=$(( attempt + 1 ))
@@ -227,12 +256,14 @@ jobs:
           GATEKEEPER_FAST_MODE: ${{ steps.effort.outputs.fast }}
           # 不注入变更文件全文，减少大 PR 的输入体积。
           GATEKEEPER_FILE_CONTEXT: "0"
-          # 第二遍专项审查仅在命中 job 级 GATEKEEPER_DEEP_REVIEW_PATHS（见文件上方 env）时开启；
-          # 未命中只跑一遍并在审查评论标注「跳过第二遍」——纯 UI / 文案 / 样式的小 PR 不再付双遍成本。
-          # 命中面 = 认证与会话 / 可靠分发 / REST 与 WS 客户端（server 侧 internal、cmd、migrations，
-          # web 侧 core 含 network）、跨端契约（contracts / proto.ts）、E2EE 加密（e2ee.ts）与安全配置（deploy）。
+          # 第二遍专项审查由「判断推理档位」按实际生产代码是否命中 job 级
+          # GATEKEEPER_DEEP_REVIEW_PATHS（见文件上方 env）动态输出 deep=1/0；
+          # 未命中只跑一遍并在审查评论标注「跳过第二遍」——纯 UI / 文案 / 文档 / 测试的小 PR
+          # 不再付双遍成本。命中面 = 认证与会话 / 可靠分发 / REST 与 WS 客户端（server 侧
+          # internal、cmd、migrations，web 侧 core 含 network）、跨端契约（contracts / proto.ts）、
+          # E2EE 加密（e2ee.ts）与安全配置（deploy）。
           # 需要为某个 PR 补双遍或补完整推理时，把对应路径加进 job 级列表即可（glob 语义同 .gatekeeper.yml 的 ignore）。
-          GATEKEEPER_DEEP_REVIEW: "1"
+          GATEKEEPER_DEEP_REVIEW: ${{ steps.effort.outputs.deep }}
           # 增量审查由上一步判断是否输出 enabled=true（上次审查已通过且 head 有变化）
           GATEKEEPER_INCREMENTAL: ${{ steps.incremental.outputs.enabled }}
           # critical 候选 3 票校验（默认 2 票）降低轻量模型误报；只在出现 critical 候选时多花调用，

@@ -69,6 +69,11 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Performance
 
+**Faster AI PR review: tier by production code, cut gateway wait**: deep review depth for high-risk code is unchanged (full reasoning + double pass + 3-vote critical verification + fail-closed + incremental review conditions), while docs / mirrors / tests no longer pay the double-pass cost
+- **Dynamic tiering by actual code**: the reasoning-tier step first drops `*.md` / English mirrors / `*_test.go` / `*.test.ts` / lockfiles via `GATEKEEPER_NON_CODE_PATHS`, while `.github/**`, `.gatekeeper.yml` and the review-rules checklist stay exempt and keep full reasoning; `GATEKEEPER_DEEP_REVIEW` is now dynamically set to `1/0` based on whether production code hits the deep paths instead of a static `1`, with an unavailable file list still falling back to full review
+- **Ignore English documentation mirrors**: `.gatekeeper.yml` `ignore` adds `website/public/content/docs/en/*.md`, matching the already-ignored Chinese mirrors and shrinking the reviewed diff on every PR
+- **Shorter gateway waits**: reachability probe cut from 5 × 10s + 4 × 15s backoff (up to 110s) to 3 × 5s + 2 × 5s (up to 25s); execution-error retries cut from 3 attempts with 45s → 90s backoff to 2 attempts with 10s → 20s backoff, while a real verdict is still used directly without retrying
+
 **Faster WS connection recovery and E2EE decrypt hot path**: recovering from offline / background no longer waits out backoff, and ciphertext messages stop re-decoding and re-fetching keys
 - **Handshake timeout**: `WsChannel` adds a 10s connect timeout; a socket stuck in `CONNECTING` (proxy silently dropping packets, etc.) is closed proactively and enters reconnect instead of hanging forever
 - **Immediate recovery**: on the `online` event and when the page returns to the foreground, a disconnected channel reconnects immediately (skipping the remaining full-jitter backoff), while an open channel sends a probe ping; listeners stay attached through the reconnect cycle and are removed only on an explicit disconnect
