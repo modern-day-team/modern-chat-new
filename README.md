@@ -198,19 +198,33 @@ docker build --build-arg GOPROXY=https://goproxy.cn,direct \
 
 ### 方式二：手动运行
 
+一条命令并行拉起后端与前端（后端带热重载：保存 `server/**/*.go` 自动重新编译并重启，编译失败时旧进程继续运行、错误直接打在终端）：
+
 ```bash
-# 后端（需自备 MySQL 8.0；MIGRATE=false 时用 AutoMigrate 自动建表）
-cd server
-cp .env.example .env       # DB_DSN + JWT_SECRET（GIN_MODE=release 时必须设置）
-go run ./cmd/server        # :8080
+node scripts/dev.mjs                    # 后端 :8080（热重载）+ 前端 :5173
+node scripts/dev.mjs all                # 再加官网 :5174
+node scripts/dev.mjs server --no-watch  # 只起后端，不监听改动
+node scripts/dev.mjs --help             # 全部目标与选项
+```
+
+首次运行前准备（脚本会检查并提示缺失项）：
+
+```bash
+cd server && cp .env.example .env          # 填 DB_DSN（需自备 MySQL 8.0；MIGRATE=false 时用 AutoMigrate 自动建表）
+cd web && npm ci                           # 前端依赖；官网依赖在 website/ 下另装
+```
+
+需要手动分步启动时：
+
+```bash
+# 后端
+cd server && go run ./cmd/server      # :8080
 
 # 前端
-cd web
-npm install
-npm run dev                # http://localhost:5173，已代理 /api 与 /ws 到 :8080
+cd web && npm run dev                 # http://localhost:5173，已代理 /api 与 /ws 到 :8080
 
 # 官网（可选，另开终端）
-cd website && npm run dev  # http://localhost:5174；开发态「进入聊天室」会跳到 :5173/app/
+cd website && npm run dev             # http://localhost:5174；开发态「进入聊天室」会跳到 :5173/app/
 ```
 
 首个注册的用户自动成为站长（可访问 `/admin`：用户封禁 / 重置密码 / 插件全局下架）。
@@ -218,6 +232,9 @@ cd website && npm run dev  # http://localhost:5174；开发态「进入聊天室
 ### 检查命令
 
 ```bash
+# 推 PR 前推荐：按改动路径只跑相关检查组（与 CI 分组一致）
+sh scripts/pre-push-check.sh
+
 # 前端
 cd web && npm run type-check && npx oxlint . && npx eslint . && npm run build
 # 注意：不要用 npm run lint，它的两个子脚本带 --fix，会直接改写源码

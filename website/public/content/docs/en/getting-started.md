@@ -194,19 +194,33 @@ docker build --build-arg GOPROXY=https://goproxy.cn,direct \
 
 ### Option 2: Run manually
 
+One command starts the backend and frontend in parallel (the backend hot-reloads: saving a `server/**/*.go` change rebuilds and restarts it; when a build fails the old process keeps running and errors are printed to the terminal):
+
 ```bash
-# Backend (bring your own MySQL 8.0; AutoMigrate creates tables when MIGRATE=false)
-cd server
-cp .env.example .env       # DB_DSN + JWT_SECRET (required when GIN_MODE=release)
-go run ./cmd/server        # :8080
+node scripts/dev.mjs                    # backend :8080 (hot reload) + frontend :5173
+node scripts/dev.mjs all                # also start the website :5174
+node scripts/dev.mjs server --no-watch  # backend only, no file watching
+node scripts/dev.mjs --help             # all targets and options
+```
+
+First-run prerequisites (the script checks these and reports anything missing):
+
+```bash
+cd server && cp .env.example .env          # fill DB_DSN (bring your own MySQL 8.0; AutoMigrate creates tables when MIGRATE=false)
+cd web && npm ci                           # frontend deps; install website deps separately under website/
+```
+
+To start each part by hand instead:
+
+```bash
+# Backend
+cd server && go run ./cmd/server      # :8080
 
 # Frontend
-cd web
-npm install
-npm run dev                # http://localhost:5173, /api and /ws proxied to :8080
+cd web && npm run dev                 # http://localhost:5173, /api and /ws proxied to :8080
 
 # Website (optional, separate terminal)
-cd website && npm run dev  # http://localhost:5174; "Enter chat" points to :5173/app/ in dev
+cd website && npm run dev             # http://localhost:5174; "Enter chat" points to :5173/app/ in dev
 ```
 
 The first registered user automatically becomes the site admin (can access `/admin`: ban users / reset passwords / global plugin takedown).
@@ -214,6 +228,9 @@ The first registered user automatically becomes the site admin (can access `/adm
 ### Check commands
 
 ```bash
+# Recommended before pushing a PR: runs only the check groups related to your changes (same grouping as CI)
+sh scripts/pre-push-check.sh
+
 # Frontend
 cd web && npm run type-check && npx oxlint . && npx eslint . && npm test && npm run build
 

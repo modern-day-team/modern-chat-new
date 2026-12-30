@@ -10,6 +10,12 @@
 
 ### 新增
 
+**本地开发一键启动 `scripts/dev.mjs`（后端热重载）**：把「开三个终端 + 改后端手动重启」压成一条命令
+- **并行拉起**：`node scripts/dev.mjs` 默认起后端 :8080 + 前端 :5173，`all` 再加官网 :5174；`server` / `web` / `website` 可单选，`--no-watch` 关闭热重载
+- **先编译再替换**：监听 `server/` 下 `.go` / 迁移 SQL / `.env` 改动（忽略 `_test.go` 与运行期 `data/`、`logs/`），`go build` 成功才停旧进程；编译失败时旧进程继续提供服务并打印错误，修复保存自动重试；Windows 用 `.next` 换名避开运行中 exe 不可覆盖
+- **启动前体检**：端口占用（8080 / 5173 / 5174）、`node_modules`、`server/.env`、Go 工具链缺失都给明确中文提示；前端直接 `node vite.js` 启动，省掉 npm 包装层
+- **退出干净**：Ctrl+C 结束整棵进程树（Windows `taskkill /T`、POSIX 独立进程组），临时可执行文件一并清理
+
 **一键 push 前自检 `scripts/pre-push-check.sh`**：push 前只跑与改动相关的检查组，把 PR「推 → 读 AI 意见 → 改 → 再推」的返工循环压到 1 次
 - **按改动路径条件执行**：分组语义对齐 CI 的 filter job——`server/` 或 `contracts/` → 后端 gofmt / vet / test，`web/` 或 `contracts/` → 类型 / lint / 单测 / 分层 / 契约 schema，`website/` → 官网 type-check / lint / i18n，`agentd/` → fmt / clippy / test，`deploy/` → nginx -t；无论改什么都跑「版本 / 契约金样本 / 插件市场 / 文档同步」四个一致性检查
 - **PR 体量预警**：排除生成副本 / 锁文件 / 指纹后统计有效改动，超 20 文件 / 800 有效行打 warning（与代码审查技能清单 §5 同口径），超 30 文件 / 1000 行提示先拆 PR
@@ -56,6 +62,8 @@
 - **线程堆积**：活跃请求上限（256）改在 accept 循环里判断，不再先创建线程再回 503，避免慢客户端把 OS 线程堆上去
 
 ### 性能
+
+**本地自检与单测复跑提速**：`pre-push-check.sh` 的 web eslint 检查加 `--cache`（首次约 30s，之后只查改动文件）；`localSearch` 性能对照测试显式放宽 30s 超时，避免全量 `npm test` 并行跑 48 个文件时被 CPU 抢占误报失败
 
 **Gatekeeper 第二遍专项审查改按高风险路径触发**：纯 UI / 文案 / 样式的小 PR 不再付双遍调用成本
 - 新增 `GATEKEEPER_DEEP_REVIEW_PATHS`（`server/internal/**`、`server/cmd/**`、`server/migrations/**`、`contracts/**`、`web/src/core/**`、`web/src/types/proto.ts`、`web/src/stores/e2ee.ts`、`deploy/**`）：命中才跑第二遍，未命中只跑一遍且审查评论标注「跳过第二遍」；需要给某个 PR 补双遍时把对应路径加进列表即可

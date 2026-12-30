@@ -143,7 +143,8 @@ if $web; then
     envmsg "npm 不可用"
   else
     run "web: npm run type-check" sh -c 'cd web && npm run type-check'
-    run "web: npx oxlint . && npx eslint ." sh -c 'cd web && npx oxlint . && npx eslint .'
+    # eslint 加 --cache：首次仍全量（约 30s），之后只查改动文件（缓存文件已在 .gitignore）
+    run "web: npx oxlint . && npx eslint . --cache" sh -c 'cd web && npx oxlint . && npx eslint . --cache'
     run "web: npm test" sh -c 'cd web && npm test'
     run "内核分层 node scripts/check-layers.mjs" node scripts/check-layers.mjs
     run "web: npm run check:contracts" sh -c 'cd web && npm run check:contracts'

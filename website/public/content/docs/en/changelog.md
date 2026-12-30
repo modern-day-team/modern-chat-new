@@ -10,6 +10,12 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Added
 
+**One-command local dev `scripts/dev.mjs` (backend hot reload)** — collapses “three terminals + manual backend restart” into a single command
+- **Parallel startup**: `node scripts/dev.mjs` starts backend :8080 + frontend :5173 by default, `all` adds the website :5174; `server` / `web` / `website` can be selected individually, `--no-watch` disables hot reload
+- **Build before swap**: watches `.go` / migration SQL / `.env` under `server/` (ignoring `_test.go` and runtime `data/`, `logs/`), and replaces the process only after `go build` succeeds; on a failed build the old process keeps serving and errors are printed, retrying automatically after the fix is saved; on Windows the `.next` rename avoids overwriting a running exe
+- **Pre-flight checks**: clear Chinese hints for occupied ports (8080 / 5173 / 5174), missing `node_modules`, missing `server/.env` and a missing Go toolchain; the frontend is launched directly via `node vite.js`, skipping the npm wrapper
+- **Clean exit**: Ctrl+C tears down the whole process tree (Windows `taskkill /T`, POSIX process group) and removes the temporary executable
+
 **One-shot pre-push self-check `scripts/pre-push-check.sh`** — runs only the check groups related to your changes before you push, so a first PR push is green and the “push → read AI comments → fix → re-push” loop collapses to one
 - Path-conditional groups aligned with the CI filter job: `server/` or `contracts/` → gofmt / vet / test; `web/` or `contracts/` → type-check / lint / unit tests / layering / contract schema; `website/` → official-site type-check / lint / i18n; `agentd/` → fmt / clippy / test; `deploy/` → nginx -t; the four consistency checks (version / contract goldens / plugin market / docs sync) always run
 - PR-size early warning: after excluding generated copies, lockfiles and fingerprints, >20 files / 800 effective lines prints a warning (same threshold as the code-review skill list §5); >30 files / 1000 lines suggests splitting the PR
@@ -56,6 +62,8 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Thread pile-up**: the in-flight cap (256) is now enforced in the accept loop instead of after the thread is created, so slow clients cannot stack OS threads
 
 ### Performance
+
+**Faster local self-check and unit-test reruns**: the web eslint check in `pre-push-check.sh` now uses `--cache` (about 30s on the first run, then only changed files); the `localSearch` performance baseline test gets an explicit 30s timeout so it does not time out spuriously when the full `npm test` runs 48 files in parallel under CPU contention
 
 **Gatekeeper deep (second) review now runs only on high-risk paths** — small PRs that are pure UI / copy / styling no longer pay for double LLM calls
 - Added `GATEKEEPER_DEEP_REVIEW_PATHS` (`server/internal/**`, `server/cmd/**`, `server/migrations/**`, `contracts/**`, `web/src/core/**`, `web/src/types/proto.ts`, `web/src/stores/e2ee.ts`, `deploy/**`): the second pass runs only when a path hits; otherwise a single pass with the review comment annotated “second pass skipped”. To re-enable a deep pass for a specific PR, add the matching path to the list in the workflow
