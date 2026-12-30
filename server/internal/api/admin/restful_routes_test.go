@@ -19,6 +19,8 @@ func TestAdminRESTfulRoutesRegistered(t *testing.T) {
 		`admin.PUT("/users/:id/ban"`,
 		`admin.DELETE("/users/:id/ban"`,
 		`admin.PUT("/users/:id/role"`,
+		`admin.GET("/users/:id/call-quota"`,
+		`admin.PUT("/users/:id/call-quota"`,
 		`admin.DELETE("/users/:id/sessions"`,
 		`admin.POST("/users/:id/password-resets"`,
 		`admin.PATCH("/plugins/:name"`,

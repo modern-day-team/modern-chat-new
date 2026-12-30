@@ -266,7 +266,6 @@ func (h *SiteHandler) CallQuota(c *gin.Context) {
 	if limitMinutes <= 0 {
 		limitMinutes = 300
 	}
-	limit := limitMinutes * 60
 	if u == nil {
 		u = &model.User{}
 	}
@@ -274,13 +273,19 @@ func (h *SiteHandler) CallQuota(c *gin.Context) {
 
 	used := 0
 	if !exempt && h.callQuota != nil {
-		v, err := h.callQuota.Get(uint64(u.ID), store.Period(time.Now()))
+		v, userLimit, err := h.callQuota.Limit(uint64(u.ID), store.Period(time.Now()))
 		if err != nil {
 			slog.Warn("call quota read failed", "err", err.Error(), "user", u.ID)
 		} else {
 			used = int(v)
+			if userLimit == model.CallQuotaUnlimited {
+				exempt = true
+			} else if userLimit > 0 {
+				limitMinutes = userLimit
+			}
 		}
 	}
+	limit := limitMinutes * 60
 	remaining := limit - used
 	if remaining < 0 {
 		remaining = 0
