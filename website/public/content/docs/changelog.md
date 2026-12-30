@@ -63,6 +63,10 @@
 
 ### 性能
 
+**AI PR Review 按风险分档推理**：非高风险 PR 关闭思考，单次审查从 2~4 分钟压到数十秒
+- **推理分档**：`ai-review.yml` 新增「判断推理档位」step，按 PR 改动文件是否命中 `GATEKEEPER_DEEP_REVIEW_PATHS` 或补充安全路径（`.github/**`、`agentd/**`、`web/src/optional/**`、`.gatekeeper.yml`、`docs/collaboration/代码审查技能.md`）选择 `GATEKEEPER_LLM_EXTRA`：高风险保持 `reasoning_effort=low` + 第二遍专项审查，其余用 `reasoning_effort=none` 关闭思考、只跑主审查；路径列表移到 job 级 env 供第二遍与推理分档共用
+- **依据**：实测单遍 `completion_tokens` 1~2 万且绝大多数是推理 token，关闭思考后只剩实际 findings 文本，审查耗时预计降到数十秒级；确定性安全/依赖扫描与 critical 3 票校验保持不变，取不到文件列表时按高风险处理（fail-safe）；快速档未产出有效 verdict 时不消耗重试配额、立即回退 `reasoning_effort=low` 重跑一次，保证门禁不因提速选项失效
+
 **PR 门禁与 CI 提速**：修掉 Go 缓存失效、Auto Merge 不再等审查完成，并加增量审查
 - **Go 缓存修复**：`server` job 与 `release.yml` 的 `actions/setup-go` 显式指定 `cache-dependency-path: server/go.sum`——仓库根没有 go.sum，此前每次 `Restore cache failed`，Go 模块与构建缓存全程冷启动（实测 `go vet` 87s、`go test -race` 128s）；修复后 `go vet` / `staticcheck` / 竞态测试与集成测试共用同一缓存
 - **增量审查**：上一次结构化审查通过（评论记录的 head 上 Gatekeeper job/CLI 两条 check 全部 success）且 head 有变化时，向 `gatekeeper review` 传 `GATEKEEPER_INCREMENTAL=true`，只审上次 head..当前 head；上次有 critical、执行异常、被取消或尚无记录时仍全量重审。重试判定改为看 `--json` 的 verdict：缺失或 `UNKNOWN` 才重试，带降级备注但已有结论（增量回退 / 深度审查不可用）不再重复调用模型
