@@ -143,10 +143,15 @@ jobs:
           GATEKEEPER_LLM_EXTRA: '{"reasoning_effort":"low","timeout":300}'
           # 不注入变更文件全文，减少大 PR 的输入体积。
           GATEKEEPER_FILE_CONTEXT: "0"
-          # 第二遍专项审查对所有 PR 开启（不设 DEEP_REVIEW_PATHS 即不做路径过滤），
-          # 用轻量模型时以双遍覆盖换取更稳的漏报控制；调用与耗时约翻倍。
+          # 第二遍专项审查仅在命中高风险路径时开启（逗号分隔 glob，** 跨目录、* 单级、整体锚定）；
+          # 未命中只跑一遍并在审查评论标注「跳过第二遍」——纯 UI / 文案 / 样式的小 PR 不再付双遍成本。
+          # 命中面 = 认证与会话 / 可靠分发 / REST 与 WS 客户端（server 侧 internal、cmd、migrations，
+          # web 侧 core 含 network）、跨端契约（contracts / proto.ts）、E2EE 加密（e2ee.ts）与安全配置（deploy）。
+          # 需要为某个 PR 补双遍时，把对应路径加进这份列表即可（glob 语义同 .gatekeeper.yml 的 ignore）。
           GATEKEEPER_DEEP_REVIEW: "1"
-          # critical 候选默认 2 票校验，调到 3 票降低轻量模型误报（只在出现 critical 时多花调用）。
+          GATEKEEPER_DEEP_REVIEW_PATHS: "server/internal/**,server/cmd/**,server/migrations/**,contracts/**,web/src/core/**,web/src/types/proto.ts,web/src/stores/e2ee.ts,deploy/**"
+          # critical 候选 3 票校验（默认 2 票）降低轻量模型误报；只在出现 critical 候选时多花调用，
+          # 误报 critical 会直接阻断合并、引发人工返工，保持 3 票不降。
           GATEKEEPER_VERIFY_PASSES: "3"
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
