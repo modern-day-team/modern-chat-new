@@ -169,6 +169,8 @@ jobs:
           emit nginx "$nginx" "$reason_nginx"
           emit e2e "$e2e" "$reason_e2e"
           echo "============================================"
+          # 文件名可能含 | 或反引号，写入 Markdown 表格前转义，避免摘要表格错位
+          md_cell() { printf '%s' "$1" | sed 's/|/\\|/g; s/`/\\`/g'; }
           {
             echo "### CI filter（改动路径 → 应用组）"
             echo ""
@@ -177,12 +179,12 @@ jobs:
             echo ""
             echo "| 应用组 | 运行 | 依据 |"
             echo "|---|---|---|"
-            echo "| server | ${server} | ${reason_server} |"
-            echo "| web | ${web} | ${reason_web} |"
-            echo "| website | ${website} | ${reason_website} |"
-            echo "| rust | ${rust} | ${reason_rust} |"
-            echo "| nginx | ${nginx} | ${reason_nginx} |"
-            echo "| e2e | ${e2e} | ${reason_e2e} |"
+            echo "| server | ${server} | $(md_cell "$reason_server") |"
+            echo "| web | ${web} | $(md_cell "$reason_web") |"
+            echo "| website | ${website} | $(md_cell "$reason_website") |"
+            echo "| rust | ${rust} | $(md_cell "$reason_rust") |"
+            echo "| nginx | ${nginx} | $(md_cell "$reason_nginx") |"
+            echo "| e2e | ${e2e} | $(md_cell "$reason_e2e") |"
           } >> "$summary"
       - name: 日志：结果汇总
         if: always()
