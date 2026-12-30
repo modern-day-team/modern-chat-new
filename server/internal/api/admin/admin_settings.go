@@ -148,6 +148,18 @@ type siteSetting struct {
 	CallStunServers *string `json:"callStunServers"`
 	// CallQuotaMinutes 普通用户每月可用通话分钟数（默认 300）。
 	CallQuotaMinutes *int `json:"callQuotaMinutes"`
+	// CallVoiceGwUrl 语音凭据网关地址（签发 TURN 临时凭据）；留空则用环境变量。
+	CallVoiceGwUrl string `json:"callVoiceGwUrl"`
+	// CallVoiceGwSecret 网关共享密钥：只写不读（回显 hasCallVoiceGwSecret）。
+	CallVoiceGwSecret string `json:"callVoiceGwSecret,omitempty"`
+	// HasCallVoiceGwSecret 已配置网关密钥（供前端提示「留空表示不修改」）。
+	HasCallVoiceGwSecret bool `json:"hasCallVoiceGwSecret"`
+	// CallTurnUrl / CallTurnUser / CallTurnPass 静态 TURN 兜底（网关不可用时使用）。
+	CallTurnUrl  string `json:"callTurnUrl"`
+	CallTurnUser string `json:"callTurnUser"`
+	CallTurnPass string `json:"callTurnPass,omitempty"`
+	// HasCallTurnPass 已配置静态 TURN 密码（只写不读）。
+	HasCallTurnPass bool `json:"hasCallTurnPass"`
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文收发）。
 	// 同样用指针：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 	E2EEEnabled *bool `json:"e2eeEnabled"`
@@ -265,17 +277,22 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	ops := h.settings.Ops()
 	stunJoined := strings.Join(ops.CallStunServers, ",")
 	view.Site = siteSetting{
-		Name:               ops.SiteName,
-		AllowRegister:      ops.AllowRegister,
-		MaintenanceMode:    ops.MaintenanceMode,
-		MaintenanceMessage: ops.MaintenanceMessage,
-		RequireInviteCode:  ops.RequireInviteCode,
-		RequireEmailVerify: ops.RequireEmailVerify,
-		CallEnabled:        &ops.CallEnabled,
-		CallForceRelay:     &ops.CallForceRelay,
-		CallStunServers:    &stunJoined,
-		CallQuotaMinutes:   &ops.CallQuotaMinutes,
-		E2EEEnabled:        &ops.E2EEEnabled,
+		Name:                 ops.SiteName,
+		AllowRegister:        ops.AllowRegister,
+		MaintenanceMode:      ops.MaintenanceMode,
+		MaintenanceMessage:   ops.MaintenanceMessage,
+		RequireInviteCode:    ops.RequireInviteCode,
+		RequireEmailVerify:   ops.RequireEmailVerify,
+		CallEnabled:          &ops.CallEnabled,
+		CallForceRelay:       &ops.CallForceRelay,
+		CallStunServers:      &stunJoined,
+		CallQuotaMinutes:     &ops.CallQuotaMinutes,
+		CallVoiceGwUrl:       ops.CallVoiceGWURL,
+		HasCallVoiceGwSecret: ops.CallVoiceGWSecret != "",
+		CallTurnUrl:          ops.CallTurnURL,
+		CallTurnUser:         ops.CallTurnUser,
+		HasCallTurnPass:      ops.CallTurnPass != "",
+		E2EEEnabled:          &ops.E2EEEnabled,
 	}
 	view.Security = securitySetting{
 		LoginMaxAttempts: ops.LoginMaxAttempts,
@@ -582,6 +599,18 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		}
 		if s.CallQuotaMinutes != nil && *s.CallQuotaMinutes > 0 {
 			updates[store.KeySiteCallQuotaMinutes] = strconv.Itoa(*s.CallQuotaMinutes)
+		}
+		// 语音网关地址：留空表示清空（回落到环境变量）。
+		updates[store.KeySiteCallVoiceGWURL] = strings.TrimSpace(s.CallVoiceGwUrl)
+		// 密钥只写不读：留空表示「不修改」已存密钥。
+		if v := strings.TrimSpace(s.CallVoiceGwSecret); v != "" {
+			updates[store.KeySiteCallVoiceGWSecret] = v
+		}
+		// 静态 TURN 兜底：地址与账号留空表示清空；密码同样只写不读。
+		updates[store.KeySiteCallTurnURL] = strings.TrimSpace(s.CallTurnUrl)
+		updates[store.KeySiteCallTurnUser] = strings.TrimSpace(s.CallTurnUser)
+		if v := strings.TrimSpace(s.CallTurnPass); v != "" {
+			updates[store.KeySiteCallTurnPass] = v
 		}
 		// e2eeEnabled 同理：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 		if s.E2EEEnabled != nil {

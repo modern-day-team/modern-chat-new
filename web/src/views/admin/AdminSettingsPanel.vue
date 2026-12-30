@@ -40,7 +40,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   },
   redis: { addr: '', db: '0', pass: '' },
   storage: { provider: 'custom', endpoint: '', region: '', bucket: '', accessKey: '', secretKey: '', publicBase: '' },
-  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, e2eeEnabled: true },
+  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, e2eeEnabled: true },
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },
@@ -133,6 +133,8 @@ async function saveSettings() {
     settingsForm.value.smtp.sesSecretKey = ''
     settingsForm.value.redis.pass = ''
     settingsForm.value.storage.secretKey = ''
+    settingsForm.value.site.callVoiceGwSecret = ''
+    settingsForm.value.site.callTurnPass = ''
     await fetchSettings()
   } catch (e) {
     void MessagePlugin.error(te(e))
@@ -347,6 +349,59 @@ onBeforeUnmount(() => {})
           </span>
         </div>
       </label>
+      <!-- 通话服务器配置：仅开启通话时显示，关闭时收起，避免无效配置让人误填 -->
+      <template v-if="settingsForm.site.callEnabled">
+        <label class="mc-settings__field mc-settings__field--wide">
+          <span>{{ t('admin.callStunServers') }}</span>
+          <UiInput v-model="settingsForm.site.callStunServers" :placeholder="t('admin.callStunServersPlaceholder')" />
+          <span class="mc-settings__note">{{ t('admin.callStunServersHint') }}</span>
+        </label>
+        <label class="mc-settings__field">
+          <span>{{ t('admin.callForceRelay') }}</span>
+          <div class="mc-settings__switch-row">
+            <UiSwitch :value="settingsForm.site.callForceRelay" @change="(v: boolean) => (settingsForm.site.callForceRelay = v)" />
+            <span class="text-placeholder">
+              {{ settingsForm.site.callForceRelay ? t('admin.callForceRelayOn') : t('admin.callForceRelayOff') }}
+            </span>
+          </div>
+        </label>
+        <label class="mc-settings__field">
+          <span>{{ t('admin.callQuotaMinutes') }}</span>
+          <UiInputNumber v-model="settingsForm.site.callQuotaMinutes" :min="0" :max="100000" :step="30" />
+          <span class="mc-settings__note">{{ t('admin.callQuotaMinutesHint') }}</span>
+        </label>
+        <label class="mc-settings__field mc-settings__field--wide">
+          <span>{{ t('admin.callVoiceGwUrl') }}</span>
+          <UiInput v-model="settingsForm.site.callVoiceGwUrl" :placeholder="t('admin.callVoiceGwUrlPlaceholder')" />
+          <span class="mc-settings__note">{{ t('admin.callVoiceGwUrlHint') }}</span>
+        </label>
+        <label class="mc-settings__field mc-settings__field--wide">
+          <span>{{ t('admin.callVoiceGwSecret') }}</span>
+          <UiInput
+            v-model="settingsForm.site.callVoiceGwSecret"
+            type="password"
+            :placeholder="settingsForm.site.hasCallVoiceGwSecret ? t('admin.secretPlaceholder') : ''"
+          />
+          <span v-if="settingsForm.site.hasCallVoiceGwSecret" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
+        </label>
+        <label class="mc-settings__field">
+          <span>{{ t('admin.callTurnUrl') }}</span>
+          <UiInput v-model="settingsForm.site.callTurnUrl" :placeholder="t('admin.callTurnUrlPlaceholder')" />
+        </label>
+        <label class="mc-settings__field">
+          <span>{{ t('admin.callTurnUser') }}</span>
+          <UiInput v-model="settingsForm.site.callTurnUser" />
+        </label>
+        <label class="mc-settings__field">
+          <span>{{ t('admin.callTurnPass') }}</span>
+          <UiInput
+            v-model="settingsForm.site.callTurnPass"
+            type="password"
+            :placeholder="settingsForm.site.hasCallTurnPass ? t('admin.secretPlaceholder') : ''"
+          />
+          <span v-if="settingsForm.site.hasCallTurnPass" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
+        </label>
+      </template>
       <label class="mc-settings__field">
         <span>{{ t('admin.siteE2EEEnabled') }}</span>
         <div class="mc-settings__switch-row">
@@ -644,3 +699,182 @@ onBeforeUnmount(() => {})
     </UiButton>
   </div>
 </template>
+
+<style scoped>
+/* 本组件在 7dba91f 从 AdminView 拆分出来时，原先挂在父组件里的
+   .mc-ops__* / .mc-settings__* 规则随「死样式」一起被删掉：父组件的
+   scoped 样式本来就命不中子组件内部，这些类名从此没有任何定义，
+   运维统计卡片里的「文件总数 / 占用空间 / 被引用 / 孤儿」会挤成一行。
+   这里把仍然被本组件模板用到的类补齐。 */
+
+.mc-settings__field--wide {
+  grid-column: 1 / -1;
+}
+
+.mc-settings__textarea {
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.mc-settings__textarea:focus {
+  border-color: var(--td-brand-color);
+}
+
+.mc-settings__hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--td-success-color);
+}
+
+.mc-settings__note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--td-text-color-placeholder);
+}
+
+.mc-settings__loading {
+  padding: var(--mc-sp-3) 0;
+}
+
+.mc-settings__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.mc-settings__test-to {
+  width: 260px;
+}
+
+.mc-settings__save {
+  padding-top: 16px;
+}
+
+/* 运维：附件统计与备份列表 */
+.mc-ops__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.mc-ops__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+}
+
+.mc-ops__stat span {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+.mc-ops__stat b {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.mc-ops__dir {
+  margin: 10px 0 0;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.mc-ops__backups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.mc-ops__backup {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  font-size: 13px;
+}
+
+.mc-ops__backup-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 邮件模板列表 */
+.mail-template-list {
+  display: grid;
+  gap: var(--mc-sp-3);
+  margin: var(--mc-sp-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mail-template-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--mc-sp-3);
+  padding-bottom: var(--mc-sp-3);
+  border-bottom: 1px solid var(--mc-hairline);
+}
+
+.mail-template-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.mail-template-row__info {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: baseline;
+  gap: var(--mc-sp-3);
+  min-width: 0;
+}
+
+.mail-template-row__title {
+  font-size: var(--mc-fs-body);
+  color: var(--td-text-color-primary);
+}
+
+.mail-template-row__file {
+  font-family: var(--mc-font-mono);
+  font-size: var(--mc-fs-caption);
+  color: var(--mc-text-faint);
+}
+
+.mail-template-row__state {
+  font-size: var(--mc-fs-caption);
+  color: var(--mc-text-faint);
+}
+
+.mail-template-row__state.is-ok {
+  color: var(--td-success-color);
+}
+
+.mail-template-status {
+  font-size: var(--mc-fs-caption);
+  color: var(--td-text-color-secondary);
+}
+</style>

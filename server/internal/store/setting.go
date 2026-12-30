@@ -80,6 +80,14 @@ const (
 	KeySiteCallQuotaMinutes = "site.callQuotaMinutes"
 	KeySiteCallForceRelay   = "site.callForceRelay"
 	KeySiteCallStunServers  = "site.callStunServers"
+	// 语音通话中转服务器：网关地址（签发 TURN 临时凭据）+ 共享密钥。
+	// 后台配置后无需改 .env 重启；留空则回落到环境变量 VOICE_GW_URL/VOICE_GW_SECRET。
+	KeySiteCallVoiceGWURL    = "site.callVoiceGwUrl"
+	KeySiteCallVoiceGWSecret = "site.callVoiceGwSecret"
+	// TURN 兜底：网关不可用时使用的静态 TURN 地址与账号（与网关二选一）。
+	KeySiteCallTurnURL  = "site.callTurnUrl"
+	KeySiteCallTurnUser = "site.callTurnUser"
+	KeySiteCallTurnPass = "site.callTurnPass"
 	// 端到端加密全局开关：默认开启；关闭后所有会话按明文收发，
 	// 用户侧不再暴露开关，只有管理员/站长可在系统设置里控制。
 	KeyE2EEEnabled = "e2ee.enabled"
@@ -121,6 +129,8 @@ var knownKeys = map[string]bool{
 	KeySiteMaintenanceMode: true, KeySiteMaintenanceMsg: true, KeySiteRequireInviteCode: true,
 	KeySiteRequireEmailVerify: true, KeySiteCallEnabled: true,
 	KeySiteCallQuotaMinutes: true, KeySiteCallForceRelay: true, KeySiteCallStunServers: true,
+	KeySiteCallVoiceGWURL: true, KeySiteCallVoiceGWSecret: true,
+	KeySiteCallTurnURL: true, KeySiteCallTurnUser: true, KeySiteCallTurnPass: true,
 	KeyE2EEEnabled:       true,
 	KeyChatMaxMessageLen: true, KeyChatRecallMinutes: true, KeyChatMaxGroupMembers: true,
 	KeyChatBlockedWords: true,
@@ -137,6 +147,9 @@ var secretKeys = map[string]bool{
 	KeySMTPPass:         true,
 	KeyRedisPass:        true,
 	KeyStorageSecretKey: true,
+	// 语音网关共享密钥与静态 TURN 密码同为敏感凭据，落库前加密。
+	KeySiteCallVoiceGWSecret: true,
+	KeySiteCallTurnPass:      true,
 }
 
 // IsSecretKey 判断是否敏感字段。
@@ -311,6 +324,14 @@ type Ops struct {
 	CallQuotaMinutes int
 	CallForceRelay   bool
 	CallStunServers  []string
+	// CallVoiceGWURL 语音凭据网关地址（签发 TURN 临时凭据）；空则用环境变量。
+	CallVoiceGWURL string
+	// CallVoiceGWSecret 网关共享密钥（HMAC-SHA256）；空则用环境变量。
+	CallVoiceGWSecret string
+	// CallTurnURL / CallTurnUser / CallTurnPass 静态 TURN 兜底配置。
+	CallTurnURL  string
+	CallTurnUser string
+	CallTurnPass string
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文处理）
 	E2EEEnabled      bool
 	MaxMessageLength int
@@ -490,6 +511,11 @@ func OpsFrom(all map[string]string) Ops {
 			}
 		}
 	}
+	out.CallVoiceGWURL = strings.TrimSpace(all[KeySiteCallVoiceGWURL])
+	out.CallVoiceGWSecret = strings.TrimSpace(all[KeySiteCallVoiceGWSecret])
+	out.CallTurnURL = strings.TrimSpace(all[KeySiteCallTurnURL])
+	out.CallTurnUser = strings.TrimSpace(all[KeySiteCallTurnUser])
+	out.CallTurnPass = strings.TrimSpace(all[KeySiteCallTurnPass])
 	// 默认开：只有显式写 "false" 才关闭端到端加密
 	if strings.TrimSpace(all[KeyE2EEEnabled]) == "false" {
 		out.E2EEEnabled = false

@@ -23,9 +23,9 @@ export interface FrameFilterContext {
   hasPeerConnection: boolean
 }
 
-/** 是否是通话信令帧（其它帧一律忽略）。 */
+/** 是否是通话信令帧（其它帧一律忽略）。群聊群通话帧另走 GroupCallOverlay。 */
 export function isCallFrame(frame: ServerFrame): boolean {
-  return 'type' in frame && frame.type.startsWith('call.')
+  return 'type' in frame && frame.type.startsWith('call.') && !frame.type.startsWith('call.group.')
 }
 
 /**

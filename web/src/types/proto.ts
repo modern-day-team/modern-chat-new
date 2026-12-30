@@ -389,6 +389,12 @@ export type ClientFrame =
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }
   | { type: 'call.hangup'; callId: string }
+  /** 群聊语音通话（mesh）：加入/离开/离开后的成员快照由服务端广播 call.group.state */
+  | { type: 'call.group.join'; callId: string; convId: number; mediaType: 'audio' }
+  | { type: 'call.group.leave'; callId: string }
+  | { type: 'call.group.offer' | 'call.group.answer'; callId: string; toUserId: number; sdp: string }
+  | { type: 'call.group.cand'; callId: string; toUserId: number; candidate: string }
+  | { type: 'call.group.relay'; callId: string }
   /** 触发 Agent：content 会先作为调用者的普通消息落库并广播，再启动流式 run */
   | { type: 'agent.invoke'; convId: number; agentId: number; clientMsgId: string; content: string }
   /** 取消运行中的 Agent；仅触发者或群主/管理员 */
@@ -492,6 +498,17 @@ export type ServerFrame =
   | { type: 'call.rejected' | 'call.busy' | 'call.ended'; callId: string; reason?: string }
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }
+  /** 群聊语音通话：成员快照（加入/离开后服务端广播），以及成员间定向信令 */
+  | {
+      type: 'call.group.state'
+      callId: string
+      convId: number
+      mediaType: 'audio' | 'video'
+      members: Array<{ userId: number; nickname: string; avatar?: string }>
+    }
+  | { type: 'call.group.peer'; callId: string; convId: number; fromUserId: number; peerType: 'offer' | 'answer' | 'cand'; sdp?: string; candidate?: string }
+  | { type: 'call.group.relay'; callId: string }
+  | { type: 'call.group.ended'; callId: string; reason?: string }
   | { type: 'pong' }
   /** 带 clientMsgId 表示某条上行消息被拒（禁言/敏感词/拉黑等），前端据此立即定位失败的乐观消息 */
   | { type: 'error'; reason: string; clientMsgId?: string }

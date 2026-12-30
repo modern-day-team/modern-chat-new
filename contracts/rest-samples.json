@@ -13,7 +13,7 @@
   },
   "endpoints": {
     "GET /api/client/version": {
-      "version": "0.18.0",
+      "version": "0.19.0",
       "minVersion": "0.10.0",
       "upgradeRequired": false
     },
@@ -88,17 +88,17 @@
     },
     "GET /api/admin/update/check?channel=stable": {
       "upToDate": false,
-      "local": "V0.18.0",
-      "remote": "v0.18.0",
-      "remoteTag": "v0.18.0",
-      "remoteMsg": "v0.18.0",
+      "local": "V0.19.0",
+      "remote": "v0.19.0",
+      "remoteTag": "v0.19.0",
+      "remoteMsg": "v0.19.0",
       "remoteNotes": "可选更新，下载对应发行包后校验并重启。",
       "channel": "stable",
       "assets": [
         {
-          "name": "modernchat-0.18.0-linux-amd64.tar.gz",
+          "name": "modernchat-0.19.0-linux-amd64.tar.gz",
           "size": 43893012,
-          "url": "https://github.com/modern-day-team/modern-chat-new/releases/download/v0.18.0/modernchat-0.18.0-linux-amd64.tar.gz",
+          "url": "https://github.com/modern-day-team/modern-chat-new/releases/download/v0.19.0/modernchat-0.19.0-linux-amd64.tar.gz",
           "sha256": "b1e2d3c4a5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
         }
       ]
@@ -123,7 +123,7 @@
         "more": false,
         "lines": []
       },
-      "version": "V0.18.0",
+      "version": "V0.19.0",
       "commit": "e5fb7e0",
       "channel": "stable",
       "progress": {

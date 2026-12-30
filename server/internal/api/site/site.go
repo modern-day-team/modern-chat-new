@@ -162,8 +162,9 @@ func (h *SiteHandler) build() ([]byte, string, error) {
 		"maxVideoMB":         ops.MaxVideoMB,
 		// 已配置对象存储时，直传失败是否允许回落到服务器中转（后台开关，默认关）
 		"uploadRelayFallback": ops.AllowRelayFallback,
-		// 只暴露开关，TURN 凭据绝不进公开接口（需登录的 /api/call/config 才下发）
-		"call": gin.H{"enabled": ops.CallEnabled},
+		// 只暴露开关与「是否已配置语音服务器」，TURN 凭据绝不进公开接口
+		// （需登录的 /api/call/config 才下发）。configured 为假时前端不显示通话图标。
+		"call": gin.H{"enabled": ops.CallEnabled, "configured": callServerConfigured(ops, h.call)},
 		// 端到端加密全局开关：前端轮询据此同步在线会话的收发加密态
 		"e2eeEnabled": ops.E2EEEnabled,
 	})
@@ -173,6 +174,24 @@ func (h *SiteHandler) build() ([]byte, string, error) {
 	sum := sha256.Sum256(body)
 	etag := fmt.Sprintf(`"%x"`, sum[:8])
 	return body, etag, nil
+}
+
+// callServerConfigured 判断语音通话服务器是否已配置：任意一种 ICE 来源可用即视为已配置。
+// 前端只在 enabled && configured 时显示通话入口，避免「点了打不通」的空白入口。
+func callServerConfigured(ops store.Ops, call config.CallConfig) bool {
+	if len(ops.CallStunServers) > 0 || ops.CallTurnURL != "" {
+		return true
+	}
+	if ops.CallVoiceGWURL != "" && ops.CallVoiceGWSecret != "" {
+		return true
+	}
+	if call.VoiceGWURL != "" && call.VoiceGWSecret != "" {
+		return true
+	}
+	if call.TurnEnabled() {
+		return true
+	}
+	return call.STUNServer != ""
 }
 
 // CallConfig GET /api/call/config（需登录）。
@@ -204,7 +223,14 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		credential string
 	)
 
-	if h.voice != nil {
+	// 语音网关优先用后台配置的地址与密钥（站长在后台改完即生效，不必改 .env 重启）；
+	// 后台没配时回落到环境变量 VOICE_GW_URL / VOICE_GW_SECRET。
+	gwURL, gwSecret := ops.CallVoiceGWURL, ops.CallVoiceGWSecret
+	if gwURL == "" || gwSecret == "" {
+		gwURL, gwSecret = h.call.VoiceGWURL, h.call.VoiceGWSecret
+	}
+	if gwURL != "" && gwSecret != "" {
+		voice := voicegw.New(gwURL, gwSecret)
 		var u *model.User
 		if v, ok := c.Get("user"); ok {
 			if m, ok2 := v.(*model.User); ok2 {
@@ -218,7 +244,7 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		if name == "" {
 			name = fmt.Sprintf("u%d", u.ID)
 		}
-		if cred, err := h.voice.Issue(c.Request.Context(), name, u.Role, 3600); err == nil {
+		if cred, err := voice.Issue(c.Request.Context(), name, u.Role, 3600); err == nil {
 			turnIssued = true
 			turnURLs = cred.URLs
 			username = cred.Username
@@ -226,6 +252,13 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		} else {
 			slog.Warn("voicegw issue failed", "err", err.Error())
 		}
+	}
+	// 网关不可用时的兜底：后台配置的静态 TURN，其次环境变量里的静态 TURN。
+	if !turnIssued && ops.CallTurnURL != "" && ops.CallTurnUser != "" && ops.CallTurnPass != "" {
+		turnIssued = true
+		turnURLs = []string{ops.CallTurnURL}
+		username = ops.CallTurnUser
+		credential = ops.CallTurnPass
 	}
 	if !turnIssued && h.call.TurnEnabled() {
 		turnIssued = true

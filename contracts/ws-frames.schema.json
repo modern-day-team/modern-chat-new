@@ -118,6 +118,24 @@
         },
         {
           "$ref": "#/$defs/C_ping"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_join"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_leave"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_offer"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_answer"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_cand"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_relay"
         }
       ]
     },
@@ -212,6 +230,18 @@
         },
         {
           "$ref": "#/$defs/S_server_restart"
+        },
+        {
+          "$ref": "#/$defs/S_call_group_state"
+        },
+        {
+          "$ref": "#/$defs/S_call_group_peer"
+        },
+        {
+          "$ref": "#/$defs/S_call_group_relay"
+        },
+        {
+          "$ref": "#/$defs/S_call_group_ended"
         }
       ]
     },
@@ -1465,6 +1495,266 @@
       },
       "required": [
         "message"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_join": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.join"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mediaType": {
+          "enum": [
+            "audio"
+          ]
+        }
+      },
+      "required": [
+        "callId",
+        "convId",
+        "mediaType"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_leave": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.leave"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_offer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.offer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toUserId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sdp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "toUserId",
+        "sdp"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_answer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.answer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toUserId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sdp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "toUserId",
+        "sdp"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_cand": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.cand"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toUserId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "toUserId",
+        "candidate"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_relay": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.relay"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_group_state": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.state"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mediaType": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "userId": {
+                "type": "integer"
+              },
+              "nickname": {
+                "type": "string"
+              },
+              "avatar": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "userId",
+              "nickname"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "callId",
+        "convId",
+        "mediaType",
+        "members"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_group_peer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.peer"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fromUserId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "peerType": {
+          "enum": [
+            "offer",
+            "answer",
+            "cand"
+          ]
+        },
+        "sdp": {
+          "type": "string"
+        },
+        "candidate": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId",
+        "convId",
+        "fromUserId",
+        "peerType"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_group_relay": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.relay"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_group_ended": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.ended"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "callId"
       ],
       "additionalProperties": false
     }

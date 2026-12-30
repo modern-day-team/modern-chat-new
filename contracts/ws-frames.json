@@ -37,6 +37,12 @@
     "call.answer": { "type": "call.answer", "callId": "c-3f2504e0", "sdp": "v=0..." },
     "call.ice": { "type": "call.ice", "callId": "c-3f2504e0", "candidate": "candidate:1 1 udp ..." },
     "call.hangup": { "type": "call.hangup", "callId": "c-3f2504e0" },
+    "call.group.join": { "type": "call.group.join", "callId": "gc-3f2504e0", "convId": 1, "mediaType": "audio" },
+    "call.group.leave": { "type": "call.group.leave", "callId": "gc-3f2504e0" },
+    "call.group.offer": { "type": "call.group.offer", "callId": "gc-3f2504e0", "toUserId": 7, "sdp": "v=0..." },
+    "call.group.answer": { "type": "call.group.answer", "callId": "gc-3f2504e0", "toUserId": 7, "sdp": "v=0..." },
+    "call.group.cand": { "type": "call.group.cand", "callId": "gc-3f2504e0", "toUserId": 7, "candidate": "candidate:1 1 udp ..." },
+    "call.group.relay": { "type": "call.group.relay", "callId": "gc-3f2504e0" },
     "agent.invoke": { "type": "agent.invoke", "convId": 1, "agentId": 3, "clientMsgId": "3f2504e0-4f89-11d3-9a0c-0305e82c3301", "content": "@小助手 帮我总结一下今天的讨论" },
     "agent.cancel": { "type": "agent.cancel", "convId": 1, "runId": 9 },
     "agent.approve": { "type": "agent.approve", "convId": 1, "approvalId": 12, "decision": "approve" },
@@ -94,6 +100,10 @@
     "call.offer": { "type": "call.offer", "callId": "c-3f2504e0", "sdp": "v=0..." },
     "call.answer": { "type": "call.answer", "callId": "c-3f2504e0", "sdp": "v=0..." },
     "call.ice": { "type": "call.ice", "callId": "c-3f2504e0", "candidate": "candidate:1 1 udp ..." },
+    "call.group.state": { "type": "call.group.state", "callId": "gc-3f2504e0", "convId": 1, "mediaType": "audio", "members": [{ "userId": 3, "nickname": "小明", "avatar": "" }] },
+    "call.group.peer": { "type": "call.group.peer", "callId": "gc-3f2504e0", "convId": 1, "fromUserId": 7, "peerType": "offer", "sdp": "v=0..." },
+    "call.group.relay": { "type": "call.group.relay", "callId": "gc-3f2504e0" },
+    "call.group.ended": { "type": "call.group.ended", "callId": "gc-3f2504e0", "reason": "hangup" },
     "pong": { "type": "pong" },
     "error": { "type": "error", "reason": "消息包含敏感内容", "clientMsgId": "3f2504e0-4f89-11d3-9a0c-0305e82c3301" }
   }
