@@ -18,6 +18,8 @@ const WHITELIST = new Set([
   'docs/architecture/content-audit.md',
   'docs/collaboration/插件分发与开发体验.md',
 ])
+// 历史版本归档目录：仅仓库内维护，不镜像官网，免「未映射」检查（仍参与死链扫描）
+const ARCHIVE_DIRS = ['docs/changelog/']
 
 const errors = []
 const norm = (s) => s.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -78,6 +80,7 @@ for (const [src, dst] of ps1) {
 
 for (const file of walk(DOCS).filter((f) => f.endsWith('.md'))) {
   const rel = relative(ROOT, file).replace(/\\/g, '/')
+  if (ARCHIVE_DIRS.some((dir) => rel.startsWith(dir))) continue
   if (!ps1.has(rel) && !WHITELIST.has(rel)) errors.push(`文档未映射到官网：${rel}`)
 }
 
@@ -92,6 +95,8 @@ const checked = new Set()
 const scan = [join(ROOT, 'README.md'), join(ROOT, 'CHANGELOG.md'), ...walk(DOCS)]
 for (const file of scan) {
   if (!file.endsWith('.md') || !existsSync(file)) continue
+  // 历史归档是定版快照：其中的引用按当时口径保留，不做死链检查
+  if (ARCHIVE_DIRS.some((dir) => relative(ROOT, file).replace(/\\/g, '/').startsWith(dir))) continue
   const text = readFileSync(file, 'utf8')
   for (const m of text.matchAll(linkRe)) {
     const target = m[0].split('#')[0]
