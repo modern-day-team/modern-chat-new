@@ -16,6 +16,11 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Cancellation reaches presign / confirm**: `requestPresign` / `confirmUpload` accept an `AbortSignal`; cancelling an upload card aborts in-flight presign and confirm requests and propagates `AbortError` instead of swallowing it as "direct upload failed"
 - **Unified HTTP exit**: presign / confirm now go through `rawFetch` (device headers, 15s timeout, 401 clears login state and redirects); a 401 during direct upload propagates instead of being masked as a direct-upload failure that falls back to relay
 
+**Kernel concurrency and hot-path hardening** — concurrent 401s clean up and redirect only once, an explicit WS disconnect is no longer re-armed by reconnect, and the upload card no longer re-renders on every progress event
+- **Single-flight 401**: `request()` / `rawFetch()` share `handleUnauthorized()`; multiple concurrent 401s from the same expired session clear the token, invoke the auth-store callback and redirect only once; a newly written token resets the flag so the next expired session is handled again
+- **WS reconnect race**: if the handshake-failure threshold callback calls `disconnect()` synchronously (probe confirms the session was kicked), `onclose` no longer schedules a reconnect; both the `scheduleReconnect()` entry and its timer callback check `closedByUser`
+- **Upload progress throttling**: progress events are deduplicated by integer percent, so reactive `loaded` / `percent` are not rewritten within the same percent (the initial `loaded=0` is exempt) and late events outside the uploading state are ignored; upload card re-renders drop to at most once per 1%
+
 ### Changed
 
 **Kernel layering cleanup: the upload layer no longer depends on app-layer modules** — `core/network/upload` stops statically importing stores / composables / i18n, removing the `http ↔ upload` circular dependency

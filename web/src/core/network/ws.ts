@@ -145,7 +145,8 @@ export class WsChannel {
             this.opts.onHandshakeFailThreshold()
           }
         }
-        this.scheduleReconnect()
+        // 阈值回调可能同步调用 disconnect()（探测确认被踢 / 登录失效）：主动断开后不得再排重连
+        if (!this.closedByUser) this.scheduleReconnect()
       }
       this.opts.onClose({ opened, userClosed: this.closedByUser })
     }
@@ -242,7 +243,7 @@ export class WsChannel {
   }
 
   private scheduleReconnect() {
-    if (this.reconnectTimer) return
+    if (this.closedByUser || this.reconnectTimer) return
     // full jitter：在 [0, delay] 内均匀取一个等待时间，而不是所有客户端都按
     // 1s→2s→4s 的固定节拍重连。发布重启 / 网络恢复时大量连接会同时断开，
     // 固定退避会把它们再次对齐到同一瞬间打向服务端，形成重连惊群。
@@ -251,7 +252,7 @@ export class WsChannel {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY)
-      if (this.opts.canConnect()) this.connect()
+      if (!this.closedByUser && this.opts.canConnect()) this.connect()
     }, delay)
   }
 }

@@ -55,8 +55,14 @@ export function runTrackedUpload<T>(input: TrackedUploadInput): Promise<T> {
   uploadTasks.push(task)
 
   const applyProgress = (loaded: number, total: number) => {
+    const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100
+    // 非上传态（已取消 / 已完成）的迟到事件直接忽略
+    if (task.status !== 'uploading') return
+    // 进度事件约每 50ms 一次：同一百分比内只保留首次写入（首次 loaded=0 例外，得先把已传字节显示出来），
+    // 避免反复改 reactive 字段触发上传卡片无意义重渲
+    if (task.loaded !== 0 && percent === task.percent) return
     task.loaded = loaded
-    task.percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 100
+    task.percent = percent
   }
 
   let cancelRequested = false

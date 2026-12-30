@@ -296,3 +296,51 @@ describe('调用方取消（AbortSignal）', () => {
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
   })
 })
+
+// ---- 401 单飞 ----
+
+describe('401 并发单飞', () => {
+  it('并发 401 只清理登录态、只回调一次、只跳转一次，各请求仍各自抛 ApiError(401)', async () => {
+    setToken('expired-tok')
+    const unauthorized = vi.fn(() => {})
+    onUnauthorized(unauthorized)
+    const loc = stubLocation('/app/chat')
+    let hrefWrites = 0
+    let href = loc.href
+    Object.defineProperty(loc, 'href', {
+      get: () => href,
+      set: (value: string) => {
+        hrefWrites += 1
+        href = value
+      },
+      configurable: true,
+    })
+    mockFetch(() => new Response(JSON.stringify({ error: '登录已失效' }), { status: 401 }))
+
+    const settled = await Promise.allSettled([
+      http.get('/me'),
+      http.get('/conversations'),
+      rawFetch('/api/site'),
+    ])
+    expect(settled.every(result => result.status === 'rejected')).toBe(true)
+    for (const result of settled) {
+      if (result.status === 'rejected') expect(result.reason).toMatchObject({ status: 401 })
+    }
+    expect(unauthorized).toHaveBeenCalledTimes(1)
+    expect(hrefWrites).toBe(1)
+    expect(getToken()).toBe('')
+  })
+
+  it('重新登录写入新 token 后，下一次 401 会再次触发清理与跳转', async () => {
+    // 上一个用例已把单飞标记置位；写入新会话的 token 应复位
+    setToken('session-2')
+    const unauthorized = vi.fn(() => {})
+    onUnauthorized(unauthorized)
+    stubLocation('/app/chat')
+    mockFetch(() => new Response(JSON.stringify({ error: '登录已失效' }), { status: 401 }))
+
+    await expect(http.get('/me')).rejects.toMatchObject({ status: 401 })
+    expect(unauthorized).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBe('')
+  })
+})

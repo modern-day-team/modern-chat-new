@@ -152,6 +152,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - **网络层统一出口**：REST 走 `core/network/http` 的 `http()`（Bearer 注入、错误归一化、401 清 token）；
   非 JSON 响应走同文件的 `rawFetch()`（同一套鉴权 / 超时 / 401 / 取消语义）。调用方传入的
   `AbortSignal` 透传到底层请求：预取消不发请求、进行中取消原样抛 `AbortError`（不归一成超时 `ApiError`）。
+  并发 401 走单飞：同一失效会话只清理一次登录态、只回调一次 auth store、只跳转一次，写入新 token 时复位。
   端点一律登记在 `core/network/endpoints` 用例清单里（typed，即业务可用例）；WS 传输
   （连接/心跳/退避重连/握手统计）在 `core/network/ws` 的 `WsChannel`，不含业务。
   业务侧的 WS 状态机（在线集合、断线横幅、kicked 下线、会话探测）在 `stores/ws.ts`，
@@ -214,7 +215,8 @@ components/declarative    插件声明式 UI 渲染器（内核）
   立即补一帧 ping 并重置超时（后台标签页定时器被浏览器节流，否则会把活连接误判成僵死）
 - **握手超时**：`CONNECTING` 超过 10s 主动关闭并进入重连（代理静默丢包时不会永久卡在连接中）
 - **重连**：指数退避（1s 起，上限 30s）+ full jitter（在 `[0, delay]` 内随机取等待，避免发布重启 /
-  网络恢复时客户端同时重连形成惊群）；`closedByUser` 区分"主动断开"（登出）与"意外断开"
+  网络恢复时客户端同时重连形成惊群）；`closedByUser` 区分"主动断开"（登出）与"意外断开"；
+  握手失败阈值回调里若同步主动断开（探测判定被踢），`onclose` 不再排定重连，`scheduleReconnect` 入口与定时器回调都检查 `closedByUser`
 - **快速恢复**：`online` 事件与回到前台时，连接已断开就**立即重连**（跳过退避计时器剩余等待），
   连接还在就补一帧 ping 探活。`visibilitychange` / `online` 监听在 `connect()` 挂载、主动
   `disconnect()` 摘除——自动重连周期内保持挂载，否则网络恢复事件收不到
@@ -284,6 +286,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 断线补拉 | 仍按游标串行取最多 10 页，但先收集、最后只 `mergeServerPage` 一次，避免每页排序、索引重建和 Vue 更新 | 10 页 / 1000 条、300 轮合并基准 **1207.6 → 184.3 ms（-84.7%）**；顺序、去重、`hasMore`、裁剪语义不变 |
 | 图片 | 头像加 `loading="lazy" + decoding="async"`（100 个会话原本同时发 100 个请求）；消息图片**不能** lazy（与 DynamicScroller 测量冲突，见 §8.2） | 已处理 |
 | 本地缓存 | 语音时长 / 波形等派生小数据共用 `core/storage/boundedCache`：按 `storageKey` 缓存已解析 map，读取只比对 localStorage 原始串（其它标签页写入自动失效），写入在浅拷贝上修改；`idb.ts` 打开失败不缓存失败结果 | 同一条语音重复读不再 parse 整张最多 200 条的 JSON；`setItem` 失败不污染内存镜像 |
+| 上传进度 | 进度事件按整数百分比去重：同一百分比内不重复写 reactive 的 `loaded` / `percent`（首次 `loaded=0` 例外），非上传态迟到事件忽略 | 上传卡片重渲降到最多每 1% 一次，不再每个进度事件各重渲一次 |
 | E2EE 解密 | 密文信封经 `parseEnvelope` 只 base64url 解码一次（keyId 读取与候选密钥轮试复用同一份 nonce / 密文视图，`envelopeKeyId` 仅解码首 8 字符）；候选密钥列表按 `(convId, keyId)` 缓存并在密钥变更时失效；取钥在 16 路解密并发槽位外完成，旧 CK 回退已挂载时不重复 ECDH | 长密文不再为 4 字节 keyId 解码整条正文；首次打开大量密文会话时取钥不占满槽位阻塞实时消息 |
 | 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive`；`WsChannel` 的 `visibilitychange` 随连接挂载 / 摘除 | 已处理 |
 | 动画 | 只改 `transform` / `opacity`（网格动效用 `background-position`），不触发重排 | 统一在 `main.css` 关键帧 |
