@@ -6,6 +6,7 @@ import DOMPurify from 'dompurify'
 
 import UiIcon from '@/components/UiIcon.vue'
 import { currentLang } from '@/i18n'
+import { BRANCH, REPO } from '@/links'
 
 // 文档页样式随路由分包加载
 import '@/styles/docs.css'
@@ -532,7 +533,7 @@ async function loadDoc() {
 }
 
 async function renderMd(md: string, fallbackNote: boolean): Promise<{ html: string; toc: TocItem[] }> {
-  // 大文档（changelog ~98KB）解析是长任务：先让出主线程，再按需加载解析器。
+  // 大文档（运维手册、接口规格等）解析是长任务：先让出主线程，再按需加载解析器。
   await whenIdle()
   const marked = await loadMarked()
   // 文档自身的 h1 与页面标题重复，去掉首个 h1（正文从 h2 开始层级也正确）
@@ -542,10 +543,14 @@ async function renderMd(md: string, fallbackNote: boolean): Promise<{ html: stri
     .replace(/<table>/g, '<div class="md-table"><table>')
     .replace(/<\/table>/g, '</table></div>')
   // 仓库内 md 链接改写为站内路由（点击由 onBodyClick 走前端路由）。
-  // 未收录的文档不改写：留在原地可看出是外部/相对链接，而不是静默跳回「项目总览」。
+  // 未收录但位于仓库 docs/ 下的文档（如历史版本归档 docs/changelog/）：改链到 GitHub 原文，避免站内死链。
+  // 其余未收录链接保持原样：能看出是外部/相对链接，而不是静默跳回「项目总览」。
   const rewritten = body.replace(/href="([^"]+\.md)(#[^"]*)?"/g, (_m, file: string, hash = '') => {
     const mapped = resolveDocLink(file)
-    return mapped ? `href="/docs/${mapped}${hash ?? ''}"` : `href="${file}${hash ?? ''}"`
+    if (mapped) return `href="/docs/${mapped}${hash ?? ''}"`
+    const repoPath = decodeDocPath(file.replace(/^(?:\.{1,2}\/|\/)+/, '').split('#')[0])
+    if (/^docs\/.+\.md$/.test(repoPath)) return `href="${REPO}/blob/${BRANCH}/${repoPath}${hash ?? ''}"`
+    return `href="${file}${hash ?? ''}"`
   })
   // 净化：marked 不净化输出 HTML，用 DOMPurify 去除 <script>、javascript: 链接、
   // 事件处理器等危险内容，防止文档被篡改后的存储型 XSS

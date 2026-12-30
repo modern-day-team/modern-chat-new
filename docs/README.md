@@ -72,6 +72,12 @@
 |---|---|
 | [法律文本说明](legal/README.md) | 协议正文真源在 `web/src/content/legal.ts` |
 
+### `changelog/` 历史版本归档
+
+| 文档 | 权威范围 |
+|---|---|
+| [更新日志详细记录](changelog/README.md) | 已发布版本的完整变更记录（从 `CHANGELOG.md` 归档；仅仓库内维护，不镜像官网） |
+
 ## 维护规则
 
 1. **先改真源**：接口变更先改 `backend/后端需求规格.md`，再改 `API文档.md` 与 `contracts/`。
