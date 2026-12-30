@@ -230,19 +230,18 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | POST `/api/admin/storage/gc` | `{dryRun?:boolean}` | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}`；`BackupFile = {name,size,createdAt}` |
 | POST `/api/admin/backups` | — | `{ok:true,file}`；依赖 `mysqldump`（`MYSQLDUMP_PATH`） |
-| GET `/api/admin/update/status` | — | `{available,busy,phase,lines,error?,version,commit,mode?,repo?,progress?,auto}`；前端轮询；`repo` = Release 托管仓库（发行版模式展示用）；`progress` = 下载进度 `{percent,phase,bytes,total}`；`auto` = 自动更新运行态（见下方实体形状）；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,assets?}`；普通管理员可调用（只读诊断）；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
-| POST `/api/admin/update-jobs` | `{mode?: "release"\|"source"}` | `{started:true}`；创建更新任务（规范端点）；**仅站长可调用**；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；写审计 `web_update` |
+| GET `/api/admin/update/status` | — | `{available,busy,phase,log,error?,version,commit,channel,repo?,progress,auto,deploy,settings,github,boot}`；前端轮询；`channel` = 更新通道 `stable`（稳定版）/ `beta`（尝鲜版预发行版）；`repo` = Release 托管仓库；`progress` = 下载进度 `{percent,phase,bytes,total}`；`auto` = 自动更新运行态（见下方实体形状）；`log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存） |
+| GET `/api/admin/update/check?channel=stable\|beta` | — | `{upToDate,local,remote,remoteTag,remoteMsg,remoteNotes?,channel,prerelease?,assets?}`；普通管理员可调用（只读诊断）；`channel` 省略或非法时按站长持久化的更新通道（`DATA_DIR/logs/update-channel`）比较；稳定版查 GitHub `/releases/latest`，尝鲜版在 Release 列表中取版本号最高者（预发行版优先于同主体正式版）；`remoteNotes` = Release 说明纯文本（服务端截断 8 KB）；`assets` = Release 资产清单 `[{name,size,url,sha256?}]` |
+| POST `/api/admin/update-jobs` | `{channel?: "stable"\|"beta"}` | `{started:true}`；创建更新任务（规范端点）；**仅站长可调用**；仅 systemd 部署；`WEB_UPDATE=false` 时不可用；缺省用当前通道；写审计 `web_update` |
 | POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
-| GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50；源码模式下 `fromSha` 取「已构建 commit 记录」（`DATA_DIR/logs/update-built-sha`），`toSha` 记录本次实际构建出的目标 commit（源码更新改为一次性工作区后安装目录不再 `git pull`，其 HEAD 长期停在旧位置，故不以安装目录 HEAD 作为版本依据）；进程自重启后加载索引时把遗留的 `restarting` 结算为 `success`，避免任务永远停在「重启中」 |
+| GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50；`mode` 记录本次更新使用的通道（`stable` / `beta`）；进程自重启后加载索引时把遗留的 `restarting` 结算为 `success`，避免任务永远停在「重启中」 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |
-| PUT `/api/admin/update/watch` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码（规范端点） |
-| DELETE `/api/admin/update/watch` | — | `{enabled:false}`；仅站长可关闭实时源码更新（规范端点） |
-| PATCH `/api/admin/update-settings` | `{"mode":"release"\|"source"}` | `{mode}`；切换更新方式偏好并落盘（规范端点）；非法 400；实时源码更新开启时 409；审计 `web_update_mode` |
-| PUT `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长且须校验当前管理员登录密码（规范端点）；`WEB_UPDATE=false` 400；实时源码更新开启时 409；当前方式不可用 400；审计 `web_update_auto` |
+| PUT `/api/admin/update/channel` | `{"channel":"stable"\|"beta"}` | `{channel}`；切换更新通道偏好并落盘到 `DATA_DIR/logs/update-channel`（规范端点）；仅站长；非法 400；切换后自动更新按新通道重新评估；审计 `web_update_channel` |
+| PATCH `/api/admin/update-settings` | `{"channel":"stable"\|"beta"}`（兼容旧 `{"mode":"release"}` → `stable`） | `{channel}`；更新通道偏好的兼容端点（deprecated）；审计 `web_update_channel` |
+| PUT `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长且须校验当前管理员登录密码（规范端点）；`WEB_UPDATE=false` 400；当前部署不可用 400；审计 `web_update_auto` |
 | DELETE `/api/admin/update/auto` | — | `{enabled:false}`；仅站长；降低权限方向无需密码（规范端点） |
-| POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
+| POST `/api/admin/update/mode` / `auto/enable` / `auto/disable` | 同旧契约（`mode` 入参改为 `channel`） | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/outbox/failed?limit=20` | 站长 / 管理员 | `MessageOutbox[]`：超过重试上限（10 次）被转入 `failed` 的死信投递事件，按 id 倒序，`limit` 默认 20、上限 200。字段 `{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`；不含 `recipients_json` / `plugin_payload`（避免泄露成员快照与插件数据） |
 | POST `/api/admin/outbox/:id/replay` | 站长 / 管理员 | `{ok:true,replayed:true}`；仅 `failed` 行可重放：清零 attempts、清空 last_error、`next_attempt_at=now` 回到 `pending`，下一轮 worker 重新投递（至少一次语义，前端按 message id / clientMsgId 幂等）。非 failed 行或不存在返回 `{ok:false,replayed:false}`；写审计 `outbox_replay` |
 | GET `/api/health` | 免鉴权 | `{"status":"ok"}`（Nginx/容器探活；等价于 `livez`，保留兼容） |
@@ -391,8 +390,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | 仅自己删除 | 写 `message_deletions`，只影响本人查询 / 分页 / 收藏；未读且未读到时 unread-1 |
 | 群邀请链接 | token = crypto/rand 16 字节 hex（32 位）；有效期 0–30 天（0=永久）；过期 / 撤销即 404 |
 | Web Push | 未配置 VAPID 时 `enabled=false`、所有推送静默跳过；端点 410/404 时删除订阅 |
-| 在线更新 | 仅 `role=admin`；`WEB_UPDATE=false` 整体关闭；命令与 URL 固定，不接受用户输入；每次触发写审计 `web_update` |
-| 自动更新 | `AUTO_UPDATE=true`（**默认关闭** `false`）+ 发行版 + systemd 才生效；每 `AUTO_UPDATE_INTERVAL` 分钟（默认 30、下限 5）查 Release，发现新 tag 复用 `Updater.Start()`；启动后等一个间隔才首查，`busy` 时跳过本轮；站长可在后台「在线更新」页签凭当前登录密码启停（规范端点 `PUT /api/admin/update/auto` 需校验密码、`DELETE /api/admin/update/auto` 无需；旧 `POST /api/admin/update/auto/enable`、`/auto/disable` 保留兼容），偏好持久化到 `DATA_DIR/logs/update-auto`，重启后仍生效；每次触发写审计 `auto_update`（`admin_id=0`，`ip=system`）。状态随 `update/status.auto` 返回：`{enabled,available,mode?,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
+| 在线更新 | 仅 `role=admin`；`WEB_UPDATE=false` 整体关闭；统一从 GitHub Release 拉取发行版（稳定版 / 尝鲜版预发行版），命令与 URL 固定，不接受用户输入；每次触发写审计 `web_update`，切换通道写 `web_update_channel` |
+| 自动更新 | `AUTO_UPDATE=true`（**默认关闭** `false`）+ systemd 托管才生效；每 `AUTO_UPDATE_INTERVAL` 分钟（默认 30、下限 5）按当前更新通道查 GitHub Release，发现新版本复用 `Updater.Start()`；启动后等一个间隔才首查，`busy` 时跳过本轮；站长可在后台「在线更新」页签凭当前登录密码启停（规范端点 `PUT /api/admin/update/auto` 需校验密码、`DELETE /api/admin/update/auto` 无需；旧 `POST /api/admin/update/auto/enable`、`/auto/disable` 保留兼容），偏好持久化到 `DATA_DIR/logs/update-auto`，通道偏好持久化到 `DATA_DIR/logs/update-channel`，重启后仍生效；每次触发写审计 `auto_update`（`admin_id=0`，`ip=system`）。状态随 `update/status.auto` 返回：`{enabled,available,channel?,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
 | client_msg_id | UUID（≤36），索引 `(conversation_id, client_msg_id)` 唯一 |
 | messages 索引 | `conversation_id`（游标分页）、`(conversation_id, client_msg_id)` 唯一、`sender_id`（后台按发送者统计，迁移 `0021`）；`content` 在迁移 `0023` 扩为 `TEXT`，支持后台最高 5000 字符 |
 | Agent name | 1–30 字符，trim 后非空；同一 `owner_id` 下唯一（`uk_agents_owner_name`） |
@@ -520,11 +519,11 @@ BACKUP_INTERVAL_HOURS=0     # 0=关闭定时备份
 BACKUP_RETAIN=7
 MYSQLDUMP_PATH=mysqldump
 WEB_UPDATE=true             # 站长后台在线更新开关
-AUTO_UPDATE=false           # 自动更新开关（默认关；仅发行版+systemd 生效，站长可在后台启停）
+AUTO_UPDATE=false           # 自动更新开关（默认关；仅 systemd 部署生效，跟随更新通道，站长可在后台启停）
 AUTO_UPDATE_INTERVAL=30     # 检查间隔分钟（下限 5）
-RELEASE_API_URL=            # 发行版模式：GitHub Release 更新源（install.sh 写入）；
-RELEASE_DL_URL=             # 都为空时按 RELEASE_REPO_GITHUB（或默认官方仓库）派生，
-                            # 安装目录有 .git 仍走源码模式
+RELEASE_API_URL=            # 发行版更新源：GitHub Release 最新正式版 API（install.sh 写入）；
+RELEASE_DL_URL=             # 都为空时按 RELEASE_REPO_GITHUB（或默认官方仓库）派生
+                            # 更新通道由后台「在线更新」切换并落盘 DATA_DIR/logs/update-channel
 RELEASE_REPO_GITHUB=        # Release 托管仓库（owner/repo，可选）
 GITHUB_TOKEN=               # GitHub API 令牌（可选，防匿名 60 次/小时限流）
 VAPID_PUBLIC_KEY= VAPID_PRIVATE_KEY= VAPID_SUBJECT=mailto:admin@localhost

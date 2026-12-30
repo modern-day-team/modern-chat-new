@@ -1130,6 +1130,14 @@ export default {
     globalNormal: '正常',
     // 在线更新
     tabUpdates: '在线更新',
+    updateChannel: '更新通道',
+    updateChannelStable: '稳定版（最新正式发行版）',
+    updateChannelBeta: '尝鲜版（预发行版）',
+    updateChannelHint:
+      '更新统一从 GitHub Release 下载预编译发行版并替换产物后重启：稳定版取最新正式 Release，尝鲜版取最新预发行版（Prerelease）。手动检查、立即更新与自动更新都会跟随所选通道。',
+    autoUpdateEnableTitle: '启用自动更新',
+    autoUpdateEnableHint:
+      '自动更新会按当前更新通道定时检查 GitHub Release，发现新版本后自动下载、校验并重启服务。请输入当前登录密码确认：',
     updateModeRelease: '二进制更新（下载发行版，无需编译）',
     updateModeSource: '源码更新（服务器本机编译）',
     updateModeHint:
@@ -1137,15 +1145,16 @@ export default {
     updateWatchExclusiveHint:
       '已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。',
     updateHint:
-      '从代码仓库拉取最新版本并在本机编译，随后自动重启服务。源码部署与普通二进制部署均可使用：首次开启实时源码更新会引导完成一键部署。',
+      '从 GitHub Release 下载最新发行版（稳定版或尝鲜版预发行版），校验后替换产物并自动重启服务；Docker 部署不支持。',
     updateUnavailable: '当前为 Docker 部署，不支持在线更新。',
     updateCurrent: '当前版本',
     updatePhase: '任务状态',
     updateError: '最近错误',
-    updateMode: '更新方式',
+    updateMode: '更新通道',
     updateSource: '更新源',
     updateNotes: '更新说明',
     updatePhase_idle: '空闲',
+    updatePhase_checking: '检查更新',
     updatePhase_pulling: '拉取代码',
     updatePhase_building: '编译中',
     updatePhase_swapping: '切换产物',
@@ -1203,13 +1212,13 @@ export default {
     updateWatchEnabled: '已启用实时源码更新，将自动检查新提交',
     updateWatchDisabled: '已关闭实时源码更新',
     updateDeployLabel: '部署方式',
-    updateDeploySource: '源码部署',
+    updateDeploySource: 'systemd 托管部署',
     updateDeployBinary: '二进制部署',
     updateDeployDocker: 'Docker 部署',
     updateDeployNone: '未知',
     updateBootTitle: '开机自启',
     updateBootDesc:
-      '系统启动时自动拉起服务（systemd enable），仅源码部署与二进制安装可用，更新不会改变该设置',
+      '系统启动时自动拉起服务（systemd enable），仅 systemd 托管部署可用，更新不会改变该设置',
     updateBootConfirmTitle: '开机自启',
     updateBootConfirm: '确认开启开机自启？系统重启后会自动启动服务。',
     updateBootDisableConfirm: '确认关闭开机自启？系统重启后服务不会自动启动。',
@@ -1276,7 +1285,7 @@ export default {
     updateJobsEmpty: '暂无任务记录',
     updateJobManual: '手动',
     updateJobAuto: '自动',
-    updateRestarting: '编译完成，正在替换产物并重启服务，页面会自动重连…',
+    updateRestarting: '新版本已安装，正在重启服务，页面会自动重连…',
     updateRestartSkipped:
       '新版本已安装，但当前部署方式无法自动重启，请手动重启服务后新版本才会生效。',
     updateBuildingHint:
@@ -1286,10 +1295,10 @@ export default {
     updateRemoteVersion: '最新版本',
     updateRemoteMsg: '最新提交',
     updateStart: '立即更新',
-    updateStartHint: '更新期间服务短暂重启，在线用户会自动重连；消息不会丢失。构建约需 1-5 分钟。',
+    updateStartHint: '更新期间服务短暂重启，在线用户会自动重连；消息不会丢失。',
     updateConfirmTitle: '确认在线更新',
     updateConfirmBody:
-      '将从代码仓库拉取最新版本并在本机编译后自动重启服务。过程约 1-5 分钟，期间消息收发短暂中断。确定继续吗？',
+      '将下载「{channel}」通道的最新发行版，校验后替换产物并自动重启服务；期间消息收发会短暂中断。确定继续吗？',
     updateStarted: '更新任务已启动',
     updateUpToDate: '已是最新版本',
     retry: '重试',

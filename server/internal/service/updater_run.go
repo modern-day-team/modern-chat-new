@@ -14,22 +14,19 @@ import (
 )
 
 // Start 启动后台更新任务（手动触发）。返回 false 表示已在进行中或方式不可用。
-// mode 取 "release"（二进制更新）或 "source"（源码更新），为空时按生效方式。
-func (u *Updater) Start(mode string) bool { return u.startUpdate(mode, "manual") }
+// channel 取 "stable"（稳定版）或 "beta"（尝鲜版），为空时按站长保存的通道。
+func (u *Updater) Start(channel string) bool { return u.startUpdate(channel, "manual") }
 
-// StartAuto 自动调度触发（SourceWatcher / 自动更新），历史记录标记为 auto。
-func (u *Updater) StartAuto(mode string) bool { return u.startUpdate(mode, "auto") }
+// StartAuto 自动调度触发（AutoScheduler），历史记录标记为 auto。
+func (u *Updater) StartAuto(channel string) bool { return u.startUpdate(channel, "auto") }
 
-func (u *Updater) startUpdate(mode, trigger string) bool {
+func (u *Updater) startUpdate(channel, trigger string) bool {
 	if !u.rootDirOK() {
 		return false
 	}
-	// Mode() 内部持 u.mu，必须在锁定前求值，否则自锁
-	if mode != "release" && mode != "source" {
-		mode = u.Mode()
-	}
-	if !u.ModeAvailable(mode) {
-		return false
+	channel = strings.ToLower(strings.TrimSpace(channel))
+	if channel != ChannelStable && channel != ChannelBeta {
+		channel = u.Channel()
 	}
 	u.mu.Lock()
 	if u.busy {
@@ -37,24 +34,18 @@ func (u *Updater) startUpdate(mode, trigger string) bool {
 		return false
 	}
 	u.busy = true
-	u.mode = mode
-	u.phase = "pulling"
+	u.phase = "checking"
 	u.errMsg = ""
 	u.lines = nil
 	u.mu.Unlock()
-	u.beginJob(trigger, mode)
-
-	if mode == "release" {
-		go u.runReleaseUpdate()
-	} else {
-		go u.runSourceUpdate()
-	}
+	u.beginJob(trigger, channel)
+	go u.runReleaseUpdate(channel)
 	return true
 }
 
-// ==================== 发行版模式 ====================
-
-func (u *Updater) runReleaseUpdate() {
+// runReleaseUpdate 发行版更新主流程：查询通道对应的 Release → 下载 → sha256
+// 校验 → 解压路径校验 → 原子替换 → 重启。
+func (u *Updater) runReleaseUpdate(channel string) {
 	defer u.finishJob()
 	defer func() {
 		u.mu.Lock()
@@ -65,15 +56,16 @@ func (u *Updater) runReleaseUpdate() {
 		u.mu.Unlock()
 	}()
 
-	u.log("==> 查询最新 Release")
-	info, err := u.latestRelease()
+	u.log("==> 更新通道：%s", ChannelLabel(channel))
+	u.log("%s", "==> 查询最新 Release")
+	info, err := u.latestReleaseForChannel(channel)
 	if err != nil {
 		u.fail("%v", err)
 		return
 	}
 	tag := info.TagName
-	if tag == "" || compareVersion(tag, version.Current().Version) <= 0 {
-		u.fail("已是最新版本（%s），无需更新", tag)
+	if tag == "" || !isNewerRelease(channel, tag, version.Current().Version) {
+		u.fail("已是当前通道最新版本（%s），无需更新", tag)
 		return
 	}
 
@@ -177,60 +169,3 @@ func (u *Updater) runReleaseUpdate() {
 		}
 	}()
 }
-
-func (u *Updater) runSourceUpdate() {
-	defer u.finishJob()
-	defer func() {
-		u.mu.Lock()
-		if u.phase != "restarting" && u.phase != "failed" {
-			u.phase = "done"
-			u.busy = false
-		}
-		u.mu.Unlock()
-	}()
-
-	srcDir := u.SourceDir()
-	if srcDir == "" {
-		u.fail("未配置源码目录")
-		return
-	}
-
-	// 1) 源码更新：每次在一次性工作区重新克隆 main，避免在安装目录的源码仓库里
-	//    git fetch/reset 受到目录权限、遗留 .git 或脏工作区影响。
-	u.log("%s", "==> 拉取源码更新（git clone main 到临时工作区）")
-	u.mu.Lock()
-	u.phase = "checking"
-	u.mu.Unlock()
-	work, err := u.newSourceWorkspace()
-	if err != nil {
-		u.fail("%v", err)
-		return
-	}
-	defer u.cleanupSourceWorkspace(work)
-	srcDir = filepath.Join(work, "src")
-
-	// 2) 安装产物（只在变更范围内构建）。
-	backendChanged, err := u.buildSource(srcDir, false)
-	if err != nil {
-		u.fail("%v", err)
-		return
-	}
-
-	// 3) 后端变更才重启实例。
-	if !backendChanged {
-		u.log("%s", "==> 仅前端变更，静态资源已切换，无需重启后端进程")
-		return
-	}
-	u.mu.Lock()
-	u.phase = "restarting"
-	u.mu.Unlock()
-	u.log("%s", "==> 重启实例（优雅停机，客户端自动重连）")
-	go func() {
-		time.Sleep(1500 * time.Millisecond) // 给 HTTP 响应送达留时间
-		if !u.restartInstance() {
-			u.markRestartSkipped()
-		}
-	}()
-}
-
-// ==================== 公共工具 ====================

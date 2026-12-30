@@ -82,13 +82,6 @@ func (s *AutoScheduler) wantEnabled() bool {
 	return def
 }
 
-// pinnedMode 本次调度固定的更新方式（Start 时写入）。
-func (s *AutoScheduler) pinnedMode() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.mode
-}
-
 // SetEnabled 站长在后台启停自动更新（持久化，重启后仍生效）。
 // 返回是否已运行，以及未运行时面向运维的原因。
 func (s *AutoScheduler) SetEnabled(on bool) (bool, string) {
@@ -109,8 +102,8 @@ func (s *AutoScheduler) SetEnabled(on bool) (bool, string) {
 	return false, s.State().SkipReason
 }
 
-// Reapply 更新方式切换后重新评估调度：保持站长「已开启」的意图，
-// 只按新方式重新判定能否运行（例如切到源码方式时转为跳过并给出提示）。
+// Reapply 更新通道切换后重新评估调度：保持站长「已开启」的意图，
+// 按新通道重新启动定时检查。
 func (s *AutoScheduler) Reapply() {
 	if !s.wantEnabled() {
 		return

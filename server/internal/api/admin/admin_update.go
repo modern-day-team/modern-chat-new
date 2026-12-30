@@ -23,13 +23,12 @@ type AdminUpdateHandler struct {
 	updater *service.Updater
 	audits  *store.AuditStore
 	auto    *service.AutoScheduler
-	watch   *service.SourceWatcher
 	users   *store.UserStore
 	cfg     config.Config
 }
 
-func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, watch *service.SourceWatcher, users *store.UserStore, cfg config.Config) *AdminUpdateHandler {
-	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, watch: watch, users: users, cfg: cfg}
+func NewAdminUpdateHandler(updater *service.Updater, audits *store.AuditStore, auto *service.AutoScheduler, users *store.UserStore, cfg config.Config) *AdminUpdateHandler {
+	return &AdminUpdateHandler{updater: updater, audits: audits, auto: auto, users: users, cfg: cfg}
 }
 
 // audit 记录更新操作（写失败不影响主流程）。
@@ -53,24 +52,7 @@ func (h *AdminUpdateHandler) audit(c *gin.Context, action, detail string) {
 // ensureAvailable 部署方式不支持时统一 400。
 func (h *AdminUpdateHandler) ensureAvailable(c *gin.Context) bool {
 	if h.updater == nil || !h.updater.Available() {
-		httpx.Fail(c, http.StatusBadRequest, "当前部署方式不支持在线更新（Docker 部署请用镜像内脚本更新；其余部署请先在设置中完成一键部署）")
-		return false
-	}
-	return true
-}
-
-// updateWatchExclusiveHint 实时源码更新与原更新逻辑互斥的提示（前端文案保持一致）。
-const updateWatchExclusiveHint = "已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。"
-
-// watchEnabled 实时源码更新是否已开启；开启后原更新逻辑（检查/开始更新/更新方式）与自动更新一律不可用。
-func (h *AdminUpdateHandler) watchEnabled() bool {
-	return h.watch != nil && h.watch.Enabled()
-}
-
-// ensureNotWatchBlocked 实时源码更新开启时拒绝原更新逻辑，返回 409 + 提示。
-func (h *AdminUpdateHandler) ensureNotWatchBlocked(c *gin.Context) bool {
-	if h.watchEnabled() {
-		httpx.Fail(c, http.StatusConflict, updateWatchExclusiveHint)
+		httpx.Fail(c, http.StatusBadRequest, "当前部署方式不支持在线更新（Docker 部署请用镜像内脚本更新；其余部署请使用 install.sh 安装）")
 		return false
 	}
 	return true
@@ -80,7 +62,6 @@ func (h *AdminUpdateHandler) ensureNotWatchBlocked(c *gin.Context) bool {
 type updateStatusView struct {
 	service.StatusView
 	Auto     service.AutoUpdateState    `json:"auto"`
-	Watch    service.SourceWatchState   `json:"watch"`
 	Deploy   string                     `json:"deploy"`
 	Settings service.UpdateSettingsView `json:"settings"`
 	GitHub   service.GitHubState        `json:"github"`
@@ -91,7 +72,6 @@ type updateStatusView struct {
 func (h *AdminUpdateHandler) Status(c *gin.Context) {
 	view := updateStatusView{
 		Auto:   service.AutoUpdateState{Result: "idle"},
-		Watch:  service.SourceWatchState{Result: "idle", SkipReason: "实时源码更新未装配"},
 		Deploy: service.DeployNone,
 		Boot:   service.BootState{Reason: "更新功能未装配"},
 	}
@@ -105,22 +85,16 @@ func (h *AdminUpdateHandler) Status(c *gin.Context) {
 	if h.auto != nil {
 		view.Auto = h.auto.State()
 	}
-	if h.watch != nil {
-		view.Watch = h.watch.State()
-	}
 	c.JSON(http.StatusOK, view)
 }
 
-// Check 检查远端是否有新版本。可选 ?mode=release|source 指定按哪种方式检查
-// （缺省/非法时按站长持久化的更新方式）。
+// Check 检查远端是否有新版本。可选 ?channel=stable|beta 指定更新通道
+// （缺省/非法时按站长保存的更新通道）。
 func (h *AdminUpdateHandler) Check(c *gin.Context) {
 	if !h.ensureAvailable(c) {
 		return
 	}
-	if !h.ensureNotWatchBlocked(c) {
-		return
-	}
-	res, err := h.updater.CheckMode(c.Query("mode"))
+	res, err := h.updater.CheckChannel(c.Query("channel"))
 	if err != nil {
 		httpx.Internal(c, err)
 		return
@@ -129,41 +103,35 @@ func (h *AdminUpdateHandler) Check(c *gin.Context) {
 }
 
 // Start 启动更新任务（异步执行；前端轮询 Status 看进度）。
-// 请求体可选 {"mode":"release"|"source"}，省略时按当前部署方式。
+// 请求体可选 {"channel":"stable"|"beta"}，省略时按站长保存的更新通道。
 func (h *AdminUpdateHandler) Start(c *gin.Context) {
 	// 先判可用性：不可用环境统一 400（与既有集成测试契约一致），
-	// 可用环境再收紧到站长，避免普通管理员触发拉代码 / 重启服务。
+	// 可用环境再收紧到站长，避免普通管理员触发下载替换 / 重启服务。
 	if !h.ensureAvailable(c) {
 		return
 	}
 	if !h.requireOwner(c) {
 		return
 	}
-	if !h.ensureNotWatchBlocked(c) {
-		return
-	}
 	var req struct {
-		Mode string `json:"mode"`
+		Channel string `json:"channel"`
 	}
 	_ = c.ShouldBindJSON(&req)
-	mode := req.Mode
-	if mode != "" && mode != "release" && mode != "source" {
-		httpx.Fail(c, http.StatusBadRequest, "更新方式只能是 release（二进制更新）或 source（源码更新）")
+	channel := strings.ToLower(strings.TrimSpace(req.Channel))
+	if channel != "" && channel != service.ChannelStable && channel != service.ChannelBeta {
+		httpx.Fail(c, http.StatusBadRequest, "更新通道只能是 stable（稳定版）或 beta（尝鲜版）")
 		return
 	}
-	if mode != "" && !h.updater.ModeAvailable(mode) {
-		httpx.Fail(c, http.StatusBadRequest, "当前部署不支持「"+service.ModeLabel(mode)+"」")
+	if !h.updater.Start(channel) {
+		httpx.Fail(c, http.StatusConflict, "当前部署不支持在线更新或有更新任务正在进行中，请稍候")
 		return
 	}
-	if !h.updater.Start(mode) {
-		httpx.Fail(c, http.StatusConflict, "有更新任务正在进行中，请稍候")
-		return
+	// 记录本次实际使用的通道（前端通常会先调用切换通道偏好，这里兜底审计文案）
+	used := channel
+	if used == "" {
+		used = h.updater.Channel()
 	}
-	detail := "站长触发了在线更新（拉取最新代码并重启服务）"
-	if req.Mode == "release" {
-		detail = "站长触发了在线更新（下载 Release 发行包并重启服务）"
-	}
-	h.audit(c, "web_update", detail)
+	h.audit(c, "web_update", "站长触发了在线更新（下载 "+service.ChannelLabel(used)+" 发行包并重启服务）")
 	c.JSON(http.StatusOK, gin.H{"started": true})
 }
 
@@ -227,7 +195,7 @@ func (h *AdminUpdateHandler) checkPassword(admin *model.User, password string) b
 	return passhash.Check(u.PasswordHash, password)
 }
 
-// requireOwner 在线更新执行与设置（启动更新、更新方式、自动更新、实时源码更新）仅站长可操作。
+// requireOwner 在线更新执行与设置（启动更新、更新通道、自动更新）仅站长可操作。
 // Check / Log / Jobs / JobLog 是只读诊断端点，普通管理员仍可访问。
 func (h *AdminUpdateHandler) requireOwner(c *gin.Context) bool {
 	admin := middleware.UserFrom(c)
@@ -236,54 +204,6 @@ func (h *AdminUpdateHandler) requireOwner(c *gin.Context) bool {
 		return false
 	}
 	return true
-}
-
-// WatchEnable 启用实时源码更新。必须：站长 + 当前登录密码校验通过。
-func (h *AdminUpdateHandler) WatchEnable(c *gin.Context) {
-	if !h.requireOwner(c) {
-		return
-	}
-	if h.watch == nil {
-		httpx.Fail(c, http.StatusBadRequest, "实时源码更新未装配（WEB_UPDATE=false 或非源码部署）")
-		return
-	}
-	if st := h.watch.State(); !st.Available {
-		httpx.Fail(c, http.StatusBadRequest, "实时源码更新不可用："+st.SkipReason)
-		return
-	}
-	var req struct {
-		Password string `json:"password"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Password) == "" {
-		httpx.Fail(c, http.StatusBadRequest, "请输入当前登录密码")
-		return
-	}
-	admin := middleware.UserFrom(c)
-	if !h.checkPassword(admin, req.Password) {
-		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
-		return
-	}
-	h.watch.SetEnabled(true)
-	// 实时源码更新与原更新逻辑互斥：开启即停用自动更新，避免两条链路抢同一个任务槽。
-	if h.auto != nil {
-		h.auto.SetEnabled(false)
-	}
-	h.audit(c, "web_update_watch", "站长校验密码后启用实时源码编译更新（原更新逻辑与自动更新已停用）")
-	c.JSON(http.StatusOK, gin.H{"enabled": true})
-}
-
-// WatchDisable 关闭实时源码更新。
-func (h *AdminUpdateHandler) WatchDisable(c *gin.Context) {
-	if !h.requireOwner(c) {
-		return
-	}
-	if h.watch == nil {
-		httpx.Fail(c, http.StatusBadRequest, "实时源码更新未装配")
-		return
-	}
-	h.watch.SetEnabled(false)
-	h.audit(c, "web_update_watch", "站长关闭实时源码编译更新")
-	c.JSON(http.StatusOK, gin.H{"enabled": false})
 }
 
 // BootSet 切换开机自启（源码 / 二进制部署可用）。必须：站长 + 当前登录密码校验通过。
@@ -327,9 +247,9 @@ func (h *AdminUpdateHandler) BootSet(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "boot": h.updater.BootState()})
 }
 
-// SetMode 站长切换「更新方式」偏好（release=二进制更新 / source=源码更新）。
-// 偏好持久化到 DATA_DIR/logs/update-mode，并让自动更新按新方式重新评估。
-func (h *AdminUpdateHandler) SetMode(c *gin.Context) {
+// SetChannel 站长切换更新通道偏好（stable=稳定版 / beta=尝鲜版）。
+// 偏好持久化到 DATA_DIR/logs/update-channel，并让自动更新按新通道重新评估。
+func (h *AdminUpdateHandler) SetChannel(c *gin.Context) {
 	if !h.requireOwner(c) {
 		return
 	}
@@ -337,25 +257,27 @@ func (h *AdminUpdateHandler) SetMode(c *gin.Context) {
 		httpx.Fail(c, http.StatusBadRequest, "更新功能未装配")
 		return
 	}
-	if !h.ensureNotWatchBlocked(c) {
-		return
-	}
 	var req struct {
-		Mode string `json:"mode"`
+		Channel string `json:"channel"`
+		Mode    string `json:"mode"` // 兼容旧字段：仅 mode=release 映射为 stable
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
-	if err := h.updater.SetMode(req.Mode); err != nil {
+	channel := req.Channel
+	if channel == "" && req.Mode == "release" {
+		channel = service.ChannelStable
+	}
+	if err := h.updater.SetChannel(channel); err != nil {
 		httpx.Fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
 	if h.auto != nil {
 		h.auto.Reapply()
 	}
-	h.audit(c, "web_update_mode", "站长切换更新方式为 "+service.ModeLabel(h.updater.Mode()))
-	c.JSON(http.StatusOK, gin.H{"mode": h.updater.Mode()})
+	h.audit(c, "web_update_channel", "站长切换更新通道为 "+service.ChannelLabel(h.updater.Channel()))
+	c.JSON(http.StatusOK, gin.H{"channel": h.updater.Channel()})
 }
 
 // AutoEnable 启用自动更新。必须：站长 + 当前登录密码校验通过。
@@ -365,9 +287,6 @@ func (h *AdminUpdateHandler) AutoEnable(c *gin.Context) {
 	}
 	if h.auto == nil || h.updater == nil {
 		httpx.Fail(c, http.StatusBadRequest, "自动更新未装配（WEB_UPDATE=false）")
-		return
-	}
-	if !h.ensureNotWatchBlocked(c) {
 		return
 	}
 	var req struct {
@@ -382,7 +301,7 @@ func (h *AdminUpdateHandler) AutoEnable(c *gin.Context) {
 		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
 		return
 	}
-	h.audit(c, "web_update_auto", "站长启用自动更新（跟随"+service.ModeLabel(h.updater.Mode())+"）")
+	h.audit(c, "web_update_auto", "站长启用自动更新（跟随"+service.ChannelLabel(h.updater.Channel())+"）")
 	ok, reason := h.auto.SetEnabled(true)
 	if !ok {
 		httpx.Fail(c, http.StatusBadRequest, "已记录开启意图，但当前无法运行："+reason)

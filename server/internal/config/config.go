@@ -61,9 +61,9 @@ type Config struct {
 	MysqldumpPath string
 	// WebUpdate 站长后台图形化更新开关（WEB_UPDATE，默认开）
 	WebUpdate bool
-	// AutoUpdate 自动更新开关（AUTO_UPDATE，默认关）：定时查询 GitHub Release，
-	// 发现新 tag 自动触发升级。仅发行版 + systemd 部署生效；源码模式不自动
-	// git pull（本地构建风险更高，且 tag 在源码模式没有语义）。
+	// AutoUpdate 自动更新开关（AUTO_UPDATE，默认关）：按站长选择的更新通道
+	// （稳定版 / 尝鲜版）定时查询 GitHub Release，发现新版本自动触发升级。
+	// 仅 systemd 部署生效。
 	// 默认关闭：发行包与 .sha256 走同一通道、没有签名，托管账号被接管时
 	// 同源校验挡不住替换，无人值守升级等于把仓库账号变成服务器 RCE。
 	// 需要自动更新时显式设 AUTO_UPDATE=true，并确保 RELEASE_* 使用 https。
@@ -71,13 +71,9 @@ type Config struct {
 	// AutoUpdateIntervalMin 自动更新检查间隔分钟（AUTO_UPDATE_INTERVAL，默认 30，
 	// 下限 5 分钟防止打爆 GitHub 匿名 60 次/小时的 API 限额）。
 	AutoUpdateIntervalMin int
-	// SourceWatchDefaultOn 本机专属的「实时源码编译更新」开关
-	// （SOURCE_WATCH_DEFAULT_ON，默认关）：为真时这台机器的后台才显示该
-	// 区块，且首次启动即写入已启用；其余机器不显示、不启用。
-	SourceWatchDefaultOn bool
-	// ReleaseAPIURL / ReleaseDLURL 发行版模式：releases/latest API 与下载前缀
+	// ReleaseAPIURL / ReleaseDLURL 发行版更新源：releases/latest API 与下载前缀
 	// （RELEASE_API_URL / RELEASE_DL_URL，install.sh 写入 .env）。都为空时按
-	// ReleaseRepoGithub 派生（未配置则用官方仓库），仅 git clone 部署仍走源码模式。
+	// ReleaseRepoGithub 派生（未配置则用官方仓库）。
 	ReleaseAPIURL string
 	ReleaseDLURL  string
 	// ReleaseRepoGithub 发行版托管仓库（RELEASE_REPO_GITHUB，格式 owner/repo）。
@@ -88,16 +84,12 @@ type Config struct {
 	// 匿名调用 api.github.com 限流 60 次/小时/IP，配置后提升到 5000 次/小时，
 	// 并支持私有仓库的 Release 检查。仅用于更新请求头，不落日志。
 	GithubToken string
-	// 实时源码更新的目录布局（均可选；空值按安装目录推导，且后台保存的配置优先）：
-	//   - UpdateSourceDir 源码目录（含 .git 的仓库根，原地构建）
+	// 发行版更新的目录布局（均可选；空值按安装目录推导，且后台保存的配置优先）：
 	//   - UpdateBinaryDir 编译物目录（服务端二进制的安装位置）
 	//   - UpdateFrontendDir 前端页面目录（web/dist 的安装位置）
-	//   - UpdateGitURL 源码仓库地址（默认 https://github.com/<repo>.git）
 	//   - UpdateUnit systemd 单元名（默认自动探测）
-	UpdateSourceDir   string
 	UpdateBinaryDir   string
 	UpdateFrontendDir string
-	UpdateGitURL      string
 	UpdateUnit        string
 	// GitHub 登录（OAuth App，GITHUB_OAUTH_CLIENT_ID / _CLIENT_SECRET）。
 	// 配置后「版本更新」页可登录 GitHub 并显示账号名；令牌仅用于读取 /user。
@@ -326,23 +318,19 @@ func Load() (Config, error) {
 		// WebUpdate 站长后台图形化更新开关（默认开）。关闭后 /api/admin/update/*
 		// 一律不可用；仅支持 install.sh 的 systemd 部署，Docker / 裸机自动不可用。
 		WebUpdate: getBool("WEB_UPDATE", true),
-		// 自动更新默认开启；间隔下限 5 分钟，非法值回退 30 分钟
+		// 自动更新默认关闭；间隔下限 5 分钟，非法值回退 30 分钟
 		AutoUpdate:            getBool("AUTO_UPDATE", false),
 		AutoUpdateIntervalMin: autoUpdateInterval(),
-		// 本机专属（默认关）：只有显式配置的机器才显示并默认启用实时源码更新
-		SourceWatchDefaultOn: getBool("SOURCE_WATCH_DEFAULT_ON", false),
-		// 发行版模式（install.sh 写入 .env）：非空即从 Release 下载预编译包更新
+		// 发行版更新源（install.sh 写入 .env）：非空即从 Release 下载预编译包更新
 		ReleaseAPIURL:     os.Getenv("RELEASE_API_URL"),
 		ReleaseDLURL:      os.Getenv("RELEASE_DL_URL"),
 		ReleaseRepoGithub: os.Getenv("RELEASE_REPO_GITHUB"),
 		GithubToken:       os.Getenv("GITHUB_TOKEN"),
-		// 目录布局（实时源码更新）：空值时按安装目录推导
-		// （源码 = 安装目录；编译物 = 安装目录/bin；前端页面 = 安装目录/web/dist）；
+		// 目录布局（发行版更新）：空值时按安装目录推导
+		// （编译物 = 安装目录/bin；前端页面 = 安装目录/web/dist）；
 		// 站长在后台保存的目录配置优先于这两项。
-		UpdateSourceDir:   os.Getenv("UPDATE_SOURCE_DIR"),
 		UpdateBinaryDir:   os.Getenv("UPDATE_BINARY_DIR"),
 		UpdateFrontendDir: os.Getenv("UPDATE_FRONTEND_DIR"),
-		UpdateGitURL:      os.Getenv("UPDATE_GIT_URL"),
 		UpdateUnit:        os.Getenv("UPDATE_UNIT"),
 		// GitHub 登录（OAuth App）：配置后「版本更新」页可登录并显示 GitHub 账号
 		GitHubClientID:     os.Getenv("GITHUB_OAUTH_CLIENT_ID"),

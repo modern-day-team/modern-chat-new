@@ -151,25 +151,6 @@ func TestNewUpdaterReleaseSource(t *testing.T) {
 	}
 }
 
-// 模式判定：显式配置始终发行版；未配置时 .git 存在走源码、缺失兜底发行版。
-func TestIsReleaseMode(t *testing.T) {
-	withGit := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(withGit, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	empty := t.TempDir()
-
-	if (NewUpdater(withGit, "8080", ReleaseSource{})).isReleaseMode() {
-		t.Error("git clone 部署未显式配置时应走源码模式")
-	}
-	if !(NewUpdater(empty, "8080", ReleaseSource{})).isReleaseMode() {
-		t.Error("无 .git 部署未显式配置时应兜底发行版模式")
-	}
-	if !(NewUpdater(withGit, "8080", ReleaseSource{API: "https://api.github.com/repos/a/b/releases/latest", DL: "https://github.com/a/b/releases/download"})).isReleaseMode() {
-		t.Error("显式配置时应始终发行版模式")
-	}
-}
-
 // GitHub 请求头：github.com 域带 Accept / API 版本与可选令牌；其他域不带。
 func TestNewGitHubReqHeaders(t *testing.T) {
 	ctx := context.Background()

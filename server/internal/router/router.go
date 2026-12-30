@@ -60,8 +60,6 @@ type Deps struct {
 	Updater *service.Updater
 	// AutoUpdater 自动更新调度器（可为 nil：未启用；状态并入 /update/status）
 	AutoUpdater *service.AutoScheduler
-	// SourceWatch 实时源码编译更新轮询器（可为 nil：未装配/非源码部署）
-	SourceWatch *service.SourceWatcher
 	// Push Web Push 服务（可为 nil 或未配置，此时前端显示「未启用」）
 	Push *service.PushService
 	// ServerPlugins 服务端插件运行时（main 构造并启动；测试可为 nil）
@@ -554,7 +552,7 @@ func New(d Deps) *gin.Engine {
 	// GitHub OAuth 回调必须免鉴权：浏览器从 github.com 跳回本站时不会带上
 	// Authorization 头。安全性由一次性 state 保证（服务端保存、10 分钟过期、
 	// 恒定时间比较、用后即删），且回调只写入本机 GitHub 会话文件。
-	ghCallbackH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users, d.Cfg)
+	ghCallbackH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, users, d.Cfg)
 	api.GET("/admin/update/github/callback", ghCallbackH.GitHubCallback)
 
 	// 站长
@@ -637,7 +635,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/backups", opsH.RunBackup)
 
 		// 在线更新（图形化；Docker / 裸机部署自动不可用，WEB_UPDATE=false 可整体关闭）
-		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, d.SourceWatch, users, d.Cfg)
+		updateH := adminapi.NewAdminUpdateHandler(d.Updater, audits, d.AutoUpdater, users, d.Cfg)
 		admin.GET("/update/status", updateH.Status)
 		admin.GET("/update/check", updateH.Check)
 		admin.POST("/update-jobs", updateH.Start)
@@ -646,18 +644,11 @@ func New(d Deps) *gin.Engine {
 		admin.GET("/update/log", updateH.Log)
 		admin.GET("/update/jobs", updateH.Jobs)
 		admin.GET("/update/jobs/:id/log", updateH.JobLog)
-		// 实时源码编译更新（默认关闭；启用需站长密码）
-		admin.PUT("/update/watch", updateH.WatchEnable)
-		admin.DELETE("/update/watch", updateH.WatchDisable)
-		admin.POST("/update/watch/enable", updateH.WatchEnable)   // deprecated
-		admin.POST("/update/watch/disable", updateH.WatchDisable) // deprecated
-		// 开机自启（源码 / 二进制部署可开关；Docker 部署不可用）
+		// 开机自启（systemd 托管部署可开关；Docker 部署不可用）
 		admin.PUT("/update/boot", updateH.BootSet)
-		// 更新方式偏好（二进制 / 源码）与自动更新启停（站长）
-		admin.PATCH("/update-settings", updateH.SetMode) // deprecated：更新方式偏好
-		// 目录布局（源码 / 编译物 / 前端页面）与一键部署
-		admin.PUT("/update/dirs", updateH.SetDirs)
-		admin.POST("/update/bootstrap", updateH.Bootstrap)
+		// 更新通道偏好（稳定版 / 尝鲜版）与自动更新启停（站长）
+		admin.PUT("/update/channel", updateH.SetChannel)
+		admin.PATCH("/update-settings", updateH.SetChannel) // deprecated：更新通道偏好
 		// GitHub 登录（OAuth App）：授权地址 + 登出（回调见免鉴权组，浏览器跳转不带 Authorization）
 		admin.GET("/update/github/login", updateH.GitHubLoginURL)
 		admin.DELETE("/update/github", updateH.GitHubLogout)
@@ -666,7 +657,7 @@ func New(d Deps) *gin.Engine {
 		admin.POST("/update/github/token", updateH.GitHubConnectToken)
 		admin.PUT("/update/auto", updateH.AutoEnable)
 		admin.DELETE("/update/auto", updateH.AutoDisable)
-		admin.POST("/update/mode", updateH.SetMode)             // deprecated
+		admin.POST("/update/mode", updateH.SetChannel)          // deprecated：更新通道偏好
 		admin.POST("/update/auto/enable", updateH.AutoEnable)   // deprecated
 		admin.POST("/update/auto/disable", updateH.AutoDisable) // deprecated
 	}

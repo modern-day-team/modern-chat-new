@@ -112,9 +112,6 @@ function switchTab(next: AdminTab) {
     logNotice.value = ''
     void fetchUpdateStatus()
     void fetchUpdateJobs()
-  } else if (next === 'settings') {
-    // 系统设置页也放「实时编译更新」开关：需要 watch 状态，但不需要日志/任务列表
-    void fetchUpdateStatus()
   } else {
     stopUpdatePolling()
   }
@@ -173,8 +170,8 @@ const updateStatus = ref<AdminUpdateStatus | null>(null)
 const updateCheck = ref<AdminUpdateCheck | null>(null)
 const updateChecking = ref(false)
 const updateStarting = ref(false)
-/** 安装模式：release = 直接下载发行包；source = 拉源码本地编译 */
-const updateMode = ref('release')
+/** 更新通道：stable = 稳定版（正式 Release）；beta = 尝鲜版（预发行版 Prerelease） */
+const updateChannel = ref('stable')
 /** 状态接口失败：必须显式给错误态 + 重试，否则页签永远停在「加载中」 */
 const updateLoadFailed = ref(false)
 const updateLoadError = ref('')
@@ -198,7 +195,18 @@ function formatAutoTime(iso?: string): string {
   return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-// ---- 实时源码更新 / 日志窗口 / 任务历史 ----
+function updateChannelOptions() {
+  return [
+    { label: t('admin.updateChannelStable'), value: 'stable' },
+    { label: t('admin.updateChannelBeta'), value: 'beta' },
+  ]
+}
+
+function channelLabel(ch?: string): string {
+  return ch === 'beta' ? t('admin.updateChannelBeta') : t('admin.updateChannelStable')
+}
+
+// ---- 日志窗口 / 任务历史 ----
 /** 日志窗口前端兜底上限：后端已限 30 行，这里再裁一次，避免 DOM 无限累积 */
 const UPDATE_LOG_LIMIT = 30
 const updateLog = ref<AdminUpdateLogWindow | null>(null)
@@ -212,112 +220,11 @@ const selectedJobId = ref('')
 const jobLog = ref<AdminUpdateLogWindow | null>(null)
 const jobLogNotice = ref('')
 const jobLogLoading = ref(false)
-const watchVisible = ref(false)
-const watchPassword = ref('')
-const watchSubmitting = ref(false)
 
-// 启用实时源码更新的多重确认：部署方式校验 → 风险提示（60 秒冷静倒计时）→ 密码确认（30 秒冷静倒计时）→ 目录设置 + 一键部署
-const WATCH_WARN_COOLDOWN_SECONDS = 60
-const WATCH_PASSWORD_COOLDOWN_SECONDS = 30
-const watchWarnVisible = ref(false)
-const watchWarnSeconds = ref(0)
-const watchConfirmSeconds = ref(0)
-let watchWarnTimer: ReturnType<typeof setInterval> | null = null
-let watchConfirmTimer: ReturnType<typeof setInterval> | null = null
-
-function stopWatchWarnTimer() {
-  if (watchWarnTimer) {
-    clearInterval(watchWarnTimer)
-    watchWarnTimer = null
-  }
-}
-
-function stopWatchConfirmTimer() {
-  if (watchConfirmTimer) {
-    clearInterval(watchConfirmTimer)
-    watchConfirmTimer = null
-  }
-}
-
-function startWatchWarnCountdown() {
-  stopWatchWarnTimer()
-  watchWarnSeconds.value = WATCH_WARN_COOLDOWN_SECONDS
-  watchWarnTimer = setInterval(() => {
-    if (watchWarnSeconds.value <= 1) {
-      watchWarnSeconds.value = 0
-      stopWatchWarnTimer()
-    } else {
-      watchWarnSeconds.value -= 1
-    }
-  }, 1000)
-}
-
-function startWatchConfirmCountdown() {
-  stopWatchConfirmTimer()
-  watchConfirmSeconds.value = WATCH_PASSWORD_COOLDOWN_SECONDS
-  watchConfirmTimer = setInterval(() => {
-    if (watchConfirmSeconds.value <= 1) {
-      watchConfirmSeconds.value = 0
-      stopWatchConfirmTimer()
-    } else {
-      watchConfirmSeconds.value -= 1
-    }
-  }, 1000)
-}
-
-function closeWatchWarn() {
-  watchWarnVisible.value = false
-  watchWarnSeconds.value = 0
-  stopWatchWarnTimer()
-}
-
-/** 风险提示通过后，才进入密码确认，并从 30 秒冷静倒计时开始（Docker / 二进制部署先做额外拦截） */
-function confirmWatchWarn() {
-  if (watchWarnSeconds.value > 0) return
-  closeWatchWarn()
-  onWatchWarnPassed()
-}
-
-/** 只关闭密码弹框并停掉倒计时：密码保留在 watchPassword 里，后续
- * 一键部署（Bootstrap）与启用实时源码更新都还要用它向后端二次校验。 */
-function dismissWatchPassword() {
-  watchConfirmSeconds.value = 0
-  stopWatchConfirmTimer()
-}
-
-function closeWatchPassword() {
-  watchPassword.value = ''
-  dismissWatchPassword()
-}
-
-const watchWarnConfirmLabel = computed(() =>
-  watchWarnSeconds.value > 0
-    ? t('admin.updateWatchWarnConfirmWait', { seconds: watchWarnSeconds.value })
-    : t('admin.updateWatchWarnConfirm'),
-)
-
-const watchPasswordConfirmLabel = computed(() => {
-  if (watchPurpose.value !== 'watch') return t('common.confirm')
-  if (watchConfirmSeconds.value > 0) {
-    return t('admin.updateWatchPasswordConfirmWait', { seconds: watchConfirmSeconds.value })
-  }
-  return t('admin.updateWatchEnableSubmit')
-})
-
-onBeforeUnmount(() => {
-  stopWatchWarnTimer()
-  stopWatchConfirmTimer()
-  stopBootstrapWatch()
-})
-
-const watchState = computed(() => updateStatus.value?.watch ?? null)
-/** 实时源码更新已开启：原更新逻辑（更新方式/检查/开始更新）与自动更新一律不可用 */
-const watchActive = computed(() => watchState.value?.enabled === true)
-
-// ---- 部署方式 / 目录设置 / 一键部署 / GitHub 登录 ----
-/** 部署方式：source=源码 binary=二进制 docker=Docker none=未知（后端未返回时按未知处理） */
+// ---- 部署方式 / GitHub 登录 ----
+/** 部署方式：source=systemd 托管 binary=二进制 docker=Docker none=未知（后端未返回时按未知处理） */
 const updateDeploy = computed(() => updateStatus.value?.deploy ?? 'none')
-/** Docker 部署：在线更新与实时源码更新都不支持，只展示不可用提示 */
+/** Docker 部署：在线更新不支持，只展示不可用提示 */
 const isDockerDeploy = computed(() => updateDeploy.value === 'docker')
 const deployLabel = computed(() => {
   switch (updateDeploy.value) {
@@ -331,184 +238,8 @@ const deployLabel = computed(() => {
       return t('admin.updateDeployNone')
   }
 })
-/** 二进制部署开启实时源码更新前需要额外确认（要拉全量源码） */
-const watchDeployConfirmVisible = ref(false)
-/** 目录设置弹框：提交时先保存目录，再触发一键部署 */
-const watchDirsVisible = ref(false)
-const watchDirsSubmitting = ref(false)
-const dirSourceInput = ref('')
-const dirBinaryInput = ref('')
-const dirFrontendInput = ref('')
-/** 一键部署轮询：手写循环（不走 tab 轮询），直到完成/失败/页签切走 */
-const bootstrapWatch = ref(false)
-let bootstrapTimer: ReturnType<typeof setTimeout> | null = null
-let bootstrapSeenLines = 0
 
 const updateGithub = computed(() => updateStatus.value?.github ?? null)
-
-function stopBootstrapWatch() {
-  if (bootstrapTimer) {
-    clearTimeout(bootstrapTimer)
-    bootstrapTimer = null
-  }
-  bootstrapWatch.value = false
-}
-
-/** 一键部署进行中：每 5 秒拉一次状态，日志窗口变化时把新行追加到现有日志区 */
-function scheduleBootstrapPolling() {
-  if (bootstrapTimer) clearTimeout(bootstrapTimer)
-  if (!bootstrapWatch.value) return
-  if (tab.value !== 'updates') {
-    stopBootstrapWatch()
-    return
-  }
-  bootstrapTimer = setTimeout(() => {
-    void pollBootstrap()
-  }, 5000)
-}
-
-/**
- * 一键部署进度：
- * - 日志出现「安装完成！」或 phase 从 restarting 回落到 idle/done → 视为完成
- * - phase 为 failed → 视为失败
- * 完成/失败后停止轮询，并（成功时）再启用实时源码更新。
- */
-async function pollBootstrap() {
-  if (!bootstrapWatch.value) return
-  const prevPhase = updateStatus.value?.phase ?? 'idle'
-  let failed = false
-  let finished = false
-  let skipped = false
-  try {
-    // fetchUpdateStatus 内部会续排页签级 5 秒轮询，并（在跟随最新时）刷新日志窗口为新行
-    await fetchUpdateStatus()
-    const win = updateLog.value
-    if (win) {
-      bootstrapSeenLines = win.end ?? bootstrapSeenLines
-    }
-    // 「安装完成！」只代表产物已装好，必须等 phase 落定（done=已重启、restart_skipped=
-    // 需手动重启）才能收尾，否则会把「新版本尚未生效」误报成安装完成。
-    const phase = updateStatus.value?.phase ?? 'idle'
-    if (phase === 'failed') failed = true
-    else if (phase === 'restart_skipped') skipped = true
-    else if (phase === 'done' || phase === 'success' || (phase === 'idle' && prevPhase === 'restarting')) {
-      finished = true
-    }
-  } catch {
-    // 重启窗口内后端短暂不可达：继续轮询，不当作失败
-  }
-  if (!bootstrapWatch.value) return
-  if (failed) {
-    stopBootstrapWatch()
-    void MessagePlugin.error(t('admin.updateBootstrapFailed'))
-    return
-  }
-  if (finished) {
-    stopBootstrapWatch()
-    void MessagePlugin.success(t('admin.updateBootstrapDone'))
-    await finishWatchBootstrap()
-    return
-  }
-  if (skipped) {
-    // 产物已装好但当前部署无法自动重启：收尾并明确提示需要手动重启，
-    // 不能报「安装完成」让用户以为新版本已经生效。
-    stopBootstrapWatch()
-    void MessagePlugin.warning(t('admin.updateRestartSkipped'))
-    await finishWatchBootstrap()
-    return
-  }
-  scheduleBootstrapPolling()
-}
-
-/** 一键部署完成后：用第一步验证过的密码启用实时源码更新（后端每 120 秒轮询 GitHub） */
-async function finishWatchBootstrap() {
-  const pwd = watchPassword.value
-  if (!pwd) {
-    // 密码在进入下一步前被清空（例如刷新页面）时，不能让实时更新「看起来开了其实没开」
-    void MessagePlugin.error(t('admin.updateWatchPasswordRequired'))
-    await fetchUpdateStatus()
-    return
-  }
-  try {
-    await adminApi.updateWatchEnable(pwd)
-    watchPassword.value = ''
-    void MessagePlugin.success(t('admin.updateWatchEnabled'))
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-  await fetchUpdateStatus()
-}
-
-/** 风险提示通过后（密码确认之前）：二进制部署额外拦截一次，避免它悄悄拉全量源码 */
-function onWatchWarnPassed() {
-  if (isDockerDeploy.value) {
-    void DialogPlugin.alert({
-      header: t('admin.updateDockerUnsupportedTitle'),
-      body: t('admin.updateDockerUnsupported'),
-      confirmBtn: { content: t('common.confirm'), theme: 'default' },
-    })
-    return
-  }
-  if (updateDeploy.value === 'binary') {
-    watchDeployConfirmVisible.value = true
-    return
-  }
-  watchVisible.value = true
-  startWatchConfirmCountdown()
-}
-
-function closeWatchDeployConfirm() {
-  watchDeployConfirmVisible.value = false
-}
-
-function confirmWatchDeployConfirm() {
-  watchDeployConfirmVisible.value = false
-  watchVisible.value = true
-  startWatchConfirmCountdown()
-}
-
-/** 打开目录设置：默认值取服务端已保存的目录配置 */
-function openWatchDirs() {
-  const s = updateStatus.value?.settings
-  dirSourceInput.value = s?.sourceDir ?? ''
-  dirBinaryInput.value = s?.binaryDir ?? ''
-  dirFrontendInput.value = s?.frontendDir ?? ''
-  watchDirsVisible.value = true
-}
-
-function closeWatchDirs() {
-  watchDirsVisible.value = false
-  watchDirsSubmitting.value = false
-}
-
-/** 目录设置提交：先保存目录 → 再启动一键部署 → 关弹框并进入 5 秒进度回显 */
-async function submitWatchDirs() {
-  if (watchDirsSubmitting.value) return
-  const sourceDir = dirSourceInput.value.trim()
-  const binaryDir = dirBinaryInput.value.trim()
-  const frontendDir = dirFrontendInput.value.trim()
-  if (!sourceDir || !binaryDir || !frontendDir) {
-    void MessagePlugin.warning(t('admin.updateDirsRequired'))
-    return
-  }
-  watchDirsSubmitting.value = true
-  try {
-    await adminApi.updateSetDirs({ sourceDir, binaryDir, frontendDir })
-    // 一键部署在后端会用站长当前密码二次确认（与启用实时源码更新一致）
-    await adminApi.updateBootstrap(watchPassword.value)
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-    watchDirsSubmitting.value = false
-    return
-  }
-  closeWatchDirs()
-  bootstrapSeenLines = updateLog.value?.end ?? 0
-  bootstrapWatch.value = true
-  logPinned.value = true
-  void MessagePlugin.success(t('admin.updateBootstrapStarted'))
-  await fetchUpdateStatus()
-  scheduleBootstrapPolling()
-}
 
 async function githubLogin() {
   try {
@@ -713,26 +444,48 @@ function closeJobLog() {
   jobLogNotice.value = ''
 }
 
-/** 密码对话框两用：启用实时源码更新 / 启用自动更新（都要求站长 + 登录密码） */
-const watchPurpose = ref<'watch' | 'auto'>('watch')
+// ---- 自动更新密码确认（启用需站长 + 当前登录密码） ----
+const autoVisible = ref(false)
+const autoPassword = ref('')
+const autoSubmitting = ref(false)
 
-function openWatchDialog() {
-  // Docker 部署不支持实时源码更新：直接给单按钮提示，不做任何后续动作
-  if (isDockerDeploy.value) {
-    void DialogPlugin.alert({
-      header: t('admin.updateDockerUnsupportedTitle'),
-      body: t('admin.updateDockerUnsupported'),
-      confirmBtn: { content: t('common.confirm'), theme: 'default' },
-    })
+function openAutoDialog() {
+  autoPassword.value = ''
+  autoVisible.value = true
+}
+
+function closeAutoPassword() {
+  autoPassword.value = ''
+}
+
+async function submitAutoEnable() {
+  if (autoSubmitting.value) return
+  if (!autoPassword.value) {
+    void MessagePlugin.warning(t('admin.updateWatchPasswordRequired'))
     return
   }
-  watchPurpose.value = 'watch'
-  watchPassword.value = ''
-  watchConfirmSeconds.value = 0
-  stopWatchConfirmTimer()
-  // 任何非 Docker 部署都先弹 60 秒风险提示；二进制部署的「拉全量源码」额外确认放在风险提示通过后
-  watchWarnVisible.value = true
-  startWatchWarnCountdown()
+  autoSubmitting.value = true
+  try {
+    await adminApi.updateAutoEnable(autoPassword.value)
+    closeAutoPassword()
+    autoVisible.value = false
+    void MessagePlugin.success(t('admin.autoUpdateEnabled'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    autoSubmitting.value = false
+  }
+}
+
+async function disableAutoUpdate() {
+  try {
+    await adminApi.updateAutoDisable()
+    void MessagePlugin.success(t('admin.autoUpdateDisabled'))
+    await fetchUpdateStatus()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  }
 }
 
 // ---- 开机自启（开机自启开关；状态直接读 systemd 的 is-enabled） ----
@@ -798,63 +551,6 @@ async function submitBootSet() {
   }
 }
 
-function openAutoDialog() {
-  watchPurpose.value = 'auto'
-  watchPassword.value = ''
-  watchConfirmSeconds.value = 0
-  stopWatchConfirmTimer()
-  watchVisible.value = true
-}
-
-async function disableAutoUpdate() {
-  try {
-    await adminApi.updateAutoDisable()
-    void MessagePlugin.success(t('admin.autoUpdateDisabled'))
-    await fetchUpdateStatus()
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-}
-
-/** 启用：自动更新直接提交；实时源码更新密码通过后先走「目录设置 → 一键部署」，部署完成后再启用 */
-async function submitWatchEnable() {
-  if (watchSubmitting.value) return
-  if (watchPurpose.value === 'watch' && watchConfirmSeconds.value > 0) return
-  if (!watchPassword.value) {
-    void MessagePlugin.warning(t('admin.updateWatchPasswordRequired'))
-    return
-  }
-  if (watchPurpose.value === 'watch') {
-    // 密码只在前端暂存（submitWatchDirs 提交一键部署、finishWatchBootstrap 启用时
-    // 由后端分别校验）。这里只关弹框停倒计时，绝不能清空密码。
-    dismissWatchPassword()
-    openWatchDirs()
-    return
-  }
-  watchSubmitting.value = true
-  try {
-    await adminApi.updateAutoEnable(watchPassword.value)
-    closeWatchPassword()
-    watchVisible.value = false
-    void MessagePlugin.success(t('admin.autoUpdateEnabled'))
-    await fetchUpdateStatus()
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  } finally {
-    watchSubmitting.value = false
-  }
-}
-
-async function disableWatch() {
-  try {
-    await adminApi.updateWatchDisable()
-    void MessagePlugin.success(t('admin.updateWatchDisabled'))
-    await fetchUpdateStatus()
-  } catch (e) {
-    void MessagePlugin.error(te(e))
-  }
-}
-
 function stopUpdatePolling() {
   if (updateTimer) {
     clearTimeout(updateTimer)
@@ -862,10 +558,10 @@ function stopUpdatePolling() {
   }
 }
 
-/** 只要停留在更新/系统设置页签就每 5 秒轮询（watcher 状态实时刷新）；离开页签立即停 */
+/** 只要停留在更新页签就每 5 秒轮询状态；离开页签立即停 */
 function scheduleUpdatePolling() {
   stopUpdatePolling()
-  if (tab.value !== 'updates' && tab.value !== 'settings') return
+  if (tab.value !== 'updates') return
   updateTimer = setTimeout(() => {
     void fetchUpdateStatus()
   }, 5000)
@@ -875,9 +571,9 @@ async function fetchUpdateStatus() {
   const prev = updateStatus.value
   try {
     updateStatus.value = await adminApi.updateStatus()
-    // 首次加载时用服务端检测到的部署方式初始化模式选择
-    if (!prev && (updateStatus.value.mode === 'release' || updateStatus.value.mode === 'source')) {
-      updateMode.value = updateStatus.value.mode
+    // 首次加载时用服务端保存的更新通道初始化选择
+    if (!prev && (updateStatus.value.channel === 'stable' || updateStatus.value.channel === 'beta')) {
+      updateChannel.value = updateStatus.value.channel
     }
     updateLoadFailed.value = false
     updateLoadError.value = ''
@@ -909,7 +605,7 @@ async function fetchUpdateStatus() {
 async function checkUpdate() {
   updateChecking.value = true
   try {
-    updateCheck.value = await adminApi.updateCheck(updateMode.value)
+    updateCheck.value = await adminApi.updateCheck(updateChannel.value)
     if (updateCheck.value.upToDate) {
       void MessagePlugin.success(t('admin.updateUpToDate'))
     }
@@ -923,15 +619,15 @@ async function checkUpdate() {
 function startUpdate() {
   const dlg = DialogPlugin.confirm({
     header: t('admin.updateConfirmTitle'),
-    body: t('admin.updateConfirmBody'),
+    body: t('admin.updateConfirmBody', { channel: channelLabel(updateChannel.value) }),
     confirmBtn: { content: t('admin.updateStart'), theme: 'primary' },
     cancelBtn: t('common.cancel'),
     onConfirm: async () => {
       updateStarting.value = true
       try {
-        // 记住站长的选择（持久化到服务端 DATA_DIR/logs/update-mode），失败不阻断本次更新
-        await adminApi.updateSetMode(updateMode.value).catch(() => {})
-        await adminApi.updateStart(updateMode.value)
+        // 记住站长的选择（持久化到服务端 DATA_DIR/logs/update-channel），失败不阻断本次更新
+        await adminApi.updateSetChannel(updateChannel.value).catch(() => {})
+        await adminApi.updateStart(updateChannel.value)
         updateCheck.value = null
         await fetchUpdateStatus()
         scheduleUpdatePolling()
@@ -1121,12 +817,6 @@ async function fetchStats() {
 
 // ---- 筛选 ----
 
-function updateModeOptions() {
-  return [
-    { label: t('admin.updateModeRelease'), value: 'release' },
-    { label: t('admin.updateModeSource'), value: 'source' },
-  ]
-}
 
 function filterRoleOptions() {
   return [
@@ -1601,85 +1291,7 @@ function isBanned(row: AdminUserRow): boolean {
       <AdminInvitesPanel v-if="tab === 'invites'" @count="(n) => (panelCounts.invites = n)" />
 
       <div v-if="tab === 'settings'" class="mc-admin__panel" role="tabpanel">
-        <AdminSettingsPanel
-          ref="settingsPanelRef"
-          :update-status="updateStatus"
-          :watch-available="watchState?.available === true && !!watchState?.hostScoped"
-          :watch-enabled="watchState?.enabled === true"
-          :watch-interval-sec="watchState?.intervalSec ?? 0"
-          :watch-last-check="watchState?.lastCheck ?? ''"
-          :watch-local-sha="watchState?.localSha ?? ''"
-          :watch-remote-sha="watchState?.remoteSha ?? ''"
-          :watch-result="watchState?.result ?? ''"
-          :watch-last-error="watchState?.lastError ?? ''"
-          :watch-skip-reason="watchState?.skipReason ?? ''"
-        >
-          <template #before-save>
-        <!-- 实时源码更新 watch 区块（依赖 updateStatus，留在父组件） -->
-        <section v-if="updateStatus && watchState?.hostScoped" class="mc-settings">
-          <div class="mc-settings__head">
-            <h3 class="mc-settings__title">{{ t('admin.updateWatchTitle') }}</h3>
-            <UiTag
-              :theme="watchState?.enabled ? 'success' : watchState?.available ? 'default' : 'danger'"
-              variant="light"
-            >
-              {{ watchState?.enabled ? t('admin.updateWatchOn') : t('admin.updateWatchOff') }}
-            </UiTag>
-          </div>
-          <p class="mc-settings__desc text-placeholder">{{ t('admin.updateHint') }}</p>
-          <div class="mc-settings__grid">
-            <label class="mc-settings__field">
-              <span>{{ t('admin.updateWatchTitle') }}</span>
-              <div class="mc-settings__switch-row">
-                <UiSwitch
-                  :value="watchState?.enabled === true"
-                  :disabled="!watchState?.available || watchSubmitting"
-                  @change="(v) => (v ? openWatchDialog() : disableWatch())"
-                />
-                <span class="text-placeholder">
-                  {{
-                    watchState?.enabled
-                      ? t('admin.updateWatchOn')
-                      : t('admin.updateWatchEnableHint')
-                  }}
-                </span>
-              </div>
-            </label>
-            <label v-if="watchState?.available" class="mc-settings__field">
-              <span>{{ t('admin.updateWatchInterval') }}</span>
-              <span class="num">{{ watchState?.intervalSec }} {{ t('admin.updateWatchSeconds') }}</span>
-            </label>
-            <label v-if="watchState?.available" class="mc-settings__field">
-              <span>{{ t('admin.updateWatchLastCheck') }}</span>
-              <span class="num">{{ formatAutoTime(watchState?.lastCheck) }}</span>
-            </label>
-            <label v-if="watchState?.localSha" class="mc-settings__field">
-              <span>{{ t('admin.updateWatchLocalCommit') }}</span>
-              <span class="num">{{ watchState?.localSha?.slice(0, 7) }}</span>
-            </label>
-            <label v-if="watchState?.remoteSha" class="mc-settings__field">
-              <span>{{ t('admin.updateWatchRemoteCommit') }}</span>
-              <span class="num">{{ watchState?.remoteSha?.slice(0, 7) }}</span>
-            </label>
-            <label v-if="watchState?.available" class="mc-settings__field">
-              <span>{{ t('admin.updateWatchResult') }}</span>
-              <span class="num">
-                {{
-                  t(`admin.updateWatchResult_${watchState?.result}`, {
-                    defaultValue: watchState?.result,
-                  })
-                }}
-              </span>
-            </label>
-          </div>
-          <p v-if="watchState?.lastError" class="mc-settings__warn">{{ watchState?.lastError }}</p>
-          <p v-else-if="!watchState?.available" class="mc-settings__warn">
-            {{ watchState?.skipReason || t('admin.updateWatchUnavailable') }}
-          </p>
-          <p v-if="updateLoadFailed" class="mc-settings__warn">{{ updateLoadError }}</p>
-        </section>
-          </template>
-        </AdminSettingsPanel>
+        <AdminSettingsPanel ref="settingsPanelRef" />
       </div>
 
       <!-- 在线更新（图形化） -->
@@ -1793,19 +1405,15 @@ function isBanned(row: AdminUserRow): boolean {
               <span class="num">{{ (updateStatus.progress?.percent ?? 0).toFixed(1) }}% · {{ fmtBytes(updateStatus.progress?.bytes ?? 0) }} / {{ fmtBytes(updateStatus.progress?.total ?? 0) }}</span>
             </div>
             <div class="mc-admin__update-row">
-              <span>{{ t('admin.updateMode') }}</span>
+              <span>{{ t('admin.updateChannel') }}</span>
               <UiSelect
-                v-model="updateMode"
-                :options="updateModeOptions()"
-                :disabled="watchActive"
+                v-model="updateChannel"
+                :options="updateChannelOptions()"
                 class="mc-admin__filter-select"
               />
             </div>
-            <div v-if="watchActive" class="mc-admin__watch-warn">
-              {{ t('admin.updateWatchExclusiveHint') }}
-            </div>
-            <div v-else class="mc-admin__hint">{{ t('admin.updateModeHint') }}</div>
-            <div v-if="updateStatus.mode === 'release' && updateStatus.repo" class="mc-admin__update-row">
+            <div class="mc-admin__hint">{{ t('admin.updateChannelHint') }}</div>
+            <div v-if="updateStatus.repo" class="mc-admin__update-row">
               <span>{{ t('admin.updateSource') }}</span>
               <span class="num">GitHub | {{ updateStatus.repo }}</span>
             </div>
@@ -1822,10 +1430,6 @@ function isBanned(row: AdminUserRow): boolean {
           <!-- 产物已安装但无法自动重启（裸机部署）：必须提示手动重启，不能显示「更新完成」 -->
           <div v-else-if="updateStatus.phase === 'restart_skipped'" class="mc-admin__update-restarting">
             {{ t('admin.updateRestartSkipped') }}
-          </div>
-          <!-- 源码模式编译中：产物全部生成后才原子替换并重启，此时页面仍然可用 -->
-          <div v-else-if="updateStatus.phase === 'building' || updateStatus.phase === 'pulling'" class="mc-admin__hint">
-            {{ t('admin.updateBuildingHint') }}
           </div>
 
           <!-- 自动更新运行态 -->
@@ -1846,6 +1450,10 @@ function isBanned(row: AdminUserRow): boolean {
               <div class="mc-admin__update-row">
                 <span>{{ t('admin.autoUpdateInterval') }}</span>
                 <span class="num">{{ updateStatus.auto.intervalMin }} {{ t('admin.autoUpdateMinutes') }}</span>
+              </div>
+              <div v-if="updateStatus.auto.channel" class="mc-admin__update-row">
+                <span>{{ t('admin.updateChannel') }}</span>
+                <span class="num">{{ channelLabel(updateStatus.auto.channel) }}</span>
               </div>
               <div class="mc-admin__update-row">
                 <span>{{ t('admin.autoUpdateLastCheck') }}</span>
@@ -1878,7 +1486,6 @@ function isBanned(row: AdminUserRow): boolean {
                 v-if="!updateStatus.auto?.enabled"
                 size="small"
                 theme="primary"
-                :disabled="watchActive"
                 @click="openAutoDialog"
               >
                 {{ t('admin.autoUpdateEnable') }}
@@ -1888,79 +1495,10 @@ function isBanned(row: AdminUserRow): boolean {
                 size="small"
                 variant="outline"
                 theme="danger"
-                :disabled="updateBusy || watchActive"
+                :disabled="updateBusy"
                 @click="disableAutoUpdate"
               >
                 {{ t('admin.autoUpdateDisable') }}
-              </UiButton>
-            </div>
-          </div>
-
-          <!-- 实时源码编译更新（调试）：默认关闭，启用需站长密码 -->
-          <div v-if="watchState" class="mc-admin__update-block">
-            <div class="mc-admin__update-row">
-              <span>{{ t('admin.updateWatchTitle') }}</span>
-              <span class="num">
-                <UiTag
-                  :theme="watchState?.enabled ? 'success' : watchState?.available ? 'default' : 'warning'"
-                  variant="light"
-                  size="small"
-                >
-                  {{ watchState?.enabled ? t('admin.updateWatchOn') : t('admin.updateWatchOff') }}
-                </UiTag>
-              </span>
-            </div>
-            <template v-if="watchState?.available">
-              <div class="mc-admin__update-row">
-                <span>{{ t('admin.updateWatchInterval') }}</span>
-                <span class="num">{{ watchState?.intervalSec }} {{ t('admin.updateWatchSeconds') }}</span>
-              </div>
-              <div class="mc-admin__update-row">
-                <span>{{ t('admin.updateWatchLastCheck') }}</span>
-                <span class="num">{{ formatAutoTime(watchState?.lastCheck) }}</span>
-              </div>
-              <div v-if="watchState?.localSha" class="mc-admin__update-row">
-                <span>{{ t('admin.updateWatchLocalCommit') }}</span>
-                <span class="num">{{ watchState?.localSha?.slice(0, 7) }}</span>
-              </div>
-              <div v-if="watchState?.remoteSha" class="mc-admin__update-row">
-                <span>{{ t('admin.updateWatchRemoteCommit') }}</span>
-                <span class="num">{{ watchState?.remoteSha?.slice(0, 7) }}</span>
-              </div>
-              <div class="mc-admin__update-row">
-                <span>{{ t('admin.updateWatchResult') }}</span>
-                <span class="num">
-                  {{ t(`admin.updateWatchResult_${watchState?.result}`, { defaultValue: watchState?.result }) }}
-                </span>
-              </div>
-              <div v-if="watchState?.lastError" class="mc-admin__update-row">
-                <span>{{ t('admin.updateWatchError') }}</span>
-                <span class="mc-admin__audit-detail">{{ watchState?.lastError }}</span>
-              </div>
-            </template>
-            <p v-else class="mc-admin__hint text-placeholder">
-              {{ watchState?.skipReason || t('admin.updateWatchUnavailable') }}
-            </p>
-            <!-- 启用/停用：Docker 之外都展示启用入口；未就绪时由 openWatchDialog 引导一键部署 -->
-            <div class="mc-admin__ops">
-              <UiButton
-                v-if="!watchState?.enabled"
-                size="small"
-                theme="primary"
-                :disabled="updateBusy || isDockerDeploy"
-                @click="openWatchDialog"
-              >
-                {{ t('admin.updateWatchEnable') }}
-              </UiButton>
-              <UiButton
-                v-else
-                size="small"
-                variant="outline"
-                theme="danger"
-                :disabled="updateBusy"
-                @click="disableWatch"
-              >
-                {{ t('admin.updateWatchDisable') }}
               </UiButton>
             </div>
           </div>
@@ -1994,14 +1532,10 @@ function isBanned(row: AdminUserRow): boolean {
                   </span>
                 </div>
               </div>
-              <div class="mc-admin__update-row">
-                <span>{{ t('admin.updateMode') }}</span>
-                <UiSelect v-model="updateMode" :options="updateModeOptions()" :disabled="watchActive" class="mc-admin__filter-select" />
-              </div>
               <UiButton
                 theme="primary"
                 :loading="updateStarting"
-                :disabled="updateBusy || watchActive"
+                :disabled="updateBusy"
                 @click="startUpdate"
               >
                 {{ t('admin.updateStart') }}
@@ -2012,7 +1546,7 @@ function isBanned(row: AdminUserRow): boolean {
 
           <!-- 操作按钮 -->
           <div class="mc-admin__ops">
-            <UiButton size="small" variant="outline" :loading="updateChecking" :disabled="updateBusy || watchActive" @click="checkUpdate">
+            <UiButton size="small" variant="outline" :loading="updateChecking" :disabled="updateBusy" @click="checkUpdate">
               {{ t('admin.updateCheckNow') }}
             </UiButton>
             <UiButton
@@ -2075,7 +1609,7 @@ function isBanned(row: AdminUserRow): boolean {
               >
                 <span class="num">{{ formatAutoTime(job.startedAt) }}</span>
                 <span>{{ job.trigger === 'auto' ? t('admin.updateJobAuto') : t('admin.updateJobManual') }}</span>
-                <span class="num">{{ job.mode }}</span>
+                <span class="num">{{ channelLabel(job.mode) }}</span>
                 <UiTag v-if="job.result === 'failed'" theme="danger" variant="light" size="small">
                   {{ job.result }}
                 </UiTag>
@@ -2117,40 +1651,20 @@ function isBanned(row: AdminUserRow): boolean {
       </div>
     </div>
 
-    <!-- 实时源码更新第一重确认：风险提示 + 60 秒冷静倒计时 -->
+    <!-- 自动更新密码确认（仅站长 + 当前登录密码） -->
     <UiDialog
-      v-model:visible="watchWarnVisible"
-      :header="t('admin.updateWatchWarnTitle')"
-      width="560px"
-      :confirm-disabled="watchWarnSeconds > 0"
-      :confirm-btn="{ content: watchWarnConfirmLabel, theme: 'danger' }"
-      @confirm="confirmWatchWarn"
-      @close="closeWatchWarn"
+      v-model:visible="autoVisible"
+      :header="t('admin.autoUpdateEnableTitle')"
+      :confirm-disabled="autoSubmitting"
+      @confirm="submitAutoEnable"
+      @close="closeAutoPassword"
     >
-      <div class="mc-admin__watch-warn">
-        <p>{{ t('admin.updateWatchWarnBody') }}</p>
-        <p class="mc-admin__watch-warn-ask">{{ t('admin.updateWatchWarnAsk') }}</p>
-        <p v-if="watchWarnSeconds > 0" class="mc-admin__watch-warn-count">
-          {{ t('admin.updateWatchWarnCountdown', { seconds: watchWarnSeconds }) }}
-        </p>
-      </div>
-    </UiDialog>
-
-    <!-- 实时源码更新第二重确认：当前登录密码 + 10 秒冷静倒计时（仅站长） -->
-    <UiDialog
-      v-model:visible="watchVisible"
-      :header="t('admin.updateWatchEnableTitle')"
-      :confirm-disabled="watchPurpose === 'watch' && watchConfirmSeconds > 0"
-      :confirm-btn="{ content: watchPasswordConfirmLabel }"
-      @confirm="submitWatchEnable"
-      @close="closeWatchPassword"
-    >
-      <p class="mc-admin__hint">{{ t('admin.updateWatchEnableHint') }}</p>
+      <p class="mc-admin__hint">{{ t('admin.autoUpdateEnableHint') }}</p>
       <UiInput
-        v-model="watchPassword"
+        v-model="autoPassword"
         type="password"
         :placeholder="t('admin.updateWatchPasswordPlaceholder')"
-        @keyup.enter="submitWatchEnable"
+        @keyup.enter="submitAutoEnable"
       />
     </UiDialog>
 
@@ -2170,44 +1684,6 @@ function isBanned(row: AdminUserRow): boolean {
         :placeholder="t('admin.updateBootPasswordPlaceholder')"
         @keyup.enter="submitBootSet"
       />
-    </UiDialog>
-
-    <!-- 二进制部署：开启实时源码更新前的额外确认（会拉取全量源码） -->
-    <UiDialog
-      v-model:visible="watchDeployConfirmVisible"
-      :header="t('admin.updateWatchDeployConfirmTitle')"
-      :confirm-btn="{ content: t('common.confirm'), theme: 'primary' }"
-      @confirm="confirmWatchDeployConfirm"
-      @close="closeWatchDeployConfirm"
-    >
-      <p>{{ t('admin.updateWatchDeployConfirmBody') }}</p>
-    </UiDialog>
-
-    <!-- 实时源码更新：源码 / 编译物 / 前端页面存储目录设置，确认后触发一键部署 -->
-    <UiDialog
-      v-model:visible="watchDirsVisible"
-      :header="t('admin.updateDirsTitle')"
-      width="560px"
-      :confirm-disabled="watchDirsSubmitting"
-      :confirm-btn="{ content: t('admin.updateDirsSubmit'), theme: 'primary' }"
-      @confirm="submitWatchDirs"
-      @close="closeWatchDirs"
-    >
-      <div class="mc-admin__watch-dirs">
-        <p class="mc-admin__hint">{{ t('admin.updateDirsHint') }}</p>
-        <label class="mc-admin__watch-dirs-row">
-          <span>{{ t('admin.updateDirsSource') }}</span>
-          <UiInput v-model="dirSourceInput" :placeholder="t('admin.updateDirsSourcePlaceholder')" />
-        </label>
-        <label class="mc-admin__watch-dirs-row">
-          <span>{{ t('admin.updateDirsBinary') }}</span>
-          <UiInput v-model="dirBinaryInput" :placeholder="t('admin.updateDirsBinaryPlaceholder')" />
-        </label>
-        <label class="mc-admin__watch-dirs-row">
-          <span>{{ t('admin.updateDirsFrontend') }}</span>
-          <UiInput v-model="dirFrontendInput" :placeholder="t('admin.updateDirsFrontendPlaceholder')" />
-        </label>
-      </div>
     </UiDialog>
 
     <!-- GitHub 账号配置：OAuth App 凭据 + 个人访问令牌（PAT）直连 -->

@@ -35,7 +35,7 @@ const (
 type UpdateJob struct {
 	ID         string `json:"id"`
 	Trigger    string `json:"trigger"` // manual | auto
-	Mode       string `json:"mode"`    // release | source
+	Mode       string `json:"mode"`    // 更新通道：stable | beta
 	StartedAt  string `json:"startedAt"`
 	EndedAt    string `json:"endedAt,omitempty"`
 	Result     string `json:"result"` // running | success | failed | restarting
@@ -153,7 +153,7 @@ func (u *Updater) nextJobIDLocked() string {
 }
 
 // beginJob 记录一次任务开始。返回后 run 期间的日志都写入该任务文件。
-func (u *Updater) beginJob(trigger, mode string) {
+func (u *Updater) beginJob(trigger, channel string) {
 	dir := u.effectiveLogDir()
 	if dir == "" {
 		return
@@ -161,28 +161,15 @@ func (u *Updater) beginJob(trigger, mode string) {
 	if trigger != "auto" {
 		trigger = "manual"
 	}
-	from := ""
-	if mode == "source" {
-		// 源码更新改为一次性工作区后安装目录不再 git pull，其 HEAD 会长期停在
-		// 旧位置；基线必须优先取「已构建 commit」记录，否则任务列表每次都会
-		// 显示同一个过期编号。
-		if sha := strings.TrimSpace(u.BuiltSHA()); sha != "" {
-			from = sha
-		} else {
-			from, _ = u.gitOutput(u.rootDir, "rev-parse", "HEAD")
-			from = strings.TrimSpace(from)
-		}
-	}
 	u.jobsMu.Lock()
 	defer u.jobsMu.Unlock()
 	id := u.nextJobIDLocked()
 	job := UpdateJob{
 		ID:        id,
 		Trigger:   trigger,
-		Mode:      mode,
+		Mode:      channel,
 		StartedAt: rfc3339(time.Now()),
 		Result:    "running",
-		FromSHA:   from,
 		LogFile:   "update-" + id + ".log",
 	}
 	u.jobs = append(u.jobs, job)
@@ -202,28 +189,6 @@ func (u *Updater) beginJob(trigger, mode string) {
 	for _, p := range pruned {
 		_ = os.Remove(filepath.Join(dir, p.LogFile))
 	}
-}
-
-// setJobTarget 记录本次源码更新任务的目标 commit，供任务结束时写入 toSha。
-// 一次性工作区方案下安装目录 HEAD 不再前进，任务历史必须显式记录目标版本，
-// 否则列表里会一直显示同一个过期编号。
-func (u *Updater) setJobTarget(sha string) {
-	sha = strings.TrimSpace(sha)
-	if sha == "" {
-		return
-	}
-	u.jobsMu.Lock()
-	defer u.jobsMu.Unlock()
-	if u.jobID == "" {
-		return
-	}
-	for i := range u.jobs {
-		if u.jobs[i].ID == u.jobID {
-			u.jobs[i].ToSHA = sha
-			break
-		}
-	}
-	u.persistJobsLocked()
 }
 
 // finishJob 在任务结束时落定结果。phase 来自 Updater（先读取再拿 jobsMu，
@@ -250,16 +215,6 @@ func (u *Updater) finishJob() {
 			u.jobs[i].Result = "restarting"
 		default:
 			u.jobs[i].Result = "success"
-		}
-		if u.jobs[i].Mode == "source" && u.jobs[i].ToSHA == "" {
-			// 优先用本次任务实际构建的 commit（setJobTarget 记录，或构建记录文件）；
-			// 安装目录 HEAD 在一次性工作区方案下不再前进，只能作最后兜底。
-			if sha := strings.TrimSpace(u.BuiltSHA()); sha != "" {
-				u.jobs[i].ToSHA = sha
-			} else {
-				to, _ := u.gitOutput(u.rootDir, "rev-parse", "HEAD")
-				u.jobs[i].ToSHA = strings.TrimSpace(to)
-			}
 		}
 		break
 	}

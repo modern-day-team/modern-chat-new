@@ -1166,6 +1166,14 @@ export default {
     globalNormal: 'Active',
     // Online update
     tabUpdates: 'Updates',
+    updateChannel: 'Update channel',
+    updateChannelStable: 'Stable (latest release)',
+    updateChannelBeta: 'Beta (prerelease)',
+    updateChannelHint:
+      'Updates always download the prebuilt release from GitHub Releases and swap artifacts before restarting: Stable uses the latest stable Release; Beta uses the latest prerelease. Manual check, update now and auto update all follow the selected channel.',
+    autoUpdateEnableTitle: 'Enable auto updates',
+    autoUpdateEnableHint:
+      'Auto update checks GitHub Releases on the current channel and, when a new version appears, downloads, verifies and restarts the service. Enter your current login password to confirm:',
     updateModeRelease: 'Binary update (prebuilt release, no build)',
     updateModeSource: 'Source update (build on this server)',
     updateModeHint:
@@ -1173,12 +1181,13 @@ export default {
     updateWatchExclusiveHint:
       'Live source-compile update is on, so the original update logic is unavailable. Turn off the live source-compile update to use it again.',
     updateHint:
-      'Pulls the latest code from the repository, builds it locally and restarts the service. Works for source and plain binary deployments: enabling live source update the first time guides you through a one-click deploy.',
+      'Downloads the latest release from GitHub Releases (Stable or Beta prerelease), verifies it, swaps artifacts and restarts the service. Not available on Docker deployments.',
     updateUnavailable: 'This is a Docker deployment, which does not support online update.',
     updateCurrent: 'Current version',
     updatePhase: 'Task state',
     updateError: 'Last error',
     updatePhase_idle: 'Idle',
+    updatePhase_checking: 'Checking',
     updatePhase_pulling: 'Pulling',
     updatePhase_building: 'Building',
     updatePhase_swapping: 'Swapping',
@@ -1237,13 +1246,13 @@ export default {
     updateWatchEnabled: 'Live source update enabled; new commits will be picked up automatically',
     updateWatchDisabled: 'Live source update disabled',
     updateDeployLabel: 'Deployment',
-    updateDeploySource: 'Source deployment',
+    updateDeploySource: 'systemd-managed deployment',
     updateDeployBinary: 'Binary deployment',
     updateDeployDocker: 'Docker deployment',
     updateDeployNone: 'Unknown',
     updateBootTitle: 'Start on boot',
     updateBootDesc:
-      'Start the service automatically when the system boots (systemd enable). Available for source and binary deployments; updates do not change this setting',
+      'Start the service automatically when the system boots (systemd enable). Available for systemd-managed deployments; updates do not change this setting',
     updateBootConfirmTitle: 'Start on boot',
     updateBootConfirm:
       'Enable start on boot? The service will start automatically after the system reboots.',
@@ -1315,7 +1324,7 @@ export default {
     updateJobManual: 'Manual',
     updateJobAuto: 'Auto',
     updateRestarting:
-      'Build finished; swapping artifacts and restarting the service. The page reconnects automatically…',
+      'The new version is installed; restarting the service. The page reconnects automatically…',
     updateRestartSkipped:
       'The new version is installed, but this deployment cannot restart automatically. Restart the service manually to activate it.',
     updateBuildingHint:
@@ -1324,15 +1333,15 @@ export default {
     updateRefresh: 'Refresh status',
     updateRemoteVersion: 'Latest version',
     updateRemoteMsg: 'Latest commit',
-    updateMode: 'Update mode',
+    updateMode: 'Update channel',
     updateSource: 'Update source',
     updateNotes: 'Release notes',
     updateStart: 'Update now',
     updateStartHint:
-      'The service restarts briefly during the update; online users reconnect automatically and no messages are lost. Build takes about 1-5 minutes.',
+      'The service restarts briefly during the update; online users reconnect automatically and no messages are lost.',
     updateConfirmTitle: 'Confirm online update',
     updateConfirmBody:
-      'This will pull the latest version from the repository, build it locally and restart the service. Takes about 1-5 minutes; messaging pauses briefly. Continue?',
+      'This will download the latest release on the {channel} channel, verify it, swap artifacts and restart the service. Messaging pauses briefly. Continue?',
     updateStarted: 'Update task started',
     updateUpToDate: 'Already up to date',
     retry: 'Retry',

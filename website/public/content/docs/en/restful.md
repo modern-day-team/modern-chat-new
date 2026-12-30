@@ -39,9 +39,8 @@
 | Create invite link | `POST /api/conversations/{id}/invite-links` | `POST /api/conversations/{id}/invite-link` |
 | Purge orphan uploads | `DELETE /api/admin/storage/orphans?dryRun=` | `POST /api/admin/storage/gc` |
 | Create update job | `POST /api/admin/update-jobs` `{mode}` | `POST /api/admin/update/start` |
-| Live-source update | `PUT\|DELETE /api/admin/update/watch` `{password?}` | `POST /api/admin/update/watch/enable|disable` |
 | Auto update | `PUT\|DELETE /api/admin/update/auto` `{password?}` | `POST /api/admin/update/auto/enable|disable` |
-| Update mode | `PATCH /api/admin/update-settings` `{mode}` | `POST /api/admin/update/mode` |
+| Update channel | `PUT /api/admin/update/channel` `{channel}` | `PATCH /api/admin/update-settings`、`POST /api/admin/update/mode` |
 | List ownership transfers | `GET /api/admin/ownership-transfers` | `GET /api/admin/ownership/pending` |
 | Create ownership transfer | `POST /api/admin/ownership-transfers` `{toUserId}` | `POST /api/admin/ownership/transfer` |
 | Accept/reject/cancel | `PATCH /api/admin/ownership-transfers/{id}` `{status:"accepted"\|"rejected"\|"cancelled"}` | `POST /api/admin/ownership/respond`, `cancel` |

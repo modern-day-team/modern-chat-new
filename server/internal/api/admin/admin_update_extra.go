@@ -5,78 +5,10 @@ import (
 	"strings"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
-	"github.com/modern-day-team/modern-chat-new/server/internal/middleware"
 	"github.com/modern-day-team/modern-chat-new/server/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
-
-// SetDirs 保存站长填写的目录配置（源码目录 / 编译物目录 / 前端页面目录）。
-// 仅站长可操作；目录校验不通过返回 400。
-func (h *AdminUpdateHandler) SetDirs(c *gin.Context) {
-	if h.updater == nil {
-		httpx.Fail(c, http.StatusBadRequest, "在线更新未装配")
-		return
-	}
-	if !h.ensureAvailable(c) {
-		return
-	}
-	if !h.requireOwner(c) {
-		return
-	}
-	var req struct {
-		SourceDir   string `json:"sourceDir"`
-		BinaryDir   string `json:"binaryDir"`
-		FrontendDir string `json:"frontendDir"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, http.StatusBadRequest, "请求参数无效")
-		return
-	}
-	if err := h.updater.SaveDirs(req.SourceDir, req.BinaryDir, req.FrontendDir); err != nil {
-		httpx.Fail(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	// 审计详情使用固定文案，不拼接用户提交的目录路径（避免日志注入与扫描器误报）。
-	h.audit(c, "update.settings", "保存目录配置")
-	c.JSON(http.StatusOK, h.updater.Settings())
-}
-
-// Bootstrap 一键部署：源码目录里还没有完整源码时先克隆；缺 Go / Node.js 时
-// 用 apt 安装；随后全量编译服务端与前端并安装产物。
-// 需要站长当前登录密码二次确认（与实时源码更新开关一致）。
-func (h *AdminUpdateHandler) Bootstrap(c *gin.Context) {
-	if h.updater == nil {
-		httpx.Fail(c, http.StatusBadRequest, "在线更新未装配")
-		return
-	}
-	if !h.ensureAvailable(c) {
-		return
-	}
-	if !h.requireOwner(c) {
-		return
-	}
-	var req struct {
-		Password string `json:"password"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Password) == "" {
-		httpx.Fail(c, http.StatusBadRequest, "请输入当前登录密码")
-		return
-	}
-	if !h.checkPassword(middleware.UserFrom(c), req.Password) {
-		httpx.Fail(c, http.StatusForbidden, "密码校验失败")
-		return
-	}
-	if !h.ensureNotWatchBlocked(c) {
-		return
-	}
-	if !h.updater.StartBootstrap() {
-		httpx.Fail(c, http.StatusConflict, "有更新任务正在进行中，请稍候")
-		return
-	}
-	h.audit(c, "update.bootstrap", "一键部署：拉取源码、安装工具链并全量编译")
-	c.JSON(http.StatusOK, gin.H{"ok": true})
-}
 
 // requestBaseURL 取本站对外地址，用于拼回调 redirect_uri。
 // 只信任启动时的配置（FRONTEND_URL 第一个来源，其次 SSO_SITE_URL），
