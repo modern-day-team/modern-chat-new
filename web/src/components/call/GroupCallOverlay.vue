@@ -381,7 +381,7 @@ async function handleFrame(frame: ServerFrame) {
             if (!pc.getSenders().some((s) => s.track === track)) pc.addTrack(track, localStream.value)
           }
         }
-        await pc.setRemoteDescription(sdp)
+        await pc.setRemoteDescription(sdp as unknown as RTCSessionDescriptionInit)
         flushPendingIce(from, pc)
         const answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
@@ -389,7 +389,7 @@ async function handleFrame(frame: ServerFrame) {
       } else if (frame.peerType === 'answer') {
         const sdp = parseSdp(frame.sdp)
         if (!sdp) return
-        await pc.setRemoteDescription(sdp)
+        await pc.setRemoteDescription(sdp as unknown as RTCSessionDescriptionInit)
         flushPendingIce(from, pc)
       } else if (frame.peerType === 'cand') {
         const cand = parseSdp(frame.candidate)
