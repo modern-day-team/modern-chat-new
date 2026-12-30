@@ -104,31 +104,6 @@ jobs:
       - name: check-docs-sync（文档映射、中文镜像与死链）
         run: node website/scripts/check-docs-sync.mjs
 
-  # 仅 push main 运行：预热 AI PR Review 的 Gatekeeper wheelhouse 缓存。
-  # 缓存落在默认分支作用域，所有 PR 的 AI 审查都能恢复，把每次 ~26 秒的逐包 pip
-  # 下载降到约 4 秒本地离线安装；PR 事件下本 job 直接跳过，不占 PR 时间。
-  # 版本号与 ai-review.yml 的安装步一致，升级 Gatekeeper 时两处一起改（缓存 key 也含版本）。
-  gatekeeper-cache:
-    name: Gatekeeper 依赖缓存预热
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
-        with:
-          python-version: "3.12"
-      - uses: actions/cache@v4
-        id: wheels
-        with:
-          path: ~/.cache/gatekeeper-wheels
-          key: gatekeeper-wheels-${{ runner.os }}-0.9.2-py3.12
-      - name: 下载 Gatekeeper wheel 到缓存
-        if: steps.wheels.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$HOME/.cache/gatekeeper-wheels"
-          pip download -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple \
-            --dest "$HOME/.cache/gatekeeper-wheels" gatekeeper==0.9.2
-
   server:
     name: 后端（Go）
     # 条件触发：push main 全量；PR 上仅当改动命中 server/ 或 contracts/ 时跑。
@@ -296,13 +271,6 @@ jobs:
       - name: 安装依赖
         working-directory: web
         run: npm ci --no-audit --no-fund
-      # 浏览器缓存按 package-lock 哈希：Playwright 版本随依赖升级时自动失效；
-      # 命中后 npx playwright install 只校验不下载（约省 20 秒）。
-      - name: 缓存 Playwright 浏览器
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('web/package-lock.json') }}
       - name: 安装 Chromium
         working-directory: web
         run: npx playwright install --with-deps chromium

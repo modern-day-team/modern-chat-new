@@ -67,8 +67,8 @@
 - **Go 缓存修复**：`server` job 与 `release.yml` 的 `actions/setup-go` 显式指定 `cache-dependency-path: server/go.sum`——仓库根没有 go.sum，此前每次 `Restore cache failed`，Go 模块与构建缓存全程冷启动（实测 `go vet` 87s、`go test -race` 128s）；修复后 `go vet` / `staticcheck` / 竞态测试与集成测试共用同一缓存
 - **增量审查**：上一次结构化审查通过（评论记录的 head 上 Gatekeeper job/CLI 两条 check 全部 success）且 head 有变化时，向 `gatekeeper review` 传 `GATEKEEPER_INCREMENTAL=true`，只审上次 head..当前 head；上次有 critical、执行异常、被取消或尚无记录时仍全量重审。重试判定改为看 `--json` 的 verdict：缺失或 `UNKNOWN` 才重试，带降级备注但已有结论（增量回退 / 深度审查不可用）不再重复调用模型
 - **Auto Merge 与审查并行**：`Auto Merge` job 去掉 `needs: review`，PR 事件到来即开启原生 auto-merge（是否合并仍由规则集必过检查决定，含 Gatekeeper）；Gatekeeper 通过后立即 Squash，省去等 review 完成才调度本 job 的 10~15 秒
-- **Gatekeeper 安装缓存**：`ci.yml` 新增仅在 push main 运行的 `gatekeeper-cache` job 预热 `~/.cache/gatekeeper-wheels`，`ai-review.yml` 恢复后用 `--no-index --find-links` 本地安装（每次约 26s→4s；缓存缺失自动回退联网下载）
-- **其它**：`merge-authorization.yml` 打开 `cancel-in-progress` 避免同一 PR 连推排队；Go job 的 MySQL health-interval 5s→2s；E2E 缓存 Playwright Chromium（约省 20 秒）
+- **Gatekeeper 安装缓存**：新增默认分支的 `cache-warm.yml`（每周一定时 + 手动 dispatch）预热 `~/.cache/gatekeeper-wheels`，`ai-review.yml` 恢复后用 `--no-index --find-links` 本地安装（每次约 26s→4s；缓存缺失自动回退联网下载，首次可 `gh workflow run cache-warm.yml --ref main` 立即预热）
+- **其它**：`merge-authorization.yml` 打开 `cancel-in-progress` 避免同一 PR 连推排队；Go job 的 MySQL health-interval 5s→2s
 
 **本地自检与单测复跑提速**：`pre-push-check.sh` 的 web eslint 检查加 `--cache`（首次约 30s，之后只查改动文件）；`localSearch` 性能对照测试显式放宽 30s 超时，避免全量 `npm test` 并行跑 48 个文件时被 CPU 抢占误报失败
 
