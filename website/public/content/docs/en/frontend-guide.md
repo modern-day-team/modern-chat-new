@@ -36,7 +36,8 @@ web/src/
 ├── core/                   # kernel: sync-importable, no third-party crypto and no browser-only APIs
 │   ├── network/            # single outbound network layer (business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token; honors caller AbortSignal
-│   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / tracked
+│   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / deps (dependency injection)
+│   │   │                   #   / tracked (main flow + uploadForm entry); timeouts / cancellation / unified rawFetch
 │   │   ├── endpoints/      # REST use-case registry split by domain: types.ts holds types, index.ts is the barrel
 │   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/connect timeout/online fast recovery/handshake stats
 │   │   ├── uuid.ts         # UUID v4 (falls back to getRandomValues / Math.random outside secure contexts)
@@ -109,7 +110,8 @@ The kernel should stay thin, but that does not mean pushing everything into `opt
 Rules and gate:
 
 - **`core/` must not statically import `optional/`**; `optional/` may depend on `core/` (the direction only ever points inward). `import type` and dynamic `import()` are allowed; test files are exempt.
-- Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job. `core/` has no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
+- **`core/` must not statically import app-layer modules** (`stores/` / `composables/` / `i18n/` / `components/` / `views/` / `features/` / `router/`): the dependency direction only ever points app → kernel. App capabilities are injected instead; the upload layer injects the site relay-fallback switch, messages and `cacheUploadedBlob` through `configureUploadDeps()` in `core/network/upload/deps.ts` (wired in `main.ts`, with conservative defaults when not injected) and no longer imports `@/stores/site` / `@/i18n`.
+- Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job, enforces both rules above. `core/` has no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
 - Result today: the noble curves ship as their own chunk (`ed25519-*.js`) and the on-device Agent implementation as another (`agent-*.js`); neither appears in the main entry's chunk list.
 
 - **Single network outlet**: REST goes through `http()` in `core/network/http` (Bearer injection, error normalization, 401 clears token); non-JSON responses go through `rawFetch()` in the same file (same auth / timeout / 401 / cancellation semantics). A caller-supplied `AbortSignal` is forwarded to the underlying request: a pre-aborted signal sends nothing, an in-flight abort throws `AbortError` as-is (not normalized into a timeout `ApiError`). Every endpoint is registered in the typed use-case registry `core/network/endpoints`; the WS transport (connect / heartbeat / exponential-backoff reconnect / handshake-failure stats) lives in `WsChannel` in `core/network/ws`, business-free. The business WS state machine (online set, offline banner, kicked sign-out, session probe) stays in `stores/ws.ts` and drives the channel through callbacks — dependencies always point `business → core`.

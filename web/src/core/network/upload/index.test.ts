@@ -1,24 +1,29 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// 模块依赖 Vue 响应式、上传缓存与站点配置，测试里只关心重试语义，故替换为最小实现。
-vi.mock('@/i18n', () => ({
-  i18n: { global: { t: (key: string) => key } },
-}))
-vi.mock('@/composables/uploadCache', () => ({
-  cacheUploadedBlob: vi.fn(async () => undefined),
-}))
-vi.mock('@/stores/site', () => ({
-  useSiteStore: () => ({ config: { uploadRelayFallback: false } }),
-}))
+import { ApiError, getToken, onUnauthorized, setToken } from '../http'
 
-import { UploadNetworkError, postToPresigned, putToPresigned, uploadWithProgress, withUploadRetry } from './index'
+import {
+  confirmUpload,
+  DEFAULT_UPLOAD_TIMEOUT,
+  postToPresigned,
+  putToPresigned,
+  requestPresign,
+  UploadNetworkError,
+  uploadWithProgress,
+  withUploadRetry,
+} from './index'
 
-/** 最小 XHR 替身：可脚本化触发 onerror（网络层失败）或 onload（服务端应答）。 */
+/** 默认中文兜底文案（应用未注入 i18n 时 uploadDeps() 的返回值）。 */
+const DIRECT_NETWORK_FAILED = '直传对象存储失败：上传地址无法连接'
+
+/** 最小 XHR 替身：可脚本化触发 onerror（网络层失败）、ontimeout（超时）或 onload（服务端应答）。 */
 class FakeXHR {
   static instances: FakeXHR[] = []
   /** 大于 0 时接下来的 send 都按网络层失败处理。 */
   static failTimes = 0
+  /** 大于 0 时接下来的 send 都按超时处理。 */
+  static timeoutTimes = 0
   /** onload 时返回的 HTTP 状态码。 */
   static status = 204
 
@@ -55,6 +60,11 @@ class FakeXHR {
   }
 
   send(): void {
+    if (FakeXHR.timeoutTimes > 0) {
+      FakeXHR.timeoutTimes -= 1
+      queueMicrotask(() => this.ontimeout?.())
+      return
+    }
     if (FakeXHR.failTimes > 0) {
       FakeXHR.failTimes -= 1
       queueMicrotask(() => this.onerror?.())
@@ -73,7 +83,9 @@ class FakeXHR {
 beforeEach(() => {
   FakeXHR.instances = []
   FakeXHR.failTimes = 0
+  FakeXHR.timeoutTimes = 0
   FakeXHR.status = 204
+  localStorage.clear()
   vi.stubGlobal('XMLHttpRequest', FakeXHR)
 })
 
@@ -174,12 +186,35 @@ describe('withUploadRetry', () => {
   })
 })
 
+describe('uploadWithProgress 超时', () => {
+  it('默认设置 xhr.timeout，超时按网络层错误结算', async () => {
+    FakeXHR.timeoutTimes = 1
+    const pending = uploadWithProgress('/api/upload', new Blob(['x']))
+    await expect(pending).rejects.toBeInstanceOf(UploadNetworkError)
+    expect(FakeXHR.instances[0]!.timeout).toBe(DEFAULT_UPLOAD_TIMEOUT)
+  })
+
+  it('可覆盖单次上传超时时间', async () => {
+    const pending = uploadWithProgress('/api/upload', new Blob(['x']), { timeout: 1234 })
+    await pending
+    expect(FakeXHR.instances[0]!.timeout).toBe(1234)
+  })
+})
+
 describe('postToPresigned 直传重试', () => {
   it('网络层失败会重试，重试耗尽后给出可操作提示', async () => {
     FakeXHR.failTimes = 99
     await expect(
       postToPresigned('https://cdn.example.com/', { key: 'probe/a', policy: 'p' }, new Blob(['x']), 'a.png'),
-    ).rejects.toThrow('upload.directNetworkFailed')
+    ).rejects.toThrow(DIRECT_NETWORK_FAILED)
+    expect(FakeXHR.instances.length).toBe(3)
+  })
+
+  it('超时同样按网络层失败重试', async () => {
+    FakeXHR.timeoutTimes = 99
+    await expect(
+      postToPresigned('https://cdn.example.com/', { key: 'probe/t', policy: 'p' }, new Blob(['x']), 't.png'),
+    ).rejects.toThrow(DIRECT_NETWORK_FAILED)
     expect(FakeXHR.instances.length).toBe(3)
   })
 
@@ -193,7 +228,7 @@ describe('postToPresigned 直传重试', () => {
     }
     expect(FakeXHR.instances.length).toBe(1)
     const message = caught instanceof Error ? caught.message : ''
-    expect(message).not.toContain('upload.directNetworkFailed')
+    expect(message).not.toContain('直传对象存储失败')
   })
 })
 
@@ -223,10 +258,53 @@ describe('putToPresigned 直传重试与提示', () => {
     vi.stubGlobal('fetch', fetchMock)
     const assertion = expect(
       putToPresigned('https://cdn.example.com/key', 'image/png', new Blob(['x'])),
-    ).rejects.toThrow('upload.directNetworkFailed')
+    ).rejects.toThrow(DIRECT_NETWORK_FAILED)
     await vi.advanceTimersByTimeAsync(2000)
     await assertion
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('长时间无响应时按超时中止并重试，耗尽后给出中文提示', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          )
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const assertion = expect(
+      putToPresigned('https://cdn.example.com/key', 'image/png', new Blob(['x']), { timeout: 1000 }),
+    ).rejects.toThrow(DIRECT_NETWORK_FAILED)
+    // 3 次尝试：每次 1000ms 超时，前两次之间退避 600ms / 1200ms
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(600)
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(1200)
+    await vi.advanceTimersByTimeAsync(1000)
+    await assertion
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('调用方取消时立即抛 AbortError，不重试', async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          )
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    const pending = putToPresigned('https://cdn.example.com/key', 'image/png', new Blob(['x']), {
+      signal: controller.signal,
+    })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('提交后移除调用方 abort 监听，避免已完成请求残留回调', async () => {
@@ -239,5 +317,64 @@ describe('putToPresigned 直传重试与提示', () => {
     const pending = uploadWithProgress('/api/upload', new Blob(['x']), { signal })
     await pending
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
+})
+
+describe('presign / confirm 走统一 HTTP 出口', () => {
+  it('签发请求携带设备头与调用方取消信号', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ supported: false }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    await requestPresign('image', 'a.png', 3, 'image/png', controller.signal)
+    const [url, init] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/api/upload/presign')
+    const headers = init?.headers as Record<string, string>
+    expect(headers['X-Client-Platform']).toBe('web')
+    expect(init?.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('已取消时签发请求不发请求直接抛 AbortError', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      requestPresign('image', 'a.png', 3, 'image/png', controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('confirm 被取消时抛 AbortError（而不是 confirmFailed）', async () => {
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          )
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+    const pending = confirmUpload('image', 'k', 1, controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('401 由统一出口清理登录态并抛 ApiError(401)', async () => {
+    setToken('expired-tok')
+    const unauthorized = vi.fn()
+    onUnauthorized(unauthorized)
+    vi.stubGlobal('location', { href: '', pathname: '/app/chat', search: '' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: '登录已失效' }), { status: 401 })),
+    )
+    await expect(requestPresign('image', 'a.png', 3, 'image/png')).rejects.toBeInstanceOf(ApiError)
+    expect(getToken()).toBe('')
+    expect(unauthorized).toHaveBeenCalledTimes(1)
+    onUnauthorized(() => {})
   })
 })

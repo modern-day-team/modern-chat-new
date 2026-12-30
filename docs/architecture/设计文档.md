@@ -1495,3 +1495,33 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - `ws.reconnect.test.ts` 新增：10s 握手超时关闭 CONNECTING socket 并重连、`online` 立即重连、回到前台立即重连、监听挂载 / 摘除覆盖 `online`；`crypto.test.ts` 新增：`parseEnvelope` + `decryptParsed` 候选轮试、长密文 `envelopeKeyId` 快路径与完整解析结果一致。
 - `npm test` 48 文件 463 用例、`npm run type-check`、`oxlint` / `eslint` 全绿；`contracts/` 指纹未变。
+
+### 14.14 前端内核上传链路加固与依赖注入（2026-12-31）
+
+零契约 / 迁移变更，可单独回滚。本轮处理上传层在超时、取消上的可靠性缺口，并把内核反向依赖应用层的问题收口。
+
+**1. 上传超时（`core/network/upload/xhr.ts`、`presign.ts`）**
+
+- **问题**：`uploadWithProgress` 从未设置 `xhr.timeout`，`ontimeout` 是死代码；`putToPresigned` 的裸 `fetch` 也没有超时。连接半挂时上传卡片会一直停在「上传中」；XHR 超时 / 网络错误文案写死中文。
+- **改法**：新增 `DEFAULT_UPLOAD_TIMEOUT = 300_000`（可经 `options.timeout` 覆盖），`xhr.timeout` 默认 300s；`putToPresigned` 经 `putWithTimeout` 自建 `AbortController`，超时转成 `UploadNetworkError` 走 `withUploadRetry` 重试 3 次，耗尽后仍给出 `upload.directNetworkFailed` 可操作提示。超时 / 网络文案改走注入的 `translate('upload.timeout' | 'upload.networkFailed')`（中英同步）。
+
+**2. 取消贯通 presign / confirm（`presign.ts`、`tracked.ts`）**
+
+- `requestPresign` / `confirmUpload` 新增 `signal?: AbortSignal`，`tracked.ts` 传入本次上传的 `controller.signal`：取消时在途签发、confirm 一并中断并原样抛 `AbortError`。
+- `tracked.ts` 遇到 `AbortError` 或 `ApiError(401)` 直接上抛，不再把取消 / 登录失效吞成「直传失败」再去回退中转；`putToPresigned` 取消不重试。
+
+**3. 统一 HTTP 出口（`presign.ts`、`task.ts`、`http.ts`）**
+
+- `requestPresign` / `confirmUpload` 改走 `http.ts` 的 `rawFetch`：自动带 `CLIENT_HEADERS`（设备 ID / 版本）与 Bearer、15s 超时、401 清登录态并跳转登录页，不再各自手写鉴权头。
+- `http.upload`（仅 `mediaApi.upload` 使用）下沉为上传层的 `uploadForm`（`core/network/upload/tracked.ts`），`http.ts` 只保留 REST 传输；上传层直接从 `http.ts` 取 token，删除 `setAuthTokenProvider` 注入，`http ↔ upload` 循环依赖消失。
+
+**4. 内核依赖注入与分层闸门（`upload/deps.ts`、`main.ts`、`scripts/check-layers.mjs`）**
+
+- **问题**：`tracked.ts` 静态 import `@/stores/site`、`@/i18n`、`@/composables/uploadCache`，`presign.ts` import `@/i18n`；`stores/site → endpoints → http → upload → tracked → stores/site` 形成循环引用，内核也无法脱离应用层独立测试。
+- **改法**：新增 `core/network/upload/deps.ts`（`configureUploadDeps` / `uploadDeps`），注入三项应用能力：`relayFallback`（站点中转开关，默认保守 false）、`translate`（文案，默认与 zh-CN 一致的中文兜底）、`cacheBlob`（上传成功后写入本地 Blob 缓存）。`main.ts` 在 `app.use(pinia/i18n)` 之后装配真实实现；`core/` 不再静态 import 任何 stores / composables / i18n。
+- **闸门**：`scripts/check-layers.mjs` 在原有 `core ↛ optional` 之外，新增「`core/` 不得静态引用应用层（stores / composables / i18n / components / views / features / router）」校验（相对路径解析后判断，`import type` 与测试文件放行），CI 前端 job 直接生效。
+
+**验证与回归护栏**
+
+- `upload/index.test.ts` 移除对 i18n / stores / uploadCache 的 mock；新增 XHR 默认 / 自定义超时、POST 超时重试、PUT 超时重试、PUT 取消不重试、presign / confirm 取消透传、presign 带设备头、401 统一处理等 9 个用例。
+- `npm test` 48 文件 472 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`、`node scripts/check-layers.mjs` 全绿；`contracts/` 指纹未变。

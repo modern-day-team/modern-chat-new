@@ -5,7 +5,10 @@ import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
 import { installSingleVideoPlayback } from './composables/singleVideoPlayback'
+import { cacheUploadedBlob } from './composables/uploadCache'
+import { configureUploadDeps } from './core/network/upload'
 import { usePrefsStore } from './stores/prefs'
+import { useSiteStore } from './stores/site'
 
 // 设计令牌（--td-* 现为项目自有，见 assets/tokens.css）+ 全局样式。
 // 不注册任何组件库插件：UI 控件都在 SFC 内按需 import（components/ui/Ui*），无全局开销。
@@ -22,6 +25,15 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(i18n)
 app.use(router)
+
+// 上传内核（core/network/upload）不得反向依赖应用层：站点开关、文案与本地缓存由这里注入
+configureUploadDeps({
+  relayFallback: () => useSiteStore().config.uploadRelayFallback === true,
+  translate: key => i18n.global.t(key),
+  cacheBlob: (url, blob) => {
+    void cacheUploadedBlob(url, blob)
+  },
+})
 
 // 外观偏好：先应用主题与 <html lang>，避免首屏闪烁
 const prefs = usePrefsStore(pinia)

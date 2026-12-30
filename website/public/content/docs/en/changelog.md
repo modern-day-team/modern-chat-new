@@ -6,6 +6,24 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+**Upload timeout and cancellation hardening** — half-open connections no longer leave the upload card stuck in "uploading", and cancelling now aborts presign / confirm requests too
+- **XHR upload timeout**: `uploadWithProgress` now sets `xhr.timeout` (300s default, overridable per call) so `ontimeout` actually fires; timeouts are treated as retryable network failures and surface a readable message after retries (`upload.timeout` / `upload.networkFailed` keys added)
+- **PUT direct-upload timeout**: `putToPresigned`'s fetch now aborts on timeout (same 300s default) and maps to a retryable network error instead of hanging forever
+- **Cancellation reaches presign / confirm**: `requestPresign` / `confirmUpload` accept an `AbortSignal`; cancelling an upload card aborts in-flight presign and confirm requests and propagates `AbortError` instead of swallowing it as "direct upload failed"
+- **Unified HTTP exit**: presign / confirm now go through `rawFetch` (device headers, 15s timeout, 401 clears login state and redirects); a 401 during direct upload propagates instead of being masked as a direct-upload failure that falls back to relay
+
+### Changed
+
+**Kernel layering cleanup: the upload layer no longer depends on app-layer modules** — `core/network/upload` stops statically importing stores / composables / i18n, removing the `http ↔ upload` circular dependency
+- **Dependency injection**: new `core/network/upload/deps.ts` (`configureUploadDeps`); the site's relay-fallback switch, upload messages and local Blob cache are injected from `main.ts` at startup, with conservative Chinese defaults when not injected
+- **Upload entry moved down**: `http.upload` (only used by `mediaApi.upload`) becomes `uploadForm` in the upload layer, leaving `http.ts` as pure REST transport; the upload layer reads the auth token from the unified exit directly, so the setter injection is gone
+- **Stricter gate**: `scripts/check-layers.mjs` now also rejects static imports of app-layer modules (stores / composables / i18n / components / views / features / router) from `core/`, enforced in the frontend CI job
+- **Tests**: upload unit tests drop the i18n / stores / uploadCache mocks and add 9 cases for timeouts, cancellation and unified 401 handling; `npm test` 48 files / 472 tests, type-check, oxlint / eslint and build all green, contract fingerprints unchanged
+
 ## [0.19.0] - 2026-12-30
 
 ### Added

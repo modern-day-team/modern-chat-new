@@ -8,12 +8,15 @@
  * 本地磁盘存储（supported=false）在这里返回 null / supported=false，由 tracked.ts
  * 决定是否回退 multipart 中转。
  */
-import { i18n } from '@/i18n'
+import { ApiError, rawFetch } from '../http'
 
-import { errorMessageOf } from './env'
+import { errorMessageOf, isAbortError } from './env'
+import { uploadDeps } from './deps'
 import { withUploadRetry } from './retry'
-import { currentAuthToken } from './task'
-import { uploadWithProgress, UploadNetworkError } from './xhr'
+import { DEFAULT_UPLOAD_TIMEOUT, uploadWithProgress, UploadNetworkError } from './xhr'
+
+/** 签发 / 确认请求的超时：走 rawFetch 统一超时与 401 处理。 */
+const PRESIGN_REQUEST_TIMEOUT = 15_000
 
 export interface PresignResponse {
   supported: boolean
@@ -41,24 +44,27 @@ export interface PresignResponse {
 /** 与后端 presignKindMax 对齐：所有上传类型都应优先直传对象存储。 */
 export const PRESIGNABLE_KINDS = new Set(['image', 'audio', 'sticker', 'file', 'video'])
 
-/** 服务端不支持的 kd 返回 null，调用方回退 multipart。 */
+/**
+ * 申请直传签名。走统一 rawFetch：带设备头 / Bearer、401 清登录态并跳登录、支持调用方取消。
+ * 服务端不支持的 kind 返回 null，调用方回退 multipart。
+ */
 export async function requestPresign(
   kind: string,
   name: string,
   size: number,
   contentType: string,
+  signal?: AbortSignal,
 ): Promise<PresignResponse | null> {
-  const token = currentAuthToken()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
-
-  const response = await fetch('/api/upload/presign', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ kind, name, size, contentType }),
-    // 不能绕过 http.ts 的 15s 超时：代理挂起时上传卡片会永远停在“上传中”。
-    signal: AbortSignal.timeout(15000),
-  })
+  const response = await rawFetch(
+    '/api/upload/presign',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, name, size, contentType }),
+      signal,
+    },
+    PRESIGN_REQUEST_TIMEOUT,
+  )
   if (!response.ok) return null
 
   const payload = await response.json().catch(() => null)
@@ -73,7 +79,7 @@ export async function postToPresigned(
   fields: Record<string, string>,
   blob: Blob,
   name: string,
-  options: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
+  options: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal; timeout?: number } = {},
 ): Promise<boolean> {
   const body = new FormData()
   // 策略字段必须全部出现在 file 之前；服务端签发的字段已含 Content-Type。
@@ -89,6 +95,7 @@ export async function postToPresigned(
           method: 'POST',
           onProgress: options.onProgress,
           signal: options.signal,
+          timeout: options.timeout,
           withCredentials: false,
         })
         return response.ok
@@ -98,8 +105,45 @@ export async function postToPresigned(
   } catch (error) {
     // 重试耗尽后把网络层失败翻译成可操作提示：加速域名不可达 / DNS 或 TLS 出错 / 被 CORS 拦截 / CDN 522
     // 与服务端返回 4xx/5xx 是两类根因，前者翻 CDN 与桶的 CORS、回源配置，后者看 policy 与签名。
-    if (error instanceof UploadNetworkError) throw new Error(i18n.global.t('upload.directNetworkFailed'))
+    if (error instanceof UploadNetworkError) throw new Error(uploadDeps().translate('upload.directNetworkFailed'))
     throw error
+  }
+}
+
+/**
+ * 裸 PUT 直传：带调用方 signal 与超时。fetch 没有内置超时，连接半挂会永久 pending；
+ * 超时按网络层失败（UploadNetworkError）交给 withUploadRetry 重试，调用方取消则原样抛 AbortError。
+ */
+async function putWithTimeout(
+  uploadUrl: string,
+  contentType: string,
+  blob: Blob,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<Response> {
+  if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+  const ctrl = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    ctrl.abort()
+  }, timeoutMs)
+  const onAbort = () => ctrl.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': contentType },
+      body: blob,
+      signal: ctrl.signal,
+    })
+  } catch {
+    // 调用方取消优先按 AbortError 透传；超时与其它网络层失败统一成可重试的 UploadNetworkError
+    if (signal?.aborted) throw new DOMException('上传已取消', 'AbortError')
+    throw new UploadNetworkError(timedOut ? '上传超时' : '网络错误，直传失败')
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
   }
 }
 
@@ -111,28 +155,25 @@ export async function putToPresigned(
   uploadUrl: string,
   contentType: string,
   blob: Blob,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; timeout?: number } = {},
 ): Promise<boolean> {
   try {
     return await withUploadRetry(
       async () => {
-        const response = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: { 'Content-Type': contentType },
-          body: blob,
-          signal: options.signal,
-        }).catch((error: unknown) => {
-          if (error instanceof DOMException && error.name === 'AbortError') throw error
-          // fetch 网络层失败（DNS/TLS/CORS/超时）与 POST 直传走同一重试与提示
-          throw new UploadNetworkError('网络错误，直传失败')
-        })
+        const response = await putWithTimeout(
+          uploadUrl,
+          contentType,
+          blob,
+          options.signal,
+          options.timeout ?? DEFAULT_UPLOAD_TIMEOUT,
+        )
         return response.ok
       },
       { signal: options.signal },
     )
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
-    if (error instanceof UploadNetworkError) throw new Error(i18n.global.t('upload.directNetworkFailed'))
+    if (isAbortError(error)) throw error
+    if (error instanceof UploadNetworkError) throw new Error(uploadDeps().translate('upload.directNetworkFailed'))
     throw error
   }
 }
@@ -145,22 +186,26 @@ export async function confirmUpload(
   kind: string,
   key: string,
   size: number,
+  signal?: AbortSignal,
 ): Promise<{ url: string; size: number; contentType: string }> {
-  const token = currentAuthToken()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (token) headers.Authorization = `Bearer ${token}`
-
   let response: Response
   try {
-    response = await fetch('/api/upload/confirm', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ kind, key, size }),
-      signal: AbortSignal.timeout(15000),
-    })
-  } catch {
-    // 网络层失败直接给出中文可读提示，避免 TypeError("Failed to fetch") 冒到气泡
-    throw new Error(i18n.global.t('upload.confirmFailed'))
+    response = await rawFetch(
+      '/api/upload/confirm',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, key, size }),
+        signal,
+      },
+      PRESIGN_REQUEST_TIMEOUT,
+    )
+  } catch (error) {
+    // 调用方取消原样透传；登录失效已由 rawFetch 清登录态并跳转，保留原错误
+    if (isAbortError(error)) throw error
+    if (error instanceof ApiError && error.status === 401) throw error
+    // 网络层失败 / 超时给出中文可读提示，避免 TypeError("Failed to fetch") 冒到气泡
+    throw new Error(uploadDeps().translate('upload.confirmFailed'))
   }
   const text = await response.text().catch(() => '')
   let payload: unknown = null
@@ -177,7 +222,7 @@ export async function confirmUpload(
     | { url?: string; size?: number; contentType?: string }
     | null
   if (!data || typeof data.url !== 'string' || !data.url) {
-    throw new Error(i18n.global.t('upload.confirmFailed'))
+    throw new Error(uploadDeps().translate('upload.confirmFailed'))
   }
   return {
     url: data.url,

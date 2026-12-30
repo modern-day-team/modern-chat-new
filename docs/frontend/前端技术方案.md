@@ -37,7 +37,8 @@ web/src/
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token；透传调用方 AbortSignal
 │   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
-│   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ tracked（主流程）
+│   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ deps（依赖注入）
+│   │   │                   #   / tracked（主流程 + uploadForm 入口）；超时 / 取消 / 统一 rawFetch
 │   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手超时/online 快速恢复/握手统计
 │   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
@@ -138,7 +139,11 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 - **`core/` 不得静态 import `optional/`**，`optional/` 可以静态依赖 `core/`（方向只能由外向内）。
   `import type` 与动态 `import()` 放行，测试文件不参与校验。
-- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）。`core/` 无豁免通道；
+- **`core/` 不得静态 import 应用层**（`stores/` / `composables/` / `i18n/` / `components/` / `views/` /
+  `features/` / `router/`）：依赖方向恒为「应用 → 内核」。需要应用能力时走注入点；上传层即通过
+  `core/network/upload/deps.ts` 的 `configureUploadDeps()` 注入站点中转开关、文案与
+  `cacheUploadedBlob`（`main.ts` 装配，未注入时用保守默认值），不再直接 import `@/stores/site` / `@/i18n`。
+- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）同时校验上述两条规则。`core/` 无豁免通道；
   `stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`——会话密钥环
   需要同步调用 AES-GCM 信封，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
 - 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），

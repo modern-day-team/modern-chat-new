@@ -6,6 +6,24 @@
 
 ---
 
+## [未发布]
+
+### 修复
+
+**上传链路超时与取消加固**：连接半挂不再永远停在「上传中」，取消能真正中断直传签发与确认
+- **XHR 上传超时**：`uploadWithProgress` 现在设置 `xhr.timeout`（默认 300s，可按次覆盖），此前 `ontimeout` 永不触发；超时按网络层失败进入直传重试，耗尽后给出可读提示（新增 `upload.timeout` / `upload.networkFailed` 词条）
+- **PUT 直传超时**：`putToPresigned` 的 fetch 自带超时中止（默认同 300s），超时转成可重试的网络错误，不再永久 pending
+- **取消贯通签发 / 确认**：`requestPresign` / `confirmUpload` 接收 `AbortSignal`，上传卡片取消时连同在途签发、confirm 请求一并中断；`AbortError` 原样透传，不再被吞成「直传失败」
+- **统一 HTTP 出口**：presign / confirm 改走 `rawFetch`（带设备头、15s 超时、401 清登录态并跳转）；直传遇到 401 直接上抛，不再误报为「直传失败」再回退中转
+
+### 重构
+
+**内核分层收口：上传层不再反向依赖应用层**：`core/network/upload` 不再静态 import stores / composables / i18n，`http ↔ upload` 循环依赖消除
+- **依赖注入**：新增 `core/network/upload/deps.ts`（`configureUploadDeps`），站点中转开关、上传文案与本地 Blob 缓存由 `main.ts` 启动时注入；未注入时使用与中文词条一致的保守默认值
+- **上传入口下沉**：`http.upload`（仅 `mediaApi.upload` 使用）改为上传层的 `uploadForm`，`http.ts` 只做 REST 传输；上传层直接从统一出口读取 token，删除 `setAuthTokenProvider` 注入
+- **闸门加严**：`scripts/check-layers.mjs` 新增「`core/` 不得静态引用应用层（stores / composables / i18n / components / views / features / router）」校验，CI 前端 job 自动生效
+- **测试**：上传单测去掉对 i18n / stores / uploadCache 的 mock，新增超时、取消、统一 401 处理等 9 个用例；`npm test` 48 文件 472 用例、type-check、oxlint / eslint、build 全绿，契约指纹未变
+
 ## [0.19.0] - 2026-12-30
 
 ### 新增

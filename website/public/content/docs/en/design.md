@@ -1395,3 +1395,33 @@ This round optimizes connection recovery latency and repeated E2EE decrypt overh
 
 - `ws.reconnect.test.ts` adds: 10s handshake timeout closing the CONNECTING socket and reconnecting, immediate reconnect on `online`, immediate reconnect on foreground, and listener attach/detach covering `online`; `crypto.test.ts` adds: `parseEnvelope` + `decryptParsed` candidate attempts, and the long-ciphertext `envelopeKeyId` fast path matching full parse.
 - `npm test` 48 files / 463 cases, `npm run type-check`, `oxlint` / `eslint` all green; `contracts/` fingerprints unchanged.
+
+### 14.14 Frontend kernel upload hardening and dependency injection (2026-12-31)
+
+No contract / migration changes; revertable on its own. This round fixes the upload layer's timeout and cancellation gaps and closes the kernel's reverse dependency on app-layer modules.
+
+**1. Upload timeouts (`core/network/upload/xhr.ts`, `presign.ts`)**
+
+- **Problem**: `uploadWithProgress` never set `xhr.timeout`, so `ontimeout` was dead code; `putToPresigned`'s bare `fetch` had no timeout either. A half-open connection left the upload card stuck in "uploading"; XHR timeout / network messages were hard-coded Chinese.
+- **Fix**: add `DEFAULT_UPLOAD_TIMEOUT = 300_000` (overridable via `options.timeout`) and set `xhr.timeout` to 300s by default; `putToPresigned` builds its own `AbortController` in `putWithTimeout`, maps timeouts to `UploadNetworkError`, and lets `withUploadRetry` retry 3 times, still ending with the actionable `upload.directNetworkFailed` message. Timeout / network messages go through injected `translate('upload.timeout' | 'upload.networkFailed')` (zh-CN and en-US added).
+
+**2. Cancellation reaches presign / confirm (`presign.ts`, `tracked.ts`)**
+
+- `requestPresign` / `confirmUpload` take `signal?: AbortSignal`; `tracked.ts` passes the current upload's `controller.signal`, so cancelling aborts in-flight presign and confirm requests and propagates `AbortError`.
+- `tracked.ts` rethrows `AbortError` and `ApiError(401)` directly instead of swallowing cancellation / expired login as "direct upload failed" and falling back to relay; `putToPresigned` does not retry after cancellation.
+
+**3. Unified HTTP exit (`presign.ts`, `task.ts`, `http.ts`)**
+
+- `requestPresign` / `confirmUpload` now use `rawFetch` from `http.ts`: device headers (`CLIENT_HEADERS`), Bearer, 15s timeout and 401 clearing login state + redirect, with no hand-written auth headers.
+- `http.upload` (used only by `mediaApi.upload`) moves down into the upload layer as `uploadForm` (`core/network/upload/tracked.ts`), leaving `http.ts` as pure REST transport; the upload layer reads the token from `http.ts` directly, removing `setAuthTokenProvider` and the `http ↔ upload` cycle.
+
+**4. Kernel dependency injection and layer gate (`upload/deps.ts`, `main.ts`, `scripts/check-layers.mjs`)**
+
+- **Problem**: `tracked.ts` statically imported `@/stores/site`, `@/i18n` and `@/composables/uploadCache`, and `presign.ts` imported `@/i18n`; `stores/site → endpoints → http → upload → tracked → stores/site` formed a cycle and the kernel could not be tested without app-layer mocks.
+- **Fix**: new `core/network/upload/deps.ts` (`configureUploadDeps` / `uploadDeps`) injects three app capabilities: `relayFallback` (site relay switch, conservative false), `translate` (messages, Chinese fallback matching zh-CN) and `cacheBlob` (local Blob cache after upload). `main.ts` wires the real implementations after `app.use(pinia/i18n)`; `core/` no longer statically imports any stores / composables / i18n.
+- **Gate**: `scripts/check-layers.mjs` now also rejects static imports of app-layer modules (`stores / composables / i18n / components / views / features / router`) from `core/` (relative paths resolved, `import type` and tests exempt), enforced in the frontend CI job.
+
+**Verification and regression guards**
+
+- `upload/index.test.ts` drops the i18n / stores / uploadCache mocks and adds 9 cases: default / custom XHR timeout, POST timeout retry, PUT timeout retry, PUT cancel without retry, presign / confirm cancellation propagation, presign device headers, and unified 401 handling.
+- `npm test` 48 files / 472 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build`, `node scripts/check-layers.mjs` all green; `contracts/` fingerprints unchanged.

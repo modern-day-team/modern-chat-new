@@ -25,6 +25,8 @@ export default {
     directNetworkFailed:
       'Direct upload failed: the upload URL is unreachable. Check the CDN domain and the object storage CORS configuration.',
     confirmFailed: 'Direct upload verification failed; the file may not have been stored',
+    timeout: 'Upload timed out. Check your network and try again.',
+    networkFailed: 'Network error. Upload failed.',
   },
   announcement: {
     title: 'Announcement',
