@@ -37,49 +37,33 @@ jobs:
       # 未命中 deep path 也保持完整推理的安全敏感位置：工作流 / 沙箱运行时 / E2EE 可选层 / 门禁配置与规则。
       GATEKEEPER_FULL_REASONING_EXTRA_PATHS: ".github/**,agentd/**,web/src/optional/**,.gatekeeper.yml,docs/collaboration/代码审查技能.md"
     steps:
-      - name: 检查 Gatekeeper 访问 Key
-        id: secret
-        env:
-          GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
-        run: |
-          if [ -z "$GATEKEEPER_ACCESS_KEY" ]; then
-            # 缺 key 时 gatekeeper 会以退出码 3 失败；这里提前给出可操作的提示。
-            echo "::error::未配置 GATEKEEPER_ACCESS_KEY，AI 审查门禁不可用，拒绝自动合并。请在 Settings → Secrets and variables → Actions 添加。"
-            exit 1
-          fi
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
-
       - name: 安装 Python 3.12
-        if: steps.secret.outputs.enabled == 'true'
         # Gatekeeper 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
       - name: 恢复 Gatekeeper wheel 缓存
-        if: steps.secret.outputs.enabled == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/gatekeeper-wheels
-          key: gatekeeper-wheels-${{ runner.os }}-0.9.2-py3.12
+          key: gatekeeper-wheels-${{ runner.os }}-0.9.4-py3.12
 
       - name: 安装 Gatekeeper CLI
-        if: steps.secret.outputs.enabled == 'true'
         # 独立成步：重试只重跑审查本身，不重复装依赖（pip 装在审查步里会被重试 N 次）。
         # 优先用 push main 预热好的本地 wheelhouse（约 4 秒）离线安装；缓存缺失时才联网下载，
         # 避免每次都逐包等私有 PyPI 索引 ~26 秒。
         run: |
           wheels="$HOME/.cache/gatekeeper-wheels"
-          if [ ! -f "$wheels/gatekeeper-0.9.2-py3-none-any.whl" ]; then
+          if [ ! -f "$wheels/gatekeeper-0.9.4-py3-none-any.whl" ]; then
             mkdir -p "$wheels"
             pip download -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple \
-              --dest "$wheels" gatekeeper==0.9.2
+              --dest "$wheels" gatekeeper==0.9.4
           fi
-          pip install --no-index --find-links "$wheels" gatekeeper==0.9.2
+          pip install --no-index --find-links "$wheels" gatekeeper==0.9.4
 
       - name: 判断是否启用增量审查
         id: incremental
-        if: steps.secret.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -112,7 +96,6 @@ jobs:
 
       - name: 判断推理档位
         id: effort
-        if: steps.secret.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -163,7 +146,6 @@ jobs:
       # 请求非 0 时只有 verdict 缺失或为 UNKNOWN 才重试——带降级备注但已产出结论
       # （如增量 compare 回退全量、深度审查不可用）按结论处理，避免重复等 10 分钟烧 token。
       - name: Gatekeeper review
-        if: steps.secret.outputs.enabled == 'true'
         run: |
           set -uo pipefail
 
@@ -205,12 +187,6 @@ jobs:
             # 0 = 审查完成且无 critical
             [ "$status" -eq 0 ] && exit 0
 
-            # 3 = 访问 key 缺失或无效，重试没有意义
-            if [ "$status" -eq 3 ]; then
-              echo "::error::GATEKEEPER_ACCESS_KEY 缺失或无效（exit 3），请仓库管理员检查 Secret"
-              exit 3
-            fi
-
             # 有真实结论（critical / policy 阻断，或带非致命降级备注但已产出结构化 verdict）就按结论处理，不再重试
             verdict="$(grep -oE '"verdict"[[:space:]]*:[[:space:]]*"[^"]*"' "$log" | tail -1 | sed -E 's/.*"([^"]*)"$/\1/')"
             if [ -n "$verdict" ] && [ "$verdict" != "UNKNOWN" ]; then
@@ -240,7 +216,7 @@ jobs:
         env:
           # 0.9.x 模型接口为显式单值：base_url / model / api_key 必填，其余请求参数统一走 LLM_EXTRA；
           # 0.7~0.8 的多 key / 多线路故障转移、流式输出与 CALL/TOTAL 预算环境变量已移除。
-          # 使用 SenseNova OpenAI 兼容接口；模型 key 与门禁 access key 分开。
+          # 使用 SenseNova OpenAI 兼容接口；0.9.3 起已移除 access key 门禁鉴权，只需 SENSENOVA_API_KEY。
           GATEKEEPER_LLM_BASE_URL: "https://token.sensenova.cn/v1"
           GATEKEEPER_LLM_MODEL: "sensenova-6.9-flash"
           GATEKEEPER_LLM_API_KEY: ${{ secrets.SENSENOVA_API_KEY }}
@@ -265,7 +241,6 @@ jobs:
           GATEKEEPER_PLATFORM: github
           GATEKEEPER_REPO: ${{ github.repository }}
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
-          GATEKEEPER_ACCESS_KEY: ${{ secrets.GATEKEEPER_ACCESS_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
 
