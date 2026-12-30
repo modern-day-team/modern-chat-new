@@ -43,25 +43,18 @@ export class WsChannel {
   /** 连续「握手未建立就断开」的次数：成功 onopen 或用户主动断开时归零 */
   private fails = 0
 
+  // 页面隐藏时浏览器会节流定时器：25s 心跳可能被拖到一分钟以上，而 8s pong
+  // 超时按真实时间走——超时定时器与 pong 到达的相对时序被打乱，后台标签页
+  // 会把还活着的连接误判成僵死并反复重连。回到前台时立即补一帧 ping，重新
+  // 对齐心跳节拍。监听器随连接生命周期挂载/摘除，避免重建通道（登出再登录 /
+  // 测试创建多个实例）时在 document 上累积旧引用。
+  private readonly onVisibilityChange = () => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
+    this.sendPing()
+  }
+
   constructor(opts: WsChannelOptions) {
     this.opts = opts
-    // 页面隐藏时浏览器会节流定时器：25s 心跳可能被拖到一分钟以上，而 8s pong
-    // 超时按真实时间走——超时定时器与 pong 到达的相对时序被打乱，后台标签页
-    // 会把还活着的连接误判成僵死并反复重连。回到前台时清掉未决超时并立即
-    // 补一帧 ping，重新对齐心跳节拍。
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState !== 'visible') return
-        if (this.pongTimeout) {
-          clearTimeout(this.pongTimeout)
-          this.pongTimeout = null
-        }
-        if (this.socket?.readyState === WebSocket.OPEN) {
-          this.send({ type: 'ping' })
-          this.pongTimeout = setTimeout(() => this.socket?.close(), 8000)
-        }
-      })
-    }
   }
 
   resetHandshakeFails(): void {
@@ -71,6 +64,9 @@ export class WsChannel {
   connect(): void {
     if (!this.opts.canConnect()) return
     this.closedByUser = false
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange)
+    }
     if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) return
 
     // 本次连接是否成功建立过：onclose 用它区分「握手被拒」与「已建立后断开」
@@ -110,6 +106,9 @@ export class WsChannel {
     ws.onclose = () => {
       if (ws !== this.socket) return
       this.stopHeartbeat()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', this.onVisibilityChange)
+      }
       if (!this.closedByUser) {
         // 从未建立成功的断开按握手失败计：连续多次通常是 token 失效/被封禁/维护模式。
         // WebSocket 拿不到握手的 HTTP 状态码，达阈值后交给业务层探测分辨，
@@ -145,6 +144,9 @@ export class WsChannel {
   disconnect(): void {
     this.closedByUser = true
     this.fails = 0
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -159,13 +161,22 @@ export class WsChannel {
 
   // ===== 心跳 =====
 
+  /** 发一帧心跳并重置 8s pong 超时；超时只关闭本次连接的 socket，不误伤重连后的新连接 */
+  private sendPing() {
+    const socket = this.socket
+    if (socket?.readyState !== WebSocket.OPEN) return
+    this.send({ type: 'ping' })
+    if (this.pongTimeout) clearTimeout(this.pongTimeout)
+    this.pongTimeout = setTimeout(() => {
+      if (this.socket === socket) socket.close()
+    }, 8000)
+  }
+
   private startHeartbeat() {
     this.stopHeartbeat()
     this.heartbeatTimer = setInterval(() => {
-      if (this.socket?.readyState !== WebSocket.OPEN) return
-      this.send({ type: 'ping' })
       // 8s 未收到 pong 视为僵死，强制断开触发重连
-      this.pongTimeout = setTimeout(() => this.socket?.close(), 8000)
+      this.sendPing()
     }, HEARTBEAT_INTERVAL)
   }
 
