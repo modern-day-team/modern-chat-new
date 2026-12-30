@@ -1,4 +1,5 @@
 import { http } from '../http'
+import { uploadForm } from '../upload'
 import { pathOf } from './paths'
 import type { ConversationFile, InviteInfo, MessagesPage, Sticker } from './types'
 import type { Conversation, ConversationMember, FavoriteItem, SearchHit } from '@/types/proto'
@@ -16,11 +17,7 @@ export const mediaApi = {
     kind: 'image' | 'audio' | 'sticker' | 'file' | 'video',
     file: Blob,
     filename = 'file',
-  ) => {
-    const form = new FormData()
-    form.append('file', file, filename)
-    return http.upload<{ url: string; size: number; kind: string }>(`/upload?kind=${kind}`, form)
-  },
+  ) => uploadForm<{ url: string; size: number; kind: string }>(kind, file, filename),
 }
 
 /** 直传确认：PUT 预签名不绑定长度，由服务端 HEAD 校验大小/类型并清理超限对象（需登录）。 */

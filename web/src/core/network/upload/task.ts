@@ -6,6 +6,8 @@
  */
 import { reactive } from 'vue'
 
+import { getToken } from '../http'
+
 export interface UploadTask {
   id: string
   kind: string
@@ -29,16 +31,9 @@ export interface UploadRuntime {
 /** 正在跑/排队的任务运行时（tracked.ts 写入，卡片操作按钮读）。 */
 export const runtimes = new Map<string, UploadRuntime>()
 
-let authTokenProvider: () => string | null = () => null
-
-/** 由 core/network/http.ts 注入，避免 api 层反向依赖网络层。 */
-export function setAuthTokenProvider(fn: () => string | null) {
-  authTokenProvider = fn
-}
-
-/** 取当前 Bearer token（未注入时返回 null，上传请求就不带 Authorization）。 */
+/** 取当前 Bearer token（未登录返回 null，上传请求就不带 Authorization）。 */
 export function currentAuthToken(): string | null {
-  return authTokenProvider()
+  return getToken() || null
 }
 
 // 全局上传并发上限：一次选多文件或快速切换上传类型时，不能让浏览器同时打开几十条 XHR。

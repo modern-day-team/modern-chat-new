@@ -2,12 +2,21 @@
  * 带进度的 XHR 上传（预签名 POST 直传 / 服务器 multipart 中转共用）。
  * 只有这一层碰 XMLHttpRequest；其余模块只消费 fetch 同构的 Response。
  */
+import { uploadDeps } from './deps'
+
+/**
+ * 单次上传超时默认值：覆盖 30MB 视频在慢网下的传输。
+ * 不设置 xhr.timeout 时 ontimeout 永远不会触发，连接半挂会让上传卡片一直停在「上传中」。
+ */
+export const DEFAULT_UPLOAD_TIMEOUT = 300_000
 
 export interface XhrUploadOptions {
   method?: 'POST' | 'PUT'
   headers?: Record<string, string>
   onProgress?: (loaded: number, total: number) => void
   signal?: AbortSignal
+  /** 单次尝试的超时（毫秒），默认 DEFAULT_UPLOAD_TIMEOUT */
+  timeout?: number
   /** 预签名直传默认不带 Cookie：对象存储 CORS 通常不允许 credentials。 */
   withCredentials?: boolean
 }
@@ -40,6 +49,7 @@ export function uploadWithProgress(
     xhr.open(options.method ?? 'POST', url, true)
     xhr.withCredentials = options.withCredentials ?? true
     xhr.responseType = 'text'
+    xhr.timeout = options.timeout ?? DEFAULT_UPLOAD_TIMEOUT
 
     for (const [key, value] of Object.entries(options.headers ?? {})) {
       xhr.setRequestHeader(key, value)
@@ -90,9 +100,11 @@ export function uploadWithProgress(
         settle(() => reject(error instanceof Error ? error : new Error('上传响应解析失败')))
       }
     }
-    xhr.onerror = () => settle(() => reject(new UploadNetworkError('网络错误，上传失败')))
+    xhr.onerror = () =>
+      settle(() => reject(new UploadNetworkError(uploadDeps().translate('upload.networkFailed'))))
     xhr.onabort = () => settle(() => reject(new DOMException('上传已取消', 'AbortError')))
-    xhr.ontimeout = () => settle(() => reject(new UploadNetworkError('上传超时')))
+    xhr.ontimeout = () =>
+      settle(() => reject(new UploadNetworkError(uploadDeps().translate('upload.timeout'))))
 
     xhr.send(body)
   })

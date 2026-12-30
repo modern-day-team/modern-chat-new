@@ -4,6 +4,8 @@
  *
  * 约定（见 docs/frontend/前端技术方案.md「内核 / 可选层分层」）：
  * - 内核**不得静态** import 可选层，否则可选层会被拖进主包，内核又变厚；
+ * - 内核**不得静态** import 应用层（stores / composables / i18n / components / views /
+ *   features / router），依赖方向恒为「应用 → 内核」，否则会形成循环依赖；
  * - 可选层可以静态依赖内核（方向只能由外向内）；
  * - 动态 `import()` 与 `import type` 不受限制（前者天然分包，后者运行时擦除）。
  *
@@ -11,7 +13,7 @@
  * 新增例外必须在 PR 里说明，避免静默退化。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, posix, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -26,9 +28,8 @@ const ALLOW = {
   'stores/e2ee.ts': 'E2EE 状态层需要同步信封工具',
 }
 
-// import/export ... from '@/optional/...'，捕获 `type` 前缀用于放行 import type。
-const OPTIONAL_FROM =
-  /^(import|export)\s+(type\s+)?[\s\S]*?from\s*['"]@\/optional\/([\w/.-]+)['"]/
+/** 应用层顶层目录：内核目录不得静态引用它们（@/ 别名或相对路径都算）。 */
+const APP_LAYER_DIRS = ['stores', 'composables', 'components', 'views', 'features', 'router', 'i18n']
 
 function walk(dir) {
   const out = []
@@ -46,11 +47,11 @@ function stripComments(code) {
 }
 
 /**
- * 收集一个文件里所有「静态 import 可选层」的语句。
+ * 收集一个文件里所有静态 import/export ... from 语句的模块说明符。
  * 逐语句拼接（而不是一个大正则），因为多行具名 import 很常见：
  * 以 import/export 开头的行一直拼到出现 `from '…'` 为止。
  */
-function staticOptionalImports(code) {
+function staticImports(code) {
   const hits = []
   const lines = code.split('\n')
   for (let i = 0; i < lines.length; i += 1) {
@@ -64,12 +65,20 @@ function staticOptionalImports(code) {
       end += 1
       stmt += ' ' + lines[end].trim()
     }
-    const m = stmt.match(OPTIONAL_FROM)
-    if (!m || m[2]) continue // m[2] 有值 = import type，运行时被擦除
-    hits.push({ target: m[3], stmt: `… from '@/optional/${m[3]}'` })
+    const m = stmt.match(/^(import|export)\s+(type\s+)?[\s\S]*?from\s*['"]([^'"]+)['"]/)
+    if (m) hits.push({ spec: m[3], isType: Boolean(m[2]), stmt: `… from '${m[3]}'` })
     i = end
   }
   return hits
+}
+
+/** 说明符是否解析到应用层顶层目录（@/stores/x、../i18n 等）；类型/第三方包不算。 */
+function resolvesToAppLayer(relFile, spec) {
+  let resolved
+  if (spec.startsWith('@/')) resolved = spec.slice(2)
+  else if (spec.startsWith('.')) resolved = posix.normalize(posix.join(posix.dirname(relFile), spec))
+  else return false
+  return APP_LAYER_DIRS.some(dir => resolved === dir || resolved.startsWith(`${dir}/`))
 }
 
 const violations = []
@@ -79,25 +88,37 @@ for (const file of walk(SRC)) {
   const rel = relative(SRC, file).split('\\').join('/')
   // 测试文件不进产物（vitest 側静态 import 可选层是为了直接验算法），不参与分层校验。
   if (rel.endsWith('.test.ts')) continue
-  for (const hit of staticOptionalImports(stripComments(readFileSync(file, 'utf8')))) {
-    if (rel.startsWith('core/')) {
-      violations.push({ rel, ...hit, reason: '内核目录禁止静态引用可选层（无豁免通道）' })
-    } else if (ALLOW[rel]) {
-      usedAllow.add(rel)
-    } else {
-      violations.push({ rel, ...hit, reason: '未登记的静态引用' })
+  for (const imp of staticImports(stripComments(readFileSync(file, 'utf8')))) {
+    if (imp.isType) continue // import type / export type 运行时擦除
+    if (imp.spec.startsWith('@/optional/')) {
+      const target = imp.spec.slice('@/optional/'.length)
+      if (rel.startsWith('core/')) {
+        violations.push({ rel, stmt: imp.stmt, reason: '内核目录禁止静态引用可选层（无豁免通道）' })
+      } else if (ALLOW[rel]) {
+        usedAllow.add(rel)
+      } else {
+        violations.push({ rel, stmt: imp.stmt, reason: '未登记的静态引用' })
+      }
+    }
+    if (rel.startsWith('core/') && resolvesToAppLayer(rel, imp.spec)) {
+      violations.push({
+        rel,
+        stmt: imp.stmt,
+        reason: `内核目录禁止静态引用应用层（${APP_LAYER_DIRS.join(' / ')}），请改为注入或下沉到上层`,
+      })
     }
   }
 }
 
 if (violations.length) {
-  console.error('✗ 存在对可选层 web/src/optional 的静态引用：')
+  console.error('✗ 内核分层校验发现违规静态引用：')
   for (const v of violations) {
-    console.error(`  ${v.rel} → @/optional/${v.target}`)
-    console.error(`    ${v.stmt}`)
+    console.error(`  ${v.rel} ${v.stmt}`)
     console.error(`    ${v.reason}`)
   }
-  console.error('\n改用动态 import：const m = await import(\'@/optional/…\')；或在 ALLOW 里登记理由。')
+  console.error(
+    '\n可选层改用动态 import：const m = await import(\'@/optional/…\')；应用层能力改为注入（如 upload/deps.ts）；或在 ALLOW 里登记理由。',
+  )
   process.exit(1)
 }
 
@@ -107,7 +128,7 @@ if (stale.length) {
   for (const rel of stale) console.warn(`  ${rel}`)
 }
 
-console.log('✓ 内核分层校验通过：web/src/core 未静态依赖 web/src/optional')
+console.log('✓ 内核分层校验通过：web/src/core 未静态依赖 web/src/optional 与应用层')
 const allowed = Object.keys(ALLOW).filter((rel) => usedAllow.has(rel))
 if (allowed.length) {
   console.log('  已登记例外（都在 stores/，不属于内核目录）：')

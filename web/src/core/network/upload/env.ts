@@ -5,6 +5,11 @@
  * 避免每个调用点各写一遍「有没有 data 字段」。
  */
 
+/** 调用方主动取消（AbortSignal）抛出的 AbortError，原样透传，不当作失败处理。 */
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError'
+}
+
 export interface Envelope<T> {
   data?: T
   message?: string

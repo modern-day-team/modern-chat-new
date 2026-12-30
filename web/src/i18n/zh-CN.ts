@@ -25,6 +25,8 @@ export default {
     directNetworkFailed:
       '直传对象存储失败：上传地址无法连接，请检查加速域名与对象存储的跨域（CORS）配置',
     confirmFailed: '直传校验失败，文件可能未成功写入对象存储',
+    timeout: '上传超时，请检查网络后重试',
+    networkFailed: '网络错误，上传失败',
   },
   announcement: {
     title: '全站公告',

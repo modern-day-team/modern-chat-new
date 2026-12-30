@@ -1,4 +1,3 @@
-import { runTrackedUpload, setAuthTokenProvider } from './upload'
 /** REST 客户端：统一前缀 /api、Bearer 鉴权、错误归一。 */
 
 const BASE = '/api'
@@ -246,30 +245,6 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 }
 
 /**
- * multipart 上传。不能复用 request()：那里固定写死 Content-Type: application/json，
- * 而 FormData 必须让浏览器自己补 boundary（手工设会导致后端解析失败）。
- */
-async function upload<T>(path: string, form: FormData): Promise<T> {
-  const raw = form.get('file')
-  if (!(raw instanceof Blob)) throw new Error('缺少上传文件')
-  const fileName = raw instanceof File && raw.name ? raw.name : 'upload'
-  const kindMatch = /[?&]kind=([a-z]+)/.exec(path)
-  const extra: Array<[string, string]> = []
-  form.forEach((value, key) => {
-    if (key !== 'file' && typeof value === 'string') extra.push([key, value])
-  })
-  return runTrackedUpload<T>({
-    path,
-    base: BASE,
-    blob: raw,
-    name: fileName,
-    kind: kindMatch?.[1] ?? 'file',
-    extra,
-    contentType: raw.type,
-  })
-}
-
-/**
  * 非 JSON 封装的请求（插件代码下载、octet-stream 上传、按 URL 安装）。
  * 这些路径原先直接裸调 fetch：没有超时（代理挂住时永久 pending），
  * 也没有 401 处理。这里与 request() 共用超时/鉴权/401 逻辑。
@@ -339,13 +314,9 @@ export const http = {
   getAbortable: <T>(path: string, query?: RequestOptions['query'], signal?: AbortSignal) =>
     request<T>(path, { query, signal }),
   get: <T>(path: string, query?: RequestOptions['query']) => request<T>(path, { query }),
-  upload,
   post: <T>(path: string, body?: unknown, opts?: { skipAuth?: boolean }) =>
     request<T>(path, { method: 'POST', body, skipAuth: opts?.skipAuth }),
   put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
   delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 }
-
-// 让 XHR 上传复用同一套鉴权 token。
-setAuthTokenProvider(getToken)
