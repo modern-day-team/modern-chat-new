@@ -1,5 +1,12 @@
 # ============================================================================
-# CI：推送 main / PR 时跑全量检查（版本一致性、后端、前端、官网）
+# CI：推送 main / PR 时跑检查（按改动路径条件触发应用组）
+#
+# 条件触发（filter job）：PR 上只跑与改动路径相关的应用组（后端 / 前端 / 官网 /
+# Rust agentd / E2E / nginx），纯文档 / 变更日志 / 根目录脚本的 PR 只等
+# 「版本一致性」+ Gatekeeper + Merge Authorization；push main 时全组照跑，保证主干健康。
+# 被跳过的 job 上报为 "Success"，不阻塞必过检查（GitHub 官方语义）；6 个必过
+# check 名在每个 PR 上都有上报。切勿改成按 paths 拆 workflow：整个 workflow
+# 不跑时 check 变「未上报」，PR 会永久卡红。
 #
 # 与 release.yml 的分工：CI 管"每次提交都绿"，release.yml 管"发版产物"。
 # 注意：前端 lint 只做检查不改写（npm run lint 带 --fix，禁止在 CI 使用）。
@@ -21,6 +28,68 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 按改动路径决定 PR 上跑哪些应用组；push main 时本 job 跳过、全组照跑。
+  # 分组语义（与 scripts/pre-push-check.sh 保持一致）：
+  #   server:  server/、contracts/（金样本后端消费）
+  #   web:     web/、contracts/（金样本前端消费）
+  #   e2e:     web/（Playwright 冒烟只与 web 应用相关）
+  #   website: website/
+  #   rust:    agentd/
+  #   nginx:   deploy/
+  # .github/ 自身变更强制全组（流水线改动影响所有链路）；docs/、plugins/、
+  # 根级脚本与文档由「版本一致性」job（常跑）的四个 --check 覆盖，不占应用组。
+  # 容错：任何异常（取不到 diff 等）→ 全组置 true，等价旧全量行为，不静默漏检。
+  # 注意：应用 job 的 if 必须保留 always() 前缀（见 server job 注释）——filter 在
+  # push 事件下被 skip，隐式 success() 会让 6 个应用组在主干上全被跳过。
+  filter:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      server: ${{ steps.f.outputs.server }}
+      web: ${{ steps.f.outputs.web }}
+      website: ${{ steps.f.outputs.website }}
+      rust: ${{ steps.f.outputs.rust }}
+      nginx: ${{ steps.f.outputs.nginx }}
+      e2e: ${{ steps.f.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: f
+        env:
+          # base.sha 是事件时刻的目标分支 HEAD；与 HEAD 的 merge-base 即分支
+          # 分叉点，diff 出的是本 PR 自己的改动（不把主干后续提交算进来）。
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          # 结果必须写入 $GITHUB_OUTPUT（job outputs 只认这个，stdout 的 echo 不算）。
+          # 容错：任何异常（取不到 diff 等）→ 全组置 true，等价旧全量行为，不静默漏检。
+          all_on() {
+            for k in server web website rust nginx e2e; do
+              echo "$k=true" >> "$GITHUB_OUTPUT"
+              echo "filter(all_on): $k=true"
+            done
+            exit 0
+          }
+          [ -n "$BASE_SHA" ] || all_on
+          mb="$(git merge-base "$BASE_SHA" HEAD 2>/dev/null)" || all_on
+          files="$(git diff --name-only "$mb" HEAD 2>/dev/null)" || all_on
+          [ -n "$files" ] || all_on
+          hit() { printf '%s\n' "$files" | grep -qE "$1"; }
+          server=false; web=false; website=false; rust=false; nginx=false; e2e=false
+          hit '^server/|^contracts/' && server=true
+          hit '^web/|^contracts/' && web=true
+          hit '^web/' && e2e=true
+          hit '^website/' && website=true
+          hit '^agentd/' && rust=true
+          hit '^deploy/' && nginx=true
+          hit '^\.github/' && { server=true; web=true; website=true; rust=true; nginx=true; e2e=true; }
+          for pair in "server=$server" "web=$web" "website=$website" "rust=$rust" "nginx=$nginx" "e2e=$e2e"; do
+            echo "$pair" >> "$GITHUB_OUTPUT"
+            echo "filter: $pair"
+          done
+
   repo:
     name: 版本一致性
     runs-on: ubuntu-latest
@@ -37,6 +106,12 @@ jobs:
 
   server:
     name: 后端（Go）
+    # 条件触发：push main 全量；PR 上仅当改动命中 server/ 或 contracts/ 时跑。
+    # always() 必须显式写：filter 在 push 事件下被 skip，而带 needs 的 job 的 if
+    # 不引用状态函数时会被隐式套 success()（被依赖 job skipped → success() 为 false），
+    # 6 个应用组在主干上就全被跳过了（Gatekeeper critical）。
+    needs: filter
+    if: always() && (github.event_name == 'push' || needs.filter.outputs.server == 'true')
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -97,6 +172,8 @@ jobs:
 
   rust-agentd:
     name: 后端（Rust agentd 试点）
+    needs: filter
+    if: always() && (github.event_name == 'push' || needs.filter.outputs.rust == 'true')
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -132,6 +209,8 @@ jobs:
 
   web:
     name: 前端（web）
+    needs: filter
+    if: always() && (github.event_name == 'push' || needs.filter.outputs.web == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -168,6 +247,8 @@ jobs:
 
   e2e:
     name: 前端 E2E（Playwright 冒烟）
+    needs: filter
+    if: always() && (github.event_name == 'push' || needs.filter.outputs.e2e == 'true')
     # 固定 24.04 而不是 ubuntu-latest：latest 已滚动到 26.04，而 Playwright 1.56.1
     # 的 install --with-deps 只支持到 24.04，直接报 "Playwright does not support
     # chromium on ubuntu26.04-x64" 并 exit 1（2026-12-18 main 上同样复现）。
@@ -201,6 +282,8 @@ jobs:
 
   nginx:
     name: nginx 配置语法（含 HTTP/3）
+    needs: filter
+    if: always() && (github.event_name == 'push' || needs.filter.outputs.nginx == 'true')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -227,6 +310,8 @@ jobs:
 
   website:
     name: 官网（website）
+    needs: filter
+    if: always() && (github.event_name == 'push' || needs.filter.outputs.website == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -266,7 +266,7 @@ RELEASE_TAG=latest bash install.sh
 2. 打 tag（如 `v0.10.3`）并推送——**推送后 GitHub Actions 会自动完成后面两步**（`.github/workflows/release.yml`：校验版本一致性 → 运行 `scripts/package-release.sh` 打包双架构附件 → 发布 GitHub Release 并上传附件）；
 3. 手动发版（无 Actions 或需重打）时：在构建机（需 Go + Node）运行 `scripts/package-release.sh`——产出 `dist-release/modernchat-<版本>-linux-{amd64,arm64}.tar.gz` 与对应 `.sha256`，再上传为 GitHub 的 Release 附件（安装脚本与后台在线更新自动从这里下载）。
 
-日常提交由 CI 把关（`.github/workflows/ci.yml`，推送 main / PR 触发）：版本一致性、契约金样本、后端 gofmt / vet / test（CI 显式提供 `DB_DSN` 时连接失败直接 FAIL，本地无库需显式 `MC_ALLOW_DB_SKIP=true` 才 SKIP）、前端 vue-tsc / oxlint / eslint（只检查不改写）/ 令牌审计 / 构建、官网 type-check 与构建；同分支连推自动取消过期运行。
+日常提交由 CI 把关（`.github/workflows/ci.yml`，推送 main / PR 触发）：版本一致性、契约金样本、后端 gofmt / vet / test（CI 显式提供 `DB_DSN` 时连接失败直接 FAIL，本地无库需显式 `MC_ALLOW_DB_SKIP=true` 才 SKIP）、前端 vue-tsc / oxlint / eslint（只检查不改写）/ 令牌审计 / 构建、官网 type-check 与构建；同分支连推自动取消过期运行。PR 上应用组（后端 / 前端 / 官网 / Rust / E2E / nginx）按改动路径条件触发（filter job，见 §9）：纯文档 / 变更日志 / 根级脚本的 PR 只跑「版本一致性」，再等 Gatekeeper 与 Merge Authorization 即可合并。
 
 注意事项：
 
@@ -744,6 +744,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - 执行 `gatekeeper review --ci --fail-closed --json`：回贴幂等中文评论，并输出机器可读 JSON（含降级原因与覆盖度）。
 - 退出码：0 = 审查完成且无 critical；1 = 存在 critical，或（`--fail-closed` 下）执行异常 / 配置错误，阻断合并；2 = `--fail-closed` 下执行异常的实测退出码（0.9.2 网络超时即此值，旧文写的 1 是 0.9.0 之前的观测）；3 = 访问 key 缺失或无效。重试判定不看退出码，只看 `--json` 的 `degraded` / `verdict` 字段——同一条 2 既可能是网络超时（该重试）也可能是执行期崩溃（同样该重试），而 1 可能是 critical（绝不能重试）。
 - 上游模型网络抖动（`APITimeoutError` / `ConnectTimeout`，多为 `token.sensenova.cn` 从 GitHub runner 连不上）不再一次就刷红：先预检可用性，再最多 3 次带退避重试，全部失败才按 fail-closed 阻断并提示「稍后重跑」。job `timeout-minutes` 为 40，容纳 3 次尝试（单次实测约 7 分钟）。
+- 第二遍专项审查仅在命中 `GATEKEEPER_DEEP_REVIEW_PATHS` 时跑（`server/internal/**`、`server/cmd/**`、`server/migrations/**`、`contracts/**`、`web/src/core/**`、`web/src/types/proto.ts`、`web/src/stores/e2ee.ts`、`deploy/**`——认证 / 会话 / 可靠分发 / 跨端契约 / E2EE / 安全配置面）；未命中只跑一遍并在评论标注「跳过第二遍专项审查」。需要给某个 PR 补双遍时把对应路径加进工作流的该变量（glob 语义：`**` 跨目录、`*` 单级、整体锚定，同 `.gatekeeper.yml` 的 ignore）。
 - 为什么用 `--fail-closed`：默认 `--ci` 会把执行异常当成功放行，上游模型故障期间 PR 会在没有审查结论的情况下被自动合并；宁可失败等重跑。管理员 bypass 仍是紧急口子。
 - 不再保留 PR-Agent 的评论抓取门禁脚本；critical 判定完全交给 Gatekeeper CLI，避免两套口径。
 - 同一 PR 新推送会取消上一轮运行（`concurrency`），控制重复调用成本。
@@ -753,6 +754,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - `server` job 的静态检查链：`gofmt -l`（未格式化即失败）→ `go vet ./...` → `staticcheck ./...`（固定 `honnef.co/go/tools@v0.8.2`）→ `go test -race ./...` → 集成测试。`staticcheck` 补的是 `go vet` 不覆盖的一类问题：未使用的函数/字段（U1000）、赋值后再未读取（SA4006）、恒真比较（SA4000，典型是 `if x() == x()` 这种把纯函数调用写重复的断言）、错误文案以大写英文开头（ST1005）。版本固定是因为分析器升级会引入新检查，不能让它悄悄改变门禁口径；升级 `staticcheck` 要单独走 PR 并说明新增了哪类检测。
 - `e2e` job 跑前端 Playwright 冒烟（`web/e2e/`）：`/api` 全部打桩、不需要 MySQL 与后端进程，只验证「应用能在真浏览器启动 + 未登录访问控制 + 无未捕获异常」。失败时上传 `web/test-results` 的 trace，可本地 `npx playwright show-trace <zip>` 回放。**新增 job 默认不在必过规则集里**，要让它真正挡合并需在仓库 Ruleset 里加进 required checks
 - `nginx` job 用官方 `nginx:1.27-alpine` 镜像对 `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 跑 `nginx -t`（临时自签证书 + `--add-host server:127.0.0.1` 让 compose 里的 `server:8080` 可解析），真正校验 `listen ... quic`、`http3` 与 `Alt-Svc` 语法；它同样默认不在必过规则集里。
+- `ci.yml` 的 filter job 按改动路径条件触发应用组（PR 上）：`server/`、`contracts/` → 后端（Go）；`web/`、`contracts/` → 前端（web）+ E2E；`website/` → 官网；`agentd/` → Rust agentd；`deploy/` → nginx；`.github/` 变更强制全组；push main 全量照跑。跳过的 job 上报 "Success"，不阻塞必过检查（GitHub 官方语义），6 个必过 check 名在每个 PR 上都有上报。因此**不要**再拆成按 `on.pull_request.paths` 触发的多 workflow：整个 workflow 不跑时 check 变「未上报」，PR 会永久卡红；filter 任何异常（取不到 diff 等）全组置 true，等价旧全量行为。
 
 ### 9.3 CodeQL 代码扫描
 

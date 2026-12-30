@@ -10,6 +10,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Added
 
+**One-shot pre-push self-check `scripts/pre-push-check.sh`** — runs only the check groups related to your changes before you push, so a first PR push is green and the “push → read AI comments → fix → re-push” loop collapses to one
+- Path-conditional groups aligned with the CI filter job: `server/` or `contracts/` → gofmt / vet / test; `web/` or `contracts/` → type-check / lint / unit tests / layering / contract schema; `website/` → official-site type-check / lint / i18n; `agentd/` → fmt / clippy / test; `deploy/` → nginx -t; the four consistency checks (version / contract goldens / plugin market / docs sync) always run
+- PR-size early warning: after excluding generated copies, lockfiles and fingerprints, >20 files / 800 effective lines prints a warning (same threshold as the code-review skill list §5); >30 files / 1000 lines suggests splitting the PR
+- `RACE=1` adds `go test -race`, `FULL=1` additionally runs web / website / WASI builds (fully matching CI); missing toolchains skip that group and exit 2 with a note that CI will cover it
 
 **Voice calls: TURN credential gateway and monthly talk-time quota** — regular users get 300 minutes of voice call time per month by default; admins and the site owner are exempt
 
@@ -52,6 +56,14 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Thread pile-up**: the in-flight cap (256) is now enforced in the accept loop instead of after the thread is created, so slow clients cannot stack OS threads
 
 ### Performance
+
+**Gatekeeper deep (second) review now runs only on high-risk paths** — small PRs that are pure UI / copy / styling no longer pay for double LLM calls
+- Added `GATEKEEPER_DEEP_REVIEW_PATHS` (`server/internal/**`, `server/cmd/**`, `server/migrations/**`, `contracts/**`, `web/src/core/**`, `web/src/types/proto.ts`, `web/src/stores/e2ee.ts`, `deploy/**`): the second pass runs only when a path hits; otherwise a single pass with the review comment annotated “second pass skipped”. To re-enable a deep pass for a specific PR, add the matching path to the list in the workflow
+- Critical-candidate verification stays at 3 passes: extra calls only happen when a critical candidate actually appears, and a false-positive critical blocks the merge and triggers human rework, so it is not a cost worth cutting
+
+**CI app jobs now trigger conditionally on changed paths** — docs / changelog / root-script-only PRs no longer wait on unrelated 4–5 minute Go integration tests
+- New `filter` job in `ci.yml`: on PRs, app groups are selected by the paths changed since the fork point (merge-base) — `server/`, `contracts/` → backend (Go); `web/`, `contracts/` → web + E2E; `website/` → official site; `agentd/` → Rust agentd; `deploy/` → nginx; `.github/` changes force all groups; pushes to main always run everything
+- A skipped job reports “Success” and does not block required checks (official GitHub semantics); all six required check names are still reported on every PR. Deliberately **not** split into multiple path-triggered workflows: if a whole workflow never runs, its checks are never reported and the PR stays red forever. Any filter failure (no diff, etc.) falls back to running all groups, matching the old full-run behaviour
 
 **Server request-plane fixed overhead: zero-boxing log attributes, lock-free metric counters** — the middleware chain does not scale with traffic volume, but every request pays it
 - **Logger drops the `[]any` boxing**: `attrs := []any{...}` plus `append([]any{"request_id", id}, attrs...)` allocated two slices per request and boxed numbers; replaced by a stack `[10]slog.Attr` with `LogAttrs`, keeping fields and order byte-identical (4.9–5.3 µs / 656 B / 3 allocs → 2.8–3.1 µs / 80 B / 1 alloc, about 1.6–1.75x)

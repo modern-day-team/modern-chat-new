@@ -10,6 +10,11 @@
 
 ### 新增
 
+**一键 push 前自检 `scripts/pre-push-check.sh`**：push 前只跑与改动相关的检查组，把 PR「推 → 读 AI 意见 → 改 → 再推」的返工循环压到 1 次
+- **按改动路径条件执行**：分组语义对齐 CI 的 filter job——`server/` 或 `contracts/` → 后端 gofmt / vet / test，`web/` 或 `contracts/` → 类型 / lint / 单测 / 分层 / 契约 schema，`website/` → 官网 type-check / lint / i18n，`agentd/` → fmt / clippy / test，`deploy/` → nginx -t；无论改什么都跑「版本 / 契约金样本 / 插件市场 / 文档同步」四个一致性检查
+- **PR 体量预警**：排除生成副本 / 锁文件 / 指纹后统计有效改动，超 20 文件 / 800 有效行打 warning（与代码审查技能清单 §5 同口径），超 30 文件 / 1000 行提示先拆 PR
+- **口径选项**：`RACE=1` 加 `go test -race`、`FULL=1` 另跑 web / website / WASI 构建（与 CI 完全对齐）；环境缺失时该组跳过、exit 2 提示由 CI 兑底
+
 **语音通话接入 TURN 凭证网关与月度时长配额**：普通用户每月默认 300 分钟语音通话时长，管理员与站长不受限
 
 - **按用户签发 TURN 凭据**：新增 `voicegw` 客户端与语音凭证网关（HMAC-SHA256 签名），`/api/call/config` 按登录用户签发 TURN REST 临时凭据（`username = <过期时间>:<用户名>`），不再下发静态账号；凭据只经登录接口下发，不写日志
@@ -51,6 +56,15 @@
 - **线程堆积**：活跃请求上限（256）改在 accept 循环里判断，不再先创建线程再回 503，避免慢客户端把 OS 线程堆上去
 
 ### 性能
+
+**Gatekeeper 第二遍专项审查改按高风险路径触发**：纯 UI / 文案 / 样式的小 PR 不再付双遍调用成本
+- 新增 `GATEKEEPER_DEEP_REVIEW_PATHS`（`server/internal/**`、`server/cmd/**`、`server/migrations/**`、`contracts/**`、`web/src/core/**`、`web/src/types/proto.ts`、`web/src/stores/e2ee.ts`、`deploy/**`）：命中才跑第二遍，未命中只跑一遍且审查评论标注「跳过第二遍」；需要给某个 PR 补双遍时把对应路径加进列表即可
+- critical 候选校验保持 3 票：只在出现 critical 候选时才多花调用，误报 critical 会直接阻断合并、引发人工返工，不降
+
+**CI 按改动路径条件触发应用组**：纯文档 / 变更日志 / 根级脚本的 PR 不再等无关的 4~5 分钟 Go 集成测试
+- `ci.yml` 新增 filter job：PR 上按分叉点（merge-base）以来的改动路径判定应用组——`server/`、`contracts/` → 后端（Go）；`web/`、`contracts/` → 前端（web）+ E2E；`website/` → 官网；`agentd/` → Rust agentd；`deploy/` → nginx；`.github/` 变更强制全组，push main 全量照跑
+- 跳过的 job 上报 "Success" 不阻塞必过检查（GitHub 官方语义），6 个必过 check 名在每个 PR 上都有上报；故刻意**不**拆成按 paths 触发的多 workflow——整个 workflow 不跑时 check 变「未上报」，PR 永久卡红
+- filter 任何异常（取不到 diff 等）全组置 true，等价旧全量行为
 
 **服务端请求平面固定开销：日志属性零装箱、指标计数去全局锁**：中间件链不随业务量变，但每个请求都要付一遍
 - **Logger 去 `[]any` 装箱**：`attrs := []any{...}` 与 `append([]any{"request_id", id}, attrs...)` 每个请求分配两次切片，数字还要装箱；改用栈上 `[10]slog.Attr` + `LogAttrs`，字段与顺序逐字不变（4.9–5.3µs / 656B / 3 allocs → 2.8–3.1µs / 80B / 1 alloc，约 1.6–1.75x）

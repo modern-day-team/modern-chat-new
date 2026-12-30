@@ -113,6 +113,16 @@ Also:
 
 ## 5. Pre-commit checks
 
+Recommended one-shot script: runs only the check groups related to your changes (group semantics match the CI filter job), aiming for a green first push that collapses the rework loop to one; a warning fires when the PR exceeds 20 files / 800 effective lines (thresholds per the code-review skill list §5).
+
+```
+sh scripts/pre-push-check.sh              # baseline origin/main (git fetch origin first)
+RACE=1 sh scripts/pre-push-check.sh       # add go test -race (CI parity, slower)
+FULL=1 sh scripts/pre-push-check.sh       # additionally run web / website / WASI builds (CI parity, slower)
+```
+
+The per-group commands below are the detailed reference for re-running a single group manually:
+
 General:
 
 - `git diff --check` is clean; no `.env`, keys, tokens, logs or build artifacts.

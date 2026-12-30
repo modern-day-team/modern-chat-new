@@ -115,6 +115,16 @@ refactor(server): 好友域业务规则归位 service 内核
 
 ## 5. 提交前自检
 
+推荐用一键脚本：按改动路径只跑与本次改动相关的检查组（分组语义与 CI 的 filter job 对齐），目标是首推即绿、把返工循环压到 1 次；PR 体量超 20 文件 / 800 有效行时提前预警（口径见《代码审查技能》§5）。
+
+```
+sh scripts/pre-push-check.sh              # 基线 origin/main（先 git fetch origin）
+RACE=1 sh scripts/pre-push-check.sh       # 后端加 go test -race（与 CI 同口径，较慢）
+FULL=1 sh scripts/pre-push-check.sh       # 另跑 web / website / WASI 构建（与 CI 同口径，较慢）
+```
+
+下列单项命令是详细口径，需要单独复跑某组时用：
+
 通用：
 
 - `git diff --check` 无空白错误；确认无 `.env`、私钥、token、日志、构建产物入库。
