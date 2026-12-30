@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
@@ -514,15 +515,39 @@ func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
 	if h.deps == nil || h.deps.CallQuota == nil {
 		return 0, true
 	}
-	used, err := h.deps.CallQuota.Get(userID, store.Period(time.Now()))
+	used, limitMinutes, err := h.deps.CallQuota.Limit(userID, store.Period(time.Now()))
 	if err != nil {
+		slog.Warn("call quota limit read failed", "err", err.Error(), "user", userID)
 		return 0, true
 	}
-	limit := h.callQuotaLimitSeconds()
+	if limitMinutes == model.CallQuotaUnlimited {
+		return 0, true
+	}
+	limit := h.quotaLimitSeconds(limitMinutes)
 	if used >= limit {
 		return 0, false
 	}
 	return limit - used, true
+}
+
+// quotaLimitSeconds 解析该用户本月可用的总秒数：limitMinutes<=0 表示沿用站点默认上限。
+func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
+	if limitMinutes > 0 {
+		if limitMinutes > maxCallQuotaMinutes {
+			limitMinutes = maxCallQuotaMinutes
+		}
+		return uint32(limitMinutes) * 60
+	}
+	limit := defaultCallQuotaMinutes
+	if h.deps != nil && h.deps.Settings != nil {
+		if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
+			limit = v
+		}
+	}
+	if limit > maxCallQuotaMinutes {
+		limit = maxCallQuotaMinutes
+	}
+	return uint32(limit) * 60
 }
 
 // recordCallUsage 把本次通话时长累加到双方当月的配额上。

@@ -1,82 +1,107 @@
 package admin
 
 import (
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
 // CallQuotaAdminStore 站长侧语音通话配额读写（由 store.CallQuotaStore 实现）。
 type CallQuotaAdminStore interface {
-	Get(userID uint64, period string) (uint32, error)
-	Add(userID uint64, period string, seconds uint32) (uint32, error)
+	Limit(userID uint64, period string) (used uint32, limitMinutes int, err error)
+	SetLimit(userID uint64, period string, limitMinutes int) error
 	Reset(userID uint64, period string) error
 }
 
 // SetCallQuotaStore 注入语音通话配额存储（可为 nil：语音通话未启用）。
 func (h *AdminHandler) SetCallQuotaStore(s CallQuotaAdminStore) { h.callQuota = s }
 
-func (h *AdminHandler) callQuotaLimitMinutes() int {
+func (h *AdminHandler) siteCallLimitMinutes() int {
 	if h.settings == nil {
 		return 300
 	}
-	ops := h.settings.Ops()
-	if ops.CallQuotaMinutes > 0 {
-		return ops.CallQuotaMinutes
+	if v := h.settings.Ops().CallQuotaMinutes; v > 0 {
+		return v
 	}
 	return 300
 }
 
 type callQuotaView struct {
-	UserID          uint   `json:"userId"`
-	Period          string `json:"period"`
-	LimitMinutes    int    `json:"limitMinutes"`
-	UsedSeconds     int    `json:"usedSeconds"`
-	RemainingSecond int    `json:"remainingSeconds"`
+	UserID           uint   `json:"userId"`
+	Period           string `json:"period"`
+	SiteLimitMinutes int    `json:"siteLimitMinutes"`
+	LimitMinutes     int    `json:"limitMinutes"`
+	Unlimited        bool   `json:"unlimited"`
+	UsedSeconds      int    `json:"usedSeconds"`
+	RemainingSeconds int    `json:"remainingSeconds"`
 }
 
-func (h *AdminHandler) buildQuotaView(id uint) callQuotaView {
-	period := time.Now().Format("2006-01")
-	limit := h.callQuotaLimitMinutes()
-	used := 0
-	if h.callQuota != nil {
-		if v, err := h.callQuota.Get(uint64(id), period); err == nil {
-			used = int(v)
-		}
+func (h *AdminHandler) quotaView(id uint, used uint32, userLimit int) callQuotaView {
+	siteLimit := h.siteCallLimitMinutes()
+	view := callQuotaView{
+		UserID:           id,
+		Period:           store.Period(time.Now()),
+		SiteLimitMinutes: siteLimit,
+		LimitMinutes:     siteLimit,
+		UsedSeconds:      int(used),
 	}
-	remain := limit*60 - used
-	if remain < 0 {
-		remain = 0
+	switch {
+	case userLimit == model.CallQuotaUnlimited:
+		view.LimitMinutes = 0
+		view.Unlimited = true
+		view.RemainingSeconds = 0
+	case userLimit > 0:
+		view.LimitMinutes = userLimit
+		view.RemainingSeconds = userLimit*60 - int(used)
+	default:
+		view.RemainingSeconds = siteLimit*60 - int(used)
 	}
-	return callQuotaView{UserID: id, Period: period, LimitMinutes: limit, UsedSeconds: used, RemainingSecond: remain}
+	if view.RemainingSeconds < 0 {
+		view.RemainingSeconds = 0
+	}
+	return view
+}
+
+func (h *AdminHandler) loadQuota(id uint) (callQuotaView, error) {
+	if h.callQuota == nil {
+		return callQuotaView{}, nil
+	}
+	used, userLimit, err := h.callQuota.Limit(uint64(id), store.Period(time.Now()))
+	if err != nil {
+		return callQuotaView{}, err
+	}
+	return h.quotaView(id, used, userLimit), nil
 }
 
 // CallQuota GET /api/admin/users/:id/call-quota
 func (h *AdminHandler) CallQuota(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+	id, ok := parseQuotaUserID(c)
+	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"quota": h.buildQuotaView(uint(id))})
+	view, err := h.loadQuota(uint(id))
+	if err != nil {
+		slog.Warn("admin call quota read failed", "err", err.Error(), "user", id)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取通话时长失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"quota": view})
 }
 
 // SetCallQuota PUT /api/admin/users/:id/call-quota
 //
-// 站长编辑普通用户的语音通话时长：
-//   - limitMinutes：该用户本月可用分钟数（-1 表示不限）；缺省不改。
-//   - reset：为 true 时清零本月已用时长。
-//
-// 由于配额表只有「已用秒数」一列，调整上限通过把已用秒数重写为
-// （新上限 - 剩余秒数）实现，保证用户已用/剩余都正确。
+//   - limitMinutes：>=0 表示该用户每月可用分钟数（0 表示沿用站点默认值），
+//     -1 表示不限；缺省则不改上限。
+//   - reset=true 时清零该用户本月已用时长（保留已配置的上限）。
 func (h *AdminHandler) SetCallQuota(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
+	id, ok := parseQuotaUserID(c)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -84,44 +109,47 @@ func (h *AdminHandler) SetCallQuota(c *gin.Context) {
 		Reset        bool `json:"reset"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数不合法"})
 		return
 	}
 	if h.callQuota == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "voice call not enabled"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "语音通话未启用"})
 		return
 	}
-	period := time.Now().Format("2006-01")
-	curUsed := 0
-	if v, err := h.callQuota.Get(id, period); err == nil {
-		curUsed = int(v)
+	if req.LimitMinutes != nil && *req.LimitMinutes < model.CallQuotaUnlimited {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "通话时长不能为负数"})
+		return
+	}
+	period := store.Period(time.Now())
+	if req.LimitMinutes != nil {
+		if err := h.callQuota.SetLimit(id, period, *req.LimitMinutes); err != nil {
+			slog.Warn("admin call quota write failed", "err", err.Error(), "user", id)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "保存通话时长失败"})
+			return
+		}
 	}
 	if req.Reset {
-		curUsed = 0
-	}
-	if req.LimitMinutes != nil && *req.LimitMinutes >= 0 {
-		newUsed := curUsed - *req.LimitMinutes*60
-		if newUsed < 0 {
-			newUsed = 0
-		}
 		if err := h.callQuota.Reset(id, period); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		if newUsed > 0 {
-			if _, err := h.callQuota.Add(id, period, uint32(newUsed)); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-				return
-			}
-		}
-	} else if req.Reset {
-		if err := h.callQuota.Reset(id, period); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			slog.Warn("admin call quota reset failed", "err", err.Error(), "user", id)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "重置通话时长失败"})
 			return
 		}
 	}
-	h.audit(c, "set_call_quota", "user", uint(id), strconv.Itoa(int(id)), "调整语音通话时长")
-	c.JSON(http.StatusOK, gin.H{"quota": h.buildQuotaView(uint(id))})
+	h.audit(c, "set_call_quota", "user", uint(id), strconv.FormatUint(uint64(id), 10), "调整语音通话时长")
+	view, err := h.loadQuota(uint(id))
+	if err != nil {
+		slog.Warn("admin call quota reload failed", "err", err.Error(), "user", id)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取通话时长失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"quota": view})
 }
 
-var _ = store.Period
+func parseQuotaUserID(c *gin.Context) (uint64, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "用户 ID 不合法"})
+		return 0, false
+	}
+	return id, true
+}
