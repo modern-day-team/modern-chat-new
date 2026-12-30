@@ -493,20 +493,6 @@ func (h *Hub) quotaExemptUser(userID uint64) bool {
 	return u.IsOwner || u.Role == "admin"
 }
 
-// callQuotaLimitSeconds 返回普通用户每月可用的通话秒数。
-func (h *Hub) callQuotaLimitSeconds() uint32 {
-	limit := defaultCallQuotaMinutes
-	if h.deps != nil && h.deps.Settings != nil {
-		if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
-			limit = v
-		}
-	}
-	if limit > maxCallQuotaMinutes {
-		limit = maxCallQuotaMinutes
-	}
-	return uint32(limit) * 60
-}
-
 // callQuotaRemaining 返回用户本月剩余可用秒数；第二个返回值为 false 表示额度已用尽。
 func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
 	if h.quotaExemptUser(userID) {
