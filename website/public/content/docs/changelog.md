@@ -55,6 +55,12 @@
 
 ### 修复
 
+**前端内核（`web/src/core`）健壮性：请求取消、上传与存储边界收口**
+- **调用方取消不再误报超时**：`http.ts` 的 `request` / `rawFetch` 现在正确响应调用方传入的 `AbortSignal`——预取消不发请求，进行中取消原样抛 `AbortError`（此前 `rawFetch` 直接覆盖 `signal` 导致取消失效，`request` 把主动取消误报成「请求超时」），并在结算后移除 abort 监听
+- **上传层统一网络错误与清理**：`putToPresigned` 补上网络层失败重试与中文提示（与 POST 直传一致，不再把英文 `TypeError: Failed to fetch` 冒给用户）；`confirmUpload` 网络失败给出可读提示；`uploadWithProgress` 结算后移除 abort 监听，避免已完成 XHR 残留回调
+- **IndexedDB 迟到的打开结果不再泄漏**：`onblocked` / `onerror` 已降级为 null 后才触发的 `onsuccess` 立即 `close()` 该连接
+- **WS 心跳通道生命周期收口**：`WsChannel` 的 `visibilitychange` 监听随连接挂载/摘除（重建通道不再向 `document` 累积旧引用），心跳统一走 `sendPing()`，pong 超时定时器捕获当次 socket，不会误关重连后的新连接
+
 **agentd（Rust 试点）：输出超限被误报成「执行失败」、退出时切断在跑的工具**
 - **输出上限判定失效**：输出管道容量只比上限多 1 字节，模块分块写时最后一笔会被整笔拒绝，缓冲区恰好停在上限上，于是「输出超过上限」被报成「工具执行失败」。容量改为「上限 + 64KiB 余量」，并把「管道被写满 + 执行报错」同样归为超限，两种形态都与 Go 版 `cappedWriter` 语义一致（新增 `tools/fill-wasi` 覆盖恰好成功 / 略超 / 写满三态）
 - **闸门名额泄漏**：并发名额改用 RAII 凭证（`GatePermit`），执行路径 panic 不再永久占住一个名额
@@ -62,6 +68,10 @@
 - **线程堆积**：活跃请求上限（256）改在 accept 循环里判断，不再先创建线程再回 503，避免慢客户端把 OS 线程堆上去
 
 ### 性能
+
+**前端内核本地缓存去重复解析（`core/storage/boundedCache`）**：语音时长 / 波形缓存每次读取都把整张最多 200 条 JSON `parse` 一遍
+- **原始串比对的解析镜像**：按 `storageKey` 缓存已解析 map，每次读取只比对 `localStorage` 原始串（变了就重新解析，其它标签页写入 / 清空自动失效）；写入在浅拷贝上修改，`setItem` 失败不污染镜像，`readBoundedMap` 返回副本
+- 同一条语音重复读时长 / 波形时不再重复解析整张缓存 JSON；写入同样跳过旧的全量 `JSON.parse`
 
 **AI PR Review 升级 Gatekeeper 0.9.4**：移除 0.9.3 起不再需要的 access key 门禁，用上并发审查与请求复用
 - **工作流升级**：`ai-review.yml` 固定版本 0.9.2 → 0.9.4（wheelhouse key / 下载 / 安装三处），`cache-warm.yml` 同步；删除「检查 Gatekeeper 访问 Key」step、所有 `steps.secret` 条件、`GATEKEEPER_ACCESS_KEY` 环境变量与退出码 3 分支，仓库只需 `SENSENOVA_API_KEY`

@@ -55,6 +55,12 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Fixed
 
+**Frontend kernel (`web/src/core`) hardening: request cancellation, upload and storage boundary cleanup**
+- **Caller cancellation no longer reported as timeout**: `request` / `rawFetch` in `http.ts` now honor a caller-provided `AbortSignal` — a pre-aborted signal sends no request, an in-flight abort throws `AbortError` (previously `rawFetch` overwrote `signal` so cancellation was lost, and `request` misreported it as "request timed out"), and the abort listener is removed once settled
+- **Upload layer unified network errors and cleanup**: `putToPresigned` gains network-failure retries and a localized message (matching POST direct upload, no more raw English `TypeError: Failed to fetch`); `confirmUpload` gives a readable message on network failure; `uploadWithProgress` removes its abort listener after settling so finished XHRs do not keep callbacks
+- **Late IndexedDB open results no longer leak**: an `onsuccess` arriving after `onblocked` / `onerror` already degraded to null now closes that connection immediately
+- **WS channel lifecycle cleanup**: the `visibilitychange` listener on `WsChannel` is attached/detached with the connection (recreated channels no longer accumulate references on `document`); heartbeats go through a single `sendPing()`, and the pong timeout captures the current socket so it never closes a newly reconnected socket
+
 **agentd (Rust pilot): the output cap was misreported as "execution failed", and shutdown cut running tools off**
 - **Output-cap check was broken**: the stdout pipe was one byte larger than the cap, so the last chunk of a chunked write got rejected wholesale and the buffer stopped exactly at the cap — "output exceeds limit" came out as "tool execution failed". The pipe is now cap + 64 KiB and both "pipe full + execution error" and "contents above cap" map to the output cap, matching the Go build's `cappedWriter` semantics (new `tools/fill-wasi` covers exact / slightly over / pipe-full)
 - **Gate slot leak**: concurrency slots are returned by an RAII permit (`GatePermit`), so a panic on the execution path can no longer hold a slot forever
@@ -62,6 +68,10 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 - **Thread pile-up**: the in-flight cap (256) is now enforced in the accept loop instead of after the thread is created, so slow clients cannot stack OS threads
 
 ### Performance
+
+**Frontend kernel local cache skips repeated parsing (`core/storage/boundedCache`)**: every voice duration / waveform cache read used to parse the whole JSON map (up to 200 entries)
+- **Parsed mirror keyed by raw string**: caches the parsed map per `storageKey` and only compares the raw `localStorage` string on each read (re-parses when changed, so writes/clears from other tabs invalidate automatically); writes mutate a shallow copy so a failing `setItem` cannot pollute the mirror; `readBoundedMap` returns a copy
+- Repeated reads of the same voice duration / waveform no longer re-parse the whole cache JSON, and writes skip the old full `JSON.parse` as well
 
 **AI PR Review upgraded to Gatekeeper 0.9.4**: drops the access-key gate that 0.9.3 no longer needs and picks up concurrent review and request reuse
 - **Workflow upgrade**: `ai-review.yml` pins 0.9.2 → 0.9.4 (wheelhouse key / download / install), with `cache-warm.yml` synced; removes the “check Gatekeeper access key” step, all `steps.secret` conditions, the `GATEKEEPER_ACCESS_KEY` env var and the exit-code-3 branch, so only `SENSENOVA_API_KEY` is required
