@@ -58,6 +58,22 @@ jobs:
       nginx: ${{ steps.f.outputs.nginx }}
       e2e: ${{ steps.f.outputs.e2e }}
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -66,30 +82,65 @@ jobs:
           # base.sha 是事件时刻的目标分支 HEAD；与 HEAD 的 merge-base 即分支
           # 分叉点，diff 出的是本 PR 自己的改动（不把主干后续提交算进来）。
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set +e
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+
           # 结果必须写入 $GITHUB_OUTPUT（job outputs 只认这个，stdout 的 echo 不算）。
           # 容错：任何异常（取不到 diff 等）→ 全组置 true，等价旧全量行为，不静默漏检。
           all_on() {
+            reason="$1"
+            echo "filter(all_on)：${reason} → 六个应用组全部置 true"
             for k in server web website rust nginx e2e; do
               echo "$k=true" >> "$GITHUB_OUTPUT"
-              echo "filter(all_on): $k=true"
             done
+            {
+              echo "### CI filter（改动路径 → 应用组）"
+              echo ""
+              echo "- 判定: **全量**（${reason}）"
+              echo "- 事件: ${GITHUB_EVENT_NAME}，PR: #${PR_NUMBER:-无}"
+              echo "- base(事件): ${BASE_SHA:-无}"
+              echo ""
+              echo "| 应用组 | 运行 |"
+              echo "|---|---|"
+              for k in server web website rust nginx e2e; do echo "| ${k} | 是 |"; done
+            } >> "$summary"
             exit 0
           }
-          [ -n "$BASE_SHA" ] || all_on
-          mb="$(git merge-base "$BASE_SHA" HEAD 2>/dev/null)" || all_on
-          files="$(git diff --name-only "$mb" HEAD 2>/dev/null)" || all_on
-          [ -n "$files" ] || all_on
+          echo "========== CI filter：改动路径判定 =========="
+          echo "事件         : ${GITHUB_EVENT_NAME}"
+          echo "仓库         : ${GITHUB_REPOSITORY}"
+          echo "HEAD         : ${GITHUB_SHA}"
+          echo "PR 号        : ${PR_NUMBER:-无}"
+          echo "base(事件)   : ${BASE_SHA:-无}"
+          [ -n "$BASE_SHA" ] || all_on "base.sha 为空"
+          mb="$(git merge-base "$BASE_SHA" HEAD 2>/dev/null)" || all_on "merge-base 计算失败（${BASE_SHA}..HEAD）"
+          echo "merge-base   : ${mb}"
+          files="$(git diff --name-only "$mb" HEAD 2>/dev/null)" || all_on "git diff 失败（${mb}..HEAD）"
+          file_count="$(printf '%s\n' "${files:-}" | grep -c . || true)"
+          echo "改动文件数   : ${file_count}"
+          if [ "$file_count" -gt 0 ]; then
+            echo "---- 改动文件（最多显示 100 个）----"
+            printf '%s\n' "$files" | head -100 | sed 's/^/  /'
+            if [ "$file_count" -gt 100 ]; then
+              echo "  ... 其余 $((file_count - 100)) 个文件省略"
+            fi
+            echo "------------------------------------"
+          fi
+          [ -n "$files" ] || all_on "diff 为空"
           hit() { printf '%s\n' "$files" | grep -qE "$1"; }
+          first_hit() { printf '%s\n' "$files" | grep -E "$1" | head -1; }
           server=false; web=false; website=false; rust=false; nginx=false; e2e=false
-          hit '^server/|^contracts/' && server=true
-          hit '^web/|^contracts/' && web=true
-          hit '^web/' && e2e=true
-          hit '^website/' && website=true
-          hit '^agentd/' && rust=true
-          hit '^deploy/' && nginx=true
-          # .github/ 精细触发：仅改工作流 yaml（除 ci.yml）时不跑应用组，
+          reason_server="无相关改动"; reason_web="无相关改动"; reason_website="无相关改动"
+          reason_rust="无相关改动"; reason_nginx="无相关改动"; reason_e2e="无相关改动"
+          if hit '^server/|^contracts/'; then server=true; reason_server="命中 $(first_hit '^server/|^contracts/')"; fi
+          if hit '^web/|^contracts/'; then web=true; reason_web="命中 $(first_hit '^web/|^contracts/')"; fi
+          if hit '^web/'; then e2e=true; reason_e2e="命中 $(first_hit '^web/')"; fi
+          if hit '^website/'; then website=true; reason_website="命中 $(first_hit '^website/')"; fi
+          if hit '^agentd/'; then rust=true; reason_rust="命中 $(first_hit '^agentd/')"; fi
+          if hit '^deploy/'; then nginx=true; reason_nginx="命中 $(first_hit '^deploy/')"; fi
+          # .github/ 精细触发（保留主干 #258 语义）：仅改工作流 yaml（除 ci.yml）时不跑应用组，
           # 避免与 AI 审查抢 runner；ci.yml 自身或 .github/ 其他未知路径仍全组。
           github_files="$(printf '%s\n' "$files" | grep '^\.github/' || true)"
           if [ -n "$github_files" ]; then
@@ -97,20 +148,84 @@ jobs:
                [ -n "$(printf '%s\n' "$github_files" | grep -vE '^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$' || true)" ]; then
               echo "filter: .github/ 命中 ci.yml 自身或非工作流路径，强制全组"
               server=true; web=true; website=true; rust=true; nginx=true; e2e=true
+              reason_server="命中 ci.yml 自身或 .github/ 非工作流路径（强制全组）"
+              reason_web="命中 ci.yml 自身或 .github/ 非工作流路径（强制全组）"
+              reason_website="命中 ci.yml 自身或 .github/ 非工作流路径（强制全组）"
+              reason_rust="命中 ci.yml 自身或 .github/ 非工作流路径（强制全组）"
+              reason_nginx="命中 ci.yml 自身或 .github/ 非工作流路径（强制全组）"
+              reason_e2e="命中 ci.yml 自身或 .github/ 非工作流路径（强制全组）"
             else
               echo "filter: .github/ 仅工作流定义变更，不强制全组（应用组按其他改动路径判定）"
             fi
           fi
-          for pair in "server=$server" "web=$web" "website=$website" "rust=$rust" "nginx=$nginx" "e2e=$e2e"; do
-            echo "$pair" >> "$GITHUB_OUTPUT"
-            echo "filter: $pair"
-          done
+          emit() {
+            echo "$1=$2" >> "$GITHUB_OUTPUT"
+            echo "filter: $1=$2（$3）"
+          }
+          emit server "$server" "$reason_server"
+          emit web "$web" "$reason_web"
+          emit website "$website" "$reason_website"
+          emit rust "$rust" "$reason_rust"
+          emit nginx "$nginx" "$reason_nginx"
+          emit e2e "$e2e" "$reason_e2e"
+          echo "============================================"
+          {
+            echo "### CI filter（改动路径 → 应用组）"
+            echo ""
+            echo "- 事件: ${GITHUB_EVENT_NAME}，PR: #${PR_NUMBER:-无}"
+            echo "- base(事件): ${BASE_SHA}，merge-base: ${mb}，改动文件数: ${file_count}"
+            echo ""
+            echo "| 应用组 | 运行 | 依据 |"
+            echo "|---|---|---|"
+            echo "| server | ${server} | ${reason_server} |"
+            echo "| web | ${web} | ${reason_web} |"
+            echo "| website | ${website} | ${reason_website} |"
+            echo "| rust | ${rust} | ${reason_rust} |"
+            echo "| nginx | ${nginx} | ${reason_nginx} |"
+            echo "| e2e | ${e2e} | ${reason_e2e} |"
+          } >> "$summary"
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   repo:
     name: 版本一致性
     runs-on: ubuntu-latest
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
+      - name: 环境信息
+        run: |
+          echo "node       : $(node --version)"
+          echo "npm        : $(npm --version)"
+          echo "python3    : $(python3 --version 2>&1 || echo 无)"
+          echo "工作目录   : ${PWD}"
       - name: check-version（CHANGELOG 与 package.json / links.ts 对齐）
         run: sh scripts/check-version.sh
       - name: sync-plugins --check（插件市场副本与 index.json 和 examples 对齐）
@@ -119,6 +234,20 @@ jobs:
         run: node scripts/check-contracts.mjs --check
       - name: check-docs-sync（文档映射、中文镜像与死链）
         run: node website/scripts/check-docs-sync.mjs
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   server:
     name: 后端（Go）
@@ -147,6 +276,22 @@ jobs:
     env:
       DB_DSN: root:modernchat_ci@tcp(127.0.0.1:3307)/modernchat_test?charset=utf8mb4&parseTime=True&loc=Local
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
       # 仓库根没有 go.sum：不显式指定时 setup-go 会报
       # "Restore cache failed: Dependencies file is not found in ..." 并每次冷启动，
@@ -156,6 +301,17 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - name: 环境信息
+        run: |
+          echo "Go         : $(go version)"
+          echo "GOPATH     : $(go env GOPATH)"
+          echo "GOMODCACHE : $(go env GOMODCACHE)"
+          echo "DB_DSN     : $(printf '%s' "${DB_DSN:-}" | sed -E 's#^([^:]+):[^@]*@#\1:***@#')"
+          if (exec 3<>/dev/tcp/127.0.0.1/3307) 2>/dev/null; then
+            echo "MySQL      : 127.0.0.1:3307 可达"
+          else
+            echo "MySQL      : 127.0.0.1:3307 不可达（服务容器可能尚未就绪）"
+          fi
       - name: gofmt 检查
         working-directory: server
         run: |
@@ -192,6 +348,20 @@ jobs:
       - name: go test（integration，真实 MySQL）
         working-directory: server
         run: go test -tags integration ./tests/integration/ -count=1
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   rust-agentd:
     name: 后端（Rust agentd 试点）
@@ -202,6 +372,24 @@ jobs:
       run:
         working-directory: agentd
     steps:
+      - name: 日志：运行上下文
+        # 在 checkout 之前运行，不能用作业级 working-directory（agentd 目录尚未创建）
+        working-directory: .
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
       - name: 安装 Rust 工具链（含 wasm32-wasip1 与 fmt/clippy）
         uses: dtolnay/rust-toolchain@stable
@@ -212,6 +400,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: agentd
+      - name: 环境信息
+        run: |
+          echo "rustc      : $(rustc --version)"
+          echo "cargo      : $(cargo --version)"
+          echo "已装目标   : $(rustup target list --installed | tr '\n' ' ')"
+          echo "工作目录   : ${PWD}"
       - name: fmt 检查（agentd 与示例工具）
         run: |
           cargo fmt --all -- --check
@@ -229,6 +423,22 @@ jobs:
             --manifest-path tools/fill-wasi/Cargo.toml
       - name: 单元与端到端测试（含真实 WASI、输出上限、proc_exit 与 epoch 超时）
         run: cargo test --all-targets
+      - name: 日志：结果汇总
+        if: always()
+        # checkout 失败时 agentd 目录可能不存在，汇总步骤固定在仓库根执行
+        working-directory: .
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   web:
     name: 前端（web）
@@ -236,6 +446,22 @@ jobs:
     if: always() && (github.event_name == 'push' || needs.filter.outputs.web == 'true')
     runs-on: ubuntu-latest
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -245,6 +471,11 @@ jobs:
       - name: 安装依赖
         working-directory: web
         run: npm ci --no-audit --no-fund
+      - name: 环境信息
+        run: |
+          echo "node       : $(node --version)"
+          echo "npm        : $(npm --version)"
+          echo "工作目录   : ${PWD}"
       - name: 类型检查（vue-tsc）
         working-directory: web
         run: npm run type-check
@@ -267,6 +498,20 @@ jobs:
       - name: 构建（含预压缩产物，验证可发布性）
         working-directory: web
         run: npm run build
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   e2e:
     name: 前端 E2E（Playwright 冒烟）
@@ -278,6 +523,22 @@ jobs:
     # 等 Playwright 支持 26.04 后再改回 ubuntu-latest。
     runs-on: ubuntu-24.04
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -287,6 +548,13 @@ jobs:
       - name: 安装依赖
         working-directory: web
         run: npm ci --no-audit --no-fund
+      - name: 环境信息
+        working-directory: web
+        run: |
+          echo "node       : $(node --version)"
+          echo "npm        : $(npm --version)"
+          echo "playwright : $(npx playwright --version)"
+          echo "工作目录   : ${PWD}"
       - name: 安装 Chromium
         working-directory: web
         run: npx playwright install --with-deps chromium
@@ -302,6 +570,26 @@ jobs:
           name: playwright-trace
           path: web/test-results
           retention-days: 7
+      - name: 日志：测试产物
+        if: failure()
+        run: |
+          echo "::group::test-results 产物"
+          ls -la web/test-results 2>/dev/null || echo "web/test-results 不存在"
+          echo "::endgroup::"
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   nginx:
     name: nginx 配置语法（含 HTTP/3）
@@ -309,9 +597,29 @@ jobs:
     if: always() && (github.event_name == 'push' || needs.filter.outputs.nginx == 'true')
     runs-on: ubuntu-24.04
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
       # 用官方 1.27 镜像做 nginx -t：它带 http_v3_module，能真正校验 listen ... quic /
       # http3 / Alt-Svc 的语法；宿主机 apt 的 nginx 版本太旧会误报 unknown directive。
+      - name: 环境信息
+        run: |
+          echo "docker     : $(docker --version)"
+          echo "nginx 镜像 : $(docker run --rm nginx:1.27-alpine nginx -v 2>&1)"
       - name: 生成临时自签证书
         run: |
           mkdir -p /tmp/ngx/ssl
@@ -330,6 +638,20 @@ jobs:
               --add-host server:127.0.0.1 \
               nginx:1.27-alpine nginx -t
           done
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   website:
     name: 官网（website）
@@ -337,6 +659,22 @@ jobs:
     if: always() && (github.event_name == 'push' || needs.filter.outputs.website == 'true')
     runs-on: ubuntu-latest
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : ${PR_NUMBER:+#}${PR_NUMBER:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_REF:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -346,6 +684,11 @@ jobs:
       - name: 安装依赖
         working-directory: website
         run: npm ci --no-audit --no-fund
+      - name: 环境信息
+        run: |
+          echo "node       : $(node --version)"
+          echo "npm        : $(npm --version)"
+          echo "工作目录   : ${PWD}"
       - name: 类型检查（vue-tsc）
         working-directory: website
         run: npm run type-check
@@ -360,3 +703,17 @@ jobs:
       - name: 构建
         working-directory: website
         run: npm run build
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

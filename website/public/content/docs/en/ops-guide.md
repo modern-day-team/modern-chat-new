@@ -773,6 +773,18 @@ The `server` job runs `govulncheck@v1.11.0 ./...` right after `go vet`; any find
 - **First run (2026-12-18)**: five standard-library vulnerabilities were found (GO-2026-7037 / 7039 / 7049 / 7051 / 7052, reachable through `net/http`, `mime/multipart` and `golang.org/x/net`'s HTTP/2 code), all fixed in `go 1.26.12` and `golang.org/x/net@v0.64.0`; both are now bumped and a re-scan reports `No vulnerabilities found`.
 - **Caveat**: `govulncheck` needs the online `vuln.go.dev` database, so air-gapped build machines will fail it outright. Run it in CI (which has egress) rather than inside offline release scripts.
 
+### 9.5 Workflow logs & troubleshooting
+
+The following 7 workflows (`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`) emit consistent, detailed Chinese logs:
+
+- **Run context**: the first step of every job is `日志：运行上下文`, folded via `::group::`, printing UTC time, workflow and job, event and action, PR number/author/head, ref/sha, run id and runner OS/arch; it also records the job start timestamp for the closing step's elapsed-time calculation.
+- **Decision evidence**: the `ci.yml` filter prints the changed-file count (up to 100 listed) plus each of the six app groups, its true/false value and the first matching path, and states the reason when an error falls back to running everything; `ai-review.yml` prints the incremental-review baseline/decision, the reasoning-tier matched file and glob, and the effective Gatekeeper configuration (the API key is only reported as configured / missing); `merge-authorization.yml` prints the author and allowlist decision; `delete-merged-branch.yml` prints each poll and the delete/skip reason per branch; `release.yml` prints the tag/CHANGELOG versions, packaging duration and the artifact list passed to `gh release create`.
+- **Key step timing**: every Gatekeeper attempt (including retries), wheelhouse install/download, release packaging and toolchain versions log their elapsed time or version.
+- **Result summary**: every job ends with `日志：结果汇总` (`if: always()`), printing status/elapsed time/event/commit/run link and writing a summary table to `$GITHUB_STEP_SUMMARY` (shown at the top of the Actions run page).
+- **Where to look**: on failure, check the Step Summary status and elapsed time first, then expand the `::error::` / `::warning::` annotations and the output of the first failed step.
+- **No secrets in logs**: `SENSENOVA_API_KEY` is only reported as configured or missing; `DB_DSN` is masked to `user:***@...` in the `server` job's environment step.
+- **Self-check after editing workflows**: run `bash -n` on every `run:` script locally, and keep `${{ }}` in `env:` / `with:` / `if:` — never interpolate it directly into shell scripts (both an injection surface and a shell syntax error source).
+
 ## 10. Agent WASM tool sandbox (agentd)
 
 `agentd` is a standalone tool-execution process for Agent WASM tools (currently the `echo` allowlist), keeping model tool execution away from Hub CPU/memory. The main service calls it via `AGENTD_ADDR` + `AGENTD_TOKEN`; without them, `sandbox_echo` returns "agentd not configured" while the built-in `conv_search` / `conv_send` are unaffected.

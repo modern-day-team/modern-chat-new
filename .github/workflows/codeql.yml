@@ -39,6 +39,21 @@ jobs:
           - language: actions
             build-mode: none
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          MATRIX_LANGUAGE: ${{ matrix.language }}
+          MATRIX_BUILD_MODE: ${{ matrix.build-mode }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "仓库       : ${GITHUB_REPOSITORY} ref=${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "矩阵       : language=${MATRIX_LANGUAGE} build-mode=${MATRIX_BUILD_MODE}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
 
       - name: Setup Go
@@ -48,6 +63,12 @@ jobs:
           go-version-file: server/go.mod
           # 仓库根没有 go.sum，必须显式指向子目录，否则 CodeQL 的 Go 缓存一直命中失败。
           cache-dependency-path: server/go.sum
+
+      - name: 环境信息（Go）
+        if: matrix.build-mode == 'manual'
+        run: |
+          echo "Go         : $(go version)"
+          echo "GOPATH     : $(go env GOPATH)"
 
       - uses: github/codeql-action/init@v4
         with:
@@ -63,3 +84,17 @@ jobs:
       - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:${{ matrix.language }}"
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

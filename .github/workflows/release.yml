@@ -36,6 +36,18 @@ jobs:
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     steps:
+      - name: 日志：运行上下文
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} actor=${GITHUB_ACTOR}"
+          echo "tag        : ${TAG_NAME} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
@@ -61,22 +73,34 @@ jobs:
         run: |
           version="${TAG_NAME#v}"
           base=$(awk '/^## \[[0-9]/{gsub(/[\[\]]/, "", $2); print $2; exit}' CHANGELOG.md)
+          echo "tag 版本   : ${version}"
+          echo "CHANGELOG  : ${base:-未解析到}"
           if [ "$version" != "$base" ]; then
             echo "::error::tag $TAG_NAME 与 CHANGELOG 基准版本 $base 不一致"
             exit 1
           fi
+          echo "版本一致，继续打包"
 
       # 经 env 间接引用 tag 名，避免 ${{ }} 直接插入 shell 带来注入面
       - name: 打包发行附件
         env:
           TAG_NAME: ${{ github.ref_name }}
-        run: bash scripts/package-release.sh "$TAG_NAME"
+        run: |
+          set -euo pipefail
+          echo "========== 打包发行附件（tag=${TAG_NAME}）=========="
+          t0=$(date +%s)
+          bash scripts/package-release.sh "$TAG_NAME"
+          echo "打包耗时   : $(( $(date +%s) - t0 ))s"
+          echo "--- dist-release 产物 ---"
+          ls -la dist-release/ 2>/dev/null || echo "（dist-release 目录不存在）"
+          echo "=========================="
 
       - name: 发布 GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          set -uo pipefail
           # package-release.sh 会去掉 tag 的 v 前缀，这里保持同一口径。
           version="${TAG_NAME#v}"
           assets=(
@@ -85,10 +109,36 @@ jobs:
             "dist-release/modernchat-${version}-linux-arm64.tar.gz"
             "dist-release/modernchat-${version}-linux-arm64.tar.gz.sha256"
           )
+          echo "========== 发布 GitHub Release =========="
+          echo "tag        : ${TAG_NAME}"
+          echo "version    : ${version}"
           for asset in "${assets[@]}"; do
             [ -f "$asset" ] || { echo "::error::缺少发行资产 $asset"; exit 1; }
           done
           ls -la dist-release/
+          echo "-----------------------------------------"
           # Release 已存在（如重跑 / 手动建过）时退化为覆盖上传附件，保证可重复执行
-          gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes "${assets[@]}" \
-            || gh release upload "$TAG_NAME" --clobber "${assets[@]}"
+          if out=$(gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes "${assets[@]}" 2>&1); then
+            echo "$out"
+            echo "已创建 GitHub Release ${TAG_NAME}"
+          else
+            echo "$out"
+            echo "::warning::gh release create 失败，退化为覆盖上传附件（重跑 / Release 已存在）"
+            gh release upload "$TAG_NAME" --clobber "${assets[@]}"
+            echo "已覆盖上传附件到 Release ${TAG_NAME}"
+          fi
+          echo "========================================="
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

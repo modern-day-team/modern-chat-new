@@ -59,6 +59,11 @@
 
 - **引入 Rust：首个试点是 Rust + Wasmtime 版 agentd（`agentd/`）**：Agent 工具沙箱新增 Rust 实现，与 `server/cmd/agentd` 的进程边界和 HTTP 契约逐项一致（`/healthz`、`/metrics`、`/v1/execute`、Bearer 常量时间鉴权、三个同名指标、同一套 `AGENTD_*` 环境变量与默认值），主服务零改动即可切换与回退（`AGENTD_ADDR` 指过去）。执行面按 Wasmtime 惯用法重写：模块按 `mtime` + 长度在进程内缓存并在启动预热（替换模块不再重启）、超时用 epoch 中断（100ms 粒度）、内存上限用 `StoreLimits`、`proc_exit(0)` 视为成功、编译失败清缓存不留旧版本；`tiny_http` + 一请求一线程复刻「HTTP 不设并发上限 + 8 路闸门 + 1s 排队报忙」的语义。含 27 个单元/端到端测试（HTTP 契约与鉴权、真实 WASI 回显、输出上限三态、`proc_exit` 语义、epoch 超时中断、坏模块换新）与独立 CI job；试点期不纳入版本校验与发行包，说明见 `agentd/README.md`
 
+**GitHub Actions 工作流详细日志**：7 个工作流（`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`）统一补上可排障的日志
+- **运行上下文 / 结果汇总**：每个 job 首步打印事件、PR、ref/sha、run id、runner 等上下文（`::group::` 折叠），末步 `if: always()` 输出状态与耗时并写 `$GITHUB_STEP_SUMMARY` 摘要
+- **判定依据不再静默**：filter 输出改动文件数与每组首个命中路径及退化原因；Gatekeeper 输出增量基线/结论、推理档位命中文件与 glob、生效配置（密钥仅显示是否配置）；Merge Authorization / Delete Merged Branch / Release 逐条输出判定与耗时
+- **不泄露密钥**：`SENSENOVA_API_KEY` 不落日志，`DB_DSN` 脱敏展示；文档见 `docs/ops/运维手册.md` §9.5
+
 ### 修复
 
 **前端内核（`web/src/core`）健壮性：请求取消、上传与存储边界收口**

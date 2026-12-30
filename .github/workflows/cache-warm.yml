@@ -24,17 +24,68 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
+      - name: 环境信息
+        run: |
+          echo "python     : $(python --version 2>&1)"
+          echo "pip        : $(pip --version)"
+          echo "缓存目录   : ${HOME}/.cache/gatekeeper-wheels"
       - uses: actions/cache@v4
         id: wheels
         with:
           path: ~/.cache/gatekeeper-wheels
           key: gatekeeper-wheels-${{ runner.os }}-0.9.4-py3.12
+      - name: 日志：缓存状态
+        env:
+          CACHE_HIT: ${{ steps.wheels.outputs.cache-hit }}
+        run: |
+          echo "缓存命中   : ${CACHE_HIT:-false}"
+          ls -la "$HOME/.cache/gatekeeper-wheels" 2>/dev/null || echo "缓存目录尚不存在（首次预热）"
       - name: 下载 Gatekeeper wheel 到缓存
         if: steps.wheels.outputs.cache-hit != 'true'
         run: |
+          set -euo pipefail
+          echo "========== 下载 Gatekeeper wheel =========="
+          echo "索引       : https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple"
+          echo "版本       : 0.9.4"
           mkdir -p "$HOME/.cache/gatekeeper-wheels"
+          t0=$(date +%s)
           pip download -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple \
             --dest "$HOME/.cache/gatekeeper-wheels" gatekeeper==0.9.4
+          echo "下载耗时   : $(( $(date +%s) - t0 ))s"
+          ls -la "$HOME/.cache/gatekeeper-wheels"
+          echo "=========================================="
+      - name: 日志：缓存内容清单
+        if: always()
+        run: |
+          echo "::group::wheelhouse 内容"
+          ls -la "$HOME/.cache/gatekeeper-wheels" 2>/dev/null || echo "（空）"
+          echo "::endgroup::"
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
