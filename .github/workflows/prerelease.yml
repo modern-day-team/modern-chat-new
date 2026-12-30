@@ -59,7 +59,6 @@ jobs:
       title: ${{ steps.meta.outputs.title }}
       author: ${{ steps.meta.outputs.author }}
       url: ${{ steps.meta.outputs.url }}
-      base: ${{ steps.meta.outputs.base }}
     steps:
       - name: 解析合并提交与版本号
         id: meta
@@ -152,17 +151,7 @@ jobs:
           title=$(printf '%s' "$title" | tr '\r\n\t' '   ')
           author=$(printf '%s' "$author" | tr '\r\n\t' '   ')
 
-          # 基准版本取该合并提交上的 CHANGELOG，避免后续提交改版导致 tag 漂移
-          changelog=$(gh api "repos/$repo/contents/CHANGELOG.md?ref=$sha" \
-            -H 'Accept: application/vnd.github.raw')
-          # 用 here-string 而非管道：避免 set -o pipefail 下上游 SIGPIPE 误判失败
-          base=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit }' <<< "$changelog")
-          if [ -z "$base" ]; then
-            echo "::error::无法从 $sha 的 CHANGELOG.md 解析最新正式版本"
-            exit 1
-          fi
-
-          echo "解析结果：sha=$sha pr=${pr:-none} base=$base"
+          echo "解析结果：sha=$sha pr=${pr:-none}"
           {
             echo "skip=false"
             echo "sha=$sha"
@@ -170,7 +159,6 @@ jobs:
             echo "title=$title"
             echo "author=$author"
             echo "url=$url"
-            echo "base=$base"
           } >> "$GITHUB_OUTPUT"
 
   publish:
@@ -214,24 +202,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BASE_VERSION: ${{ needs.resolve.outputs.base }}
           SHA: ${{ needs.resolve.outputs.sha }}
           FORCE: ${{ github.event.inputs.force }}
         run: |
           set -euo pipefail
           echo "skip=true" >> "$GITHUB_OUTPUT"
-          base="$BASE_VERSION"
           sha="$SHA"
           repo="$REPO"
-          if [ -z "$base" ]; then
-            echo "::error::缺少基准正式版本"
-            exit 1
-          fi
           case "$sha" in
             ''|*[!0-9a-f]*) echo "::error::非法提交 SHA：$sha"; exit 1 ;;
           esac
           if [ "${#sha}" -ne 40 ]; then
             echo "::error::提交 SHA 长度异常：$sha"
+            exit 1
+          fi
+          # 基准正式版本直接读当前检出的合并提交上的 CHANGELOG.md（与构建内容同源）
+          base=$(awk '/^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { line=$0; sub(/^## \[/, "", line); sub(/\].*$/, "", line); print line; exit }' CHANGELOG.md)
+          if [ -z "$base" ]; then
+            echo "::error::无法从 CHANGELOG.md 解析最新正式版本"
             exit 1
           fi
 
@@ -308,6 +296,7 @@ jobs:
           {
             echo "skip=false"
             echo "tag=$tag"
+            echo "base=$base"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v5
@@ -344,7 +333,7 @@ jobs:
           PR_TITLE: ${{ needs.resolve.outputs.title }}
           PR_AUTHOR: ${{ needs.resolve.outputs.author }}
           PR_URL: ${{ needs.resolve.outputs.url }}
-          BASE_VERSION: ${{ needs.resolve.outputs.base }}
+          BASE_VERSION: ${{ steps.tag.outputs.base }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
