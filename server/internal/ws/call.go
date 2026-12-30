@@ -530,7 +530,7 @@ func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
 			limit = v
 		}
 	}
-	if limit > maxCallQuotaMinutes {
+	if limit < 0 || limit > maxCallQuotaMinutes {
 		limit = maxCallQuotaMinutes
 	}
 	return uint32(limit) * 60
