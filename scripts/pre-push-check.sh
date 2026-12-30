@@ -39,7 +39,11 @@ if ! mb="$(git merge-base "$BASE" HEAD 2>/dev/null)"; then
   echo "[env] 无法以 $BASE 为基线：远端未 fetch 或分支不存在，请先 git fetch origin" >&2
   exit 2
 fi
-files="$(git diff --name-only "$mb" HEAD)"
+# git diff 自身失败（仓库损坏 / 索引锁）必须报错，不能把「取不到 diff」当成「无改动」放行
+files="$(git diff --name-only "$mb" HEAD 2>/dev/null)" || {
+  echo "[env] 取 $BASE..HEAD 的 diff 失败，自检中止（避免静默跳过所有检查组）" >&2
+  exit 2
+}
 if [ -z "$files" ]; then
   echo "[ok] 相对 $BASE 无改动，无需自检"
   exit 0
@@ -111,12 +115,15 @@ if $server; then
   if ! command -v go >/dev/null 2>&1; then
     envmsg "go 工具链不可用"
   else
-    out="$(cd server && gofmt -l .)"
-    if [ -n "$out" ]; then
-      failmsg "gofmt -l .（未格式化，修复：cd server && gofmt -w .）"
-      printf '%s\n' "$out" | sed 's/^/       /'
+    if out="$(cd server && gofmt -l .)"; then
+      if [ -n "$out" ]; then
+        failmsg "gofmt -l .（未格式化，修复：cd server && gofmt -w .）"
+        printf '%s\n' "$out" | sed 's/^/       /'
+      else
+        pass "gofmt -l ."
+      fi
     else
-      pass "gofmt -l ."
+      failmsg "gofmt 执行失败（cd server 或 gofmt 本身报错）"
     fi
     run "go vet ./..." sh -c 'cd server && go vet ./...'
     if [ "$RACE" = "1" ]; then
