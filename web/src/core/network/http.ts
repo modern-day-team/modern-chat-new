@@ -89,13 +89,20 @@ export class ApiError extends Error {
   }
 }
 
+/** 401 单飞标记（见 handleUnauthorized）：新会话写入非空 token 时复位。 */
+let unauthorizedHandled = false
+
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) ?? ''
 }
 
 export function setToken(token: string) {
-  if (token) localStorage.setItem(TOKEN_KEY, token)
-  else localStorage.removeItem(TOKEN_KEY)
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token)
+    unauthorizedHandled = false
+  } else {
+    localStorage.removeItem(TOKEN_KEY)
+  }
 }
 
 /**
@@ -140,6 +147,19 @@ function redirectToLogin() {
   const relative = p.startsWith(`${root}/`) ? p.slice(root.length) : '/'
   const from = relative + location.search
   location.href = from === '/chat' ? loginPath : `${loginPath}?redirect=${encodeURIComponent(from)}`
+}
+
+/**
+ * 401 单飞：同一失效会话下多个并发请求会同时收到 401（首屏多个请求 / 轮询），
+ * 只清一次 token、只回调一次 auth store、只跳转一次，避免重复重置状态与反复写 location.href。
+ * 清空 token 不复位标记（清完仍可能有在途 401）；重新登录写入新 token 时由 setToken 复位。
+ */
+function handleUnauthorized() {
+  if (unauthorizedHandled) return
+  unauthorizedHandled = true
+  setToken('')
+  unauthorizedHandler?.()
+  redirectToLogin()
 }
 
 function buildUrl(path: string, query?: RequestOptions['query']): string {
@@ -208,9 +228,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     // token 失效/被封禁：清登录态回登录页（skipAuth 的公开接口除外）
     if (res.status === 401 && !opts.skipAuth) {
       if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      setToken('')
-      unauthorizedHandler?.()
-      redirectToLogin()
+      handleUnauthorized()
       throw new ApiError(401, '登录已失效，请重新登录')
     }
 
@@ -282,9 +300,7 @@ export async function rawFetch(
     }
     if (res.status === 401) {
       if (callerSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      setToken('')
-      unauthorizedHandler?.()
-      redirectToLogin()
+      handleUnauthorized()
       throw new ApiError(401, '登录已失效，请重新登录')
     }
     return res

@@ -1525,3 +1525,27 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - `upload/index.test.ts` 移除对 i18n / stores / uploadCache 的 mock；新增 XHR 默认 / 自定义超时、POST 超时重试、PUT 超时重试、PUT 取消不重试、presign / confirm 取消透传、presign 带设备头、401 统一处理等 9 个用例。
 - `npm test` 48 文件 472 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`、`node scripts/check-layers.mjs` 全绿；`contracts/` 指纹未变。
+
+### 14.15 前端内核并发与热路径收口（2026-12-31）
+
+零契约 / 迁移变更，可单独回滚。本轮处理网络层并发状态与上传卡片响应式写入两个内核热路径问题。
+
+**1. 401 并发单飞（`core/network/http.ts`）**
+
+- **问题**：token 失效瞬间，首屏多个请求 / 轮询会同时拿到 401；旧实现每个 401 都会各自 `setToken('')`、回调 `unauthorizedHandler`（重置 Pinia 登录态）并写 `location.href`，重复触发登出与跳转。
+- **改法**：新增 `handleUnauthorized()` 单飞入口（`request()` 与 `rawFetch()` 共用）：标记 `unauthorizedHandled` 后只清一次 token、只回调一次、只跳转一次；清空 token 不复位标记，新会话写入非空 token（`setToken(token)`）时复位，下一次会话失效仍能正常处理。并发 401 各自仍抛出 `ApiError(401)`。
+
+**2. WS 重连与主动断开竞态（`core/network/ws.ts`）**
+
+- **问题**：`onclose` 在 `onHandshakeFailThreshold()` 之后无条件 `scheduleReconnect()`；若业务回调同步调用 `disconnect()`（探测判定被踢 / 登录失效），仍会被排上重连定时器，定时器到点也未检查 `closedByUser`。
+- **改法**：阈值回调后仅在 `!closedByUser` 时排程；`scheduleReconnect()` 入口与定时器回调都检查 `closedByUser`。
+
+**3. 上传进度节流（`core/network/upload/tracked.ts`）**
+
+- **问题**：进度事件约每 50ms 一次，`applyProgress` 每次都写 reactive 的 `task.loaded` / `task.percent`，上传卡片整段上传期间被反复重渲；取消 / 完成后迟到的进度事件仍会写入。
+- **改法**：按整数百分比去重——同一百分比内只保留首次写入（首次 `loaded=0` 例外），非 `uploading` 状态直接忽略；已传字节显示粒度变为每 1% 一次。
+
+**验证与回归护栏**
+
+- `http.test.ts` 新增并发 401 单飞（只回调 / 只跳转一次、各自仍抛 401）与重新登录后复位；`ws.reconnect.test.ts` 新增阈值回调同步 `disconnect()` 后不再重连；`upload/index.test.ts` 新增进度节流用例。
+- `npm test` 48 文件 476 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`、`node scripts/check-layers.mjs` 全绿；`contracts/` 指纹未变。

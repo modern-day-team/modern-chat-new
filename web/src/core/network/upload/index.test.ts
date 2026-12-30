@@ -6,10 +6,13 @@ import { ApiError, getToken, onUnauthorized, setToken } from '../http'
 import {
   confirmUpload,
   DEFAULT_UPLOAD_TIMEOUT,
+  dismissUpload,
   postToPresigned,
   putToPresigned,
   requestPresign,
   UploadNetworkError,
+  uploadForm,
+  uploadTasks,
   uploadWithProgress,
   withUploadRetry,
 } from './index'
@@ -317,6 +320,30 @@ describe('putToPresigned 直传重试与提示', () => {
     const pending = uploadWithProgress('/api/upload', new Blob(['x']), { signal })
     await pending
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
+  })
+})
+
+describe('上传进度节流', () => {
+  it('同一百分比内的进度事件不重复写 reactive 字段，跨百分比才更新', async () => {
+    const pending = uploadForm('other', new Blob(['x'.repeat(1000)]), 'a.bin')
+    // 让 acquireUploadSlot().then 进入 attempt()，FakeXHR 尚未触发 onload
+    await Promise.resolve()
+    const task = uploadTasks.find(item => item.kind === 'other')!
+    const xhr = FakeXHR.instances[0]!
+    const fire = (loaded: number) =>
+      xhr.upload.onprogress?.({ lengthComputable: true, loaded, total: 1000 } as ProgressEvent)
+
+    fire(10) // 1%
+    expect(task.percent).toBe(1)
+    expect(task.loaded).toBe(10)
+    fire(14) // 1.4% 仍四舍五入为 1%，节流跳过
+    expect(task.loaded).toBe(10)
+    fire(20) // 2%
+    expect(task.percent).toBe(2)
+    expect(task.loaded).toBe(20)
+
+    await pending
+    dismissUpload(task.id)
   })
 })
 

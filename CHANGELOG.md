@@ -16,6 +16,11 @@
 - **取消贯通签发 / 确认**：`requestPresign` / `confirmUpload` 接收 `AbortSignal`，上传卡片取消时连同在途签发、confirm 请求一并中断；`AbortError` 原样透传，不再被吞成「直传失败」
 - **统一 HTTP 出口**：presign / confirm 改走 `rawFetch`（带设备头、15s 超时、401 清登录态并跳转）；直传遇到 401 直接上抛，不再误报为「直传失败」再回退中转
 
+**内核并发与热路径收口**：并发 401 只清理与跳转一次，WS 主动断开后不再被重连拉起，上传卡片不再每个进度事件各重渲一次
+- **401 单飞**：`request()` / `rawFetch()` 共用 `handleUnauthorized()`，同一失效会话下多个并发 401 只清一次 token、只回调一次 auth store、只跳转一次；写入新 token 时复位，下次会话失效仍正常处理
+- **WS 重连竞态**：握手失败阈值回调里若同步调用 `disconnect()`（探测判定被踢），`onclose` 不再排重连；`scheduleReconnect()` 入口与定时器回调都检查 `closedByUser`
+- **上传进度节流**：进度事件按整数百分比去重，同一百分比内不重复写 reactive 的 `loaded` / `percent`（首次 `loaded=0` 例外），非上传态迟到事件忽略；上传卡片重渲降到最多每 1% 一次
+
 ### 重构
 
 **内核分层收口：上传层不再反向依赖应用层**：`core/network/upload` 不再静态 import stores / composables / i18n，`http ↔ upload` 循环依赖消除

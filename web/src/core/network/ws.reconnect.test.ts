@@ -161,4 +161,17 @@ describe('WsChannel 重连 full jitter', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     expect(FakeSocket.instances).toHaveLength(2)
   })
+
+  it('握手失败阈值回调里同步主动断开后不再排定重连', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    let channel: WsChannel | null = null
+    channel = makeChannel({
+      handshakeFailLimit: 1,
+      onHandshakeFailThreshold: () => channel?.disconnect(),
+    })
+    channel.connect()
+    FakeSocket.instances[0]!.close()
+    vi.advanceTimersByTime(60_000)
+    expect(FakeSocket.instances).toHaveLength(1)
+  })
 })

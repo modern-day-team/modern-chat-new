@@ -1425,3 +1425,27 @@ No contract / migration changes; revertable on its own. This round fixes the upl
 
 - `upload/index.test.ts` drops the i18n / stores / uploadCache mocks and adds 9 cases: default / custom XHR timeout, POST timeout retry, PUT timeout retry, PUT cancel without retry, presign / confirm cancellation propagation, presign device headers, and unified 401 handling.
 - `npm test` 48 files / 472 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build`, `node scripts/check-layers.mjs` all green; `contracts/` fingerprints unchanged.
+
+### 14.15 Frontend kernel concurrency and hot-path hardening (2026-12-31)
+
+No contract / migration changes; revertable on its own. This round handles two kernel hot-path issues: concurrent network state and reactive writes in the upload card.
+
+**1. Single-flight concurrent 401s (`core/network/http.ts`)**
+
+- **Problem**: when a token expires, several first-screen requests / polls receive 401 at the same time; the old code ran `setToken('')`, the `unauthorizedHandler` callback (resetting Pinia login state) and `location.href` once per 401, triggering duplicate logout and navigation.
+- **Fix**: add a single-flight `handleUnauthorized()` shared by `request()` and `rawFetch()`: after setting `unauthorizedHandled` it clears the token, invokes the callback and redirects only once. Clearing the token does not reset the flag; writing a non-empty token (`setToken(token)`) resets it so the next expired session is handled normally. Concurrent 401s still each throw `ApiError(401)`.
+
+**2. WS reconnect vs explicit disconnect race (`core/network/ws.ts`)**
+
+- **Problem**: `onclose` unconditionally called `scheduleReconnect()` after `onHandshakeFailThreshold()`; if the business callback called `disconnect()` synchronously (probe concluded the session was kicked / logged out), a reconnect timer was still scheduled, and the timer callback did not check `closedByUser` either.
+- **Fix**: schedule only when `!closedByUser` after the threshold callback; both the `scheduleReconnect()` entry and the timer callback check `closedByUser`.
+
+**3. Upload progress throttling (`core/network/upload/tracked.ts`)**
+
+- **Problem**: progress events fire roughly every 50ms and `applyProgress` wrote reactive `task.loaded` / `task.percent` on every event, re-rendering the upload card throughout the upload; late progress events after cancel / completion were also written.
+- **Fix**: deduplicate by integer percent — keep only the first write within a percent (the initial `loaded=0` is exempt) and ignore events outside the `uploading` state; the transferred-byte readout now advances once per 1%.
+
+**Verification and regression guards**
+
+- `http.test.ts` adds concurrent 401 single-flight (one callback / one redirect, each request still throws 401) and reset after re-login; `ws.reconnect.test.ts` adds no reconnect after the threshold callback calls `disconnect()` synchronously; `upload/index.test.ts` adds the progress throttling case.
+- `npm test` 48 files / 476 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build`, `node scripts/check-layers.mjs` all green; `contracts/` fingerprints unchanged.
