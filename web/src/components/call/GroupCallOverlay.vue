@@ -15,7 +15,7 @@
 import { uuid } from '@/core/network/uuid'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import {
-  CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon,
+  CallOffIcon, MicrophoneIcon, SoundMuteIcon,
 } from '@/components/ui/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
@@ -62,7 +62,6 @@ let quotaTimer: ReturnType<typeof setInterval> | null = null
 let quotaRemaining: number | null = null
 let starting = false
 
-const selfMember = computed(() => members.value.find((m) => m.userId === props.selfId) ?? null)
 const otherMembers = computed(() => members.value.filter((m) => m.userId !== props.selfId))
 const memberCount = computed(() => members.value.length)
 
@@ -229,12 +228,6 @@ function applyForceRelayToAll() {
   }
 }
 
-async function restartPeers() {
-  for (const m of otherMembers.value) {
-    if (isOfferer(m.userId)) await offerToMember(m.userId)
-  }
-}
-
 /** 向某个成员发起 offer（本端是 offer 发起方时）。 */
 async function offerToMember(userId: number) {
   if (offered.has(userId)) return
@@ -350,7 +343,7 @@ async function handleFrame(frame: ServerFrame) {
       // 本端还没入列（服务端快照因竞态早于 join 返回）：忽略，等下一次
       if (!frame.members.some((m) => m.userId === props.selfId)) return
       // 成员减少：关掉对消失成员的连接
-      for (const uid of [...peers.keys()]) {
+      for (const uid of Array.from(peers.keys())) {
         if (!frame.members.some((m) => m.userId === uid)) {
           const pc = peers.get(uid)
           if (pc) { try { pc.close() } catch { /* ignore */ } }
