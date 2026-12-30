@@ -260,7 +260,14 @@ DB_MODE=external DB_HOST=127.0.0.1 DB_PORT=3306 DB_ROOT_USER=root DB_ROOT_PASS=x
 RELEASE_TAG=latest bash install.sh
 ```
 
-**发版流程**（发布新版本供安装 / 更新）：
+**预发行版**（每次 PR 合并自动发布）：`.github/workflows/prerelease.yml` 在 PR 合并进 `main` 后自动打包并发布 GitHub Pre-release，tag 为 `v<CHANGELOG 最新正式版>-pre.<PR 号>`（无关联 PR 的提交为 `-pre.g<短 sha>`），附件与正式版同构（`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`）。预发行版标记为 `prerelease`，GitHub `/releases/latest` 只返回最新正式版，因此安装脚本默认 `latest`、后台在线更新与自动更新都不会选中它；只在测试环境用显式 tag 安装 / 更新：
+
+```bash
+RELEASE_TAG=v0.16.0261226-pre.259 bash install.sh   # 安装指定预发行版
+./scripts/update.sh v0.16.0261226-pre.259           # 发行版更新到指定预发行版
+```
+
+**正式发版流程**（发布新版本供安装 / 更新）：
 
 1. 更新 `CHANGELOG.md` 定版，并把 `web/`、`website/` 的 `package.json` / `package-lock.json` 与官网版本常量 `website/src/links.ts` 的 `VERSION` 对齐到同一版本；运行 `sh scripts/check-version.sh` 校验通过（基准为 CHANGELOG 最新正式版本）；
 2. 打 tag（如 `v0.10.3`）并推送——**推送后 GitHub Actions 会自动完成后面两步**（`.github/workflows/release.yml`：校验版本一致性 → 运行 `scripts/package-release.sh` 打包双架构附件 → 发布 GitHub Release 并上传附件）；

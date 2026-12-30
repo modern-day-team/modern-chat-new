@@ -10,6 +10,12 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Added
 
+**Automatic pre-release on every PR merged into main** — `.github/workflows/prerelease.yml` makes "merge means a package" the norm, so test environments no longer wait for the next formal release
+- **Triggers**: `workflow_run` (polling for the PR to merge after AI PR Review succeeds, covering the fact that Auto Merge via `GITHUB_TOKEN` does not trigger `push` workflows) + `push main` (manual merges / direct pushes) + `workflow_dispatch` (manual republish, `force=true` rebuilds); failed / cancelled / closed-unmerged PRs are skipped
+- **Version and assets**: tag `v<latest formal CHANGELOG version>-pre.<PR number>` (`-pre.g<short sha>` for commits without an associated PR), with the baseline read from `CHANGELOG.md` at the merge commit; reuses `scripts/package-release.sh` for dual-arch assets and publishes a GitHub Pre-release with `prerelease=true`; release notes include the PR link, merge commit, compare link and install / update commands for test environments
+- **No impact on the formal channel**: pre-releases write nothing back to `package.json` / `links.ts`; GitHub `/releases/latest` only returns the latest formal release, so the installer's default `latest`, console online updates and auto-updates never select a pre-release; test explicitly with `RELEASE_TAG=<pre-release tag> bash install.sh` or `./scripts/update.sh <pre-release tag>`
+- **Idempotency and isolation from formal releases**: reruns / repeated successful reviews of the same PR skip when the tag exists with all four assets (`workflow_dispatch` with `force` republishes); `release.yml` ignores pre-release tags containing `-`, and the latest-tag notice in `check-version.sh` skips pre-release tags too
+
 **One-command local dev `scripts/dev.mjs` (backend hot reload)** — collapses “three terminals + manual backend restart” into a single command
 - **Parallel startup**: `node scripts/dev.mjs` starts backend :8080 + frontend :5173 by default, `all` adds the website :5174; `server` / `web` / `website` can be selected individually, `--no-watch` disables hot reload
 - **Build before swap**: watches `.go` / migration SQL / `.env` under `server/` (ignoring `_test.go` and runtime `data/`, `logs/`), and replaces the process only after `go build` succeeds; on a failed build the old process keeps serving and errors are printed, retrying automatically after the fix is saved; on Windows the `.next` rename avoids overwriting a running exe
