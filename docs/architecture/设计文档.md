@@ -1421,3 +1421,12 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 - **仍未拆**：`users`（表格 + 筛选 + 详情/封禁弹窗 + 角色调整/重置密码）与 `updates`（在线更新 + 实时源码更新 + GitHub 配置 + 开机自启，与 settings 页共享 `updateStatus`）。
 
 
+
+### 14.11 AI PR 审查与 CI 提速（2026-12-30）
+
+- **背景**：PR 从推送到合并主要卡在两段——`后端（Go）` job（约 5 分 20 秒）与 AI PR Review 的 Gatekeeper 模型推理（2~4 分钟，返工时更长），且 `Auto Merge` 要等审查结束才调度。
+- **Go CI 缓存修复**：`server` job 与 `release.yml` 的 `actions/setup-go` 显式指定 `cache-dependency-path: server/go.sum`（仓库根没有 go.sum，此前每次 `Restore cache failed` 导致模块与构建缓存冷启动；实测 `go vet` 87s→19s，后端 job 约 5 分 20 秒→3 分半）；MySQL health-interval 5s→2s。
+- **AI PR Review 增量审查**：上次结构化审查通过（评论记录的 head 上 `Gatekeeper` / `gatekeeper` 两条 check 全部 success）且 head 有变化时传 `GATEKEEPER_INCREMENTAL=true`，只审上次 head..当前 head；上次有 critical / 执行异常 / 取消时仍全量重审。重试判定改看 `--json` 的 verdict（缺失或 `UNKNOWN` 才重试），避免带降级备注的结论重复烧 token。
+- **按风险分档推理**：`reasoning_effort` 成为 job 级路径列表驱动的选择——命中 `GATEKEEPER_DEEP_REVIEW_PATHS` 或补充安全路径（`.github/**`、`agentd/**`、`web/src/optional/**`、`.gatekeeper.yml`、`docs/collaboration/代码审查技能.md`）走完整推理（`low` + 第二遍专项审查）；其余 PR（UI 组件 / 官网 / 文档 / 开发脚本等）关闭思考（`none`）只跑一遍主审查。快速档未产出有效 verdict 时不消耗重试配额、立即回退 `low` 重跑；确定性安全 / 依赖扫描与 critical 3 票校验不变。
+- **Gatekeeper 安装与合并**：私有 PyPI 的 wheelhouse 由默认分支的 `cache-warm.yml`（每周一 + 手动 dispatch）预热到 actions/cache，PR 审查恢复后 `--no-index --find-links` 本地安装（每次约 26s→4s）；`Auto Merge` job 去掉 `needs: review` 与审查并行，PR 事件到来即开启原生 auto-merge（是否合并仍由规则集必过检查决定），最后一个必过检查结束后约 3~4 秒即 Squash 合并。
+- **详见**：`docs/ops/运维手册.md` §9。
