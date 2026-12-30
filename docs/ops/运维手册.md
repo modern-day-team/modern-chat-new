@@ -729,7 +729,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 ### 9.1 配置
 
 1. **Settings → Secrets and variables → Actions → New repository secret**：`GATEKEEPER_ACCESS_KEY` 仅用于门禁软锁鉴权（0.9.x 起不再兼作模型 key，必须与内置哈希匹配）；`SENSENOVA_API_KEY` 由工作流作为 `GATEKEEPER_LLM_API_KEY` 使用（SenseNova OpenAI 兼容接口，0.9.x 单 key、无故障转移）。
-2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.9.2`（与 `.github/workflows/ai-review.yml` 的安装步、`ci.yml` 的 Gatekeeper 缓存预热 job 保持一致，升级时两处一起改）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
+2. 工作流固定安装源：`https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple`，版本固定 `0.9.2`（与 `.github/workflows/ai-review.yml` 的安装步、`cache-warm.yml` 的缓存预热 job 保持一致，升级时两处一起改）；该版本要求 Python ≥ 3.12，工作流用 `actions/setup-python` 固定 `3.12`，不要依赖 runner 默认解释器。
 3. 审查规则放在 `docs/collaboration/代码审查技能.md`，工作流用 `GATEKEEPER_RULE_FILES` 从**基线分支**读取；改规则只改该文件，无需改工作流。
 4. 门禁策略显式写在 `.gatekeeper.yml`（同样从基线分支读取）：当前 `block_on: [critical]`、`require_approval_on: []`、`max_risk: null`，保持「仅 critical 阻断」；0.4.1 默认会要求 warning 审批（exit 4），已显式覆盖为仅 critical 阻断。
 5. 旧的 `AI_REVIEW_API_KEY`、`AI_REVIEW_API_BASE`、`AI_REVIEW_MODEL` 与 `.pr_agent.toml` 已移除，不再需要配置。
@@ -756,7 +756,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - `e2e` job 跑前端 Playwright 冒烟（`web/e2e/`）：`/api` 全部打桩、不需要 MySQL 与后端进程，只验证「应用能在真浏览器启动 + 未登录访问控制 + 无未捕获异常」。失败时上传 `web/test-results` 的 trace，可本地 `npx playwright show-trace <zip>` 回放。**新增 job 默认不在必过规则集里**，要让它真正挡合并需在仓库 Ruleset 里加进 required checks
 - `nginx` job 用官方 `nginx:1.27-alpine` 镜像对 `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 跑 `nginx -t`（临时自签证书 + `--add-host server:127.0.0.1` 让 compose 里的 `server:8080` 可解析），真正校验 `listen ... quic`、`http3` 与 `Alt-Svc` 语法；它同样默认不在必过规则集里。
 - `ci.yml` 的 filter job 按改动路径条件触发应用组（PR 上）：`server/`、`contracts/` → 后端（Go）；`web/`、`contracts/` → 前端（web）+ E2E；`website/` → 官网；`agentd/` → Rust agentd；`deploy/` → nginx；`.github/` 变更强制全组；push main 全量照跑。跳过的 job 上报 "Success"，不阻塞必过检查（GitHub 官方语义），6 个必过 check 名在每个 PR 上都有上报。因此**不要**再拆成按 `on.pull_request.paths` 触发的多 workflow：整个 workflow 不跑时 check 变「未上报」，PR 会永久卡红；filter 任何异常（取不到 diff 等）全组置 true，等价旧全量行为。
-- CI 耗时与缓存：`server` job 与 `release.yml` 的 `actions/setup-go` 显式指定 `cache-dependency-path: server/go.sum`（仓库根没有 go.sum，缺省会 `Restore cache failed: Dependencies file is not found` 导致 Go 模块与构建缓存每次冷启动，`go vet` / `staticcheck` / `go test -race` 从零编译全部依赖）；MySQL health-interval 5s→2s；`e2e` 用 actions/cache 缓存 `~/.cache/ms-playwright`（key 取 `web/package-lock.json` 哈希）；`merge-authorization.yml` 打开 `cancel-in-progress`，同一 PR 连推时取消旧提交的授权运行避免排队。Gatekeeper CLI 安装走 actions/cache 的 wheelhouse：push main 的 `gatekeeper-cache` job 预热 `~/.cache/gatekeeper-wheels`，PR 审查在 `ai-review.yml` 恢复后用 `pip install --no-index --find-links` 本地安装（每次约 26s→4s），缓存缺失时自动回退联网下载。
+- CI 耗时与缓存：`server` job 与 `release.yml` 的 `actions/setup-go` 显式指定 `cache-dependency-path: server/go.sum`（仓库根没有 go.sum，缺省会 `Restore cache failed: Dependencies file is not found` 导致 Go 模块与构建缓存每次冷启动，`go vet` / `staticcheck` / `go test -race` 从零编译全部依赖）；MySQL health-interval 5s→2s；`merge-authorization.yml` 打开 `cancel-in-progress`，同一 PR 连推时取消旧提交的授权运行避免排队。Gatekeeper CLI 安装走 actions/cache 的 wheelhouse：默认分支的 `cache-warm.yml`（每周一定时 + 手动 `workflow_dispatch`）预热 `~/.cache/gatekeeper-wheels`，`ai-review.yml` 恢复后用 `pip install --no-index --find-links` 本地安装（每次约 26s→4s，缓存缺失自动联网下载）；因为 auto-merge 用 GITHUB_TOKEN 合并后不触发 push 工作流，预热不能放在 `ci.yml` 的 `if: push` job 里（首次启用或升级 Gatekeeper 版本后可手动 `gh workflow run cache-warm.yml --ref main` 立即预热）。
 
 ### 9.3 CodeQL 代码扫描
 
