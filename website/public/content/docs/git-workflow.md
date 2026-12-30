@@ -186,7 +186,7 @@ node website/scripts/check-docs-sync.mjs        # 校验文档映射/镜像/死�
 - 核心项目的接口 / 协议 / 文档是真源；组件项目改造应服务于核心，但必须保留独立部署能力：标准 REST / WS / JWT / OAuth 口径、凭据与配置数据化、特化逻辑放 adapter，不引入硬耦合。
 - 跨仓库契约变更：先改 `contracts/` 金样本与 `web/src/types/proto.ts`，再同步各组件副本与指纹，最后各仓库分别按本规范提交。
 - 版本号基准是 `CHANGELOG.md` 最新正式版本，需同步 `web/package.json`、`website/package.json`（含 lock）与 `website/src/links.ts` 的 `VERSION`，`scripts/check-version.sh` 校验。
-- 预发行版：每次 PR 合并进 `main` 自动发布一个 GitHub Pre-release（`.github/workflows/prerelease.yml`）：tag 为 `v<CHANGELOG 最新正式版>-pre.<NNN>`——前段为稳定版本号，后段为 `pre.` + 三位预发布编号（从 `000` 开始按该稳定版递增，如 `v0.16.0261226-pre.000`）；编号由 publish 作业扫描同基线已有 tag 后原子创建 tag 预留，并发合并不撞号，同一合并提交重跑复用同 tag。复用 `scripts/package-release.sh` 打包双架构附件并标记 `prerelease=true`；不写回 `package.json` / `links.ts`，`/releases/latest` 与在线更新 / 自动更新不会选中它。Auto Merge 用 `GITHUB_TOKEN` 合并后不触发 `push` 工作流，因此该 workflow 以 `workflow_run`（AI PR Review 完成后轮询 PR 合并）为主、`push main` 与 `workflow_dispatch` 兜底；同 tag 已存在且附件齐全时幂等跳过（`workflow_dispatch` 勾选 `force` 可强制重打）。
+- 预发行版：每次 PR 合并进 `main` 自动发布一个 GitHub Pre-release（tag `v<CHANGELOG 最新正式版>-pre.<NNN>`，`pre.` + 三位预发布编号从 `000` 开始按该稳定版递增，如 `v0.16.0261226-pre.000`；标记 `prerelease=true`，不写回 `package.json` / `links.ts`，`/releases/latest` 与在线更新 / 自动更新不会选中它）。触发路径、编号分配、幂等与排障见 [预发行版](../ops/预发行版.md)。
 - 正式发版顺序：打 `vX.Y.Z` tag → 打包 → 上传 GitHub Release 附件（需登录操作）；`release.yml` 会忽略含 `-` 的预发行 tag。Windows 打包只用 PowerShell + 系统自带 `tar.exe` / `Get-FileHash`，不要用 bash / WSL。
 
 ## 8. AI 协作约定

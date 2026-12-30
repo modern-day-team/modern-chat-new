@@ -18,6 +18,7 @@
 | [docs/backend/后端需求规格.md](docs/backend/后端需求规格.md) | 接口契约（请求/响应字段）、校验规则、错误码、验收标准 | 改接口 / 做联调 / 验收 |
 | [docs/frontend/前端技术方案.md](docs/frontend/前端技术方案.md) | 前端结构、状态管理、WS 实时链路、性能约定、易踩的坑 | 改前端 |
 | [docs/ops/运维手册.md](docs/ops/运维手册.md) | 环境变量全表、后台可配置项、对象存储、部署、备份升级、日志、排障 FAQ | 部署与运维 |
+| [docs/ops/预发行版.md](docs/ops/预发行版.md) | 自动预发布：触发路径、版本号与编号分配、权限与安全边界、安装更新与排障 | 验证合并 / 查预发行版流水线 |
 | [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
 | [docs/backend/storage-providers.md](docs/backend/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
 | [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
@@ -156,7 +157,7 @@ curl -fsSL https://github.com/modern-day-team/modern-chat-new/raw/main/scripts/i
 
 脚本自动检测服务器架构（amd64/arm64）与发行版（apt/dnf/yum），下载对应的预编译发行包——服务器**无需 Go / Node / git**，全程不编译。交互问答都有默认值，直接回车即可全自动；也可环境变量预设（`RELEASE_TAG` 指定版本、`DOMAIN`/`DB_MODE` 等）。详见 [运维手册 §3.1](docs/ops/运维手册.md)。
 
-发版流程：每次 PR 合并进 `main` 会自动发布一个 GitHub **预发行版**（`.github/workflows/prerelease.yml`，tag `v<基准版本>-pre.<NNN>`（`pre.` 后为三位预发布编号，从 `000` 开始按该稳定版本递增），双架构附件与正式版相同，标记 `prerelease`，不会被 `latest` 更新通道选中，仅供测试验证）。正式发版时：更新 `CHANGELOG.md` 定版并同步 `web/`、`website/` 的版本号与官网版本常量后，先运行 `sh scripts/check-version.sh` 确认一致（以 CHANGELOG 最新正式版本为基准），再打 `vX.Y.Z` tag 推送——GitHub Actions 会自动打包双架构发行包并发布正式 Release（后台图形化更新与安装脚本从 Release 下载）；只有在无 Actions 或需要手动重打时，才在构建机运行 `scripts/package-release.sh` 并把 `dist-release/` 下的 tar.gz 与 .sha256 上传为 Release 附件。
+发版流程：每次 PR 合并进 `main` 会自动发布一个 GitHub **预发行版**（tag `v<稳定版本号>-pre.<NNN>`，`pre.` 后三位编号从 `000` 开始递增；双架构附件与正式版相同，标记 `prerelease`，不会被 `latest` 更新通道选中，仅供测试验证；触发路径、编号分配与排障见 [预发行版](docs/ops/预发行版.md)）。正式发版时：更新 `CHANGELOG.md` 定版并同步 `web/`、`website/` 的版本号与官网版本常量后，先运行 `sh scripts/check-version.sh` 确认一致（以 CHANGELOG 最新正式版本为基准），再打 `vX.Y.Z` tag 推送——GitHub Actions 会自动打包双架构发行包并发布正式 Release（后台图形化更新与安装脚本从 Release 下载）；只有在无 Actions 或需要手动重打时，才在构建机运行 `scripts/package-release.sh` 并把 `dist-release/` 下的 tar.gz 与 .sha256 上传为 Release 附件。
 
 ### 方式一：Docker 一键起后端（本地开发）
 

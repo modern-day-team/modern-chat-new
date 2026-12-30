@@ -238,7 +238,7 @@ DB_MODE=external DB_HOST=127.0.0.1 DB_PORT=3306 DB_ROOT_USER=root DB_ROOT_PASS=x
 RELEASE_TAG=latest bash install.sh
 ```
 
-**Pre-releases** (published automatically on every PR merge): after a PR merges into `main`, `.github/workflows/prerelease.yml` packages and publishes a GitHub Pre-release with tag `v<latest formal CHANGELOG version>-pre.<NNN>` (the prefix is the stable version, the suffix is `pre.` plus a three-digit pre-release number starting at 000 and incrementing for that stable version, e.g. `v0.16.0261226-pre.000`) and the same assets as a formal release (`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`). Pre-releases are marked `prerelease`; GitHub `/releases/latest` only returns the latest formal release, so the installer's default `latest`, the console's online update and auto-updates never pick them. Use an explicit tag only in test environments:
+**Pre-releases** (published automatically on every PR merge): after a PR merges into `main`, `.github/workflows/prerelease.yml` packages and publishes a GitHub Pre-release with tag `v<latest formal CHANGELOG version>-pre.<NNN>` (`pre.` plus a three-digit pre-release number starting at 000 and incrementing for that stable version, e.g. `v0.16.0261226-pre.000`) and the same assets as a formal release (`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`). Pre-releases are marked `prerelease`; GitHub `/releases/latest` only returns the latest formal release, so the installer's default `latest`, the console's online update and auto-updates never pick them. See [Pre-releases](docs/ops/预发行版.md) for triggers, number allocation, idempotency, permissions and troubleshooting. Use an explicit tag only in test environments:
 
 ```bash
 RELEASE_TAG=v0.16.0261226-pre.000 bash install.sh   # install a specific pre-release
@@ -775,7 +775,7 @@ The `server` job runs `govulncheck@v1.11.0 ./...` right after `go vet`; any find
 
 ### 9.5 Workflow logs & troubleshooting
 
-The following 7 workflows (`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`) emit consistent, detailed Chinese logs:
+The following 7 workflows (`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`) emit consistent, detailed Chinese logs (for logs and troubleshooting of the pre-release pipeline `prerelease.yml`, see [Pre-releases](docs/ops/预发行版.md)):
 
 - **Run context**: the first step of every job is `日志：运行上下文`, folded via `::group::`, printing UTC time, workflow and job, event and action, PR number/author/head, ref/sha, run id and runner OS/arch; it also records the job start timestamp for the closing step's elapsed-time calculation.
 - **Decision evidence**: the `ci.yml` filter prints the changed-file count (up to 100 listed) plus each of the six app groups, its true/false value and the first matching path, and states the reason when an error falls back to running everything; `ai-review.yml` prints the incremental-review baseline/decision, the reasoning-tier matched file and glob, and the effective Gatekeeper configuration (the API key is only reported as configured / missing); `merge-authorization.yml` prints the author and allowlist decision; `delete-merged-branch.yml` prints each poll and the delete/skip reason per branch; `release.yml` prints the tag/CHANGELOG versions, packaging duration and the artifact list passed to `gh release create`.
