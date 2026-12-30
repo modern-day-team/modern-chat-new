@@ -26,7 +26,8 @@ type AdminHandler struct {
 	cfg       config.Config
 	userAdmin UserAdminManager
 	announce  AnnounceManager
-	outbox    OutboxStore // 死信查询 / 重放（可为 nil：测试环境）
+	outbox    OutboxStore         // 死信查询 / 重放（可为 nil：测试环境）
+	callQuota CallQuotaAdminStore //语音通话配额（可为 nil：未启用语音通话）
 
 	// 概览计数短 TTL 缓存（见 statsSnapshot）。
 	statsMu   sync.Mutex

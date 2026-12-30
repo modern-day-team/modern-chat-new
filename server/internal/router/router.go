@@ -243,6 +243,7 @@ func New(d Deps) *gin.Engine {
 	adminH := adminapi.NewAdminHandler(d.Cfg, users, convs, msgs, plugins, audits, settings, d.Mailer)
 	// 死信查询 / 重放与 worker 共用同一 message_outbox 表，这里另建轻量 store 句柄。
 	adminH.SetOutbox(store.NewMessageOutboxStore(d.DB))
+	adminH.SetCallQuotaStore(store.NewCallQuotaStore(d.DB))
 	opsH := adminapi.NewOpsHandler(d.Cfg, d.DB, d.Backup)
 	pushH := siteapi.NewPushHandler(d.Push, pushSubs)
 	// 旧站迁移接口（PHP 侧服务端调用，靠 X-Migrate-Secret 鉴权，不走 JWT）
@@ -568,6 +569,8 @@ func New(d Deps) *gin.Engine {
 		admin.PUT("/users/:id/ban", adminH.Ban)
 		admin.DELETE("/users/:id/ban", adminH.Unban)
 		admin.PUT("/users/:id/role", adminH.SetRole)
+		admin.GET("/users/:id/call-quota", adminH.CallQuota)
+		admin.PUT("/users/:id/call-quota", adminH.SetCallQuota)
 		admin.DELETE("/users/:id/sessions", adminH.Kick)
 		admin.POST("/users/:id/password-resets", adminH.ResetPassword)
 		// 旧动作端点（deprecated，保留兼容；新客户端用上方资源端点）
