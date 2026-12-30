@@ -1465,3 +1465,33 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - 新增 / 扩充用例：`http.test.ts`（进行中取消 / 预取消 / rawFetch 取消 / 监听清理）、`upload/index.test.ts`（PUT 网络失败重试成功 / 重试耗尽提示 / abort 监听清理）、`idb.test.ts`（`onblocked` 后迟到 `onsuccess` 关库）、`ws.reconnect.test.ts`（`visibilitychange` 挂载摘除）、`boundedCache.test.ts`（外部改写感知 / 副本隔离 / 隐私模式隔离）。
 - `npm test` 48 文件 459 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`、`node scripts/check-layers.mjs` 全绿；`contracts/` 指纹未变。
+
+### 14.13 WS 连接恢复与 E2EE 解密热路径（2026-12-30）
+
+本轮优化连接恢复延迟与 E2EE 解密重复开销，零契约 / 迁移变更，可单独回滚。
+
+**1. 握手超时（`core/network/ws.ts`）**
+
+- **问题**：只有 `onopen` 之后才启动心跳；连接卡在 `CONNECTING`（代理静默丢包、中间设备吞握手）时既不触发 `onclose` 也没有超时，通道永久停在「连接中」，`connect()` 又因 `readyState === CONNECTING` 直接返回，不会重建。
+- **改法**：新增 10s `CONNECT_TIMEOUT`，`connect()` 后计时，超时只关闭当次 `ws`（仍为当前 socket 时），触发 `onclose` 走既有握手失败计数与重连；`onopen` / `onclose` / `disconnect()` 清理计时器。
+
+**2. 立即重连（`core/network/ws.ts`）**
+
+- **问题**：断网或切后台再回来时，重连要等 full jitter 退避剩余时间（最长 30s）；后台标签页定时器被节流还会更久。此前 `visibilitychange` 监听在每次 `onclose` 摘除、下次 `connect()` 才挂回，自动重连周期内收不到恢复事件。
+- **改法**：`onOnline` / `onVisibilityChange` 在连接已断开时调用 `reconnectNow()`——清掉待执行的退避定时器、重置 `reconnectDelay`、立即 `connect()`；连接仍 OPEN 时改为补一帧 ping 探活。两个监听器改为 `connect()` 挂载、主动 `disconnect()` 摘除，自动重连周期内保持挂载（沿用同一函数引用，重复 add 不会累积）。
+
+**3. E2EE 信封只解码一次（`optional/e2ee/message.ts`、`stores/e2ee.ts`）**
+
+- **问题**：`envelopeKeyId()` 为读取 `enc2.` 头部的 4 字节 keyId，把整条 base64url 密文完整解码（长消息可达数十 KB）；随后 `decryptContent()` 按候选密钥轮试，每试一把密钥又把整条信封解码一遍——同一密文在「取 keyId + 多个历史密钥回退」路径上被重复解码 N+1 次。
+- **改法**：新增 `parseEnvelope()` 一次解码并切出 `{ version, keyId, nonce, ciphertext }` 视图、`decryptParsed()` 直接用视图解；`decryptContent()` 改为两者组合保持签名。`envelopeKeyId()` 只解码前 8 个 base64url 字符（6 字节 = version + keyId + 1 字节 nonce）并校验最小长度，不再解码整条正文（其余字节合法性由 `parseEnvelope` 校验）。`stores/e2ee.ts` 的 `decrypt()` 在进入重试循环前先解析一次，候选密钥轮试复用该视图。
+
+**4. 取钥移到解密槽位之外 + 候选密钥列表缓存（`stores/e2ee.ts`）**
+
+- **问题**：旧 `decrypt()` 先拿 16 路并发槽位再 `prepareDecryptKeys()`（可能 `ensureKey` / `refreshConvInfo` 网络请求）。首次打开含 30-100 条密文的会话时，16 个槽位全被「等同一把钥匙」的任务占住，实时新消息虽在优先队列也进不来，必须等网络返回；且每条密文都重新排序 keyRing、构造去重 Set。
+- **改法**：先在槽位外准备候选密钥（`ensureKey` / `fetchConvInfo` 既有 flight 合并，并发消息只发一次请求），拿到候选列表后再申请槽位做纯 Web Crypto 解密；候选密钥列表按 `convId + (enc2 keyId | null)` 缓存（`candidateCache`），密钥变更（`rememberKeyVersion` / `forgetKey` / 旧 CK 回退挂载成功 / `resetRuntime`）清掉对应缓存；`attachLegacyKey()` 在该会话已挂载旧 CK 时直接返回，TTL 内重复 `refreshEnabled` 不再重复 X25519 ECDH。
+- **不变式**：候选列表顺序保持「指定 keyId → 当前 CK → 历史 keyId 降序 → 旧包装回退 CK」；所有候选解不开仍属确定性失败直接落占位；密钥未就绪时仍按 `[100, 250, 450, 650]ms` 短退避重试且可被登出 / 调用方 signal 取消；`resetRuntime` 仍丢弃在途结果。
+
+**验证与回归护栏**
+
+- `ws.reconnect.test.ts` 新增：10s 握手超时关闭 CONNECTING socket 并重连、`online` 立即重连、回到前台立即重连、监听挂载 / 摘除覆盖 `online`；`crypto.test.ts` 新增：`parseEnvelope` + `decryptParsed` 候选轮试、长密文 `envelopeKeyId` 快路径与完整解析结果一致。
+- `npm test` 48 文件 463 用例、`npm run type-check`、`oxlint` / `eslint` 全绿；`contracts/` 指纹未变。

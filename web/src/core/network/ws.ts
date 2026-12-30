@@ -14,6 +14,8 @@ import type { ClientFrame, ServerFrame } from '@/types/proto'
 
 const HEARTBEAT_INTERVAL = 25_000
 const MAX_RECONNECT_DELAY = 30_000
+/** 握手超时：CONNECTING 卡死（代理静默丢包等）时主动关闭，避免通道永久停在连接中。 */
+const CONNECT_TIMEOUT = 10_000
 
 export interface WsChannelOptions {
   /** 返回带鉴权参数的 WS 地址（每次重连都会重新取，token 刷新后自动生效） */
@@ -38,6 +40,7 @@ export class WsChannel {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private pongTimeout: ReturnType<typeof setTimeout> | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private connectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectDelay = 1000
   private closedByUser = false
   /** 连续「握手未建立就断开」的次数：成功 onopen 或用户主动断开时归零 */
@@ -45,12 +48,27 @@ export class WsChannel {
 
   // 页面隐藏时浏览器会节流定时器：25s 心跳可能被拖到一分钟以上，而 8s pong
   // 超时按真实时间走——超时定时器与 pong 到达的相对时序被打乱，后台标签页
-  // 会把还活着的连接误判成僵死并反复重连。回到前台时立即补一帧 ping，重新
-  // 对齐心跳节拍。监听器随连接生命周期挂载/摘除，避免重建通道（登出再登录 /
-  // 测试创建多个实例）时在 document 上累积旧引用。
+  // 会把还活着的连接误判成僵死并反复重连。回到前台时：连接还活着就立即补一帧
+  // ping 重新对齐心跳节拍；已经断开则立刻重连，不等退避计时器剩余时间。
+  // 监听器在 connect() 挂载、主动 disconnect() 摘除（自动重连周期内保持挂载，
+  // 否则网络恢复事件收不到），避免重建通道时在 document / window 上累积引用。
   private readonly onVisibilityChange = () => {
     if (typeof document === 'undefined' || document.visibilityState !== 'visible') return
-    this.sendPing()
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.sendPing()
+      return
+    }
+    this.reconnectNow()
+  }
+
+  // 网络恢复（从离线回到在线）：已经连上的发一帧 ping 探活，其余情况立刻重连，
+  // 不必等 full jitter 退避计时器（最长 30s）走完。
+  private readonly onOnline = () => {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.sendPing()
+      return
+    }
+    this.reconnectNow()
   }
 
   constructor(opts: WsChannelOptions) {
@@ -67,15 +85,24 @@ export class WsChannel {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.onVisibilityChange)
     }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onOnline)
+    }
     if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) return
 
     // 本次连接是否成功建立过：onclose 用它区分「握手被拒」与「已建立后断开」
     let opened = false
     const ws = new WebSocket(this.opts.url())
     this.socket = ws
+    this.clearConnectTimer()
+    this.connectTimer = setTimeout(() => {
+      this.connectTimer = null
+      if (ws === this.socket) ws.close()
+    }, CONNECT_TIMEOUT)
 
     ws.onopen = () => {
       if (ws !== this.socket) return
+      this.clearConnectTimer()
       opened = true
       this.reconnectDelay = 1000
       this.fails = 0
@@ -105,10 +132,8 @@ export class WsChannel {
 
     ws.onclose = () => {
       if (ws !== this.socket) return
+      this.clearConnectTimer()
       this.stopHeartbeat()
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', this.onVisibilityChange)
-      }
       if (!this.closedByUser) {
         // 从未建立成功的断开按握手失败计：连续多次通常是 token 失效/被封禁/维护模式。
         // WebSocket 拿不到握手的 HTTP 状态码，达阈值后交给业务层探测分辨，
@@ -144,8 +169,12 @@ export class WsChannel {
   disconnect(): void {
     this.closedByUser = true
     this.fails = 0
+    this.clearConnectTimer()
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnline)
     }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
@@ -192,6 +221,25 @@ export class WsChannel {
   }
 
   // ===== 重连 =====
+
+  private clearConnectTimer(): void {
+    if (this.connectTimer) {
+      clearTimeout(this.connectTimer)
+      this.connectTimer = null
+    }
+  }
+
+  /** 立刻重连（跳过退避等待）：回到前台 / 网络恢复 / 用户重新进入页面时调用。 */
+  private reconnectNow(): void {
+    if (this.closedByUser || !this.opts.canConnect()) return
+    if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) return
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.reconnectDelay = 1000
+    this.connect()
+  }
 
   private scheduleReconnect() {
     if (this.reconnectTimer) return

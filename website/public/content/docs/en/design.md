@@ -1365,3 +1365,33 @@ Phases 1/2 put the structure and layering of the frontend kernel (`web/src/core`
 
 - New / expanded cases: `http.test.ts` (in-flight cancel / pre-abort / rawFetch cancel / listener cleanup), `upload/index.test.ts` (PUT network-failure retry success / exhausted message / abort listener cleanup), `idb.test.ts` (late `onsuccess` after `onblocked` closes the db), `ws.reconnect.test.ts` (`visibilitychange` attach/detach), `boundedCache.test.ts` (external-change detection / copy isolation / private-mode isolation).
 - `npm test` 48 files / 459 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build`, `node scripts/check-layers.mjs` all green; `contracts/` fingerprints unchanged.
+
+### 14.13 WS connection recovery and E2EE decrypt hot path (2026-12-30)
+
+This round optimizes connection recovery latency and repeated E2EE decrypt overhead — zero contract / migration changes, independently revertible.
+
+**1. Handshake timeout (`core/network/ws.ts`)**
+
+- **Problem**: the heartbeat only started after `onopen`; a socket stuck in `CONNECTING` (a proxy silently dropping packets, a middlebox swallowing the handshake) triggered neither `onclose` nor any timeout, so the channel hung in "connecting" forever while `connect()` returned early because `readyState === CONNECTING` and never rebuilt the socket.
+- **Fix**: a 10s `CONNECT_TIMEOUT` is armed after `connect()`; on expiry it closes only that `ws` if it is still the current socket, firing `onclose` into the existing handshake-failure counter and reconnect path; `onopen` / `onclose` / `disconnect()` clear the timer.
+
+**2. Immediate reconnect (`core/network/ws.ts`)**
+
+- **Problem**: after going offline or returning from background, reconnect waited for the remaining full-jitter backoff (up to 30s), longer still because background-tab timers are throttled. The `visibilitychange` listener was also removed on every `onclose` and only re-added on the next `connect()`, so recovery events were missed during the automatic reconnect cycle.
+- **Fix**: `onOnline` / `onVisibilityChange` call `reconnectNow()` when the connection is down — clearing the pending backoff timer, resetting `reconnectDelay`, and calling `connect()` immediately; when the socket is still OPEN they send a probe ping instead. Both listeners are attached in `connect()` and removed only on an explicit `disconnect()`, staying mounted through the reconnect cycle (the same function reference is reused, so repeated `add` calls do not accumulate).
+
+**3. E2EE envelope decoded once (`optional/e2ee/message.ts`, `stores/e2ee.ts`)**
+
+- **Problem**: `envelopeKeyId()` fully base64url-decoded the whole `enc2.` ciphertext (tens of KB for long messages) just to read the 4-byte keyId in the header; `decryptContent()` then re-decoded the whole envelope for every candidate key in the retry loop — the same ciphertext was decoded N+1 times along "keyId lookup + multiple historical-key fallbacks".
+- **Fix**: new `parseEnvelope()` decodes once and exposes a `{ version, keyId, nonce, ciphertext }` view, and `decryptParsed()` decrypts directly from it; `decryptContent()` composes the two to keep its signature. `envelopeKeyId()` now decodes only the first 8 base64url characters (6 bytes = version + keyId + 1 nonce byte) and checks the minimum length, leaving the rest of the body validation to `parseEnvelope`. `stores/e2ee.ts` `decrypt()` parses once before the retry loop and reuses that view across candidate keys.
+
+**4. Key loading outside decrypt slots + candidate list cache (`stores/e2ee.ts`)**
+
+- **Problem**: the old `decrypt()` acquired one of the 16 concurrency slots before `prepareDecryptKeys()` (which may issue `ensureKey` / `fetchConvInfo` network requests). Opening a conversation with 30-100 ciphertext messages could therefore fill all 16 slots with tasks waiting on the same key fetch, leaving even priority realtime messages unable to enter until the network returned; and every message re-sorted the key ring and rebuilt the dedupe Set.
+- **Fix**: prepare candidate keys before taking a slot (the existing `ensureKey` / `fetchConvInfo` flight merges concurrent requests so messages still share one fetch), then acquire a slot only for the pure Web Crypto decrypt. Candidate lists are cached per `convId + (enc2 keyId | null)` in `candidateCache`, cleared on key mutations (`rememberKeyVersion` / `forgetKey` / successful legacy CK attach / `resetRuntime`); `attachLegacyKey()` returns early when a legacy CK is already attached for that conversation, avoiding repeated X25519 ECDH on TTL-refreshed `refreshEnabled`.
+- **Invariants**: candidate order stays "requested keyId → current CK → historical keyIds descending → legacy wrapped CK fallback"; all candidates failing remains a deterministic failure that lands the placeholder; missing keys still use the short `[100, 250, 450, 650]ms` backoff retry and stay cancellable by logout / caller signal; `resetRuntime` still discards in-flight results.
+
+**Verification and regression guards**
+
+- `ws.reconnect.test.ts` adds: 10s handshake timeout closing the CONNECTING socket and reconnecting, immediate reconnect on `online`, immediate reconnect on foreground, and listener attach/detach covering `online`; `crypto.test.ts` adds: `parseEnvelope` + `decryptParsed` candidate attempts, and the long-ciphertext `envelopeKeyId` fast path matching full parse.
+- `npm test` 48 files / 463 cases, `npm run type-check`, `oxlint` / `eslint` all green; `contracts/` fingerprints unchanged.

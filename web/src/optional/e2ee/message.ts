@@ -15,15 +15,58 @@ import { ENC_PREFIX, ENC2_PREFIX, isEncrypted } from '@/core/message/envelope'
 export { ENC_PREFIX, ENC2_PREFIX, isEncrypted }
 export type E2eePurpose = 'msg' | 'edit'
 
+/** 信封解码结果：base64url 解码只做一次，候选密钥轮试时复用同一份 nonce / 密文视图。 */
+export interface ParsedEnvelope {
+  version: 1 | 2
+  /** enc2. 的密钥版本；enc1. 为 null */
+  keyId: number | null
+  nonce: Uint8Array
+  ciphertext: Uint8Array
+}
+
+const ENC1_MIN_BYTES = 1 + 12 + 16
+const ENC2_HEADER_BYTES = 1 + 4
+const ENC2_MIN_BYTES = ENC2_HEADER_BYTES + 12 + 16
+// 33 字节最小 enc2 信封对应的 base64url 字符数（无填充）：少于它一定不是合法信封。
+const ENC2_MIN_B64 = Math.ceil((ENC2_MIN_BYTES * 4) / 3)
+
 /** enc2. 信封头读取 keyId（大端 4 字节）；enc1. 返回 null。 */
 export function envelopeKeyId(envelope: string): number | null {
   if (!envelope.startsWith(ENC2_PREFIX)) return null
+  const body = envelope.slice(ENC2_PREFIX.length)
+  if (body.length < ENC2_MIN_B64 || body.length % 4 === 1) return null
   try {
-    const raw = base64UrlToBytes(envelope.slice(ENC2_PREFIX.length))
-    if (raw.length < 1 + 4 + 12 + 16 || raw[0] !== 2) return null
-    return new DataView(raw.buffer, raw.byteOffset + 1, 4).getUint32(0, false)
+    // 只解码前 8 个 base64url 字符（6 字节：version + keyId + 1 字节 nonce），
+    // 不为读取 4 字节 keyId 把整条长密文（可达数十 KB）解码一遍；
+    // 其余字节的合法性由后续 parseEnvelope / decryptContent 校验。
+    const head = base64UrlToBytes(body.slice(0, 8))
+    if (head.length < ENC2_HEADER_BYTES || head[0] !== 2) return null
+    return new DataView(head.buffer, head.byteOffset + 1, 4).getUint32(0, false)
   } catch {
     return null
+  }
+}
+
+/** 解析信封并切出 nonce / 密文视图；格式无效抛错。 */
+export function parseEnvelope(envelope: string): ParsedEnvelope {
+  if (!isEncrypted(envelope)) throw new Error('消息不是加密信封')
+  const isV2 = envelope.startsWith(ENC2_PREFIX)
+  const raw = base64UrlToBytes(envelope.slice(isV2 ? ENC2_PREFIX.length : ENC_PREFIX.length))
+  if (isV2) {
+    if (raw.length < ENC2_MIN_BYTES || raw[0] !== 2) throw new Error('加密信封格式无效')
+    return {
+      version: 2,
+      keyId: new DataView(raw.buffer, raw.byteOffset + 1, 4).getUint32(0, false),
+      nonce: raw.subarray(ENC2_HEADER_BYTES, ENC2_HEADER_BYTES + 12),
+      ciphertext: raw.subarray(ENC2_HEADER_BYTES + 12),
+    }
+  }
+  if (raw.length < ENC1_MIN_BYTES || raw[0] !== 1) throw new Error('加密信封格式无效')
+  return {
+    version: 1,
+    keyId: null,
+    nonce: raw.subarray(1, 13),
+    ciphertext: raw.subarray(13),
   }
 }
 
@@ -124,36 +167,31 @@ export async function encryptContent(
   return ENC_PREFIX + bytesToBase64Url(concatBytes(new Uint8Array([1]), nonce, ct))
 }
 
+/** 用已解析信封 + 候选 CK 解密；同一信封轮试多个历史密钥时不再重复 base64url 解码。 */
+export async function decryptParsed(
+  parsed: ParsedEnvelope,
+  ck: Uint8Array,
+  convId: number,
+  purpose: E2eePurpose,
+): Promise<string> {
+  const key = await importCk(ck)
+  const plain = await webcrypto().subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv: bufferSource(parsed.nonce),
+      additionalData: bufferSource(aadFor(convId, purpose)),
+    },
+    key,
+    bufferSource(parsed.ciphertext),
+  )
+  return utf8Decode(new Uint8Array(plain))
+}
+
 export async function decryptContent(
   envelope: string,
   ck: Uint8Array,
   convId: number,
   purpose: E2eePurpose,
 ): Promise<string> {
-  if (!isEncrypted(envelope)) throw new Error('消息不是加密信封')
-  const isV2 = envelope.startsWith(ENC2_PREFIX)
-  const prefixLen = isV2 ? ENC2_PREFIX.length : ENC_PREFIX.length
-  const raw = base64UrlToBytes(envelope.slice(prefixLen))
-  let nonce: Uint8Array
-  let ct: Uint8Array
-  if (isV2) {
-    if (raw.length < 1 + 4 + 12 + 16 || raw[0] !== 2) throw new Error('加密信封格式无效')
-    nonce = raw.subarray(5, 17)
-    ct = raw.subarray(17)
-  } else {
-    if (raw.length < 1 + 12 + 16 || raw[0] !== 1) throw new Error('加密信封格式无效')
-    nonce = raw.subarray(1, 13)
-    ct = raw.subarray(13)
-  }
-  const key = await importCk(ck)
-  const plain = await webcrypto().subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: bufferSource(nonce),
-      additionalData: bufferSource(aadFor(convId, purpose)),
-    },
-    key,
-    bufferSource(ct),
-  )
-  return utf8Decode(new Uint8Array(plain))
+  return decryptParsed(parseEnvelope(envelope), ck, convId, purpose)
 }
