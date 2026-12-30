@@ -30,19 +30,23 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: read
-  actions: read
 
 jobs:
   resolve:
     name: Resolve merged PR
-    # workflow_run 只在 AI PR Review 成功完成后解析；失败 / 取消的运行不发布
+    # workflow_run 只在 AI PR Review 成功完成后解析；失败 / 取消的运行不发布；
+    # workflow_dispatch 只允许在 main 上补发，避免用其他分支的 CHANGELOG 生成预发行版。
     if: |
-      github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event_name != 'workflow_run' ||
+       github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'workflow_dispatch' || github.ref_name == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
     concurrency:
       # 同一 PR 多次审查成功 / 同一提交重复触发时只保留最新一次解析
       group: prerelease-resolve-${{ github.event.workflow_run.pull_requests[0].number || github.sha || github.run_id }}
@@ -208,9 +212,28 @@ jobs:
       group: prerelease-${{ needs.resolve.outputs.tag }}
       cancel-in-progress: false
     steps:
+      # 显式只检出默认分支（常量 ref，不含不可信输入）：workflow_run 触发的
+      # 特权作业直接 checkout 事件输出会被 CodeQL actions/untrusted-checkout/critical 拦截；
+      # 目标合并提交在下一步用已校验的 40 位 SHA 切换，仍精确构建对应提交。
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: main
+          fetch-depth: 0
+
+      - name: 切换到目标合并提交
+        env:
+          TARGET_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          case "$TARGET_SHA" in
+            ''|*[!0-9a-f]*) echo "::error::非法提交 SHA：$TARGET_SHA"; exit 1 ;;
+          esac
+          if [ "${#TARGET_SHA}" -ne 40 ]; then
+            echo "::error::提交 SHA 长度异常：$TARGET_SHA"
+            exit 1
+          fi
+          git checkout --detach "$TARGET_SHA"
+          echo "构建提交：$(git rev-parse HEAD)"
 
       - uses: actions/setup-go@v5
         with:
