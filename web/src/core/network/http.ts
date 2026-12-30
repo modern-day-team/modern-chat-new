@@ -197,6 +197,9 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
         signal: ctrl.signal,
       })
     } catch (e) {
+      // 调用方主动取消（AbortSignal）：原样抛 AbortError，不能误报成超时/网络错误，
+      // 否则调用方按 abort 区分「放弃请求」与「失败重试」的判断会失效
+      if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       // fetch 只在网络层失败时抛 TypeError("Failed to fetch")：包装成可读中文，
       // 否则 te() 会把英文原文直接弹给中文用户
       const aborted = (e as Error)?.name === 'AbortError'
@@ -276,8 +279,12 @@ export async function rawFetch(
   init: RequestInit = {},
   timeoutMs = REQUEST_TIMEOUT,
 ): Promise<Response> {
+  const callerSignal = init.signal ?? undefined
+  if (callerSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
   const token = getToken()
   const ctrl = new AbortController()
+  const abortFromCaller = () => ctrl.abort()
+  callerSignal?.addEventListener('abort', abortFromCaller, { once: true })
   const run = async (): Promise<Response> => {
     let res: Response
     try {
@@ -293,10 +300,13 @@ export async function rawFetch(
         signal: ctrl.signal,
       })
     } catch (e) {
+      // 调用方取消优先按 AbortError 透传，其余才归一为超时 / 网络失败
+      if (callerSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const aborted = (e as Error)?.name === 'AbortError'
       throw new ApiError(0, aborted ? '请求超时，请稍后重试' : '网络连接失败，请检查网络后重试')
     }
     if (res.status === 401) {
+      if (callerSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
       setToken('')
       unauthorizedHandler?.()
       redirectToLogin()
@@ -304,7 +314,11 @@ export async function rawFetch(
     }
     return res
   }
-  return withTimeout(run(), timeoutMs, '请求超时，请稍后重试', ctrl)
+  try {
+    return await withTimeout(run(), timeoutMs, '请求超时，请稍后重试', ctrl)
+  } finally {
+    callerSignal?.removeEventListener('abort', abortFromCaller)
+  }
 }
 
 /**

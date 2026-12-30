@@ -113,13 +113,28 @@ export async function putToPresigned(
   blob: Blob,
   options: { signal?: AbortSignal } = {},
 ): Promise<boolean> {
-  const response = await fetch(uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType },
-    body: blob,
-    signal: options.signal,
-  })
-  return response.ok
+  try {
+    return await withUploadRetry(
+      async () => {
+        const response = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': contentType },
+          body: blob,
+          signal: options.signal,
+        }).catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === 'AbortError') throw error
+          // fetch 网络层失败（DNS/TLS/CORS/超时）与 POST 直传走同一重试与提示
+          throw new UploadNetworkError('网络错误，直传失败')
+        })
+        return response.ok
+      },
+      { signal: options.signal },
+    )
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    if (error instanceof UploadNetworkError) throw new Error(i18n.global.t('upload.directNetworkFailed'))
+    throw error
+  }
 }
 
 /**
@@ -135,12 +150,18 @@ export async function confirmUpload(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
 
-  const response = await fetch('/api/upload/confirm', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ kind, key, size }),
-    signal: AbortSignal.timeout(15000),
-  })
+  let response: Response
+  try {
+    response = await fetch('/api/upload/confirm', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ kind, key, size }),
+      signal: AbortSignal.timeout(15000),
+    })
+  } catch {
+    // 网络层失败直接给出中文可读提示，避免 TypeError("Failed to fetch") 冒到气泡
+    throw new Error(i18n.global.t('upload.confirmFailed'))
+  }
   const text = await response.text().catch(() => '')
   let payload: unknown = null
   try {

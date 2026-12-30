@@ -46,12 +46,26 @@ export function uploadWithProgress(
     }
 
     const signal = options.signal
-    if (signal) {
-      if (signal.aborted) {
-        reject(new DOMException('上传已取消', 'AbortError'))
-        return
+    let abortHandler: (() => void) | null = null
+    let settled = false
+    // 结算后清理 abort 监听：否则同一 signal 上会保留指向已完成 XHR 的回调，
+    // 重试/取消时还会再触发一次 abort
+    const settle = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      if (abortHandler) {
+        signal?.removeEventListener('abort', abortHandler)
+        abortHandler = null
       }
-      signal.addEventListener('abort', () => xhr.abort(), { once: true })
+      fn()
+    }
+    if (signal?.aborted) {
+      reject(new DOMException('上传已取消', 'AbortError'))
+      return
+    }
+    if (signal) {
+      abortHandler = () => xhr.abort()
+      signal.addEventListener('abort', abortHandler, { once: true })
     }
 
     xhr.upload.onprogress = event => {
@@ -66,20 +80,19 @@ export function uploadWithProgress(
       // （对象存储 POST 直传成功默认就是 204，上传卡片会卡在 100% 且缓存写不进去）。
       const noBody = xhr.status === 204 || xhr.status === 205 || xhr.status === 304
       try {
-        resolve(
-          new Response(noBody ? null : xhr.responseText, {
-            status: xhr.status,
-            statusText: xhr.statusText,
-            headers: parseResponseHeaders(xhr.getAllResponseHeaders()),
-          }),
-        )
+        const response = new Response(noBody ? null : xhr.responseText, {
+          status: xhr.status,
+          statusText: xhr.statusText,
+          headers: parseResponseHeaders(xhr.getAllResponseHeaders()),
+        })
+        settle(() => resolve(response))
       } catch (error) {
-        reject(error instanceof Error ? error : new Error('上传响应解析失败'))
+        settle(() => reject(error instanceof Error ? error : new Error('上传响应解析失败')))
       }
     }
-    xhr.onerror = () => reject(new UploadNetworkError('网络错误，上传失败'))
-    xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'))
-    xhr.ontimeout = () => reject(new UploadNetworkError('上传超时'))
+    xhr.onerror = () => settle(() => reject(new UploadNetworkError('网络错误，上传失败')))
+    xhr.onabort = () => settle(() => reject(new DOMException('上传已取消', 'AbortError')))
+    xhr.ontimeout = () => settle(() => reject(new UploadNetworkError('上传超时')))
 
     xhr.send(body)
   })

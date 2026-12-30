@@ -115,6 +115,19 @@ describe('createIdbOpener', () => {
     expect(open).toHaveBeenCalledTimes(2)
   })
 
+  it('onblocked 之后迟到的 onsuccess 会立即关库，不泄漏连接', async () => {
+    const db = fakeDb()
+    const request = fakeRequest(db)
+    stubOpen(() => request)
+    const opener = newOpener()
+
+    const pending = opener()
+    request.onblocked?.()
+    expect(await pending).toBeNull()
+    request.onsuccess?.()
+    expect(db.close).toHaveBeenCalled()
+  })
+
   it('升级回调在 onupgradeneeded 时执行；回调抛错不影响后续打开', async () => {
     const db = fakeDb()
     const request = fakeRequest(db)

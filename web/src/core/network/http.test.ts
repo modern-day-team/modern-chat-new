@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 
-import { ApiError, getToken, http, onUnauthorized, setToken } from './http'
+import { ApiError, getToken, http, onUnauthorized, rawFetch, setToken } from './http'
 
 // REST 客户端 http：统一前缀 /api、Bearer 鉴权、错误归一、401 处理、超时。
 // 覆盖：ApiError、getToken/setToken、URL 构建、成功/失败归一、网络异常、超时、401 清理、skipAuth。
@@ -239,5 +239,60 @@ describe('401 处理', () => {
     // skipAuth：token 保留，回调不触发
     expect(getToken()).toBe('keep-me')
     expect(unauthorizedSpy).not.toHaveBeenCalled()
+  })
+})
+
+// ---- 调用方取消 ----
+
+describe('调用方取消（AbortSignal）', () => {
+  it('进行中的请求被取消时抛 AbortError，不误报为超时 ApiError', async () => {
+    mockFetch(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }),
+    )
+    const controller = new AbortController()
+    const pending = http.getAbortable('/x', undefined, controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('已取消的信号在发请求前直接拒绝', async () => {
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    const controller = new AbortController()
+    controller.abort()
+    await expect(http.getAbortable('/x', undefined, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rawFetch 支持调用方取消信号：预取消不发请求、进行中取消抛 AbortError', async () => {
+    const pre = new AbortController()
+    pre.abort()
+    const fetchMock = mockFetch(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        }),
+    )
+    await expect(rawFetch('/api/raw', { signal: pre.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const live = new AbortController()
+    const pending = rawFetch('/api/raw', { signal: live.signal })
+    live.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rawFetch 正常响应照常返回，并清理调用方信号监听', async () => {
+    const controller = new AbortController()
+    const removeSpy = vi.spyOn(controller.signal, 'removeEventListener')
+    mockFetch(() => new Response('ok', { status: 200 }))
+    const res = await rawFetch('/api/raw', { signal: controller.signal })
+    expect(res.status).toBe(200)
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
   })
 })

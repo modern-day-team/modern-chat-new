@@ -108,4 +108,16 @@ describe('WsChannel 重连 full jitter', () => {
     vi.advanceTimersByTime(60_000)
     expect(FakeSocket.instances).toHaveLength(1)
   })
+
+  it('visibilitychange 监听随连接生命周期挂载与摘除，不随重建通道累积', () => {
+    const addSpy = vi.spyOn(document, 'addEventListener')
+    const removeSpy = vi.spyOn(document, 'removeEventListener')
+    const channel = makeChannel()
+    channel.connect()
+    expect(addSpy.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true)
+
+    FakeSocket.instances[0]!.onopen?.()
+    channel.disconnect()
+    expect(removeSpy.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true)
+  })
 })

@@ -19,21 +19,51 @@ function storageAvailable(): boolean {
   return typeof localStorage !== 'undefined'
 }
 
+interface CachedMap {
+  raw: string | null
+  map: Record<string, unknown>
+}
+
 /**
- * 读出整个 map；JSON 损坏、不是普通对象（null / 数组 / 基础类型）或隐私模式下
- * 一律返回空对象，交给调用方当作「没有缓存」。
+ * 已解析 map 的内存镜像：localStorage 里的原始串是唯一真源，每次读取先比对原始串，
+ * 变了（其它标签页写入 / 测试清空）就重新解析。反复读同一条语音时长/波形时，不必把
+ * 整张最多 200 条的 JSON 重新 parse；写入也只改副本，setItem 失败不会污染镜像。
  */
-export function readBoundedMap<V>(storageKey: string): Record<string, V> {
+const mapCache = new Map<string, CachedMap>()
+
+/** 内部使用：返回镜像里的 map（调用方不得原地修改），损坏 / 隐私模式一律按空 map。 */
+function loadBoundedMap<V>(storageKey: string): Record<string, V> {
   if (!storageKey || !storageAvailable()) return {}
   try {
     const raw = localStorage.getItem(storageKey)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    return parsed as Record<string, V>
+    const cached = mapCache.get(storageKey)
+    if (cached && cached.raw === raw) return cached.map as Record<string, V>
+    let map: Record<string, unknown> = {}
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          map = parsed as Record<string, unknown>
+        }
+      } catch {
+        map = {}
+      }
+    }
+    mapCache.set(storageKey, { raw, map })
+    return map as Record<string, V>
   } catch {
     return {}
   }
+}
+
+/**
+ * 读出整个 map；JSON 损坏、不是普通对象（null / 数组 / 基础类型）或隐私模式下
+ * 一律返回空对象，交给调用方当作「没有缓存」。
+ * 返回浅拷贝，避免调用方修改结果时污染内部解析缓存。
+ */
+export function readBoundedMap<V>(storageKey: string): Record<string, V> {
+  if (!storageKey || !storageAvailable()) return {}
+  return { ...loadBoundedMap<V>(storageKey) }
 }
 
 /**
@@ -46,7 +76,7 @@ export function readBoundedEntry<T>(
   validate: (value: unknown) => T | null,
 ): T | null {
   if (!storageKey || !entry) return null
-  const map = readBoundedMap<unknown>(storageKey)
+  const map = loadBoundedMap<unknown>(storageKey)
   if (!Object.prototype.hasOwnProperty.call(map, entry)) return null
   try {
     return validate(map[entry])
@@ -68,7 +98,7 @@ export function writeBoundedEntry<T>(
   if (!storageKey || !entry || !storageAvailable()) return
   try {
     const max = Math.max(1, Math.floor(limit))
-    const map = readBoundedMap<T>(storageKey)
+    const map: Record<string, T> = { ...loadBoundedMap<T>(storageKey) }
     delete map[entry]
     map[entry] = value
     const keys = Object.keys(map)
@@ -76,7 +106,9 @@ export function writeBoundedEntry<T>(
       const victim = keys[i]
       if (victim !== undefined) delete map[victim]
     }
-    localStorage.setItem(storageKey, JSON.stringify(map))
+    const raw = JSON.stringify(map)
+    localStorage.setItem(storageKey, raw)
+    mapCache.set(storageKey, { raw, map: map as unknown as Record<string, unknown> })
   } catch {
     /* 隐私模式 / 配额不足：忽略 */
   }
@@ -86,10 +118,13 @@ export function writeBoundedEntry<T>(
 export function removeBoundedEntry(storageKey: string, entry: string): void {
   if (!storageKey || !entry || !storageAvailable()) return
   try {
-    const map = readBoundedMap<unknown>(storageKey)
-    if (!Object.prototype.hasOwnProperty.call(map, entry)) return
+    const base = loadBoundedMap<unknown>(storageKey)
+    if (!Object.prototype.hasOwnProperty.call(base, entry)) return
+    const map: Record<string, unknown> = { ...base }
     delete map[entry]
-    localStorage.setItem(storageKey, JSON.stringify(map))
+    const raw = JSON.stringify(map)
+    localStorage.setItem(storageKey, raw)
+    mapCache.set(storageKey, { raw, map })
   } catch {
     /* 忽略 */
   }

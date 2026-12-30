@@ -12,7 +12,7 @@ vi.mock('@/stores/site', () => ({
   useSiteStore: () => ({ config: { uploadRelayFallback: false } }),
 }))
 
-import { UploadNetworkError, postToPresigned, withUploadRetry } from './index'
+import { UploadNetworkError, postToPresigned, putToPresigned, uploadWithProgress, withUploadRetry } from './index'
 
 /** 最小 XHR 替身：可脚本化触发 onerror（网络层失败）或 onload（服务端应答）。 */
 class FakeXHR {
@@ -50,6 +50,10 @@ class FakeXHR {
 
   setRequestHeader(): void {}
 
+  getAllResponseHeaders(): string {
+    return ''
+  }
+
   send(): void {
     if (FakeXHR.failTimes > 0) {
       FakeXHR.failTimes -= 1
@@ -74,7 +78,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe('withUploadRetry', () => {
@@ -188,5 +194,50 @@ describe('postToPresigned 直传重试', () => {
     expect(FakeXHR.instances.length).toBe(1)
     const message = caught instanceof Error ? caught.message : ''
     expect(message).not.toContain('upload.directNetworkFailed')
+  })
+})
+
+describe('putToPresigned 直传重试与提示', () => {
+  it('网络层失败会重试，随后成功返回 true', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        calls += 1
+        if (calls === 1) throw new TypeError('Failed to fetch')
+        return new Response(null, { status: 200 })
+      }),
+    )
+    const pending = putToPresigned('https://cdn.example.com/key', 'image/png', new Blob(['x']))
+    await vi.advanceTimersByTimeAsync(600)
+    await expect(pending).resolves.toBe(true)
+    expect(calls).toBe(2)
+  })
+
+  it('网络层失败重试耗尽后给出可操作中文提示，而不是英文 TypeError', async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const assertion = expect(
+      putToPresigned('https://cdn.example.com/key', 'image/png', new Blob(['x'])),
+    ).rejects.toThrow('upload.directNetworkFailed')
+    await vi.advanceTimersByTimeAsync(2000)
+    await assertion
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('提交后移除调用方 abort 监听，避免已完成请求残留回调', async () => {
+    const removeSpy = vi.fn()
+    const signal = {
+      aborted: false,
+      addEventListener: vi.fn(),
+      removeEventListener: removeSpy,
+    } as unknown as AbortSignal
+    const pending = uploadWithProgress('/api/upload', new Blob(['x']), { signal })
+    await pending
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function))
   })
 })

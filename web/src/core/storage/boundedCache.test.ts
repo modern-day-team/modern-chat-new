@@ -93,19 +93,49 @@ describe('boundedCache', () => {
   it('隐私模式（setItem 抛错）写入静默忽略，读取照常返回已有内容', () => {
     writeBoundedEntry(KEY, 'a', 1)
     // 直接打在 localStorage 实例上：happy-dom 的实现不走 Storage.prototype
-    vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+    const setItemSpy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError')
     })
-    expect(() => writeBoundedEntry(KEY, 'b', 2)).not.toThrow()
-    expect(() => removeBoundedEntry(KEY, 'a')).not.toThrow()
+    try {
+      expect(() => writeBoundedEntry(KEY, 'b', 2)).not.toThrow()
+      expect(() => removeBoundedEntry(KEY, 'a')).not.toThrow()
+    } finally {
+      setItemSpy.mockRestore()
+    }
     expect(readBoundedEntry(KEY, 'a', pass)).toBe(1)
   })
 
   it('getItem 抛错时按未命中处理', () => {
-    vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
+    const getItemSpy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError')
     })
-    expect(readBoundedMap(KEY)).toEqual({})
+    try {
+      expect(readBoundedMap(KEY)).toEqual({})
+      expect(readBoundedEntry(KEY, 'a', pass)).toBeNull()
+    } finally {
+      getItemSpy.mockRestore()
+    }
+  })
+
+  it('外部直接改写 localStorage 后，读取与后续写入都能感知最新存储', () => {
+    writeBoundedEntry(KEY, 'a', 1)
+    expect(readBoundedEntry(KEY, 'a', pass)).toBe(1)
+
+    // 模拟其它标签页写入：内存镜像必须按原始串失效，不能返回旧值
+    localStorage.setItem(KEY, JSON.stringify({ b: 2 }))
     expect(readBoundedEntry(KEY, 'a', pass)).toBeNull()
+    expect(readBoundedEntry(KEY, 'b', pass)).toBe(2)
+
+    // 写入基于最新存储合并，外部条目不能丢
+    writeBoundedEntry(KEY, 'c', 3)
+    expect(readBoundedMap<number>(KEY)).toEqual({ b: 2, c: 3 })
+  })
+
+  it('readBoundedMap 返回浅拷贝，调用方修改不影响缓存', () => {
+    writeBoundedEntry(KEY, 'a', 1)
+    const map = readBoundedMap<number>(KEY)
+    map['a'] = 99
+    delete map['a']
+    expect(readBoundedEntry(KEY, 'a', pass)).toBe(1)
   })
 })

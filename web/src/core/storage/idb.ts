@@ -40,7 +40,11 @@ export function createIdbOpener(opts: IdbOpenOptions): IdbOpener {
       settle = resolve
     })
 
-    const fail = (): void => settle(null)
+    let failed = false
+    const fail = (): void => {
+      failed = true
+      settle(null)
+    }
 
     if (typeof indexedDB === 'undefined') {
       fail()
@@ -64,6 +68,16 @@ export function createIdbOpener(opts: IdbOpenOptions): IdbOpener {
     }
     request.onsuccess = () => {
       const db = request.result
+      // 已因 onblocked/onerror 降级为 null 后才迟到的成功回调：调用方拿不到这个
+      // 连接，立即关闭避免泄漏（旧实现会留下一个没人持有的打开连接）
+      if (failed) {
+        try {
+          db.close()
+        } catch {
+          /* 已关闭 / 不可关闭：忽略 */
+        }
+        return
+      }
       db.onversionchange = () => {
         db.close()
         if (pending === current) pending = null
