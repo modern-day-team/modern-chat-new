@@ -5,6 +5,8 @@ import { generateConversationKey, wrapConversationKey, unwrapConversationKey } f
 import {
   encryptContent,
   decryptContent,
+  decryptParsed,
+  parseEnvelope,
   isEncrypted,
   envelopeKeyId,
   ENC_PREFIX,
@@ -126,6 +128,21 @@ describe('message envelope', () => {
   it('非信封内容被 isEncrypted 拒绝', () => {
     expect(isEncrypted('普通明文')).toBe(false)
     expect(isEncrypted(123)).toBe(false)
+  })
+
+  it('parseEnvelope 切出 nonce / 密文视图，decryptParsed 复用同一解析结果轮试候选密钥', async () => {
+    const wrongKey = generateConversationKey()
+    const rightKey = generateConversationKey()
+    const enc = await encryptContent('reuse parsed envelope', rightKey, 7, 'edit', 5)
+    const parsed = parseEnvelope(enc)
+    expect(parsed.version).toBe(2)
+    expect(parsed.keyId).toBe(5)
+    await expect(decryptParsed(parsed, wrongKey, 7, 'edit')).rejects.toThrow()
+    await expect(decryptParsed(parsed, rightKey, 7, 'edit')).resolves.toBe('reuse parsed envelope')
+    // 长密文下 envelopeKeyId 只读头部，结果与完整解码一致
+    const large = await encryptContent('a'.repeat(50_000), rightKey, 7, 'msg', 9)
+    expect(envelopeKeyId(large)).toBe(9)
+    expect(parseEnvelope(large).keyId).toBe(9)
   })
 
   it('同一会话密钥重复加解密复用已导入的 CryptoKey', async () => {

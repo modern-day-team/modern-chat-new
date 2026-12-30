@@ -39,7 +39,7 @@ web/src/
 │   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
 │   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ tracked（主流程）
 │   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
-│   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手统计
+│   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手超时/online 快速恢复/握手统计
 │   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
 │   │   └── safeRedirect.ts # 站内跳转白名单
 │   ├── codec/bytes.ts      # base64url / UTF-8 / 字节拼接（零依赖，E2EE 与上传共用）
@@ -206,10 +206,13 @@ components/declarative    插件声明式 UI 渲染器（内核）
 `stores/ws.ts` 负责业务状态与帧分发。
 
 - **心跳**：客户端 25s 一次 ping，8s 内未收到 pong 判定僵死并强制断开；页面从后台回到前台时
-  立即补一帧 ping 并重置超时（后台标签页定时器被浏览器节流，否则会把活连接误判成僵死）；
-  `visibilitychange` 监听随连接生命周期挂载 / 摘除，不随重建通道累积
+  立即补一帧 ping 并重置超时（后台标签页定时器被浏览器节流，否则会把活连接误判成僵死）
+- **握手超时**：`CONNECTING` 超过 10s 主动关闭并进入重连（代理静默丢包时不会永久卡在连接中）
 - **重连**：指数退避（1s 起，上限 30s）+ full jitter（在 `[0, delay]` 内随机取等待，避免发布重启 /
   网络恢复时客户端同时重连形成惊群）；`closedByUser` 区分"主动断开"（登出）与"意外断开"
+- **快速恢复**：`online` 事件与回到前台时，连接已断开就**立即重连**（跳过退避计时器剩余等待），
+  连接还在就补一帧 ping 探活。`visibilitychange` / `online` 监听在 `connect()` 挂载、主动
+  `disconnect()` 摘除——自动重连周期内保持挂载，否则网络恢复事件收不到
 - **重连后必须补数据**：断线期间服务端不会补发帧，因此 `onopen` 时若非首次连接会调用 `conversations.resync()` → 重拉会话列表 + 当前会话最新消息（按 `clientMsgId` 与本地合并去重）
 - **断开即清空在线集合**：否则会一直显示过期的"在线"绿点
 - **发送失败可见**：`ws.send()` 在连接未就绪时返回 `false`，`conversations.sendText()` 立刻把乐观消息标记为 `failed`，用户可点重发（而不是永远停在"发送中"）
@@ -276,6 +279,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 断线补拉 | 仍按游标串行取最多 10 页，但先收集、最后只 `mergeServerPage` 一次，避免每页排序、索引重建和 Vue 更新 | 10 页 / 1000 条、300 轮合并基准 **1207.6 → 184.3 ms（-84.7%）**；顺序、去重、`hasMore`、裁剪语义不变 |
 | 图片 | 头像加 `loading="lazy" + decoding="async"`（100 个会话原本同时发 100 个请求）；消息图片**不能** lazy（与 DynamicScroller 测量冲突，见 §8.2） | 已处理 |
 | 本地缓存 | 语音时长 / 波形等派生小数据共用 `core/storage/boundedCache`：按 `storageKey` 缓存已解析 map，读取只比对 localStorage 原始串（其它标签页写入自动失效），写入在浅拷贝上修改；`idb.ts` 打开失败不缓存失败结果 | 同一条语音重复读不再 parse 整张最多 200 条的 JSON；`setItem` 失败不污染内存镜像 |
+| E2EE 解密 | 密文信封经 `parseEnvelope` 只 base64url 解码一次（keyId 读取与候选密钥轮试复用同一份 nonce / 密文视图，`envelopeKeyId` 仅解码首 8 字符）；候选密钥列表按 `(convId, keyId)` 缓存并在密钥变更时失效；取钥在 16 路解密并发槽位外完成，旧 CK 回退已挂载时不重复 ECDH | 长密文不再为 4 字节 keyId 解码整条正文；首次打开大量密文会话时取钥不占满槽位阻塞实时消息 |
 | 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive`；`WsChannel` 的 `visibilitychange` 随连接挂载 / 摘除 | 已处理 |
 | 动画 | 只改 `transform` / `opacity`（网格动效用 `background-position`），不触发重排 | 统一在 `main.css` 关键帧 |
 | 无障碍 | `prefers-reduced-motion: reduce` 时停掉所有装饰动画 | 认证页背景、消息入场、滑块回弹等均已处理 |

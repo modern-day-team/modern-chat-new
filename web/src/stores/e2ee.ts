@@ -7,10 +7,11 @@ import { computed, ref } from 'vue'
 import { bytesToBase64Url, base64UrlToBytes } from '@/core/codec/bytes'
 import {
   clearCryptoKeyCache,
-  decryptContent,
+  decryptParsed,
   encryptContent,
-  envelopeKeyId,
   isEncrypted,
+  parseEnvelope,
+  type ParsedEnvelope,
 } from '@/optional/e2ee/message'
 import { e2eeApi, convApi } from '@/core/network/endpoints'
 import { useAuthStore } from './auth'
@@ -169,6 +170,13 @@ export const useE2EEStore = defineStore('e2ee', () => {
   // 每会话密钥版本：rememberKey/forgetKey 时递增，用于丢弃在途的旧 CK 回退挂载，
   // 避免登出/开关变化后旧 CK 被写回缓存。
   const keyVersions = new Map<number, number>()
+  // 解密候选密钥列表缓存：convId -> (enc2 keyId | null -> 候选 CK 字节)。
+  // 同一会话 30-100 条密文逐条解密时不再重复排序 keyRing、构造去重 Set；
+  // 任何密钥变更（rememberKeyVersion / forgetKey / 旧 CK 回退挂载）都会清掉该会话缓存。
+  const candidateCache = new Map<number, Map<number | null, Uint8Array[]>>()
+  function clearCandidateCache(convId: number): void {
+    candidateCache.delete(convId)
+  }
   function bumpKeyVersion(convId: number): void {
     keyVersions.set(convId, (keyVersions.get(convId) ?? 0) + 1)
   }
@@ -179,6 +187,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
       convKeyRing.set(convId, ring)
     }
     ring.set(keyId, bytes)
+    clearCandidateCache(convId)
   }
   function rememberKey(convId: number, b64: string, keyId = 1): void {
     bumpKeyVersion(convId)
@@ -209,11 +218,14 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convKeyIds.delete(convId)
     convKeyRing.delete(convId)
     convLegacyKeys.delete(convId)
+    clearCandidateCache(convId)
   }
 
   /** 尝试用身份私钥解开旧版 wrappedKey，作为历史密文解密回退（不用于新消息加密）。 */
   async function attachLegacyKey(convId: number, info: ConvKeyInfo, epoch: number): Promise<void> {
     if (!info.found || !info.fromPublicKey || !info.wrappedKey || !identity.value) return
+    // 该会话已挂载旧 CK（TTL 内重复 refreshEnabled 不重复做 X25519 ECDH）
+    if (convLegacyKeys.has(convId)) return
     const version = keyVersions.get(convId) ?? 0
     try {
       const myPriv = base64UrlToBytes(identity.value)
@@ -224,6 +236,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
       const b64 = bytesToBase64Url(ck)
       if (info.key && b64 === info.key) return
       convLegacyKeys.set(convId, ck)
+      clearCandidateCache(convId)
     } catch {
       // 旧封装损坏/身份不匹配：忽略回退，不影响托管密钥使用
     }
@@ -610,10 +623,9 @@ export const useE2EEStore = defineStore('e2ee', () => {
   /** 准备解密候选密钥列表（当前版本、enc2 指定 keyId、历史版本与旧包装回退）。 */
   async function prepareDecryptKeys(
     convId: number,
-    envelope: string,
+    wanted: number | null,
     epoch: number,
   ): Promise<Uint8Array[]> {
-    const wanted = envelopeKeyId(envelope)
     const ringHas = (id: number | null) => id === null || !!convKeyRing.get(convId)?.get(id)
     if (!convKeys.value[convId]) {
       try {
@@ -632,6 +644,8 @@ export const useE2EEStore = defineStore('e2ee', () => {
         // ignore
       }
     }
+    const cached = candidateCache.get(convId)?.get(wanted)
+    if (cached) return cached
     const list: Uint8Array[] = []
     const seen = new Set<Uint8Array>()
     const push = (bytes?: Uint8Array | null) => {
@@ -648,6 +662,12 @@ export const useE2EEStore = defineStore('e2ee', () => {
       for (const id of ids) push(ring.get(id))
     }
     push(convLegacyKeys.get(convId))
+    let lists = candidateCache.get(convId)
+    if (!lists) {
+      lists = new Map()
+      candidateCache.set(convId, lists)
+    }
+    lists.set(wanted, list)
     return list
   }
 
@@ -659,6 +679,13 @@ export const useE2EEStore = defineStore('e2ee', () => {
     options?: { signal?: AbortSignal; priority?: DecryptPriority },
   ): Promise<string | null> {
     if (!isEncrypted(content)) return null
+    // 信封只解码一次：keyId 选择与后续候选密钥轮试复用同一份 nonce / 密文视图
+    let parsed: ParsedEnvelope
+    try {
+      parsed = parseEnvelope(content)
+    } catch {
+      return null
+    }
     const priority: DecryptPriority = options?.priority ?? 'realtime'
     // 取钥 / 账号解锁可能比消息到达晚几毫秒：短退避重试，
     // 避免首次失败就把「无法解密」闪到消息上。
@@ -668,6 +695,22 @@ export const useE2EEStore = defineStore('e2ee', () => {
     const stopped = () => epoch !== runtimeEpoch || !!external?.aborted
     for (let attempt = 0; attempt <= DECRYPT_RETRY_DELAYS.length; attempt += 1) {
       if (stopped()) return null
+      // 取钥在槽位外完成：密钥未就绪时并发消息共用同一个取钥 flight，
+      // 不会占满 16 个解密槽位把实时消息堵在队列里。
+      let candidates: Uint8Array[] = []
+      try {
+        candidates = await prepareDecryptKeys(convId, parsed.keyId, epoch)
+      } catch {
+        candidates = []
+      }
+      if (stopped()) return null
+      if (!candidates.length) {
+        const retryDelay = DECRYPT_RETRY_DELAYS[attempt]
+        if (retryDelay !== undefined) {
+          await waitForDecryptRetry(retryDelay, epoch, external)
+        }
+        continue
+      }
       const releaseResult = await takeDecryptSlot(runtimeSignal, external, priority)
       if (releaseResult === 'busy') {
         await waitForDecryptRetry(50, epoch, external)
@@ -682,32 +725,18 @@ export const useE2EEStore = defineStore('e2ee', () => {
         return null
       }
       try {
-        // 获取候选密钥：enc2 按 keyId 取对应版本，enc1/托管当前版本、历史版本与旧包装 CK 依次回退。
-        let candidates: Uint8Array[] = []
-        try {
-          candidates = await prepareDecryptKeys(convId, content, epoch)
-        } catch {
-          candidates = []
-        }
-        if (stopped()) return null
-        if (candidates.length) {
-          for (const ck of candidates) {
-            try {
-              const plain = await decryptContent(content, ck, convId, purpose)
-              return stopped() ? null : plain
-            } catch {
-              // 尝试下一个候选密钥
-            }
+        for (const ck of candidates) {
+          try {
+            const plain = await decryptParsed(parsed, ck, convId, purpose)
+            return stopped() ? null : plain
+          } catch {
+            // 尝试下一个候选密钥
           }
-          // 所有候选密钥都解不开（损坏/密钥不匹配）属于确定性失败，直接落占位
-          return null
         }
+        // 所有候选密钥都解不开（损坏/密钥不匹配）属于确定性失败，直接落占位
+        return null
       } finally {
         release()
-      }
-      const retryDelay = DECRYPT_RETRY_DELAYS[attempt]
-      if (retryDelay !== undefined) {
-        await waitForDecryptRetry(retryDelay, epoch, external)
       }
     }
     return null
@@ -748,6 +777,7 @@ export const useE2EEStore = defineStore('e2ee', () => {
     convKeyRing.clear()
     convLegacyKeys.clear()
     keyVersions.clear()
+    candidateCache.clear()
     enabled.value = {}
     enabledCheckedAt.clear()
     keyFlights.clear()

@@ -69,6 +69,12 @@ This file records the important changes of ModernChat. Format follows [Keep a Ch
 
 ### Performance
 
+**Faster WS connection recovery and E2EE decrypt hot path**: recovering from offline / background no longer waits out backoff, and ciphertext messages stop re-decoding and re-fetching keys
+- **Handshake timeout**: `WsChannel` adds a 10s connect timeout; a socket stuck in `CONNECTING` (proxy silently dropping packets, etc.) is closed proactively and enters reconnect instead of hanging forever
+- **Immediate recovery**: on the `online` event and when the page returns to the foreground, a disconnected channel reconnects immediately (skipping the remaining full-jitter backoff), while an open channel sends a probe ping; listeners stay attached through the reconnect cycle and are removed only on an explicit disconnect
+- **E2EE envelope decoded once**: new `parseEnvelope` / `decryptParsed` let the `enc2.` keyId lookup and candidate-key attempts share one nonce / ciphertext view; `envelopeKeyId` only decodes the first 8 base64url characters instead of the whole long ciphertext for a 4-byte keyId
+- **Key loading outside decrypt slots**: preparing candidate keys moved outside the 16-slot decrypt concurrency gate, so concurrent messages on a conversation with lots of ciphertext share one key-fetch flight and cannot fill the slots and block realtime messages; candidate lists are cached per conversation + keyId and invalidated on key changes / rotation, and an already-attached legacy CK fallback skips repeating X25519 ECDH
+
 **Frontend kernel local cache skips repeated parsing (`core/storage/boundedCache`)**: every voice duration / waveform cache read used to parse the whole JSON map (up to 200 entries)
 - **Parsed mirror keyed by raw string**: caches the parsed map per `storageKey` and only compares the raw `localStorage` string on each read (re-parses when changed, so writes/clears from other tabs invalidate automatically); writes mutate a shallow copy so a failing `setItem` cannot pollute the mirror; `readBoundedMap` returns a copy
 - Repeated reads of the same voice duration / waveform no longer re-parse the whole cache JSON, and writes skip the old full `JSON.parse` as well

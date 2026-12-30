@@ -38,7 +38,7 @@ web/src/
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token; honors caller AbortSignal
 │   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / tracked
 │   │   ├── endpoints/      # REST use-case registry split by domain: types.ts holds types, index.ts is the barrel
-│   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/handshake stats
+│   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/connect timeout/online fast recovery/handshake stats
 │   │   ├── uuid.ts         # UUID v4 (falls back to getRandomValues / Math.random outside secure contexts)
 │   │   └── safeRedirect.ts # in-site redirect whitelist
 │   ├── codec/bytes.ts      # base64url / UTF-8 / byte concat (zero dependencies)
@@ -155,8 +155,10 @@ view ──calls──▶ store ──HTTP──▶ api/*  ──▶ backend
 
 `composables/useWebSocket.ts` owns the component mount lifecycle (connect on mount / disconnect on unmount / bind uplink outlets), `WsChannel` in `core/network/ws.ts` owns the transport (connect, heartbeat, reconnect, handshake-failure stats), and `stores/ws.ts` owns business state and frame dispatch.
 
-- **Heartbeat**: client ping every 25s; no pong within 8s marks the connection dead and forces a close. When the page returns to the foreground it immediately sends a ping and resets the timeout (background-tab timers are throttled and would otherwise kill a healthy connection); the `visibilitychange` listener is attached/detached with the connection instead of accumulating across recreated channels
+- **Heartbeat**: client ping every 25s; no pong within 8s marks the connection dead and forces a close. When the page returns to the foreground it immediately sends a ping and resets the timeout (background-tab timers are throttled and would otherwise kill a healthy connection)
+- **Handshake timeout**: a connection stuck in `CONNECTING` for more than 10s is closed proactively and enters reconnect (a proxy silently dropping packets can no longer leave the channel stuck forever)
 - **Reconnect**: exponential backoff (from 1s, cap 30s) + full jitter (random wait in `[0, delay]`, preventing a thundering herd when clients reconnect together after a restart or network recovery); `closedByUser` distinguishes "intentional" (logout) from "unexpected"
+- **Fast recovery**: on the `online` event and when returning to the foreground, a disconnected channel **reconnects immediately** (skipping the remaining backoff timer), while an open channel sends a probe ping. `visibilitychange` / `online` listeners are attached in `connect()` and removed on an explicit `disconnect()` — they stay attached through the automatic reconnect cycle, otherwise network-recovery events would be missed
 - **Must resync after reconnect**: the server doesn't replay frames missed while offline, so `onopen` calls `conversations.resync()` on non-first connections → re-pull the conversation list + latest messages of the open conversation (merged & deduped by `clientMsgId`)
 - **Clear the online set on disconnect**: otherwise stale "online" dots linger
 - **Failed sends must be visible**: `ws.send()` returns `false` when the connection isn't ready; `conversations.sendText()` immediately marks the optimistic message `failed` so the user can retry (never stuck at "sending")
@@ -223,6 +225,7 @@ Guards live in `router/index.ts`: on refresh, `auth.fetchMe()` runs first to lea
 | Reconnect backfill | still fetches at most 10 pages serially by cursor, but collects them first and calls `mergeServerPage` once at the end instead of sorting, rebuilding indexes and triggering Vue on every page | 10 pages / 1000 messages × 300 rounds **1207.6 → 184.3 ms (-84.7%)**; ordering, deduplication, `hasMore` and trimming semantics unchanged |
 | Images | avatars get `loading="lazy" + decoding="async"` (100 conversations used to fire 100 requests at once); message images **must not** be lazy (conflicts with DynamicScroller measurement, see §8.2) | done |
 | Local cache | Derived small data such as voice duration / waveform shares `core/storage/boundedCache`: the parsed map is cached per `storageKey`, reads only compare the raw localStorage string (writes from other tabs invalidate automatically), writes mutate a shallow copy; `idb.ts` never caches open failures | repeated reads of the same voice clip no longer parse the whole JSON map (up to 200 entries); a failing `setItem` cannot pollute the in-memory mirror |
+| E2EE decrypt | A ciphertext envelope is base64url-decoded once by `parseEnvelope` (the keyId lookup and candidate-key attempts share one nonce / ciphertext view; `envelopeKeyId` decodes only the first 8 chars); candidate key lists are cached per `(convId, keyId)` and invalidated on key changes; key loading happens outside the 16-slot decrypt concurrency gate, and an already-attached legacy CK fallback skips repeating ECDH | long ciphertexts no longer get fully decoded for a 4-byte keyId; key loading on a freshly opened ciphertext-heavy conversation cannot fill the slots and block realtime messages |
 | Global listeners | `UiPopup` / `ContextMenu` attach `scroll` / `resize` **only while open**, and `scroll` is `passive`; `WsChannel`'s `visibilitychange` listener is attached/detached with the connection | done |
 | Animation | only `transform` / `opacity` (grid effect uses `background-position`), never layout | unified in `main.css` keyframes |
 | Accessibility | `prefers-reduced-motion: reduce` stops all decorative animation | auth-page background, message entrances, slider spring, etc. covered |

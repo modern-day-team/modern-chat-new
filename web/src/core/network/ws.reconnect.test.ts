@@ -109,15 +109,56 @@ describe('WsChannel 重连 full jitter', () => {
     expect(FakeSocket.instances).toHaveLength(1)
   })
 
-  it('visibilitychange 监听随连接生命周期挂载与摘除，不随重建通道累积', () => {
-    const addSpy = vi.spyOn(document, 'addEventListener')
-    const removeSpy = vi.spyOn(document, 'removeEventListener')
+  it('visibilitychange / online 监听随通道启动与主动断开挂载摘除，不随重建通道累积', () => {
+    const addDocSpy = vi.spyOn(document, 'addEventListener')
+    const removeDocSpy = vi.spyOn(document, 'removeEventListener')
+    const addWinSpy = vi.spyOn(window, 'addEventListener')
+    const removeWinSpy = vi.spyOn(window, 'removeEventListener')
     const channel = makeChannel()
     channel.connect()
-    expect(addSpy.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true)
+    expect(addDocSpy.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true)
+    expect(addWinSpy.mock.calls.some(([type]) => type === 'online')).toBe(true)
 
     FakeSocket.instances[0]!.onopen?.()
     channel.disconnect()
-    expect(removeSpy.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true)
+    expect(removeDocSpy.mock.calls.some(([type]) => type === 'visibilitychange')).toBe(true)
+    expect(removeWinSpy.mock.calls.some(([type]) => type === 'online')).toBe(true)
+  })
+
+  it('握手超时会关闭卡在 CONNECTING 的 socket 并进入重连', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    const channel = makeChannel()
+    channel.connect()
+    const first = FakeSocket.instances[0]!
+    const closeSpy = vi.spyOn(first, 'close')
+    vi.advanceTimersByTime(9_999)
+    expect(closeSpy).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(500)
+    expect(FakeSocket.instances).toHaveLength(2)
+  })
+
+  it('网络恢复（online）时立即重连，不等退避计时器', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const channel = makeChannel()
+    channel.connect()
+    FakeSocket.instances[0]!.close()
+    vi.advanceTimersByTime(10)
+    expect(FakeSocket.instances).toHaveLength(1)
+    window.dispatchEvent(new Event('online'))
+    expect(FakeSocket.instances).toHaveLength(2)
+  })
+
+  it('回到前台且连接已断开时立即重连', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    const channel = makeChannel()
+    channel.connect()
+    FakeSocket.instances[0]!.close()
+    vi.advanceTimersByTime(10)
+    expect(FakeSocket.instances).toHaveLength(1)
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(FakeSocket.instances).toHaveLength(2)
   })
 })
