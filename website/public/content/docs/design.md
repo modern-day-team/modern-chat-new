@@ -1430,3 +1430,38 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 - **按风险分档推理**：`reasoning_effort` 成为 job 级路径列表驱动的选择——命中 `GATEKEEPER_DEEP_REVIEW_PATHS` 或补充安全路径（`.github/**`、`agentd/**`、`web/src/optional/**`、`.gatekeeper.yml`、`docs/collaboration/代码审查技能.md`）走完整推理（`low` + 第二遍专项审查）；其余 PR（UI 组件 / 官网 / 文档 / 开发脚本等）关闭思考（`none`）只跑一遍主审查。快速档未产出有效 verdict 时不消耗重试配额、立即回退 `low` 重跑；确定性安全 / 依赖扫描与 critical 3 票校验不变。
 - **Gatekeeper 安装与合并**：私有 PyPI 的 wheelhouse 由默认分支的 `cache-warm.yml`（每周一 + 手动 dispatch）预热到 actions/cache，PR 审查恢复后 `--no-index --find-links` 本地安装（每次约 26s→4s）；`Auto Merge` job 去掉 `needs: review` 与审查并行，PR 事件到来即开启原生 auto-merge（是否合并仍由规则集必过检查决定），最后一个必过检查结束后约 3~4 秒即 Squash 合并。
 - **详见**：`docs/ops/运维手册.md` §9。
+
+### 14.12 前端内核健壮性与本地缓存（2026-12-30）
+
+阶段一/二把前端内核（`web/src/core`）的结构与分层立住；本轮处理内核在边界输入上的正确性与重复开销——零契约 / 迁移变更，可用 `git revert` 单独回滚。
+
+**1. 调用方取消语义（`core/network/http.ts`）**
+
+- **问题**：`request()` 的 `fetch` catch 分支把 `AbortError` 一律翻译成「请求超时」（`ApiError(0, ...)`），调用方传入 `AbortSignal` 主动取消（如视频元数据探测超时、切组件放弃请求）时拿不到 `AbortError`，按 abort 区分「放弃」与「失败重试」的判断失效；`rawFetch()` 则直接 `{ ...init, headers, signal: ctrl.signal }` 覆盖掉调用方 `signal`，取消完全不生效。
+- **改法**：`request()` 在 catch 里先判 `opts.signal?.aborted`，是则原样抛 `AbortError`；`rawFetch()` 读取 `init.signal`，预取消直接拒绝、进行中通过监听把取消转给内部 `AbortController`，catch 与 401 分支同样优先按 `AbortError` 透传，`finally` 移除调用方监听避免残留。
+
+**2. 上传层网络错误与监听清理（`core/network/upload/`）**
+
+- **`putToPresigned()`**：此前裸 `fetch` 且无重试，网络层失败时英文 `TypeError: Failed to fetch` 直接冒到上传卡片；改为复用 `withUploadRetry`（与 POST 直传同一套退避重试，只重试网络层错误）并把耗尽后的网络错误翻译成 `upload.directNetworkFailed` 文案，`AbortError` 原样透传。
+- **`confirmUpload()`**：`fetch` 网络失败同样翻译成 `upload.confirmFailed` 可读文案，不再把英文 `TypeError` 暴露给用户。
+- **`uploadWithProgress()`**：`settle()` 统一结算并移除 `signal` 上的 abort 监听，避免已完成 / 已取消的 XHR 在同一 `signal` 上残留回调（重试链共用 signal 时会被重复触发）。
+
+**3. IndexedDB 迟到的打开结果（`core/storage/idb.ts`）**
+
+- **问题**：`onblocked` / `onerror` 已把 Promise 结算为 `null` 后，若 `onsuccess` 仍迟到触发，旧实现会执行 `db.onversionchange = ...` 并让这个连接无人持有——调用方拿不到它，也永远不会关它。
+- **改法**：记录 `failed` 标记，迟到的 `onsuccess` 直接 `db.close()` 并返回，不注册 `onversionchange`。失败仍不缓存（下次调用重试），`onversionchange` 主动关库语义不变。
+
+**4. WS 通道生命周期（`core/network/ws.ts`）**
+
+- **`visibilitychange` 监听随连接挂载 / 摘除**：旧实现在构造函数里向 `document` 注册匿名监听且永不摘除——重建 `WsChannel`（登出再登录、测试新建实例）会不断累积旧闭包引用；改为具名 `onVisibilityChange` 字段，`connect()` 挂载、`onclose` / `disconnect()` 摘除。
+- **心跳统一 `sendPing()`**：心跳定时器与回前台补 ping 共用同一实现；pong 超时定时器捕获当次 `socket`，到期只在「仍是当前连接」时关闭它，不会误关重连后的新连接；未决超时先清再设。
+
+**5. 本地缓存去重复解析（`core/storage/boundedCache.ts`）**
+
+- **问题**：语音时长 / 波形峰值都按 URL 写进 localStorage（各最多 200 条），`readBoundedEntry()` 每次读取都调 `readBoundedMap()` 把整张 map `JSON.parse` 一遍；同一条语音重进会话、列表重渲染都会重复解析，`writeBoundedEntry()` 也先全量 parse 再序列化。
+- **改法**：按 `storageKey` 维护解析镜像 `{ raw, map }`，每次读取只 `localStorage.getItem` 比对原始串（变了——其它标签页写入 / 测试清空——就重新解析）；写入在浅拷贝上修改后 `setItem`，成功才更新镜像（`setItem` 抛错不污染内存）；`readBoundedMap()` 返回副本，调用方改结果不影响缓存。语义保持「写入即刷新顺序、超上限淘汰最早写入、损坏 / 隐私模式 / 配额不足静默降级」。
+
+**验证与回归护栏**
+
+- 新增 / 扩充用例：`http.test.ts`（进行中取消 / 预取消 / rawFetch 取消 / 监听清理）、`upload/index.test.ts`（PUT 网络失败重试成功 / 重试耗尽提示 / abort 监听清理）、`idb.test.ts`（`onblocked` 后迟到 `onsuccess` 关库）、`ws.reconnect.test.ts`（`visibilitychange` 挂载摘除）、`boundedCache.test.ts`（外部改写感知 / 副本隔离 / 隐私模式隔离）。
+- `npm test` 48 文件 459 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`、`node scripts/check-layers.mjs` 全绿；`contracts/` 指纹未变。

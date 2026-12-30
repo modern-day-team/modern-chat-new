@@ -35,17 +35,20 @@ web/src/
 ├── App.vue                 # 根组件：RouterView + 全局样式
 ├── core/                   # 【内核】同步可用、不含密码学库与浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
-│   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token
+│   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token；透传调用方 AbortSignal
 │   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
 │   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ tracked（主流程）
 │   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
-│   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连/握手统计
+│   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手统计
+│   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
 │   │   └── safeRedirect.ts # 站内跳转白名单
 │   ├── codec/bytes.ts      # base64url / UTF-8 / 字节拼接（零依赖，E2EE 与上传共用）
 │   ├── message/            # 消息信封的**判定与解析**（无密码学原语）
 │   │   ├── envelope.ts     # enc1./enc2. 前缀与 isEncrypted（渲染必须同步判断）
 │   │   └── agentEnvelope.ts# 端侧 Agent 回复信封的 JSON 编解码
-│   └── storage/idb.ts      # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
+│   └── storage/            # 本地缓存内核
+│       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
+│       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
 ├── optional/               # 【可选层】只能被动态 import，不进主包
 │   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）
 │   └── agent/              # 端侧 Agent：ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
@@ -141,11 +144,16 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），
   两者都不在主入口 chunk 的引用列表里。
 
-- **网络层统一出口**：REST 走 `core/network/http` 的 `http()`（Bearer 注入、错误归一化、401 清 token），
+- **网络层统一出口**：REST 走 `core/network/http` 的 `http()`（Bearer 注入、错误归一化、401 清 token）；
+  非 JSON 响应走同文件的 `rawFetch()`（同一套鉴权 / 超时 / 401 / 取消语义）。调用方传入的
+  `AbortSignal` 透传到底层请求：预取消不发请求、进行中取消原样抛 `AbortError`（不归一成超时 `ApiError`）。
   端点一律登记在 `core/network/endpoints` 用例清单里（typed，即业务可用例）；WS 传输
   （连接/心跳/退避重连/握手统计）在 `core/network/ws` 的 `WsChannel`，不含业务。
   业务侧的 WS 状态机（在线集合、断线横幅、kicked 下线、会话探测）在 `stores/ws.ts`，
   通过回调驱动通道——传输不 import 业务 store，依赖方向恒为 `业务 → core`。
+- **本地缓存内核**：`core/storage/idb.ts`（IndexedDB 打开器）与 `core/storage/boundedCache.ts`
+  （带上限 localStorage 缓存，语音时长 / 波形共用）只做存储原语，不含业务键名；
+  业务侧不得各自再写 open / 降级或淘汰逻辑。
 - **业务模块互不侵入**：`features/{chat,contacts,settings}` 各含 README（归属清单 + 边界规则）。
   规则：模块间只允许经由共享层（stores / core/ / components/ui / endpoints 用例）调用对方能力；
   模块间跳转用 router 与事件，不直接操作对方组件内部状态。新文件直接落 `features/<模块>/`，
@@ -193,15 +201,20 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 ## 4. 实时链路（WebSocket）
 
-`composables/useWebSocket.ts` 负责连接生命周期，`stores/ws.ts` 负责状态与帧处理。
+`composables/useWebSocket.ts` 负责组件挂载生命周期（挂载连接 / 卸载断开 / 绑定上行出口），
+`core/network/ws.ts` 的 `WsChannel` 负责传输（连接、心跳、重连、握手失败统计），
+`stores/ws.ts` 负责业务状态与帧分发。
 
-- **心跳**：客户端 25s 一次 ping，服务端 pong 超时判定掉线
-- **重连**：指数退避（1s 起，上限 30s），`closedByUser` 区分"主动断开"（登出）与"意外断开"
+- **心跳**：客户端 25s 一次 ping，8s 内未收到 pong 判定僵死并强制断开；页面从后台回到前台时
+  立即补一帧 ping 并重置超时（后台标签页定时器被浏览器节流，否则会把活连接误判成僵死）；
+  `visibilitychange` 监听随连接生命周期挂载 / 摘除，不随重建通道累积
+- **重连**：指数退避（1s 起，上限 30s）+ full jitter（在 `[0, delay]` 内随机取等待，避免发布重启 /
+  网络恢复时客户端同时重连形成惊群）；`closedByUser` 区分"主动断开"（登出）与"意外断开"
 - **重连后必须补数据**：断线期间服务端不会补发帧，因此 `onopen` 时若非首次连接会调用 `conversations.resync()` → 重拉会话列表 + 当前会话最新消息（按 `clientMsgId` 与本地合并去重）
 - **断开即清空在线集合**：否则会一直显示过期的"在线"绿点
 - **发送失败可见**：`ws.send()` 在连接未就绪时返回 `false`，`conversations.sendText()` 立刻把乐观消息标记为 `failed`，用户可点重发（而不是永远停在"发送中"）
 - **服务端全帧复核**：封禁 / `token_version` 失效会让任意上行帧（连 `ping` 也算）返回 `error` 并断开；客户端必须把 `kicked` 帧与“鉴权类断开”当作**需要重新登录**，不能只按普通断线指数退避重连，否则会陷入“重连成功→立刻被踢”的循环
-- **握手 token**：前端仍使用 `?token=`；服务端已支持缺失时回退同源 `mc_auth` cookie。迁移到 cookie 握手可避免 token 进入访问日志，但要求前端与 API 同域部署
+- **握手鉴权**：不再把 JWT 放进查询串（token 会留在代理 / 访问日志与浏览器历史里）。WS 握手依赖登录接口与带 Authorization 的请求补发的 HttpOnly `mc_auth` cookie，同源握手自动携带；服务端仍兼容 `?token=` 供外部客户端使用
 
 上行帧：`chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing` / `ping`，以及 `call.*`（通话信令）、`agent.invoke` / `agent.cancel` / `agent.approve`（详见后端规格 §3.3）。
 - **单聊送达**：收到单聊消息后自动上行 `delivered`，发送方据此展示「已送达」
@@ -262,7 +275,8 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 会话侧栏 | `lastMessageAt` / 置顶变化在 store 写入点单条重排（移除 + 二分插入），不再由侧栏 computed 全量 `sort`；每行拆成 `ConversationRow`，草稿、presence、预览与未读只在对应行更新 | 500 行更新基准 **5.17 → 0.083 ms**；500 会话、5000 次增量重排 **226.5 → 76.8 ms** |
 | 断线补拉 | 仍按游标串行取最多 10 页，但先收集、最后只 `mergeServerPage` 一次，避免每页排序、索引重建和 Vue 更新 | 10 页 / 1000 条、300 轮合并基准 **1207.6 → 184.3 ms（-84.7%）**；顺序、去重、`hasMore`、裁剪语义不变 |
 | 图片 | 头像加 `loading="lazy" + decoding="async"`（100 个会话原本同时发 100 个请求）；消息图片**不能** lazy（与 DynamicScroller 测量冲突，见 §8.2） | 已处理 |
-| 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive` | 已处理 |
+| 本地缓存 | 语音时长 / 波形等派生小数据共用 `core/storage/boundedCache`：按 `storageKey` 缓存已解析 map，读取只比对 localStorage 原始串（其它标签页写入自动失效），写入在浅拷贝上修改；`idb.ts` 打开失败不缓存失败结果 | 同一条语音重复读不再 parse 整张最多 200 条的 JSON；`setItem` 失败不污染内存镜像 |
+| 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive`；`WsChannel` 的 `visibilitychange` 随连接挂载 / 摘除 | 已处理 |
 | 动画 | 只改 `transform` / `opacity`（网格动效用 `background-position`），不触发重排 | 统一在 `main.css` 关键帧 |
 | 无障碍 | `prefers-reduced-motion: reduce` 时停掉所有装饰动画 | 认证页背景、消息入场、滑块回弹等均已处理 |
 | devtools | `vite-plugin-vue-devtools` 仅在 `mode === 'development'` 启用 | 生产包不含 |
@@ -429,14 +443,15 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 ## 10. 测试现状与建议
 
-**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 26 个 spec 文件，覆盖：
+**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 48 个 spec 文件 / 459 用例（2026-12-30），覆盖：
 
-- E2EE 密码学与端侧 Agent 信封（`core/crypto/crypto.test.ts`、`core/ondevice/envelope.test.ts`）
-- 会话排序 / 断线补拉 / 站点配置浅比较（`stores/*.test.ts`）
+- E2EE 密码学与端侧 Agent 信封（`optional/e2ee/crypto.test.ts`、`core/message/agentEnvelope.test.ts`、`optional/agent/preset.test.ts`）
+- 会话排序 / 断线补拉 / 消息合并 / 本地搜索 / 站点配置浅比较（`stores/*.test.ts`）
 - 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
 - 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
-- 网络层与重连退避 / 安全跳转（`core/network/*.test.ts`）
-- 格式化 / 下载 / 本地缓存 / 浮层与反馈控件 / 通话逻辑 / 深链解析
+- 网络层（含调用方取消语义）/ 上传重试 / 重连退避 / 安全跳转（`core/network/*.test.ts`）
+- 本地缓存（`core/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库
+- 格式化 / 下载 / 浮层与反馈控件 / 通话逻辑 / 视频与语音逻辑 / 深链解析 / i18n 键一致性
 
 **浏览器级冒烟（Playwright）**：`npm run test:e2e`，配置见 `web/playwright.config.ts`，用例在 `web/e2e/`。
 
@@ -455,7 +470,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 - **类型**：`web/src/types/proto.ts` 与 `server/internal/model/view.go` 一一对应（字段名、类型、枚举值），改一侧必须改另一侧
 - **WS 帧**：`proto.ts` 的 `ClientFrame` / `ServerFrame` 对应后端 `ws/dispatch.go` 的上下行处理；`contracts/ws-frames.json` 是两端共享的金样本，`contracts/ws-frames.schema.json` 用 JSON Schema 约束它的结构，CI 里 `npm run check:contracts` 逐帧校验（字段类型/必填/枚举/多余字段/时间格式）。注意 `read` / `typing` / `recall` / `reaction` 在两个方向形状不同，schema 用 `C_` / `S_` 前缀分开定义
-- **错误**：后端返回 `{ error, code? }`，前端 `core/network/http.ts` 归一化成 `ApiError`；中文错误在 `i18n/errors.ts` 中映射为英文。`fetch` 的网络层异常统一包装成「网络连接失败」，非 401 的失败**不会**清登录态（只有 401 才清 token 并跳登录，且带 `?redirect=` 回到原页面）
+- **错误**：后端返回 `{ error, code? }`，前端 `core/network/http.ts` 归一化成 `ApiError`；中文错误在 `i18n/errors.ts` 中映射为英文。`fetch` 的网络层异常统一包装成「网络连接失败」，非 401 的失败**不会**清登录态（只有 401 才清 token 并跳登录，且带 `?redirect=` 回到原页面）。调用方主动取消（`AbortSignal`）原样抛 `AbortError`，不归一成 `ApiError`，调用方据此区分「放弃请求」与「失败重试」
 - **客户端标识**：`core/network/http.ts` 统一在 REST 请求头与 WS 握手 query 里带 `X-Client-Platform` / `X-Client-Type` / `X-Client-Version`（Web 固定 `web` / `browser` / 包版本）；服务端据此在会话列表里区分设备。桌面 / 移动构建改为自己的标识即可，无需改后端
 - **会话管理**：`authApi.sessions()` / `authApi.revokeSession(id)` 对应 `GET` / `DELETE /api/me/sessions`；撤销当前设备时前端自行清 token 并断 WS
 - **网络出口**：所有业务请求走 `core/network/http.ts`；页面卸载时仍需发出的请求（退出登录下发过期 cookie）用 `keepalivePost()`，带 Bearer 但不设超时。插件 SDK 代理请求（`credentials:'omit'`）与消息图片 blob 下载是有意保留的裸 fetch，各自已有注释；除此之外禁止 core 外直接 `fetch`
