@@ -26,35 +26,57 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: 日志：运行上下文
+        env:
+          TRIGGER_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} actor=${GITHUB_ACTOR}"
+          echo "触发分支   : ${TRIGGER_BRANCH:-无（定时/手动兜底）} conclusion=${TRIGGER_CONCLUSION:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - name: Delete merged head branches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TRIGGER_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -uo pipefail
+          log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) | [delete-branch] $*"; }
           repo="$GITHUB_REPOSITORY"
           owner="${repo%/*}"
           trigger="${TRIGGER_BRANCH:-}"
+          deleted=0
+          skipped=0
+          log "仓库=${repo} 事件=${GITHUB_EVENT_NAME} 触发分支=${trigger:-无（定时/手动兜底）}"
 
           delete_ref() {
             branch="$1"
             # 只接受常规 git 分支名；拒绝 refs/ 前缀、.. 与非白名单字符，避免 ref 路径被改写。
             case "$branch" in
               ''|main|refs/*|*..*|*[!A-Za-z0-9._/-]*)
-                echo "skip invalid branch name: $branch"
+                log "skip invalid branch name: $branch"
+                skipped=$((skipped + 1))
                 return 0
                 ;;
             esac
             open=$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq 'length' 2>/dev/null || echo 1)
             if [ "$open" != "0" ]; then
-              echo "skip $branch: still has an open PR"
+              log "skip $branch: still has an open PR（open=${open}）"
+              skipped=$((skipped + 1))
               return 0
             fi
             ref_url="repos/${repo}/git/refs/heads/${branch}"
             if gh api -X DELETE "$ref_url" >/dev/null 2>&1; then
-              echo "deleted $branch"
+              log "deleted $branch"
+              deleted=$((deleted + 1))
             else
-              echo "skip $branch: already deleted or not found"
+              log "skip $branch: already deleted or not found"
+              skipped=$((skipped + 1))
             fi
           }
 
@@ -64,21 +86,42 @@ jobs:
             for i in $(seq 1 30); do
               merged=$(gh pr list --repo "$repo" --head "$trigger" --state merged --json number --jq 'length' 2>/dev/null || echo 0)
               if [ "$merged" != "0" ]; then
+                log "触发分支 ${trigger} 已合并（第 ${i}/30 次轮询）"
                 delete_ref "$trigger"
+                log "清理结束：已删除=${deleted} 跳过=${skipped}"
                 exit 0
               fi
+              log "触发分支 ${trigger} 尚未合并（第 ${i}/30 次轮询），10 秒后重试"
               sleep 10
             done
-            echo "branch not merged within 5 minutes: $trigger"
+            log "branch not merged within 5 minutes: $trigger"
             exit 0
           fi
 
           # 定时兜底：清理所有已合并 PR 的同仓库 head 分支。
-          gh pr list --repo "$repo" --state merged --limit 500 \
-            --json headRefName,headRepositoryOwner \
-            --jq '.[] | [.headRepositoryOwner.login, .headRefName] | @tsv' |
-          sort -u |
+          log "定时兜底：拉取已合并 PR（最多 500 条）..."
+          candidates=0
           while IFS=$'\t' read -r head_owner branch; do
             [ "$head_owner" = "$owner" ] || continue
+            candidates=$((candidates + 1))
+            log "候选分支 #${candidates}: ${branch}（owner=${head_owner}）"
             delete_ref "$branch"
-          done
+          done < <(gh pr list --repo "$repo" --state merged --limit 500 \
+            --json headRefName,headRepositoryOwner \
+            --jq '.[] | [.headRepositoryOwner.login, .headRefName] | @tsv' |
+            sort -u)
+          log "定时兜底结束：候选=${candidates} 已删除=${deleted} 跳过=${skipped}"
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

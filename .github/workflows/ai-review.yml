@@ -42,6 +42,24 @@ jobs:
       # 新增同步生成物时与 .gatekeeper.yml 的 ignore 两处一起维护。
       GATEKEEPER_NON_CODE_PATHS: "*.md,*.txt,*.sha256,CHANGELOG.md,docs/*,website/public/content/**,*_test.go,*.test.ts,*.spec.ts,web/e2e/**,**/__tests__/**,package-lock.json,go.sum,Cargo.lock"
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} sender=${SENDER:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : #${PR_NUMBER:-无} 作者=${PR_AUTHOR:-无} head=${PR_HEAD_SHA:-无} base=${PR_BASE_SHA:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH} name=${RUNNER_NAME:-local}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - name: 安装 Python 3.12
         # Gatekeeper 要求 Python >= 3.12，显式固定版本避免 runner 镜像升级把默认解释器换掉。
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -49,6 +67,7 @@ jobs:
           python-version: "3.12"
 
       - name: 恢复 Gatekeeper wheel 缓存
+        id: wheels
         uses: actions/cache@v4
         with:
           path: ~/.cache/gatekeeper-wheels
@@ -58,14 +77,28 @@ jobs:
         # 独立成步：重试只重跑审查本身，不重复装依赖（pip 装在审查步里会被重试 N 次）。
         # 优先用 push main 预热好的本地 wheelhouse（约 4 秒）离线安装；缓存缺失时才联网下载，
         # 避免每次都逐包等私有 PyPI 索引 ~26 秒。
+        env:
+          CACHE_HIT: ${{ steps.wheels.outputs.cache-hit }}
         run: |
+          set -euo pipefail
+          echo "========== 安装 Gatekeeper =========="
+          echo "缓存命中   : ${CACHE_HIT:-false}"
           wheels="$HOME/.cache/gatekeeper-wheels"
           if [ ! -f "$wheels/gatekeeper-0.9.4-py3-none-any.whl" ]; then
+            echo "wheelhouse 缺少 gatekeeper-0.9.4，联网从 CNB 私有 PyPI 索引下载（约 26 秒）"
             mkdir -p "$wheels"
             pip download -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple \
               --dest "$wheels" gatekeeper==0.9.4
+          else
+            echo "wheelhouse 已存在 gatekeeper-0.9.4，离线安装（约 4 秒）"
           fi
+          echo "wheel 数量 : $(ls -1 "$wheels"/*.whl 2>/dev/null | wc -l | tr -d ' ')"
+          t0=$(date +%s)
           pip install --no-index --find-links "$wheels" gatekeeper==0.9.4
+          echo "安装耗时   : $(( $(date +%s) - t0 ))s"
+          echo "Python     : $(python --version 2>&1)"
+          pip show gatekeeper | sed -n '1,2p'
+          echo "====================================="
 
       - name: 判断是否启用增量审查
         id: incremental
@@ -82,22 +115,38 @@ jobs:
           # 上次有 critical / 执行异常 / 被取消 / 尚无记录时一律全量重审，
           # 避免未修复的阻断项被「只审新提交」绕过；force-push 导致 compare 失败时
           # Gatekeeper 自身会回退全量并记降级。
-          prev="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate \
-            --jq '.[] | select(.body | contains("<!-- gatekeeper:review -->") and contains("## Gatekeeper AI 审查")) | .body' 2>/dev/null \
+          echo "========== 增量审查判定 =========="
+          echo "PR         : #${PR_NUMBER}"
+          echo "当前 head  : ${HEAD_SHA}"
+          comments="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.body | contains("<!-- gatekeeper:review -->") and contains("## Gatekeeper AI 审查")) | .body' 2>/dev/null || true)"
+          comment_count="$(printf '%s\n' "${comments:-}" | grep -c . || true)"
+          echo "结构化审查评论条数: ${comment_count}"
+          prev="$(printf '%s\n' "${comments:-}" \
             | grep -oE '审查对象：`[0-9a-fA-F]{7,40}`' | tail -1 | grep -oE '[0-9a-fA-F]{7,40}' || true)"
+          echo "上次审查 head（基线）: ${prev:-无}"
           enabled=false
           if [ -n "$prev" ] && [ "$prev" != "$HEAD_SHA" ]; then
+            echo "head 已变化（${prev} → ${HEAD_SHA}），检查基线 commit 的 Gatekeeper 检查结论"
             conclusions="$(gh api "repos/${REPO}/commits/${prev}/check-runs?per_page=100" --paginate \
               --jq '.check_runs[] | select((.name | ascii_downcase) == "gatekeeper") | .conclusion' 2>/dev/null || true)"
+            echo "基线 check 结论: $(printf '%s' "${conclusions:-无}" | tr '\n' ',' | sed 's/,$//')"
             if [ -n "$conclusions" ] && [ -z "$(printf '%s\n' "$conclusions" | grep -v '^success$' || true)" ]; then
               enabled=true
+              echo "基线检查全部 success → 启用增量审查（只审 ${prev}..${HEAD_SHA}）"
+            else
+              echo "基线检查存在非 success 结论 → 全量审查（避免绕过未修复的阻断项）"
             fi
-            echo "上次结构化审查基线 ${prev}（Gatekeeper 检查结论：$(printf '%s' "$conclusions" | tr '\n' ',' | sed 's/,$//')）"
           else
-            echo "无可用上次通过基线（prev=${prev:-无}，head=${HEAD_SHA}），走全量审查"
+            if [ -z "$prev" ]; then
+              echo "无上次审查记录 → 全量审查"
+            else
+              echo "head 未变化（${HEAD_SHA}）→ 全量审查"
+            fi
           fi
           echo "增量审查：${enabled}"
           echo "enabled=${enabled}" >> "$GITHUB_OUTPUT"
+          echo "=================================="
 
       - name: 判断推理档位
         id: effort
@@ -113,13 +162,18 @@ jobs:
           # reasoning_effort=low 与第二遍专项审查不变。
           # 先剔除纯文档 / 镜像 / 测试 / 锁文件，只看实际生产代码改动，避免「后端 PR 只补
           # 测试或 changelog」也付完整推理 + 双遍成本。取不到文件列表时按高风险处理（fail-safe）。
+          echo "========== 推理档位判定 =========="
           files="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" --paginate \
             --jq '.[].filename' 2>/dev/null || true)"
+          file_count="$(printf '%s\n' "${files:-}" | grep -c . || true)"
+          echo "改动文件数 : ${file_count}"
           high=false
           deep=false
+          matched=""
           if [ -z "$files" ]; then
             high=true
             deep=true
+            matched="取不到改动文件列表（fail-safe 按高风险处理）"
           else
             # ** 折成 bash case 的 *（case 的 * 本就跨 /），与 deep review 路径共用同一份列表
             to_case_glob() { printf '%s' "$1" | sed 's/\*\*/*/g'; }
@@ -145,11 +199,15 @@ jobs:
               done
               for g in "${extra_globs[@]}"; do
                 # shellcheck disable=SC2254
-                case "$file" in $g) high=true; break ;; esac
+                case "$file" in $g) high=true; matched="${file} 命中 ${g}"; break ;; esac
               done
               [ "$deep" = "true" ] && break
             done <<< "$files"
+            if [ "$high" = "false" ]; then
+              matched="未命中任何高风险路径"
+            fi
           fi
+          echo "判定依据   : ${matched}"
           if [ "$high" = "true" ]; then
             echo "推理档位：完整（reasoning_effort=low，timeout=180s），第二遍专项审查：${deep}"
             echo 'extra={"reasoning_effort":"low","timeout":180}' >> "$GITHUB_OUTPUT"
@@ -160,6 +218,7 @@ jobs:
             echo 'fast=true' >> "$GITHUB_OUTPUT"
           fi
           if [ "$deep" = "true" ]; then echo 'deep=1' >> "$GITHUB_OUTPUT"; else echo 'deep=0' >> "$GITHUB_OUTPUT"; fi
+          echo "=================================="
 
       # 上游模型网关（token.sensenova.cn）偶发连不上，0.9.x 又是单线路、单 key，
       # 一次 TCP ConnectTimeout 就把整条门禁刷红（2026-12 多次复现：PR #230 一次失败即
@@ -176,6 +235,24 @@ jobs:
         run: |
           set -uo pipefail
 
+          echo "========== Gatekeeper 审查配置 =========="
+          echo "LLM base_url : ${GATEKEEPER_LLM_BASE_URL}"
+          echo "LLM model    : ${GATEKEEPER_LLM_MODEL}"
+          if [ -n "${GATEKEEPER_LLM_API_KEY:-}" ]; then
+            echo "API key      : 已配置（不打印）"
+          else
+            echo "API key      : 缺失"
+          fi
+          echo "LLM extra    : ${GATEKEEPER_LLM_EXTRA:-无}"
+          echo "快速档       : ${GATEKEEPER_FAST_MODE:-false}"
+          echo "增量审查     : ${GATEKEEPER_INCREMENTAL:-false}"
+          echo "深度审查     : ${GATEKEEPER_DEEP_REVIEW:-0}"
+          echo "critical 票数: ${GATEKEEPER_VERIFY_PASSES}"
+          echo "文件上下文   : ${GATEKEEPER_FILE_CONTEXT}"
+          echo "规则文件     : ${GATEKEEPER_RULE_FILES}"
+          echo "仓库 / PR    : ${GATEKEEPER_REPO} #${GATEKEEPER_PR_NUMBER}"
+          echo "=========================================="
+
           # %{http_code} 在连不上时输出 000；401/404 都说明 TCP+TLS 通，算可达。
           # 5 次 × 10s 超时 + 4 × 15s 退避最坏空等 110s；缩为 3 × 5s + 2 × 5s（最坏 25s），
           # 正常路径仍只发 1 次探测，不增加模型调用。
@@ -189,11 +266,11 @@ jobs:
             code="$(gateway_code)"
             case "$code" in
               000|'')
-                echo "::warning::模型网关预检失败（第 ${probe} 次连不上 ${GATEKEEPER_LLM_BASE_URL}）"
+                echo "::warning::模型网关预检失败（第 ${probe}/3 次连不上 ${GATEKEEPER_LLM_BASE_URL}）"
                 [ "$probe" -lt 3 ] && { echo "5 秒后重试"; sleep 5; }
                 ;;
               *)
-                echo "模型网关可达（HTTP ${code}，未认证时 401 同样算可达）"
+                echo "模型网关可达（第 ${probe}/3 次探测，HTTP ${code}，未认证时 401 同样算可达）"
                 break
                 ;;
             esac
@@ -210,11 +287,18 @@ jobs:
           while :; do
             log="$(mktemp)"
             status=0
+            t0=$(date +%s)
+            echo "---------- 第 ${attempt}/${attempts} 次 Gatekeeper 审查开始（$(date -u +%Y-%m-%dT%H:%M:%SZ)）----------"
             gatekeeper review --ci --fail-closed --json >"$log" 2>&1 || status=$?
+            echo "---------- Gatekeeper 输出（exit=${status}，耗时=$(( $(date +%s) - t0 ))s）----------"
             cat "$log"
+            echo "------------------------------------------------------------"
 
             # 0 = 审查完成且无 critical
-            [ "$status" -eq 0 ] && exit 0
+            if [ "$status" -eq 0 ]; then
+              echo "审查完成且无 critical（exit 0），结束"
+              exit 0
+            fi
 
             # 有真实结论（critical / policy 阻断，或带非致命降级备注但已产出结构化 verdict）就按结论处理，不再重试
             verdict="$(grep -oE '"verdict"[[:space:]]*:[[:space:]]*"[^"]*"' "$log" | tail -1 | sed -E 's/.*"([^"]*)"$/\1/')"
@@ -276,6 +360,36 @@ jobs:
           GATEKEEPER_PR_NUMBER: ${{ github.event.pull_request.number }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GATEKEEPER_RULE_FILES: docs/collaboration/代码审查技能.md
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          INCREMENTAL: ${{ steps.incremental.outputs.enabled }}
+          FAST_MODE: ${{ steps.effort.outputs.fast }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"
+          if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "::group::结果汇总"
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 增量=${INCREMENTAL:-未知} 快速档=${FAST_MODE:-未知} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then
+            echo "失败提示：向上查找第一个失败步骤的输出；Gatekeeper 失败时优先看 verdict 与退出码，-> 见 review step 输出"
+          fi
+          echo "::endgroup::"
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 状态 | ${JOB_STATUS} |"
+            echo "| 耗时 | ${elapsed} |"
+            echo "| 增量审查 | ${INCREMENTAL:-未知} |"
+            echo "| 快速档 | ${FAST_MODE:-未知} |"
+            echo "| 事件 | ${GITHUB_EVENT_NAME} |"
+            echo "| 提交 | ${GITHUB_SHA} |"
+            echo "| 参考 | ${GITHUB_REF} |"
+            echo "| 运行 | [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
   auto-merge:
     name: Auto Merge
@@ -292,6 +406,22 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: 日志：运行上下文
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : #${PR_NUMBER:-无} 作者=${PR_AUTHOR:-无} head=${PR_HEAD_SHA:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - name: 开启自动合并
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -300,7 +430,7 @@ jobs:
           set -uo pipefail
           repo="$GITHUB_REPOSITORY"
           pr="$PR_NUMBER"
-          log() { echo "[auto-merge] $*"; }
+          log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) | [auto-merge] $*"; }
 
           # push 之后 GitHub 会异步计算可合并性，这段时间 mergeable=UNKNOWN；
           # 此时直接调用 merge 会返回 GraphQL 错误 "Pull Request is not mergeable"。
@@ -313,6 +443,7 @@ jobs:
           }
           pr_state() { echo "$(pr_info)" | cut -d' ' -f1; }
 
+          log "仓库=${repo} PR=#${pr} 初始状态=$(pr_info)"
           if [ "$(pr_state)" = "MERGED" ]; then
             log "PR 已合并，跳过"
             exit 0
@@ -321,6 +452,7 @@ jobs:
           # 1) 先等可合并性算完（最多 60 秒）
           for i in $(seq 1 12); do
             info=$(pr_info)
+            log "可合并性检查（第 ${i}/12 次）：state/mergeable/mergeStateStatus=${info}"
             [ "$(echo "$info" | cut -d' ' -f1)" = "MERGED" ] && break
             [ "$(echo "$info" | cut -d' ' -f2)" != "UNKNOWN" ] && break
             log "可合并性计算中（第 ${i} 次），5 秒后重试"
@@ -346,3 +478,30 @@ jobs:
           [ "$(pr_state)" = "MERGED" ] && exit 0
           echo "::error::未能开启自动合并，请检查仓库 auto-merge 与规则集设置"
           exit 1
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"
+          if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "::group::结果汇总"
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} PR=#${PR_NUMBER:-无} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then
+            echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"
+          fi
+          echo "::endgroup::"
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 状态 | ${JOB_STATUS} |"
+            echo "| 耗时 | ${elapsed} |"
+            echo "| PR | #${PR_NUMBER:-无} |"
+            echo "| 事件 | ${GITHUB_EVENT_NAME} |"
+            echo "| 提交 | ${GITHUB_SHA} |"
+            echo "| 运行 | [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

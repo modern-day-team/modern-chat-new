@@ -797,6 +797,18 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 - **首次接入结果（2026-12-18）**：扫出 5 个标准库漏洞（GO-2026-7037 / 7039 / 7049 / 7051 / 7052，受影响路径含 `net/http`、`mime/multipart`、`golang.org/x/net` 的 HTTP/2 实现），均在 `go 1.26.12` 与 `golang.org/x/net@v0.64.0` 修复；现已升到该版本并复扫为 `No vulnerabilities found`。
 - **注意**：`govulncheck` 依赖 `vuln.go.dev` 的在线数据库，内网或断网构建机会直接失败；这类环境应在 CI（有外网）里跑，而不是把扫描塞进离线发版脚本。
 
+### 9.5 工作流日志与排障
+
+7 个工作流（`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`）统一输出中文详细日志，口径一致：
+
+- **运行上下文**：每个 job 的第一步是「日志：运行上下文」，在 `::group::` 折叠组里打印 UTC 时间、工作流与 job、事件与 action、PR 号/作者/head、ref/sha、run id、runner OS/架构，并写入 job 起始时间戳供收尾计算耗时。
+- **判定依据**：`ci.yml` filter 打印改动文件数（最多列 100 个）、六个应用组各自的 true/false 与首个命中路径，异常退化全量时写明原因；`ai-review.yml` 打印增量审查基线/结论、推理档位命中文件与 glob、Gatekeeper 生效配置（API key 只显示是否已配置）；`merge-authorization.yml` 打印作者与白名单判定；`delete-merged-branch.yml` 打印每次轮询与每个分支的删除/跳过原因；`release.yml` 打印 tag/CHANGELOG 版本、打包耗时与「发布 GitHub Release」产物清单。
+- **关键步骤耗时**：Gatekeeper 每次尝试（含重试）、wheelhouse 安装/下载、发行包打包、工具链版本均输出耗时或版本。
+- **结果汇总**：每个 job 最后一步是「日志：结果汇总」（`if: always()`），输出状态/耗时/事件/提交/运行链接，并写入 `$GITHUB_STEP_SUMMARY`（Actions 页面顶部摘要区域）。
+- **排障入口**：失败先看 Step Summary 的状态与耗时，再展开 `::error::` / `::warning::` 注解与第一个失败步骤的输出。
+- **不打印密钥**：`SENSENOVA_API_KEY` 只显示是否已配置；`DB_DSN` 脱敏成 `user:***@...`（`server` job 的环境信息步）。
+- **改工作流后的自检**：本地可用 `bash -n` 对每个 `run:` 脚本做语法检查，并确保 `${{ }}` 只出现在 `env:` / `with:` / `if:`，不要直接插进 shell 脚本——这条既是注入面，也是 shell 语法错误来源。
+
 ## 10. Agent WASM 工具沙箱（agentd）
 
 `agentd` 是独立于主服务的工具执行进程，只承载 Agent 的 WASM 工具（当前白名单 `echo`），避免模型工具执行占用 Hub 的 CPU / 内存。主服务通过 `AGENTD_ADDR` + `AGENTD_TOKEN` 调它；未配置时 `sandbox_echo` 直接返回「agentd 未配置」，内置的 `conv_search` / `conv_send` 不受影响。

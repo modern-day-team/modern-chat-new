@@ -23,6 +23,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: 日志：运行上下文
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} action=${EVENT_ACTION:-无} actor=${GITHUB_ACTOR}"
+          echo "PR         : #${PR_NUMBER:-无} 作者=${PR_AUTHOR:-无} head=${PR_HEAD_SHA:-无} head_repo=${PR_HEAD_REPO:-无}"
+          echo "ref        : ${GITHUB_REF} sha=${GITHUB_SHA}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
       - name: 仅允许项目成员的同仓库 PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -32,26 +49,64 @@ jobs:
           DEVELOPERS: ${{ vars.DEVELOPERS }}
         run: |
           set -euo pipefail
+          log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) | [merge-auth] $*"; }
           repo="$GITHUB_REPOSITORY"
+          log "仓库=${repo} PR=#${PR_NUMBER:-?} HEAD_REPO=${HEAD_REPO:-无}"
           [ -n "${PR_NUMBER:-}" ] || { echo "::error::缺少 PR 编号"; exit 1; }
           [ -n "${DEVELOPERS:-}" ] || { echo "::error::未配置仓库变量 DEVELOPERS（逗号分隔的项目成员 GitHub 用户名）"; exit 1; }
+          log "DEVELOPERS 原始值长度=${#DEVELOPERS}"
 
           # fork / 外部仓库的 PR 一律拒绝：不进入 AI 审查，也不允许自动合并。
           if [ "${HEAD_REPO:-}" != "$repo" ]; then
+            log "判定：拒绝（HEAD_REPO=${HEAD_REPO:-无} 与仓库 ${repo} 不一致，外部 fork）"
             echo "::error::外部 fork PR 不允许自动审查或合并，仅项目成员的同仓库分支可提交"
             exit 1
           fi
 
-          author=$(gh pr view "$PR_NUMBER" --repo "$repo" --json author --jq '.author.login')
+          author=$(gh pr view "$PR_NUMBER" --repo "$repo" --json author --jq '.author.login') \
+            || { echo "::error::无法通过 gh api 获取 PR #${PR_NUMBER} 的作者"; exit 1; }
           norm_devs=$(printf '%s' "$DEVELOPERS" \
             | tr ',' '\n' \
             | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
             | tr '[:upper:]' '[:lower:]' \
             | paste -sd, -)
           author_lc=$(printf '%s' "$author" | tr '[:upper:]' '[:lower:]')
+          log "作者=${author}（规范化后 ${author_lc}）"
+          log "白名单规范化=${norm_devs}"
           if printf ',%s,' "$norm_devs" | grep -Fq ",${author_lc},"; then
+            log "判定：允许（作者 ${author} 是项目成员）"
             echo "作者 ${author} 是项目成员，允许 AI 审查并在门禁通过后自动合并"
             exit 0
           fi
+          log "判定：拒绝（作者 ${author} 不在白名单）"
           echo "::error::作者 ${author} 不在 DEVELOPERS 项目成员白名单，禁止自动审查/合并"
           exit 1
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"
+          if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "::group::结果汇总"
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} PR=#${PR_NUMBER:-无} 作者=${PR_AUTHOR:-无} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then
+            echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"
+          fi
+          echo "::endgroup::"
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "|---|---|"
+            echo "| 状态 | ${JOB_STATUS} |"
+            echo "| 耗时 | ${elapsed} |"
+            echo "| PR | #${PR_NUMBER:-无} |"
+            echo "| 作者 | ${PR_AUTHOR:-无} |"
+            echo "| 事件 | ${GITHUB_EVENT_NAME} |"
+            echo "| 提交 | ${GITHUB_SHA} |"
+            echo "| 运行 | [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
