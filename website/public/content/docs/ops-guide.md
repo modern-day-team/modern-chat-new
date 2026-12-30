@@ -105,10 +105,10 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `MAIL_SES_TEMPLATE_ID` | 空 | 否 | **验证码模板** ID（数字），变量：`code` / `minutes` / `email` / `username` / `year`。腾讯云要求模板体现具体业务、变量:文字 ≤ 1:5，不接受全变量模板；留空走 Simple 正文（需申请非模板发送权限） |
 | `MAIL_SES_RESET_TEMPLATE_ID` | 空 | 否 | **重置密码模板** ID（数字），变量：`token` / `minutes` / `email` / `username` / `year`。站点域名由模板正文写死（腾讯云要求 URL 域名确定）；留空走 Simple 正文。可复制的 HTML 模板见 [邮件模板.md](邮件模板.md) |
 | `LOG_RESET_LINK` | `false` | 否 | 旧配置兼容项：开启时未配置邮件服务也**只记录目标站点**（scheme + host），令牌与完整链接永不写入日志。排查邮件通道请用后台「发送测试邮件」，不要依赖日志取令牌 |
-| `WEB_UPDATE` | `true` | 否 | 站长后台「在线更新」开关。`false` 时 `/api/admin/update/*` 全部不可用，自动更新也一并关闭；Docker / 裸机部署自动不可用（见 §4.2） |
-| `AUTO_UPDATE` | `false` | 否 | 自动更新默认开关：发行版 + systemd 部署定时查 GitHub Release，发现新 tag 自动升级（与后台一键更新同一条链路）。**默认关闭**——发行包只有同源 `.sha256`、没有签名，托管账号被接管时同源校验挡不住替换，无人值守升级等于把仓库账号变成服务器 RCE。需要时设 `true`（作为默认值），并保证 `RELEASE_*` 为 https；站长也可在后台「在线更新」页签凭当前密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化到 `DATA_DIR/logs/update-auto`，重启后仍生效）。仅发行版部署生效，源码 / Docker / 裸机自动跳过；每次触发写 `auto_update` 审计 |
+| `WEB_UPDATE` | `true` | 否 | 站长后台「在线更新」开关。`false` 时 `/api/admin/update/*` 全部不可用，自动更新也一并关闭；Docker / 非 systemd 部署自动不可用（见 §4.2） |
+| `AUTO_UPDATE` | `false` | 否 | 自动更新默认开关：systemd 托管部署按站长选择的更新通道（稳定版 / 尝鲜版）定时查 GitHub Release，发现新版本自动升级（与后台一键更新同一条链路）。**默认关闭**——发行包只有同源 `.sha256`、没有签名，托管账号被接管时同源校验挡不住替换，无人值守升级等于把仓库账号变成服务器 RCE。需要时设 `true`（作为默认值），并保证 `RELEASE_*` 为 https；站长也可在后台「在线更新」页签凭当前密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化到 `DATA_DIR/logs/update-auto`，重启后仍生效）。通道偏好持久化到 `DATA_DIR/logs/update-channel`，自动更新跟随当前通道。仅 systemd 部署生效，Docker / 裸机自动跳过；每次触发写 `auto_update` 审计 |
 | `AUTO_UPDATE_INTERVAL` | `30` | 否 | 自动更新检查间隔（分钟），下限 5、上限 1440；低于 5 或非法值回退 30。GitHub 匿名 API 限流 60 次/小时/IP，多实例同 IP 建议配 `GITHUB_TOKEN` 或调大间隔 |
-| `RELEASE_API_URL` / `RELEASE_DL_URL` | 空 | 否 | 发行版模式：GitHub Release 最新版本 API 与下载前缀，由 `install.sh` 写入 `.env`；两值为空时安装目录有 `.git` 走源码模式，否则按 `RELEASE_REPO_GITHUB`（或默认官方仓库）派生 GitHub 地址兜底。**显式地址必须是 https**：非 https 会被拒绝并退回官方派生地址（sha256 清单与包同源，明文通道可同时篡改）；仅回环地址允许 http（本地镜像/测试） |
+| `RELEASE_API_URL` / `RELEASE_DL_URL` | 空 | 否 | 发行版更新源：GitHub Release 最新正式版 API 与下载前缀，由 `install.sh` 写入 `.env`；两值为空时按 `RELEASE_REPO_GITHUB`（或默认官方仓库）派生 GitHub 地址兜底。尝鲜版通道从同一 API 的 `/releases` 列表取预发行版（显式 API 非 `/releases/latest` 形态时列表回退仓库派生地址）。**显式地址必须是 https**：非 https 会被拒绝并退回官方派生地址（sha256 清单与包同源，明文通道可同时篡改）；仅回环地址允许 http（本地镜像/测试） |
 | 对象存储服务商 | 后台配置 | 否 | 后台「系统设置 → 对象存储」新建「服务商」下拉（AWS S3 / MinIO / OSS / COS / OBS / BOS / TOS / KS3 / UCloud / 自定义），选中后自动带出端点 / 区域模板并正确设置 path-style / 虚拟主机寻址。改完需重启才切换上传实现，保存后可点「测试连接」只读自检。详见 [对象存储服务商接入手册](storage-providers.md) |
 | `RELEASE_REPO_GITHUB` | `modern-day-team/modern-chat-new` | 否 | Release 托管仓库（`owner/repo`）：显式 URL 未配置时用它派生更新源，Release 放在 fork / 镜像仓库时配置 |
 | `GITHUB_TOKEN` | 空 | 否 | GitHub API 令牌（可选）：匿名 `api.github.com` 限流 60 次/小时/IP，配置后提升到 5000 次/小时，并支持私有仓库检查。仅随 GitHub 域更新请求发送，不落日志 |
@@ -421,30 +421,36 @@ curl -sI --http2 https://你的域名/ | grep -i alt-svc   # h3=":443"; ma=86400
 
 ### 4.2 图形化更新（站长后台 → 在线更新）
 
-站长后台新增「在线更新」页签：检查更新 → 一键更新，全程在页签内显示实时日志，进行中每 2 秒轮询状态。支持两种模式（按部署方式自动选择）：
+站长后台「在线更新」页签：选择更新通道 → 检查更新 → 一键更新，全程在页签内显示实时日志，进行中每 5 秒轮询状态。更新统一从 GitHub Release 下载预编译发行版：查询目标 Release → 下载 → sha256 校验 → 解压路径校验 → 原子替换产物 → 重启，**服务器无需 Go / Node / git**。
 
-| 模式 | 触发条件 | 行为 |
+| 更新通道 | 数据来源 | 行为 |
 |---|---|---|
-| **发行版**（install.sh 默认） | `server/.env` 里有 `RELEASE_API_URL` / `RELEASE_DL_URL`；或无 `.git` 且未配置（按 `RELEASE_REPO_GITHUB` / 默认官方仓库派生 GitHub 地址） | 查询 Release 最新 tag → 下载预编译包 → sha256 校验 → 原子替换产物 → 重启。**服务器无需 Go / Node / git** |
-| **源码**（git clone 部署） | 安装目录有 `.git` 且未显式配置 RELEASE_URL | git pull → 本地编译（需服务器装 Go / Node）→ 原子替换 → 重启 |
+| **稳定版**（`stable`，默认） | GitHub `/releases/latest` | 最新正式 Release（不包含预发行版） |
+| **尝鲜版**（`beta`） | GitHub `/releases` 列表 | 最新预发行版（Prerelease，`vX.Y.Z-pre.NNN`）与最新正式版中版本号最高者；同一主体版本下预发行版视为正式版之后的构建（`vX.Y.Z-pre.NNN` > `vX.Y.Z`） |
 
-与 `scripts/update.sh` 等价（发行版模式与图形化同源：下载新 Release 校验替换后重启；源码模式支持蓝绿热更新），边界：
+- 通道偏好由站长在后台切换并落盘到 `DATA_DIR/logs/update-channel`，手动检查、立即更新与自动更新共用；切换通道后自动更新调度立即按新通道重新评估。
+- 更新方式不再区分「二进制 / 源码」：源码在线编译、实时源码监控（旧 `update/watch`）与一键部署（旧 `update/dirs`、`update/bootstrap`）已移除；命令行走仓库源的升级仍可用仓库内 `scripts/update.sh`。
+- 发行包校验口径与此前一致：`.sha256` 清单缺失 / 异常 / 不匹配一律 fail-closed 中止更新。
+
+旧「更新方式」相关端点与偏好已下线：`PUT/DELETE /api/admin/update/watch`、`PUT /api/admin/update/dirs`、`POST /api/admin/update/bootstrap` 不再注册；更新方式端点 `PATCH /api/admin/update-settings` / `POST /api/admin/update/mode` 保留为兼容别名，入参改为 `{"channel":"stable"|"beta"}`（旧 `{"mode":"release"}` 视为 `stable`），规范端点为 `PUT /api/admin/update/channel`。检查接口改为 `GET /api/admin/update/check?channel=stable|beta`，状态响应字段 `mode` 改为 `channel`，自动更新状态 `auto.channel` 记录跟随通道，任务历史 `mode` 记录本次使用的通道。
+
+与 `scripts/update.sh`（发行版包内脚本，支持指定 tag）等价，边界：
 
 | 部署方式 | 是否可用 |
 |---|---|
 | install.sh（systemd 模板单元） | 可用 |
-| Docker Compose | 不可用（容器内无工具链与 systemd，界面会提示） |
-| 裸机 nohup | 不可用（重启依赖 systemd） |
+| Docker Compose | 不可用（容器内无 systemd，界面会提示） |
+| 裸机 nohup（无 systemd 单元） | 不可用（重启依赖 systemd） |
 
-安全边界：仅站长（`middleware.Admin`）可触发；命令与 URL 全部固定——版本号来自 Release 服务端 / `origin/main`，不接收用户输入；每次触发写操作审计（`admin_audits`，action=`web_update`）；`WEB_UPDATE=false` 环境变量可整体关闭接口。接口本质仍是"站长账号可触发代码更新"，账号泄露等同服务器可控——保管好管理员凭据，或在不信任多管理员时用 `WEB_UPDATE=false` 关闭。
+安全边界：仅站长（`middleware.Admin`）可触发；命令与 URL 全部固定——版本号来自 Release 服务端，不接收用户输入；每次触发写操作审计（`admin_audits`，action=`web_update`）；切换通道写 `web_update_channel`；`WEB_UPDATE=false` 环境变量可整体关闭接口。接口本质仍是"站长账号可触发代码更新"，账号泄露等同服务器可控——保管好管理员凭据，或在不信任多管理员时用 `WEB_UPDATE=false` 关闭。
 
-**自动更新**：发行版 + systemd 部署下**默认关闭**（`AUTO_UPDATE=false`）。需要时设 `AUTO_UPDATE=true`（默认值）或在后台「在线更新」页签凭当前登录密码开启；服务启动后每隔 `AUTO_UPDATE_INTERVAL`（默认 30 分钟，下限 5）查一次 GitHub Release，发现新 tag 自动走与后台一键更新**同一条**链路（下载 → sha256 校验 → 解压路径校验 → 原子替换 → 优雅重启），每次自动触发写一条 `auto_update` 审计（`admin_id=0`，`ip=system`）。默认关的原因：发行包只有同源 `.sha256`、没有签名，托管账号被接管或 `RELEASE_*` 被指向明文镜像时，同源校验挡不住替换；自动升级会把这种风险放大成无人值守的服务器 RCE。后台「在线更新」页签可查看开启状态、上次/下次检查时间与最近结果，并可凭当前登录密码启停（`PUT /api/admin/update/auto` / `DELETE /api/admin/update/auto`，偏好写入 `DATA_DIR/logs/update-auto`，重启后仍生效）：
+**自动更新**：systemd 托管部署下**默认关闭**（`AUTO_UPDATE=false`）。需要时设 `AUTO_UPDATE=true`（默认值）或在后台「在线更新」页签凭当前登录密码开启；服务启动后每隔 `AUTO_UPDATE_INTERVAL`（默认 30 分钟，下限 5）按当前更新通道查一次 GitHub Release，发现新版本自动走与后台一键更新**同一条**链路（下载 → sha256 校验 → 解压路径校验 → 原子替换 → 优雅重启），每次自动触发写一条 `auto_update` 审计（`admin_id=0`，`ip=system`）。默认关的原因：发行包只有同源 `.sha256`、没有签名，托管账号被接管或 `RELEASE_*` 被指向明文镜像时，同源校验挡不住替换；自动升级会把这种风险放大成无人值守的服务器 RCE。后台「在线更新」页签可查看开启状态、跟随通道、上次/下次检查时间与最近结果，并可凭当前登录密码启停（`PUT /api/admin/update/auto` / `DELETE /api/admin/update/auto`，偏好写入 `DATA_DIR/logs/update-auto`，重启后仍生效）：
 
 | 场景 | 行为 |
 |---|---|
-| 发行版 + systemd | 默认关闭；`AUTO_UPDATE=true` 或后台开启后生效 |
-| 源码部署（有 `.git`） | 不自动更新（tag 在源码模式无语义，自动 `git pull` + 本地编译风险更高）；维护者自行跑 `scripts/update.sh` |
-| Docker / 裸机 | 自动更新不可用（依赖 systemd 重启），后台显示 skipReason |
+| systemd 托管部署 | 默认关闭；`AUTO_UPDATE=true` 或后台开启后生效，跟随后台选择的更新通道（稳定版 / 尝鲜版） |
+| 裸机部署（无 systemd 单元） | 不可用（重启依赖 systemd），后台显示 skipReason |
+| Docker | 不可用（依赖 systemd 重启），后台显示 skipReason |
 | `WEB_UPDATE=false` | 图形化与自动更新一起关闭（`updater` 不装配），即使 `AUTO_UPDATE=true` 也不生效 |
 
 自动更新的默认值由 `AUTO_UPDATE` 控制，站长可在后台凭当前登录密码启停（关闭无需密码），偏好持久化覆盖环境变量默认值；这样即使账号泄露，开启外部代码自动进生产仍需重新输入当前登录密码。启动后先等一个完整间隔才首次检查，给健康检查留启动时间；检查失败不阻塞下一轮，手动更新进行中（`busy`）则跳过本轮不排队。GitHub 匿名 API 限额 60 次/小时/IP，多实例同 IP 部署建议配 `GITHUB_TOKEN` 或把间隔调到 ≥30 分钟。

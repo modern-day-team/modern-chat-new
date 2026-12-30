@@ -9,20 +9,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { adminApi } from '@/core/network/endpoints'
 import { useAppI18n } from '@/composables/useAppI18n'
-import type { AdminSettingsPayload, MailTemplateItem, StorageStats, BackupFile, AdminUpdateStatus } from '@/core/network/endpoints'
-
-defineProps<{
-  updateStatus: AdminUpdateStatus | null
-  watchAvailable: boolean
-  watchEnabled: boolean
-  watchIntervalSec: number
-  watchLastCheck: string
-  watchLocalSha: string
-  watchRemoteSha: string
-  watchResult: string
-  watchLastError: string
-  watchSkipReason: string
-}>()
+import type { AdminSettingsPayload, MailTemplateItem, StorageStats, BackupFile } from '@/core/network/endpoints'
 
 const { t, te } = useAppI18n()
 
@@ -650,8 +637,6 @@ onBeforeUnmount(() => {})
     </div>
   </section>
 
-  <!-- 供父组件在「保存设置」按钮上方插入自定义区块（如实时源码更新） -->
-  <slot name="before-save" />
   <!-- 保存 -->
   <div class="mc-settings__save">
     <UiButton theme="primary" :loading="savingSettings" :disabled="!settingsLoaded || settingsLoading" @click="saveSettings">

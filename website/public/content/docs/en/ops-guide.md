@@ -83,9 +83,9 @@ The backend reads all config from environment variables (`server/internal/config
 | `MAIL_SES_RESET_TEMPLATE_ID` | empty | no | **password reset template** ID (numeric), variables: `token` / `minutes` / `email` / `username` / `year`. The site domain is hard-coded in the template body (Tencent Cloud requires deterministic URL domains); when empty, sends plain text via `Simple`. Ready-to-copy HTML: [email-templates.md](email-templates.md) |
 | `LOG_RESET_LINK` | `false` | no | legacy config compatibility: when enabled with no mail transport, logs only the **target site** (scheme + host). Tokens and full links are never written to logs. To diagnose mail delivery use the admin console's "Send test email" instead of retrieving a token from logs |
 | `WEB_UPDATE` | `true` | no | site admin console "online update" switch. When `false`, all `/api/admin/update/*` endpoints are unavailable and automatic updates are disabled too; Docker / bare metal deployments are unavailable automatically (see §4.2) |
-| `AUTO_UPDATE` | `false` | no | default automatic update switch: on release + systemd deployments, periodically check GitHub Releases and upgrade automatically on a new tag (same path as the admin console update). **Off by default** — release packages only carry a same-origin `.sha256` with no signature, so a hijacked hosting account defeats the check and unattended upgrades turn that into server RCE. Enable with `true` (as the default) and keep `RELEASE_*` on https; the site owner can also toggle it in the admin console's Online Update tab with their current password (`PUT/DELETE /api/admin/update/auto`; the preference is persisted in `DATA_DIR/logs/update-auto` and survives restarts). Only active for release deployments; source / Docker / bare metal skip it. Every trigger writes an `auto_update` audit |
+| `AUTO_UPDATE` | `false` | no | default automatic update switch: on systemd-managed deployments, periodically check GitHub Releases on the selected update channel (Stable / Beta prerelease) and upgrade automatically on a new version (same path as the admin console update). **Off by default** — release packages only carry a same-origin `.sha256` with no signature, so a hijacked hosting account defeats the check and unattended upgrades turn that into server RCE. Enable with `true` (as the default) and keep `RELEASE_*` on https; the site owner can also toggle it in the admin console's Online Update tab with their current password (`PUT/DELETE /api/admin/update/auto`; the preference is persisted in `DATA_DIR/logs/update-auto`; the channel preference is persisted in `DATA_DIR/logs/update-channel`; both survive restarts). Only active for systemd-managed deployments; Docker / bare metal skip it. Every trigger writes an `auto_update` audit |
 | `AUTO_UPDATE_INTERVAL` | `30` | no | automatic-update check interval in minutes (min 5, max 1440; values below 5 or invalid fall back to 30). GitHub's anonymous API limit is 60/hour/IP — for multiple instances behind one IP configure `GITHUB_TOKEN` or increase the interval |
-| `RELEASE_API_URL` / `RELEASE_DL_URL` | empty | no | release mode: GitHub latest-release API and download prefix, written into `.env` by `install.sh`; when both are empty, a `.git` install directory uses source mode, otherwise the addresses are derived from `RELEASE_REPO_GITHUB` (or the default official repo) as a fallback. **Explicit addresses must be https**: non-https values are rejected and replaced by the official derived URLs (the `.sha256` and the package share one channel, so plaintext can tamper with both); loopback http is allowed for local mirrors/tests |
+| `RELEASE_API_URL` / `RELEASE_DL_URL` | empty | no | release update source: GitHub latest formal release API and download prefix, written into `.env` by `install.sh`; when both are empty, addresses are derived from `RELEASE_REPO_GITHUB` (or the default official repo). The Beta channel reads prereleases from the `/releases` list of the same API (falls back to the repo-derived URL when the explicit API is not a `/releases/latest` URL). **Explicit addresses must be https**: non-https values are rejected and replaced by the official derived URLs (the `.sha256` and the package share one channel, so plaintext can tamper with both); loopback http is allowed for local mirrors/tests |
 | `RELEASE_REPO_GITHUB` | `modern-day-team/modern-chat-new` | no | repo hosting the releases (`owner/repo`): derives the update source when the explicit URLs are unset; point it at a fork / mirror repo if needed |
 | `GITHUB_TOKEN` | empty | no | optional GitHub API token: anonymous `api.github.com` calls are limited to 60/hour/IP, a token raises it to 5000/hour and enables private-repo checks. Sent only with GitHub-host update requests, never logged |
 | `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | empty / `/app` | no | unified login (aggregated login center): enabled only when all are set; when disabled every `/api/auth/sso/*` answers 404. `SSO_APP_BASE` must match the frontend mount prefix (empty when the SPA sits at the site root). The Provider is `Modernchat-Hub` (not the SSO service): set `SSO_HUB_URL` to Hub's public URL and register `SSO_CLIENT_ID/SECRET` on Hub's dashboard (secret shown once); see the Client Integration Guide |
@@ -398,14 +398,14 @@ State is recorded in `.hotupdate` at the repo root (`BASE_PORT` / `ACTIVE_PORT`)
 
 ### 4.2 Graphical Update (Site admin console → Online update)
 
-The site admin console adds an "Online update" tab: check for updates → one-click update, with real-time logs shown in the tab throughout and status polled every 2 seconds while running. Two modes are supported (chosen automatically by deployment type):
+The site admin console adds an "Online update" tab: choose an update channel → check for updates → one-click update, with real-time logs shown in the tab throughout and status polled every 5 seconds while running. Updates always download a prebuilt release from GitHub Releases:
 
-| Mode | Trigger | Behavior |
+| Channel | Source | Behavior |
 |---|---|---|
-| **Release** (install.sh default) | `server/.env` has `RELEASE_API_URL` / `RELEASE_DL_URL`; or no `.git` and nothing configured (addresses derived from `RELEASE_REPO_GITHUB` / the default official repo) | query the latest Release tag → download the prebuilt package → sha256 verify → atomically replace artifacts → restart. **No Go / Node / git on the server** |
-| **Source** (git clone deployment) | the install directory has `.git` and no explicit RELEASE URLs | git pull → local build (Go / Node required on the server) → atomic replace → restart |
+| **Stable** (`stable`, default) | GitHub `/releases/latest` | latest formal Release (no prereleases) → download the prebuilt package → sha256 verify → atomically replace artifacts → restart. **No Go / Node / git on the server** |
+| **Beta** (`beta`) | GitHub `/releases` list | latest version among prereleases and the latest formal Release; on the same base version a prerelease (`vX.Y.Z-pre.NNN`) counts as newer than the formal release |
 
-Equivalent to `scripts/update.sh` (release mode shares the same path as the graphical update: download a new Release, verify, replace, restart; source mode supports blue-green hot updates). Boundaries:
+Equivalent to the `scripts/update.sh` inside the release package (download a new Release, verify, replace, restart). Boundaries:
 
 | Deployment | Available |
 |---|---|
@@ -419,8 +419,8 @@ Security boundaries: only the site admin (`middleware.Admin`) can trigger it; co
 
 | Scenario | Behavior |
 |---|---|
-| Release + systemd | off by default; active after `AUTO_UPDATE=true` or enabling it in the console |
-| Source deploy (has `.git`) | no automatic updates (tags carry no meaning in source mode; auto git pull + local build is riskier); run `scripts/update.sh` manually |
+| systemd-managed deployment | off by default; active after `AUTO_UPDATE=true` or enabling it in the console, following the selected update channel |
+| Bare-metal deployment (no systemd unit) | automatic updates unavailable (restart depends on systemd); the console shows skipReason |
 | Docker / bare metal | unavailable (restart depends on systemd); the console shows skipReason |
 | `WEB_UPDATE=false` | both graphical and automatic updates off (updater is not initialized), even if `AUTO_UPDATE=true` |
 

@@ -111,6 +111,7 @@ export interface AdminUserFilter {
 export interface AdminAutoUpdateState {
   enabled: boolean
   available: boolean
+  channel?: string // 自动更新跟随的更新通道（stable | beta）
   intervalMin: number
   lastCheck?: string
   lastTag?: string
@@ -131,18 +132,17 @@ export interface AdminUpdateStatus {
   error?: string
   version: string
   commit: string
-  mode?: string // release = 发行版下载 | source = 源码本地编译
-  repo?: string // Release 托管仓库（发行版模式展示用）
+  channel?: string // 更新通道：stable = 稳定版 | beta = 尝鲜版（预发行版）
+  repo?: string // Release 托管仓库
   progress?: { percent: number; phase: string; bytes: number; total: number }
   auto: AdminAutoUpdateState
-  watch?: AdminSourceWatchState
-  /** 部署方式：source=源码部署 / binary=二进制部署 / docker=Docker / none=未知 */
+  /** 部署方式：source=systemd 托管 / binary=二进制裸机 / docker=Docker / none=未知 */
   deploy?: string
-  /** 目录配置与工具链状态 */
+  /** 目录配置与部署快照 */
   settings?: AdminUpdateSettings
   /** GitHub 登录态 */
   github?: AdminGitHubState
-  /** 开机自启（源码 / 二进制部署可开关） */
+  /** 开机自启（systemd 部署可开关） */
   boot?: AdminBootState
 }
 
@@ -158,14 +158,9 @@ export interface AdminBootState {
 export interface AdminUpdateSettings {
   deploy: string
   unit: string
-  sourceDir: string
   binaryDir: string
   frontendDir: string
-  gitUrl: string
-  sourceReady: boolean
   binaryReady: boolean
-  goAvailable: boolean
-  nodeReady: boolean
   savedAt?: string
 }
 
@@ -191,29 +186,11 @@ export interface AdminUpdateLogWindow {
   lines: string[]
 }
 
-/** 实时源码编译更新运行态 */
-export interface AdminSourceWatchState {
-  enabled: boolean
-  available: boolean
-  /** 本机专属（SOURCE_WATCH_DEFAULT_ON）：false 的机器不显示该区块 */
-  hostScoped: boolean
-  intervalSec: number
-  lastCheck?: string
-  nextCheck?: string
-  localSha?: string
-  remoteSha?: string
-  upToDate: boolean
-  result?: string
-  lastError?: string
-  skipReason?: string
-  triggeredSha?: string
-}
-
 /** 更新任务历史（持久化到 DATA_DIR/logs） */
 export interface AdminUpdateJob {
   id: string
   trigger: 'manual' | 'auto'
-  mode: string
+  mode: string // 更新通道：stable | beta
   startedAt: string
   endedAt?: string
   result: string
@@ -231,6 +208,8 @@ export interface AdminUpdateCheck {
   remoteTag: string
   remoteMsg: string
   remoteNotes?: string // Release 说明（纯文本展示，服务端已截断）
+  channel?: string // 本次检查使用的更新通道
+  prerelease?: boolean // 命中的是否为预发行版
   assets?: { name: string; size: number; url: string; sha256?: string }[]
 }
 

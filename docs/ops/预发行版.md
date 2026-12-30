@@ -6,7 +6,7 @@
 
 - 每次 PR 合并进 `main` 自动发布一个 GitHub Pre-release，供测试环境验证本次合并，不需要等下一次正式发版。
 - 预发行版**只用于测试**：标记 `prerelease=true`，不写回 `package.json` / `package-lock.json` / `website/src/links.ts`，不改变 `CHANGELOG.md` 最新正式版本基准。
-- GitHub `/releases/latest` 只返回最新正式版：`scripts/install.sh` 默认 `RELEASE_TAG=latest`、后台「在线更新」与自动更新（`AUTO_UPDATE`）都不会选中预发行版。
+- 更新通道：后台「在线更新」支持「稳定版 / 尝鲜版」两个通道。**稳定版**（默认）与 `scripts/install.sh` 默认 `RELEASE_TAG=latest` 只认 GitHub `/releases/latest`（最新正式版）；**尝鲜版**（`beta`）从 Release 列表取最新预发行版（与最新正式版中版本号最高者，同主体版本下预发行版更新），自动更新（`AUTO_UPDATE`）跟随所选通道。
 - 正式版仍由推送 `vX.Y.Z` tag 触发 `.github/workflows/release.yml`；`release.yml` 忽略含 `-` 的预发行 tag。
 
 ## 版本号与产物
@@ -64,7 +64,7 @@
 RELEASE_TAG=v0.16.0261226-pre.000 bash install.sh
 ```
 
-发行版部署更新到指定预发行版：
+后台选择「尝鲜版」通道后，检查更新 / 立即更新 / 自动更新都会取最新预发行版；命令行走指定发行包更新：
 
 ```bash
 ./scripts/update.sh v0.16.0261226-pre.000
@@ -90,7 +90,9 @@ gh workflow run prerelease.yml --ref main -f force=true
 | 入口 | 是否选中预发行版 | 说明 |
 |---|---|---|
 | `install.sh` 默认 `RELEASE_TAG=latest` | 否 | 查询 GitHub `/releases/latest`，只返回最新正式版 |
-| 后台「在线更新」/ `AUTO_UPDATE` | 否 | 同源 `/releases/latest` |
+| 后台「在线更新」稳定版通道 | 否 | 同源 `/releases/latest` |
+| 后台「在线更新」尝鲜版通道 | 是 | 从 `/releases` 列表选最新预发行版（含同主体预发行版优先于正式版）；通道偏好落盘 `DATA_DIR/logs/update-channel` |
+| 自动更新（`AUTO_UPDATE`） | 跟随通道 | 稳定版不选预发行版；切到尝鲜版后按预发行版检查并自动升级 |
 | `scripts/update.sh` 无参数（发行版模式） | 否 | 同上 |
 | 显式指定 tag（`RELEASE_TAG=...` / `./scripts/update.sh <tag>`） | 是 | 仅测试环境使用 |
 | `release.yml` 正式发版 | 忽略 | 含 `-` 的 tag 不会进入正式发版 job |
@@ -104,7 +106,7 @@ gh workflow run prerelease.yml --ref main -f force=true
 | 编号不是期望值 | 只统计 `v<当前稳定版>-pre.<纯数字>`；`CHANGELOG.md` 定版到新稳定版后编号重新从 `pre.000` 开始；旧稳定版的预发行 tag 不影响新基线 |
 | 想重打同一个 tag | `gh workflow run prerelease.yml --ref main -f force=true`（覆盖该提交已分配 tag 的 Release 与附件） |
 | 预留 tag 后构建失败 | 该 tag 保留指向合并提交；重跑同一 PR 会复用；需要清理时用 `gh release delete <tag> --yes --cleanup-tag`（仅删预发行 tag，勿删正式版） |
-| 预发行版出现在正式更新里 | 检查是否被手动改回 `prerelease=false` 或显式配置了该 tag；默认 `latest` 通道只认正式版 |
+| 预发行版出现在稳定版更新里 | 检查该 Release 是否被手动改回 `prerelease=false`、或后台更新通道是否为尝鲜版；稳定版通道只查 `/releases/latest` |
 | 流水线日志 | `resolve` 输出 `解析结果：sha=... pr=...`；`publish` 的「分配预发布编号并预留 tag」输出「已预留预发布 tag：<tag> → <sha>」或跳过原因 |
 
 ## 相关文件

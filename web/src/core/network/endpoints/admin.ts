@@ -1,6 +1,6 @@
 import { ApiError, http, rawFetch } from '../http'
 import { pathOf } from './paths'
-import type { AdminAuditsPage, AdminBootState, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateSettings, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
+import type { AdminAuditsPage, AdminBootState, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
 import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } from '@/types/proto'
 
 export const adminApi = {
@@ -97,14 +97,14 @@ export const adminApi = {
 
   /** 在线更新（图形化；仅 install.sh 的 systemd 部署可用） */
   updateStatus: () => http.get<AdminUpdateStatus>('/admin/update/status'),
-  updateCheck: (mode?: string) =>
-    http.get<AdminUpdateCheck>('/admin/update/check', mode ? { mode } : undefined),
-  updateStart: (mode?: string) =>
-    http.post<{ started: true }>('/admin/update/start', mode ? { mode } : {}),
-  /** 更新方式偏好（release=二进制更新 / source=源码更新，仅站长） */
-  updateSetMode: (mode: string) =>
-    http.post<{ mode: string }>('/admin/update/mode', { mode }),
-  /** 自动更新启停（二进制方式；启用需当前登录密码） */
+  updateCheck: (channel?: string) =>
+    http.get<AdminUpdateCheck>('/admin/update/check', channel ? { channel } : undefined),
+  updateStart: (channel?: string) =>
+    http.post<{ started: true }>('/admin/update/start', channel ? { channel } : {}),
+  /** 更新通道偏好（stable=稳定版 / beta=尝鲜版预发行版，仅站长） */
+  updateSetChannel: (channel: string) =>
+    http.put<{ channel: string }>('/admin/update/channel', { channel }),
+  /** 自动更新启停（跟随当前更新通道；启用需当前登录密码） */
   updateAutoEnable: (password: string) =>
     http.post<{ enabled: boolean }>('/admin/update/auto/enable', { password }),
   updateAutoDisable: () => http.post<{ enabled: boolean }>('/admin/update/auto/disable', {}),
@@ -115,19 +115,9 @@ export const adminApi = {
     http.get<{ jobs: AdminUpdateJob[] }>('/admin/update/jobs', { limit }),
   updateJobLog: (id: string, before = 0, limit = 30) =>
     http.get<AdminUpdateLogWindow>(pathOf('/admin/update/jobs', [id, 'log']), { before, limit }),
-  /** 实时源码编译更新：启用需当前登录密码（仅站长） */
-  updateWatchEnable: (password: string) =>
-    http.post<{ enabled: boolean }>('/admin/update/watch/enable', { password }),
-  updateWatchDisable: () => http.post<{ enabled: boolean }>('/admin/update/watch/disable', {}),
-  /** 开机自启（源码 / 二进制部署可开关；启用 / 关闭需当前登录密码） */
+  /** 开机自启（systemd 部署可开关；启用 / 关闭需当前登录密码） */
   updateBootSet: (enabled: boolean, password: string) =>
     http.put<{ ok: boolean; boot: AdminBootState }>('/admin/update/boot', { enabled, password }),
-  /** 目录配置：源码目录 / 编译物目录 / 前端页面目录（仅站长） */
-  updateSetDirs: (body: { sourceDir: string; binaryDir: string; frontendDir: string }) =>
-    http.put<AdminUpdateSettings>('/admin/update/dirs', body),
-  /** 一键部署：拉全量源码 + 安装工具链 + 全量编译（仅站长，需当前登录密码） */
-  updateBootstrap: (password: string) =>
-    http.post<{ ok: boolean }>('/admin/update/bootstrap', { password }),
   /** GitHub 登录：返回授权页地址，前端 window.open 跳转 */
   updateGithubLogin: () => http.get<{ url: string; redirect: string }>('/admin/update/github/login'),
   updateGithubLogout: () => http.delete<AdminGitHubState>('/admin/update/github'),

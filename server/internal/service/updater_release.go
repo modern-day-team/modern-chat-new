@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -24,6 +23,8 @@ type CheckResult struct {
 	RemoteTag   string  `json:"remoteTag"`
 	RemoteMsg   string  `json:"remoteMsg"`
 	RemoteNotes string  `json:"remoteNotes,omitempty"` // Release 说明（纯文本展示，已截断）
+	Channel     string  `json:"channel"`               // stable | beta
+	Prerelease  bool    `json:"prerelease,omitempty"`  // 命中的是否为预发行版
 	Assets      []Asset `json:"assets"`
 }
 
@@ -35,22 +36,20 @@ type Asset struct {
 	SHA256 string `json:"sha256,omitempty"`
 }
 
-// Check 按生效的更新方式检查是否有新版本。
-func (u *Updater) Check() (CheckResult, error) { return u.CheckMode("") }
+// Check 按当前生效的更新通道检查是否有新版本。
+func (u *Updater) Check() (CheckResult, error) { return u.CheckChannel("") }
 
-// CheckMode 检查指定更新方式（mode 为空时用生效方式）：
-// release 查询 Release API；source 对比 origin/main。
-func (u *Updater) CheckMode(mode string) (CheckResult, error) {
+// CheckChannel 按指定通道检查（channel 为空/非法时用当前生效通道）：
+//   - stable：GitHub 最新正式 Release（/releases/latest）；
+//   - beta：预发行版与正式版中版本号最新者（预发行版优先于同主体正式版）。
+func (u *Updater) CheckChannel(channel string) (CheckResult, error) {
 	var res CheckResult
-	mode = strings.TrimSpace(mode)
-	if mode != "release" && mode != "source" {
-		mode = u.Mode()
+	channel = strings.ToLower(strings.TrimSpace(channel))
+	if channel != ChannelStable && channel != ChannelBeta {
+		channel = u.Channel()
 	}
 	if !u.rootDirOK() {
 		return res, fmt.Errorf("当前部署方式不支持在线更新（需要 install.sh 的 systemd 部署）")
-	}
-	if !u.ModeAvailable(mode) {
-		return res, fmt.Errorf("当前部署不支持「%s」", ModeLabel(mode))
 	}
 	u.mu.Lock()
 	if u.busy {
@@ -59,60 +58,22 @@ func (u *Updater) CheckMode(mode string) (CheckResult, error) {
 	}
 	u.mu.Unlock()
 
-	if mode == "release" {
-		info, err := u.latestRelease()
-		if err != nil {
-			return res, err
-		}
-		res.RemoteTag = info.TagName
-		res.RemoteMsg = info.Name
-		res.RemoteNotes = truncateNotes(info.Body)
-		res.Remote = info.TagName
-		res.Local = version.Current().Version
-		res.UpToDate = info.TagName == "" || compareVersion(info.TagName, version.Current().Version) <= 0
-		for _, a := range info.Assets {
-			res.Assets = append(res.Assets, Asset{Name: a.Name, Size: a.Size, URL: a.BrowserDownloadURL})
-		}
-		return res, nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	// 检查远端更新不能依赖在线源码安装目录里的 .git：源码更新已改用临时工作区，
-	// 安装目录可能没有仓库、.git 不完整或没有写权限。
-	sw := &SourceWatcher{updater: u, repo: DefaultSourceRepo, token: u.token, client: &http.Client{Timeout: 20 * time.Second}}
-	remote, err := sw.fetchRemoteSHA(ctx)
+	info, err := u.latestReleaseForChannel(channel)
 	if err != nil {
-		return res, fmt.Errorf("查询远程源码提交失败：%w", err)
+		return res, err
 	}
-	srcDir := u.SourceDir()
-	if srcDir == "" {
-		srcDir = u.rootDir
+	local := version.Current().Version
+	res.Channel = channel
+	res.Prerelease = info.Prerelease
+	res.RemoteTag = info.TagName
+	res.RemoteMsg = info.Name
+	res.RemoteNotes = truncateNotes(info.Body)
+	res.Remote = info.TagName
+	res.Local = local
+	res.UpToDate = info.TagName == "" || !isNewerRelease(channel, info.TagName, local)
+	for _, a := range info.Assets {
+		res.Assets = append(res.Assets, Asset{Name: a.Name, Size: a.Size, URL: a.BrowserDownloadURL})
 	}
-	local := u.BuiltSHA()
-	if strings.TrimSpace(local) == "" {
-		// 没有构建记录的老环境：回退安装目录的 git HEAD。
-		head, err := u.gitOutput(srcDir, "rev-parse", "HEAD")
-		if err != nil {
-			return res, err
-		}
-		local = head
-	}
-	tag, msg := short(remote), sw.RemoteMessage()
-	if dirExists(filepath.Join(srcDir, ".git")) {
-		if tagOut, err := u.gitOutput(srcDir, "describe", "--tags", "--always", remote); err == nil {
-			tag = strings.TrimSpace(tagOut)
-		}
-		if msgOut, err := u.gitOutput(srcDir, "log", "-1", "--format=%s", remote); err == nil {
-			msg = strings.TrimSpace(msgOut)
-		}
-	}
-
-	res.Local = short(local)
-	res.Remote = short(remote)
-	res.RemoteTag = strings.TrimSpace(tag)
-	res.RemoteMsg = msg
-	res.UpToDate = strings.TrimSpace(local) == strings.TrimSpace(remote)
 	return res, nil
 }
 
@@ -143,10 +104,12 @@ func (u *Updater) newGitHubReq(ctx context.Context, url string) (*http.Request, 
 }
 
 type releaseInfo struct {
-	TagName string         `json:"tag_name"`
-	Name    string         `json:"name"`
-	Body    string         `json:"body"` // Release 说明（Markdown 源文本，前端按纯文本展示）
-	Assets  []releaseAsset `json:"assets"`
+	TagName    string         `json:"tag_name"`
+	Name       string         `json:"name"`
+	Body       string         `json:"body"` // Release 说明（Markdown 源文本，前端按纯文本展示）
+	Prerelease bool           `json:"prerelease"`
+	Draft      bool           `json:"draft"`
+	Assets     []releaseAsset `json:"assets"`
 }
 
 // releaseAsset 发行版资产（GitHub Release 附件）。
@@ -156,37 +119,72 @@ type releaseAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
-// latestRelease 查询最新 Release 的 tag / 名称 / 说明。
+// latestReleaseForChannel 按通道查询目标 Release。
+func (u *Updater) latestReleaseForChannel(channel string) (releaseInfo, error) {
+	if channel == ChannelBeta {
+		return u.latestBetaRelease()
+	}
+	return u.latestRelease()
+}
+
+// latestRelease 查询最新正式 Release（GitHub /releases/latest 只返回非预发行版）。
 func (u *Updater) latestRelease() (releaseInfo, error) {
+	return u.fetchReleaseInfo(u.releaseAPI, "查询 Release 失败")
+}
+
+// latestBetaRelease 查询尝鲜版：读取 Release 列表，在正式版与预发行版中取
+// 版本号最新者（同主体时预发行版更新）。
+func (u *Updater) latestBetaRelease() (releaseInfo, error) {
+	var list []releaseInfo
+	if err := u.fetchReleaseJSON(u.releaseListAPI, &list, "查询预发行版列表失败"); err != nil {
+		return releaseInfo{}, err
+	}
+	info, ok := pickLatestRelease(list)
+	if !ok {
+		return releaseInfo{}, fmt.Errorf("仓库还没有发布任何 Release 或预发行版")
+	}
+	return info, nil
+}
+
+// fetchReleaseInfo 拉取单个 Release 对象（稳定版端点）。
+func (u *Updater) fetchReleaseInfo(endpoint, prefix string) (releaseInfo, error) {
 	var info releaseInfo
+	if err := u.fetchReleaseJSON(endpoint, &info, prefix); err != nil {
+		return info, err
+	}
+	if info.TagName == "" {
+		return info, fmt.Errorf("仓库还没有发布任何 Release")
+	}
+	return info, nil
+}
+
+// fetchReleaseJSON 请求 GitHub Release API 并解析 JSON；对常见状态码给出中文提示。
+func (u *Updater) fetchReleaseJSON(endpoint string, out any, prefix string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	req, err := u.newGitHubReq(ctx, u.releaseAPI)
+	req, err := u.newGitHubReq(ctx, endpoint)
 	if err != nil {
-		return info, err
+		return err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return info, fmt.Errorf("查询 Release 失败：%w", err)
+		return fmt.Errorf("%s：%w", prefix, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
 		// 继续解析
 	case http.StatusForbidden:
-		return info, fmt.Errorf("查询 Release 失败：HTTP 403（GitHub API 限流：匿名 60 次/小时/IP；可在 .env 配置 GITHUB_TOKEN 后重启服务）")
+		return fmt.Errorf("%s：HTTP 403（GitHub API 限流：匿名 60 次/小时/IP；可在 .env 配置 GITHUB_TOKEN 后重启服务）", prefix)
 	case http.StatusNotFound:
-		return info, fmt.Errorf("查询 Release 失败：HTTP 404（仓库 %s 是否存在、是否已发布 Release？）", u.repo)
+		return fmt.Errorf("%s：HTTP 404（仓库 %s 是否存在、是否已发布 Release？）", prefix, u.repo)
 	default:
-		return info, fmt.Errorf("查询 Release 失败：HTTP %d", resp.StatusCode)
+		return fmt.Errorf("%s：HTTP %d", prefix, resp.StatusCode)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return info, fmt.Errorf("解析 Release 响应失败：%w", err)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("解析 Release 响应失败：%w", err)
 	}
-	if info.TagName == "" {
-		return info, fmt.Errorf("仓库还没有发布任何 Release")
-	}
-	return info, nil
+	return nil
 }
 
 // truncateNotes 限制 Release 说明长度（按字节粗截，截断处可能落在多字节字符中间，

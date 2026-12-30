@@ -732,8 +732,8 @@ type ServerFrame =
 - 生产用 `migrations/` 版本化 SQL 建表，不用 AutoMigrate。
 - 生产必须设置 `JWT_SECRET`（release 模式缺省拒绝启动）与 `FRONTEND_URL`（WS Origin 白名单 + 找回密码链接）。
 - **安装（发行版模式，推荐）**：`scripts/package-release.sh` 在构建机打 tag 后产出预编译包（ldflags 注入版本号，含后端二进制 + 前端 dist + 迁移 SQL），上传为 GitHub Release 附件；服务器上 `scripts/install.sh` 一键下载部署（架构/发行版自动识别，sha256 校验），**无需 Go / Node / git，服务器不编译任何东西**（细节见运维手册 §3.1）。
-- **升级**：三种等价途径——① `scripts/update.sh`（源码部署，蓝绿双实例热更新）；② 发行包内 `scripts/update.sh`（发行版部署，下载新 Release 替换后优雅重启）；③ 站长后台「在线更新」页签（`server/internal/service/updater.go`：发行版模式查 Release 最新 tag 与 `/api/version` 比对 → 下载校验 → 原子替换 → systemd 重启；源码模式 git pull 后本地编译）。安全边界：仅站长可触发（Admin 中间件 + 审计）、URL 与命令全部固定（版本号来自 Release 服务端 / `origin/main`，不接收用户输入）、`WEB_UPDATE=false` 可整体关闭。此接口本质是"管理员账号可触发代码更新"，账号泄露等同服务器可控——早期设计为避免此风险不提供应用内升级，后按用户要求提供，风险面以上述边界收敛。
-- **自动更新**（`server/internal/service/autoupdate.go`）：发行版 + systemd 部署下由 `AUTO_UPDATE` 控制（**默认关闭** `false`），每 `AUTO_UPDATE_INTERVAL`（默认 30 分钟）查一次 GitHub Release，发现新 tag 复用 `Updater.Start()` 的同一条链路（下载 → 校验 → 替换 → 重启），每次触发写 `auto_update` 审计。站长也可在后台「在线更新」页签凭当前登录密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化在 `DATA_DIR/logs/update-auto`，重启后仍生效）；源码 / Docker / 裸机不自动更新（tag 在源码模式无语义、自动编译风险高、无 systemd 无法自重启）；`WEB_UPDATE=false` 一并关闭。状态随 `/api/admin/update/status` 的 `auto` 字段返回。
+- **升级**：三种等价途径——① 仓库源码部署用 `scripts/update.sh`（蓝绿双实例热更新）；② 发行包内 `scripts/update.sh`（下载新 Release 替换后优雅重启）；③ 站长后台「在线更新」页签（`server/internal/service/updater.go`：按更新通道查 GitHub Release——稳定版 `/releases/latest`、尝鲜版取预发行版列表最高版本——与 `/api/version` 比对 → 下载校验 → 原子替换 → systemd 重启；源码在线编译方式已下线）。安全边界：仅站长可触发（Admin 中间件 + 审计）、URL 与命令全部固定（版本号来自 Release 服务端，不接收用户输入）、`WEB_UPDATE=false` 可整体关闭。此接口本质是"管理员账号可触发代码更新"，账号泄露等同服务器可控——早期设计为避免此风险不提供应用内升级，后按用户要求提供，风险面以上述边界收敛。
+- **自动更新**（`server/internal/service/autoupdate.go`）：systemd 托管部署下由 `AUTO_UPDATE` 控制（**默认关闭** `false`），每 `AUTO_UPDATE_INTERVAL`（默认 30 分钟）按后台选择的更新通道查一次 GitHub Release（稳定版查 `/releases/latest`；尝鲜版查预发行版列表），发现新版本复用 `Updater.Start()` 的同一条链路（下载 → 校验 → 替换 → 重启），每次触发写 `auto_update` 审计。站长也可在后台「在线更新」页签凭当前登录密码启停（`PUT/DELETE /api/admin/update/auto`，偏好持久化在 `DATA_DIR/logs/update-auto`；更新通道持久化在 `DATA_DIR/logs/update-channel`），重启后仍生效；Docker / 无 systemd 的裸机不自动更新；`WEB_UPDATE=false` 一并关闭。状态随 `/api/admin/update/status` 的 `auto` 字段返回。
 - 配置（DB DSN、JWT_SECRET、SMTP）走环境变量，不进仓库。
 
 ## 11. 本地运行
@@ -914,7 +914,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 ### 13.20 RESTful 第二批：群成员 / 运维 / 在线更新（2026-12-06）
 - **群成员资源化**：`POST /conversations/:id/members`（批量拉人）、`PUT|DELETE|PATCH /conversations/:id/members/:userId`（入群/退群/踢人/角色/禁言，按目标是否本人分流）、`PUT /conversations/:id/owner`、`POST /conversations/:id/invite-links`。Join/Invite/Leave/Kick/SetAdmin/Mute 抽出 `joinCore` / `inviteCore` / `leaveCore` / `kickCore` / `setAdminCore` / `muteCore`，新旧端点共用一套规则、通知与错误映射。
 - **运维资源化**：`DELETE /admin/storage/orphans?dryRun=`；`GC` 抽出 `gcOrphansCore`，旧 `POST /admin/storage/gc` 保留。
-- **在线更新资源化**：`POST /admin/update-jobs`（创建任务）、`PUT|DELETE /admin/update/watch`（实时源码更新开关）、`PUT|DELETE /admin/update/auto`（自动更新开关）、`PATCH /admin/update-settings`（更新方式偏好）。
+- **在线更新资源化**：`POST /admin/update-jobs`（创建任务）、`PUT /admin/update/channel`（更新通道偏好：稳定版 / 尝鲜版）、`PUT|DELETE /admin/update/auto`（自动更新开关）。源码在线编译与实时源码更新已下线。
 - **兼容与测试**：旧动作端点全部保留并标注 deprecated；新增 `api/chat/restful_routes_test.go` 与扩展后的 admin 路由测试，校验规范端点存在、旧别名存在、且规范端点位于已登录 / Admin 鉴权组内。
 - **不变式**：权限、错误文案、状态码与 WS 通知顺序不变；`go test ./...` 覆盖 chat/admin/router 与全部域包。
 
@@ -956,7 +956,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **不变式**：REST/WS 契约、鉴权、状态码、错误文案与各业务行为不变；`go test ./internal/api/admin ./internal/router` 通过。
 
 ### 13.27 审查后安全加固（2026-12-06）
-- **权限一致性**：在线更新执行端点 `Start` 增加 `requireOwner`，与更新设置 / 自动更新 / 实时源码更新口径对齐；`Check` / `Log` / `Jobs` / `JobLog` 为只读诊断端点，普通管理员仍可访问。
+- **权限一致性**：在线更新执行端点 `Start` 增加 `requireOwner`，与更新通道设置 / 自动更新口径对齐；`Check` / `Log` / `Jobs` / `JobLog` 为只读诊断端点，普通管理员仍可访问。
 - **搜索健壮性**：`fulltextPhrase` 在构造 BOOLEAN MODE 短语前剔除 `+ - > < ( ) ~ * @` 与引号，清洗后为空则回退 LIKE；`LIKE` 条件统一用 `ESCAPE '!'`，`likeEscape` 同步转义 `!` `%` `_`，不再依赖 `sql_mode`。新增 `store/search_helpers_test.go`。
 - **迁移密钥侧信道**：构造 `MigrateHandler` 时预计算 `sha256(LegacyAPISecret)`，校验时对输入做同样哈希后比较固定长度摘要，避免长度不等时 `ConstantTimeCompare` 提前返回。
 - **指标端点**：`metrics.Handler(token, allowEmpty)` 在生产（`GIN_MODE=release`）且 token 为空时直接 401，开发环境保留匿名抓取；新增 `metrics/handler_test.go` 覆盖五种鉴权组合。
@@ -1418,7 +1418,7 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 - **删掉 46 条死 CSS 规则**（约 240 行）：`AdminSettingsPanel` 上提后残留的 `.mc-settings__textarea` / `.mc-ops__*` / `.mail-template-*` / `.settings-skeleton` 等，以及随面板迁走的 `.mc-invites__*` / `.mc-serverplugins__*`。父组件 scoped 样式本来就命不中子组件内部，这些规则在拆分前已经不生效。
 - **行为保持**：各面板进入页签才请求（与原 `switchTab` 懒加载一致）；差异是重新进入页签时列表回到第 1 页、筛选条件重置（面板随 `v-if` 卸载），与既有的 `AdminGroupsPanel` 先例一致。
 - **验证**：`vue-tsc --build`、`oxlint` / `eslint` 0 报警、`vite build` 通过、Vitest 46 文件 433 用例通过。
-- **仍未拆**：`users`（表格 + 筛选 + 详情/封禁弹窗 + 角色调整/重置密码）与 `updates`（在线更新 + 实时源码更新 + GitHub 配置 + 开机自启，与 settings 页共享 `updateStatus`）。
+- **仍未拆**：`users`（表格 + 筛选 + 详情/封禁弹窗 + 角色调整/重置密码）与 `updates`（在线更新 + GitHub 配置 + 开机自启）。
 
 
 

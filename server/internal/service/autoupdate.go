@@ -10,15 +10,14 @@ import (
 
 // 自动更新调度器，独立于图形化更新的业务层。设计取舍（与「应用内升级」的安全边界一致）：
 //
-//   - 只在发行版模式 + systemd 部署生效：tag 是 Release 的概念，源码模式按
-//     origin/main commit 走，且自动 git pull + 本地编译风险显著更高——源码部署
-//     显式不做自动更新，由维护者自己跑 scripts/update.sh。
+//   - 只在 systemd 部署生效：统一从 GitHub Release 拉取发行版（与手动更新
+//     同一条链路），按站长选择的更新通道（稳定版 / 尝鲜版）定时检查。
 //   - 默认开启但依赖 WEB_UPDATE 总开关：WEB_UPDATE=false 时 updater 不装配，
 //     自动调度也不会启动（避免绕过管理员关停图形化更新的决定）。
 //   - 只触发已有的 Updater.Start()：下载 / sha256 校验 / 解压路径校验 / 原子替换
 //     全部复用图形化更新那一套，不新写一条"自动专用"的更新链路。
-//   - 新版本判定复用 Check()：发行版查 releases/latest 的 tag_name 与本地
-//     version.Version 比对；启动后先等一个间隔再首次检查，给服务留启动时间。
+//   - 新版本判定复用 Check()：稳定版查 releases/latest，尝鲜版查预发行版列表；
+//     启动后先等一个间隔再首次检查，给服务留启动时间。
 //   - 失败不阻塞下一次检查；busy（手动更新进行中）时跳过本轮，不排队、不抢占。
 //   - 审计由回调注入（main 层用 store.AuditStore 写），service 不依赖 store,
 //     避免 service → store 的依赖方向反转。
@@ -27,7 +26,7 @@ import (
 type AutoUpdateState struct {
 	Enabled      bool   `json:"enabled"`
 	Available    bool   `json:"available"`
-	Mode         string `json:"mode,omitempty"` // 自动更新跟随的更新方式（release=二进制）
+	Channel      string `json:"channel,omitempty"` // 自动更新跟随的更新通道（stable | beta）
 	IntervalMin  int    `json:"intervalMin"`
 	LastCheck    string `json:"lastCheck,omitempty"` // RFC3339，最近一次检查时间
 	LastTag      string `json:"lastTag,omitempty"`   // 最近一次看到的远端 tag
@@ -55,9 +54,7 @@ type AutoScheduler struct {
 	state AutoUpdateState
 	stop  context.CancelFunc
 
-	// mode 本次调度固定的更新方式（Start 时写入，见 autoupdate_switch.go）；
 	// defaultOn 配置默认开关（AUTO_UPDATE），站长未在后台选择时生效。
-	mode      string
 	defaultOn bool
 }
 
@@ -76,10 +73,9 @@ func NewAutoScheduler(u *Updater, interval time.Duration, onTrigger AutoUpdateTr
 		},
 	}
 	if u != nil {
-		// 固定按调度启动时的更新方式执行：tick 里的 s.start("") 不会因站长
-		// 中途切换偏好而改跑另一种方式（源码方式的自动更新由 SourceWatcher 负责）。
-		s.check = func() (CheckResult, error) { return u.CheckMode(s.pinnedMode()) }
-		s.start = func(string) bool { return u.StartAuto(s.pinnedMode()) }
+		// 每次检查/触发都读取当前生效的更新通道，站长切换通道后经 Reapply 立即生效。
+		s.check = func() (CheckResult, error) { return u.Check() }
+		s.start = func(string) bool { return u.StartAuto("") }
 	}
 	return s
 }
@@ -101,8 +97,7 @@ func (s *AutoScheduler) setState(mut func(*AutoUpdateState)) {
 func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // Start 启动定时调度。返回是否真正启动。
-// 二进制（release）方式下按 DATA_DIR/logs/update-auto 或配置默认开关运行；
-// 源码方式由 SourceWatcher（实时源码编译更新）负责，这里只写 skipReason。
+// 按 DATA_DIR/logs/update-auto 或配置默认开关运行，跟随站长选择的更新通道。
 func (s *AutoScheduler) Start() bool {
 	if s.updater == nil {
 		s.setState(func(st *AutoUpdateState) { st.SkipReason = "更新功能未装配（WEB_UPDATE=false）" })
@@ -114,19 +109,18 @@ func (s *AutoScheduler) Start() bool {
 		})
 		return false
 	}
-	mode := s.updater.Mode()
-	if mode != "release" {
+	if !s.updater.rootDirOK() {
 		s.setState(func(st *AutoUpdateState) {
 			st.Enabled = false
-			st.Mode = mode
-			st.SkipReason = "当前为源码更新方式：自动更新由「实时源码编译更新」负责；如需发行版自动更新请在更新方式里切换为二进制更新"
+			st.SkipReason = "当前部署方式不支持自动更新（需要 systemd 托管且安装目录存在服务端二进制）"
 		})
 		return false
 	}
+	channel := s.updater.Channel()
 	if !s.wantEnabled() {
 		s.setState(func(st *AutoUpdateState) {
 			st.Enabled = false
-			st.Mode = mode
+			st.Channel = channel
 			st.SkipReason = "自动更新已关闭（站长可在后台开启）"
 		})
 		return false
@@ -141,17 +135,16 @@ func (s *AutoScheduler) Start() bool {
 		return true
 	}
 	s.stop = cancel
-	s.mode = mode
 	s.state.Enabled = true
 	s.state.Available = true
-	s.state.Mode = mode
+	s.state.Channel = channel
 	s.state.SkipReason = ""
 	s.state.NextCheck = rfc3339(time.Now().Add(s.interval))
 	s.mu.Unlock()
 
 	slog.Info("auto update enabled",
 		"intervalMin", int(s.interval/time.Minute),
-		"mode", mode, "repo", s.updater.Repo(), "port", s.updater.Port())
+		"channel", channel, "repo", s.updater.Repo(), "port", s.updater.Port())
 	go s.loop(ctx)
 	return true
 }
@@ -210,6 +203,7 @@ func (s *AutoScheduler) tick() {
 		st.LastCheck = rfc3339(time.Now())
 		st.LastTag = res.RemoteTag
 		st.LastError = ""
+		st.Channel = res.Channel
 	})
 
 	if res.UpToDate {

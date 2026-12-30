@@ -6,7 +6,7 @@
 
 - Every PR merged into `main` automatically publishes a GitHub Pre-release so test environments can verify that merge without waiting for the next formal release.
 - Pre-releases are **for testing only**: marked `prerelease=true`, they never write back to `package.json` / `package-lock.json` / `website/src/links.ts` and do not change the latest formal version baseline in `CHANGELOG.md`.
-- GitHub `/releases/latest` only returns the latest formal release: `scripts/install.sh` with the default `RELEASE_TAG=latest`, the admin console's "Online update" and auto-update (`AUTO_UPDATE`) never pick a pre-release.
+- Update channels: the admin console's "Online update" offers Stable and Beta channels. **Stable** (default), and `scripts/install.sh` with the default `RELEASE_TAG=latest`, only use GitHub `/releases/latest` (the latest formal release); **Beta** (`beta`) picks the highest version among the Release list (latest prerelease vs latest formal release, with a prerelease on the same base considered newer). Auto-update (`AUTO_UPDATE`) follows the selected channel.
 - Formal releases are still triggered by pushing a `vX.Y.Z` tag to `.github/workflows/release.yml`; `release.yml` ignores pre-release tags containing `-`.
 
 ## Version and artifacts
@@ -90,7 +90,9 @@ gh workflow run prerelease.yml --ref main -f force=true
 | Entry | Selects pre-releases? | Notes |
 |---|---|---|
 | `install.sh` default `RELEASE_TAG=latest` | No | Queries GitHub `/releases/latest`, which only returns the latest formal release |
-| Admin "Online update" / `AUTO_UPDATE` | No | Same `/releases/latest` source |
+| Admin "Online update" Stable channel | No | Same `/releases/latest` source |
+| Admin "Online update" Beta channel | Yes | Picks the latest prerelease from `/releases` (prerelease newer than same-base formal release); channel persisted in `DATA_DIR/logs/update-channel` |
+| Auto-update (`AUTO_UPDATE`) | Follows channel | Stable never picks prereleases; Beta checks and auto-upgrades to prereleases |
 | `scripts/update.sh` without arguments (release mode) | No | Same as above |
 | Explicit tag (`RELEASE_TAG=...` / `./scripts/update.sh <tag>`) | Yes | Test environments only |
 | `release.yml` formal release | Ignored | Tags containing `-` never enter the formal release job |

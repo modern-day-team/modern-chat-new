@@ -54,7 +54,7 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 | `METRICS_TOKEN` | when non-empty, `/api/metrics` requires a Bearer token |
 | `BACKUP_DIR` / `BACKUP_INTERVAL_HOURS` / `BACKUP_RETAIN` / `MYSQLDUMP_PATH` | database backup directory / automatic interval (0 = off) / number of copies retained / mysqldump path |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push (optional); enabled only when both keys are configured |
-| `WEB_UPDATE` / `RELEASE_API_URL` / `RELEASE_DL_URL` | site-admin console online-update switch and GitHub Release update source (written by `install.sh`); when both are empty they are derived from `RELEASE_REPO_GITHUB` (or the default official repo), and a `.git` install directory still uses source mode |
+| `WEB_UPDATE` / `RELEASE_API_URL` / `RELEASE_DL_URL` | site-admin console online-update switch and GitHub Release update source (written by `install.sh`); when both are empty they are derived from `RELEASE_REPO_GITHUB` (or the default official repo); the update channel (Stable / Beta prerelease) is persisted in `DATA_DIR/logs/update-channel` |
 | `RELEASE_REPO_GITHUB` / `GITHUB_TOKEN` | repo hosting the releases (owner/repo) and an optional GitHub API token (raises the 60/hour anonymous API limit); see `server/.env.example` |
 | `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | unified login (aggregated login center); enabled only when all are set, see `api/auth/sso.go` |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE` | OpenAI-compatible AI gateway (enabled only when the first three are set), used by `/api/ai/chat` and the Agent runtime |

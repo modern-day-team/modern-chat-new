@@ -73,8 +73,8 @@ describe('endpoints 路径拼装', () => {
     adminApi.updateCheck()
     expect(get).toHaveBeenLastCalledWith('/admin/update/check', undefined)
 
-    adminApi.updateCheck('release')
-    expect(get).toHaveBeenLastCalledWith('/admin/update/check', { mode: 'release' })
+    adminApi.updateCheck('stable')
+    expect(get).toHaveBeenLastCalledWith('/admin/update/check', { channel: 'stable' })
   })
 
   it('带路径段又带查询参数的接口两段都要对', () => {

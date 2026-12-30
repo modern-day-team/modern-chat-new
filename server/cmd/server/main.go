@@ -183,10 +183,10 @@ func main() {
 		slog.Info("web push enabled")
 	}
 
-	// 图形化更新（站长后台）：WEB_UPDATE=false 关闭；部署能力由 Updater.Available()
-	// 检测（systemd 部署；更新源优先 RELEASE_API_URL/RELEASE_DL_URL，未配置时按
-	// RELEASE_REPO_GITHUB 或默认官方仓库走 GitHub Release，git clone 部署仍走源码模式）。
-	// Docker / 裸机自动不可用。
+	// 图形化更新（站长后台）：WEB_UPDATE=false 关闭；统一从 GitHub Release 拉取
+	// 发行版（优先 RELEASE_API_URL/RELEASE_DL_URL，未配置时按 RELEASE_REPO_GITHUB
+	// 或默认官方仓库派生），支持稳定版与尝鲜版（预发行版）两个通道。
+	// Docker / 非 systemd 部署自动不可用。
 	var updater *service.Updater
 	logDir := filepath.Join(cfg.DataDir, "logs")
 	if cfg.WebUpdate {
@@ -201,31 +201,27 @@ func main() {
 			Repo:  cfg.ReleaseRepoGithub,
 			Token: cfg.GithubToken,
 		})
-		// 日志目录必须先于模式日志设置：更新方式偏好持久化在 DATA_DIR/logs/update-mode，
-		// 否则启动日志里的 mode 与随后几个小时的后台展示会不一致。
+		// 日志目录必须先于通道偏好加载：更新通道持久化在 DATA_DIR/logs/update-channel。
 		updater.SetLogDir(logDir)
-		// 目录布局与 systemd 单元探测必须先于 LoadModePref：默认更新方式取决于
-		// 「是否由 systemd 托管」，而单元名不再硬编码 modernchat@.service。
+		// 目录布局与 systemd 单元探测必须先于更新可用性判断。
 		updater.InitDirs(service.DirOptions{
-			SourceDir:   cfg.UpdateSourceDir,
 			BinaryDir:   cfg.UpdateBinaryDir,
 			FrontendDir: cfg.UpdateFrontendDir,
-			GitURL:      cfg.UpdateGitURL,
 			Unit:        cfg.UpdateUnit,
 		})
 		updater.SetGitHubApp(cfg.GitHubClientID, cfg.GitHubClientSecret)
-		updater.LoadModePref()
+		updater.LoadChannelPref()
 		if updater.Available() {
-			slog.Info("web update enabled", "mode", updater.Mode(), "repo", updater.Repo(), "root", updater.RootDir(), "port", updater.Port())
+			slog.Info("web update enabled", "channel", updater.Channel(), "repo", updater.Repo(), "root", updater.RootDir(), "port", updater.Port())
 		}
 	} else {
 		updater = service.NewUpdater("", cfg.Port, service.ReleaseSource{})
 		slog.Info("web update disabled (WEB_UPDATE=false)")
 	}
 
-	// 自动更新：定时检查 GitHub Release 的新 tag，命中则复用图形化更新的 Start()
-	// 链路（下载 / sha256 / 原子替换 / 重启）。仅发行版 + systemd 部署生效，
-	// 源码模式与 Docker / 裸机在 Start() 里自行跳过并写入 skipReason。
+	// 自动更新：按站长选择的更新通道定时检查 GitHub Release（稳定版 / 尝鲜版），
+	// 命中则复用图形化更新的 Start() 链路（下载 / sha256 / 原子替换 / 重启）。
+	// 仅 systemd 部署生效，Docker / 非 systemd 在 Start() 里自行跳过并写入 skipReason。
 	auditStore := store.NewAuditStore(db)
 	var autoScheduler *service.AutoScheduler
 	onAutoTrigger := func(tag, local, remote string) {
@@ -248,18 +244,6 @@ func main() {
 	if !autoScheduler.Start() {
 		slog.Info("auto update not running", "autoUpdate", cfg.AutoUpdate, "webUpdate", cfg.WebUpdate,
 			"reason", autoScheduler.State().SkipReason)
-	}
-
-	// 实时源码编译更新：轮询 GitHub main 分支 commit，发现新提交触发源码更新。
-	// 默认关闭；启用需站长在后台输入登录密码。仅源码（git clone）部署可用，
-	// 其余部署在 Start() 内写 skipReason，后台展示「不可用 + 原因」。
-	// 更新任务日志持久化到 DATA_DIR/logs（进程重启后仍可回看历史）。
-	var sourceWatcher *service.SourceWatcher
-	if cfg.WebUpdate {
-		sourceWatcher = service.NewSourceWatcher(updater, 2*time.Minute, logDir)
-		// 本机专属：SOURCE_WATCH_DEFAULT_ON=1 的机器才显示该区块并默认启用
-		sourceWatcher.SetHostScoped(cfg.SourceWatchDefaultOn)
-		sourceWatcher.Start()
 	}
 
 	// 服务端声明式插件：runtime 由 main 拥有，router 与 WS 共用同一实例。
@@ -434,7 +418,6 @@ func main() {
 		LimiterFactory: limiterFactory,
 		Updater:        updater,
 		AutoUpdater:    autoScheduler,
-		SourceWatch:    sourceWatcher,
 		ServerPlugins:  serverPluginRuntime,
 		Outbox:         messageOutbox,
 	})
@@ -490,9 +473,6 @@ func main() {
 
 	slog.Info("shutting down")
 	autoScheduler.Stop()
-	if sourceWatcher != nil {
-		sourceWatcher.Stop()
-	}
 	// 先停止 outbox 并等待当前批次结束：它依赖插件 runtime、Hub 与 DB。
 	outboxCancel()
 	outboxWg.Wait()

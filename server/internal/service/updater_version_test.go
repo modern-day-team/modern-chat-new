@@ -39,6 +39,73 @@ func TestCompareVersion(t *testing.T) {
 	}
 }
 
+// 发布口径版本比较：预发行版视为同主体正式版之后的新构建（本项目由合并进
+// main 自动递增 pre.NNN 产生），跨主体仍按数字段比较。
+func TestCompareReleaseVersion(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"v1.2.3", "1.2.3", 0},
+		{"v1.2.4", "v1.2.3", 1},
+		{"1.10.0", "1.9.9", 1},
+		{"v0.16.0261226-pre.001", "v0.16.0261226-pre.000", 1},
+		{"v0.16.0261226-pre.010", "v0.16.0261226-pre.009", 1},
+		{"v0.16.0261226-pre.000", "v0.16.0261226", 1},
+		{"v0.16.0261226", "v0.16.0261226-pre.000", -1},
+		{"v0.17.0", "v0.16.0261226-pre.999", 1},
+		{"v0.16.0261226-pre.999", "v0.17.0", -1},
+		{"v0.16.0261226-pre.002", "v0.16.0261226-pre.2", 0},
+	}
+	for _, c := range cases {
+		if got := compareReleaseVersion(c.a, c.b); got != c.want {
+			t.Errorf("compareReleaseVersion(%q,%q)=%d want %d", c.a, c.b, got, c.want)
+		}
+		if got := compareReleaseVersion(c.b, c.a); got != -c.want {
+			t.Errorf("compareReleaseVersion(%q,%q)=%d want %d", c.b, c.a, got, -c.want)
+		}
+	}
+}
+
+// isNewerRelease：稳定版通道允许「预发行版 → 同主体正式版」回切，其余按
+// compareReleaseVersion 口径。
+func TestIsNewerRelease(t *testing.T) {
+	cases := []struct {
+		channel, remote, local string
+		want                   bool
+	}{
+		{"stable", "v0.17.0", "v0.16.0", true},
+		{"stable", "v0.16.0", "v0.16.0", false},
+		{"stable", "v0.16.0", "v0.16.0-pre.003", true}, // 稳定版通道允许从同主体预发行版切回正式版
+		{"beta", "v0.16.0-pre.004", "v0.16.0-pre.003", true},
+		{"beta", "v0.16.0-pre.003", "v0.16.0-pre.003", false},
+		{"beta", "v0.16.0", "v0.16.0-pre.003", false}, // 尝鲜版上同主体预发行版本就是最新
+	}
+	for _, c := range cases {
+		if got := isNewerRelease(c.channel, c.remote, c.local); got != c.want {
+			t.Errorf("isNewerRelease(%q,%q,%q)=%v want %v", c.channel, c.remote, c.local, got, c.want)
+		}
+	}
+}
+
+// pickLatestRelease 在候选列表中忽略 draft / 非法 tag，选出最高版本。
+func TestPickLatestRelease(t *testing.T) {
+	list := []releaseInfo{
+		{TagName: "v0.16.0261226-pre.002", Prerelease: true},
+		{TagName: "v0.16.0261226", Prerelease: false},
+		{TagName: "v0.16.0261226-pre.003", Prerelease: true},
+		{TagName: "latest", Prerelease: true},
+		{TagName: "v9.9.9", Draft: true, Prerelease: true},
+	}
+	got, ok := pickLatestRelease(list)
+	if !ok || got.TagName != "v0.16.0261226-pre.003" {
+		t.Fatalf("got %+v ok=%v", got, ok)
+	}
+	if _, ok := pickLatestRelease([]releaseInfo{{TagName: "v1.0.0", Draft: true}}); ok {
+		t.Fatal("draft-only list should have no candidate")
+	}
+}
+
 func TestVersionParts(t *testing.T) {
 	cases := []struct {
 		in   string

@@ -53,7 +53,7 @@ curl http://localhost:8080/api/version   # {"version":"dev","commit":"unknown",.
 | `METRICS_TOKEN` | 非空时 `/api/metrics` 需 Bearer |
 | `BACKUP_DIR` / `BACKUP_INTERVAL_HOURS` / `BACKUP_RETAIN` / `MYSQLDUMP_PATH` | 数据库备份目录 / 自动间隔（0=关闭）/ 保留份数 / mysqldump 路径 |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push（可选），两项密钥都配置才启用 |
-| `WEB_UPDATE` / `RELEASE_API_URL` / `RELEASE_DL_URL` | 站长后台在线更新开关与 GitHub Release 更新源（install.sh 写入）；两者都空时按 `RELEASE_REPO_GITHUB`（或默认官方仓库）派生，安装目录有 `.git` 仍走源码模式 |
+| `WEB_UPDATE` / `RELEASE_API_URL` / `RELEASE_DL_URL` | 站长后台在线更新开关与 GitHub Release 更新源（install.sh 写入）；两者都空时按 `RELEASE_REPO_GITHUB`（或默认官方仓库）派生；更新通道（稳定版 / 尝鲜版预发行版）落盘 `DATA_DIR/logs/update-channel` |
 | `RELEASE_REPO_GITHUB` / `GITHUB_TOKEN` | Release 托管仓库（owner/repo）与 GitHub API 令牌（可选，防匿名 60 次/小时限流）；详见 `server/.env.example` |
 | `SSO_SITE_URL` / `SSO_APP_BASE` / `SSO_HUB_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` | 统一登录（聚合登录中心）；全部配置才启用，见 `api/auth/sso.go` |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE` | OpenAI 兼容 AI 网关（三项非空才启用），供 `/api/ai/chat` 与 Agent 运行时使用；非流式/流式超时共用同一配置 |

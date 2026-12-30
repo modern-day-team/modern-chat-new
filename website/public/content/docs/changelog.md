@@ -65,6 +65,16 @@
 - **判定依据不再静默**：filter 输出改动文件数与每组首个命中路径及退化原因；Gatekeeper 输出增量基线/结论、推理档位命中文件与 glob、生效配置（密钥仅显示是否配置）；Merge Authorization / Delete Merged Branch / Release 逐条输出判定与耗时
 - **不泄露密钥**：`SENSENOVA_API_KEY` 不落日志，`DB_DSN` 脱敏展示；文档见 `docs/ops/运维手册.md` §9.5
 
+### 变更
+
+**在线更新改为统一从 GitHub 拉取发行版，新增稳定版 / 尝鲜版（预发行版）通道**
+
+- **双通道**：站长后台「在线更新」的「更新方式（二进制 / 源码）」替换为「更新通道」——稳定版取 GitHub 最新正式 Release（`/releases/latest`）；尝鲜版（`beta`）取最新预发行版（Prerelease，`vX.Y.Z-pre.NNN`）与最新正式版中版本号最高者，同主体版本下预发行版视为正式版之后的构建。手动检查、立即更新与自动更新全部跟随所选通道，偏好持久化到 `DATA_DIR/logs/update-channel`
+- **移除旧更新方式**：源码在线编译、实时源码监控（`PUT/DELETE /api/admin/update/watch`）、目录配置与一键部署（`update/dirs`、`update/bootstrap`）及其 UI/配置（`SOURCE_WATCH_DEFAULT_ON`、`UPDATE_SOURCE_DIR`、`UPDATE_GIT_URL`）已下线；`scripts/update.sh` 仍保留仓库源码升级用途
+- **接口调整**：新增 `PUT /api/admin/update/channel`（`{channel:"stable"|"beta"}`，审计 `web_update_channel`）；`GET /update/check` 改收 `?channel=`，`POST /update-jobs` / `update/start` 改收 `{channel?}`；状态响应 `mode` 改为 `channel`，自动更新状态新增 `channel` 并随通道切换即时重排；`PATCH /update-settings`、`POST /update/mode` 保留兼容（旧 `{mode:"release"}` 视为 `stable`）
+- **自动更新**：`AUTO_UPDATE` 仅 systemd 托管部署生效，按当前更新通道定时检查 GitHub Release，发现新版本复用同一条下载 → sha256 校验 → 原子替换 → 重启链路；切到尝鲜版后可自动追预发行版，切回稳定版后只追正式版
+- **文档**：同步更新运维手册 §4.2、后端需求规格、API 文档、RESTful 规范、设计文档、预发行版说明与 `.env.example`
+
 ### 修复
 
 **前端内核（`web/src/core`）健壮性：请求取消、上传与存储边界收口**

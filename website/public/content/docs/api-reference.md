@@ -331,19 +331,18 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/admin/settings/storage/test` | 当前存储配置 | `{ok:true}`；`HEAD Bucket` 只读自检，不写对象；失败 400 不外泄密钥 |
 | GET `/api/admin/backups` | — | `{backups: BackupFile[], dir}` |
 | POST `/api/admin/backups` | — | `{ok:true, file}`；依赖 mysqldump |
-| GET `/api/admin/update/status` | — | `{available, busy, phase, lines, error?, version, commit, mode?, repo?, progress?, auto}`；`progress` = 下载进度 `{percent, phase, bytes, total}`；`auto` = 自动更新运行态 `{enabled, available, mode?, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`；新增 `log` = 当前任务日志窗口 `{start,end,total,more,lines}`（默认最后 30 行，分页加载更早前需先卸载已加载内容以省内存）；`watch` = 实时源码更新运行态 `{enabled,available,intervalSec,lastCheck,nextCheck,localSha,remoteSha,upToDate,result,lastError,skipReason,triggeredSha}` |
-| GET `/api/admin/update/check?mode=release\|source` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?, assets?}`；`mode` 省略或非法时按站长持久化的更新方式（`DATA_DIR/logs/update-mode`）比较；说明截断 8KB；`assets` = `[{name, size, url, sha256?}]`；已开启实时源码更新时返回 409「已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。」 |
-| **POST** `/api/admin/update-jobs` | `{mode?}` | `{started:true}`；创建一次更新任务；`mode` = `release`（下载发行包）/ `source`（源码编译）；仅 systemd 部署；写审计 `web_update`（规范端点） |
+| GET `/api/admin/update/status` | — | `{available, busy, phase, log, error?, version, commit, channel, repo?, progress, auto, deploy, settings, github, boot}`；`channel` = 更新通道 `stable`（稳定版）/ `beta`（尝鲜版预发行版）；`progress` = 下载进度 `{percent, phase, bytes, total}`；`auto` = 自动更新运行态 `{enabled, available, channel?, intervalMin, lastCheck?, lastTag?, upToDate, result?, lastError?, nextCheck?, triggeredTag?, skipReason?}`；`log` = 当前任务日志窗口 `{start,end,total,more,lines}` |
+| GET `/api/admin/update/check?channel=stable\|beta` | — | `{upToDate, local, remote, remoteTag, remoteMsg, remoteNotes?, channel, prerelease?, assets?}`；`channel` 省略或非法时按站长持久化的更新通道（`DATA_DIR/logs/update-channel`）比较；稳定版查 GitHub `/releases/latest`，尝鲜版查 Release 列表取最新预发行版；说明截断 8KB；`assets` = `[{name, size, url, sha256?}]` |
+| **POST** `/api/admin/update-jobs` | `{channel?}` | `{started:true}`；创建一次更新任务；`channel` = `stable`（稳定版）/ `beta`（尝鲜版预发行版）；仅 systemd 部署；写审计 `web_update`（规范端点） |
 | POST `/api/admin/update/start` | 同上 | 旧动作端点（deprecated） |
 | GET `/api/admin/update/log?before=&limit=` | — | 当前任务日志窗口 `{start,end,total,more,lines}`；默认最后 30 行，`before` 游标向前翻页，`limit` 默认 30、上限 100 |
 | GET `/api/admin/update/jobs?limit=20` | — | `{jobs:[{id,trigger,mode,startedAt,endedAt?,result,fromSha?,toSha?,linesTotal,logFile}]}`；最近更新任务索引（新的在前），`limit` 默认 20、最多 50 |
 | GET `/api/admin/update/jobs/:id/log?before=&limit=` | — | 历史任务日志窗口 `{start,end,total,more,lines}`；任务不存在返回 404 |
-| **PUT** `/api/admin/update/watch` | `{"password"}` | `{enabled:true}`；实时源码编译更新为调试功能、默认关闭，仅站长（IsOwner）可启用，且须校验当前管理员登录密码（规范端点） |
-| **DELETE** `/api/admin/update/watch` | — | `{enabled:false}`；仅站长可关闭实时源码更新（规范端点） |
-| **PATCH** `/api/admin/update-settings` | `{"mode":"release"\|"source"}` | `{mode}`；切换更新方式偏好（规范端点） |
-| **PUT** `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长 + 校验当前登录密码（规范端点） |
+| **PUT** `/api/admin/update/channel` | `{"channel":"stable"\|"beta"}` | `{channel}`；切换更新通道偏好并落盘到 `DATA_DIR/logs/update-channel`（规范端点）；仅站长；审计 `web_update_channel` |
+| **PATCH** `/api/admin/update-settings` | `{"channel":"stable"\|"beta"}` | `{channel}`；更新通道偏好的兼容端点（deprecated） |
+| **PUT** `/api/admin/update/auto` | `{"password"}` | `{enabled:true}`；仅站长 + 校验当前登录密码（规范端点）；自动更新跟随当前更新通道 |
 | **DELETE** `/api/admin/update/auto` | — | `{enabled:false}`；仅站长；降低权限方向无需密码（规范端点） |
-| POST `/api/admin/update/watch/enable` / `disable` / `mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
+| POST `/api/admin/update/mode` / `auto/enable` / `auto/disable` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | 按 name 聚合 `{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
 | **PATCH** `/api/admin/plugins/:name` | `{disabled}` | `{ok:true, affected}`；立即对所有用户生效（规范端点） |
 | **DELETE** `/api/admin/plugins/:name/installations` | `{userId?:0}`（可空） | `{ok:true, affected}`；物理删除安装记录（规范端点） |
