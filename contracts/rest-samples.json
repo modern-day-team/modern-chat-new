@@ -4,7 +4,7 @@
     "title": "ModernChat REST 响应契约金样本",
     "source": "docs/backend/后端需求规格.md §3 ↔ web/src/core/network/endpoints.ts ↔ web/src/types/proto.ts",
     "protocolVersion": 1,
-    "updated": "2026-12-21",
+    "updated": "2026-12-30",
     "notes": [
       "字段一律 camelCase、时间 ISO8601 UTC；错误统一 {\"error\": \"<中文消息>\"}，401 触发跳登录。",
       "列表接口空时返回 [] 而不是 null。",
@@ -13,7 +13,7 @@
   },
   "endpoints": {
     "GET /api/client/version": {
-      "version": "0.16.0261226",
+      "version": "0.18.0",
       "minVersion": "0.10.0",
       "upgradeRequired": false
     },
@@ -86,24 +86,25 @@
       "hasMore": true,
       "nextCursor": 1024
     },
-    "GET /api/admin/update/check?mode=source": {
+    "GET /api/admin/update/check?channel=stable": {
       "upToDate": false,
-      "local": "e5fb7e0a42b4bfcf74c64a61f7f427b1ea0fd54e",
-      "remote": "9c1d2ab77f0a4f0e8f1b2c3d4e5f60718293a4b5",
-      "remoteTag": "v0.15.0",
-      "remoteMsg": "fix(update): 源码更新改用一次性工作区",
-      "remoteNotes": "编译完成后删除临时工作区，安装目录不再产生构建产物。",
+      "local": "V0.18.0",
+      "remote": "v0.18.0",
+      "remoteTag": "v0.18.0",
+      "remoteMsg": "v0.18.0",
+      "remoteNotes": "可选更新，下载对应发行包后校验并重启。",
+      "channel": "stable",
       "assets": [
         {
-          "name": "modernchat-v0.15.0-linux-amd64.tar.gz",
+          "name": "modernchat-0.18.0-linux-amd64.tar.gz",
           "size": 43893012,
-          "url": "https://github.com/modern-day-team/modern-chat-new/releases/download/v0.15.0/modernchat-v0.15.0-linux-amd64.tar.gz",
+          "url": "https://github.com/modern-day-team/modern-chat-new/releases/download/v0.18.0/modernchat-0.18.0-linux-amd64.tar.gz",
           "sha256": "b1e2d3c4a5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
         }
       ]
     },
-    "POST /api/admin/update/mode": {
-      "mode": "source"
+    "PUT /api/admin/update/channel": {
+      "channel": "stable"
     },
     "POST /api/admin/update/auto/enable": {
       "enabled": true
@@ -122,9 +123,9 @@
         "more": false,
         "lines": []
       },
-      "version": "V0.16.0261226",
+      "version": "V0.18.0",
       "commit": "e5fb7e0",
-      "mode": "source",
+      "channel": "stable",
       "progress": {
         "percent": 0,
         "phase": "idle",
@@ -134,24 +135,11 @@
       "auto": {
         "enabled": false,
         "available": true,
-        "mode": "source",
+        "channel": "stable",
         "intervalMin": 30,
         "upToDate": true,
         "result": "idle"
-      },
-      "watch": {
-        "enabled": true,
-        "available": true,
-        "hostScoped": true,
-        "intervalSec": 120,
-        "localSha": "e5fb7e0a42b4bfcf74c64a61f7f427b1ea0fd54e",
-        "remoteSha": "e5fb7e0a42b4bfcf74c64a61f7f427b1ea0fd54e",
-        "upToDate": true,
-        "result": "up_to_date"
       }
-    },
-    "POST /api/admin/update/check（实时源码更新开启）": {
-      "error": "已开启实时源码更新，原更新逻辑不可用，若要使用则需要关闭 实时源码更新。"
     },
     "GET /api/agents": [
       {
