@@ -157,6 +157,13 @@ const DOCS: DocItem[] = [
     descEn: 'Env vars, deploy, backup & upgrade, troubleshooting',
   },
   {
+    file: 'prerelease.md',
+    zh: '预发行版',
+    en: 'Pre-releases',
+    descZh: '自动预发布：触发路径、版本号与编号分配、安装更新与排障',
+    descEn: 'Automatic pre-releases: triggers, numbering, install/update and troubleshooting',
+  },
+  {
     file: 'email-templates.md',
     zh: '邮件模板',
     en: 'Email templates',
@@ -305,6 +312,7 @@ const LINK_MAP: Record<string, string> = {
   'docs/backend/RESTful规范.md': 'restful.md',
   'docs/frontend/前端技术方案.md': 'frontend-guide.md',
   'docs/ops/运维手册.md': 'ops-guide.md',
+  'docs/ops/预发行版.md': 'prerelease.md',
   'docs/backend/安全与迁移指南.md': 'security-migration-guide.md',
   'docs/backend/storage-providers.md': 'storage-providers.md',
   'docs/frontend/UI设计方案.md': 'ui-design.md',

@@ -260,7 +260,7 @@ DB_MODE=external DB_HOST=127.0.0.1 DB_PORT=3306 DB_ROOT_USER=root DB_ROOT_PASS=x
 RELEASE_TAG=latest bash install.sh
 ```
 
-**预发行版**（每次 PR 合并自动发布）：`.github/workflows/prerelease.yml` 在 PR 合并进 `main` 后自动打包并发布 GitHub Pre-release，tag 为 `v<CHANGELOG 最新正式版>-pre.<NNN>`——前段为稳定版本号，后段为 `pre.` + 三位预发布编号（从 `000` 开始按该稳定版递增，如 `v0.16.0261226-pre.000`），附件与正式版同构（`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`）。预发行版标记为 `prerelease`，GitHub `/releases/latest` 只返回最新正式版，因此安装脚本默认 `latest`、后台在线更新与自动更新都不会选中它；只在测试环境用显式 tag 安装 / 更新：
+**预发行版**（每次 PR 合并自动发布）：`.github/workflows/prerelease.yml` 在 PR 合并进 `main` 后自动打包并发布 GitHub Pre-release，tag 为 `v<CHANGELOG 最新正式版>-pre.<NNN>`（`pre.` + 三位预发布编号，从 `000` 开始按该稳定版递增，如 `v0.16.0261226-pre.000`），附件与正式版同构（`modernchat-<tag>-linux-{amd64,arm64}.tar.gz` + `.sha256`）。预发行版标记为 `prerelease`，GitHub `/releases/latest` 只返回最新正式版，因此安装脚本默认 `latest`、后台在线更新与自动更新都不会选中它。完整机制（触发路径、编号分配、幂等、权限与排障）见 [预发行版](预发行版.md)。只在测试环境用显式 tag 安装 / 更新：
 
 ```bash
 RELEASE_TAG=v0.16.0261226-pre.000 bash install.sh   # 安装指定预发行版
@@ -799,7 +799,7 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 ### 9.5 工作流日志与排障
 
-7 个工作流（`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`）统一输出中文详细日志，口径一致：
+7 个工作流（`ci.yml` / `ai-review.yml` / `merge-authorization.yml` / `delete-merged-branch.yml` / `release.yml` / `codeql.yml` / `cache-warm.yml`）统一输出中文详细日志，口径一致（预发行版流水线 `prerelease.yml` 的日志与排障另见 [预发行版](预发行版.md)）：
 
 - **运行上下文**：每个 job 的第一步是「日志：运行上下文」，在 `::group::` 折叠组里打印 UTC 时间、工作流与 job、事件与 action、PR 号/作者/head、ref/sha、run id、runner OS/架构，并写入 job 起始时间戳供收尾计算耗时。
 - **判定依据**：`ci.yml` filter 打印改动文件数（最多列 100 个）、六个应用组各自的 true/false 与首个命中路径，异常退化全量时写明原因；`ai-review.yml` 打印增量审查基线/结论、推理档位命中文件与 glob、Gatekeeper 生效配置（API key 只显示是否已配置）；`merge-authorization.yml` 打印作者与白名单判定；`delete-merged-branch.yml` 打印每次轮询与每个分支的删除/跳过原因；`release.yml` 打印 tag/CHANGELOG 版本、打包耗时与「发布 GitHub Release」产物清单。
