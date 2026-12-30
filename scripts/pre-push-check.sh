@@ -23,7 +23,8 @@
 # 说明：
 # - Windows 用 Git Bash 执行（*.sh 由 .gitattributes 强制 LF）；E2E（Playwright）
 #   不在本地自检范围（CI 冒烟 <1 分钟且非必过），push 前无需预跑。
-# - 仅改 .github/** 时本地只跑常跑组；CI 的 filter 会强制全组照跑，以 CI 为准。
+# - 仅改 .github/workflows/*.yml（除 ci.yml）时本地只跑常跑组，与 CI filter 同口径；
+#   改 ci.yml 或 .github/ 其他路径时应用组全开（fail-safe）。
 # - PR 体量预警口径同 docs/collaboration/代码审查技能.md §5（20 文件 / 800 有效行）。
 # ============================================================
 set -u
@@ -94,6 +95,16 @@ hit '^web/|^contracts/' && web=true
 hit '^website/' && website=true
 hit '^agentd/' && rust=true
 hit '^deploy/' && nginx=true
+
+# 与 ci.yml filter 一致：只改工作流定义时不触发应用组；
+# ci.yml 自身或 .github/ 其他未知路径改动时全组（fail-safe）。
+github_files="$(printf '%s\n' "$files" | grep '^\.github/' || true)"
+if [ -n "$github_files" ]; then
+  if printf '%s\n' "$github_files" | grep -qE '^\.github/workflows/ci\.yml$' ||
+     [ -n "$(printf '%s\n' "$github_files" | grep -vE '^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$' || true)" ]; then
+    server=true; web=true; website=true; rust=true; nginx=true
+  fi
+fi
 
 echo "== 相对 $BASE 自检（${eff_files} 有效文件 / ${eff_lines} 有效行）=="
 

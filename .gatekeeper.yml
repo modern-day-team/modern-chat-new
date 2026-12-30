@@ -1,9 +1,19 @@
-# 生成物/副本不送审：真源在 docs/、plugins/examples/ 与指纹校验脚本，忽略可避免重复审查与浪费 diff 预算。
+# 生成物/副本与无生产逻辑的文件不送审：文档一致性由 CI repo job（check-version / check-docs-sync）
+# 机械校验，测试由 CI 单测/竞态测试保障；生产代码（含 deep 路径）全部保留送审。
+# 实测 PR #255：14 个改动文件里仅 3 个生产代码文件需送审，prompt 从 ~54k 字符大幅收缩，
+# 避免第二遍专项审查因长 prompt 300s 超时白等。
 ignore:
+  - "CHANGELOG.md"
+  - "docs/**"
   - "website/public/content/docs/*.md"
   - "website/public/content/docs/en/*.md"
   - "website/public/content/plugins/**"
   - "contracts/*.sha256"
+  - "**/*_test.go"
+  - "**/*.test.ts"
+  - "**/*.spec.ts"
+  - "web/e2e/**"
+  - "**/__tests__/**"
 
 # Gatekeeper 策略：保持「仅 critical 阻断」，warning / info 只展示、不审批。
 # 0.4.1+ 默认 require_approval_on=[warning] 且 max_risk=medium，会卡住自动合并；
