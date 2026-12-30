@@ -2618,5 +2618,19 @@ function isBanned(row: AdminUserRow): boolean {
   font-size: var(--mc-fs-sm);
 }
 
+/* 在线更新：GitHub 应用配置弹窗里的字段行 */
+.mc-admin__watch-dirs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mc-admin__watch-dirs-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--mc-fs-sm);
+  color: var(--td-text-color-secondary);
+}
 
 </style>

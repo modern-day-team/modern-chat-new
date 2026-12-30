@@ -32,7 +32,7 @@ export const useSiteStore = defineStore('site', () => {
     // 直传失败是否允许回退服务器中转；保守默认关闭（失败即报错，不静默中转）
     uploadRelayFallback: false,
     // 保守默认：站点配置未拉回前不显示通话入口，拉回后按站长设置纠正
-    call: { enabled: false },
+    call: { enabled: false, configured: false },
     // 与后端默认一致：全局开启 E2EE；拉回配置后按站长开关纠正
     e2eeEnabled: true,
   })
@@ -58,6 +58,7 @@ export const useSiteStore = defineStore('site', () => {
       // 所以只比较其中稳定的标量字段（call.enabled），循环里跳过 call 本身。
       const changed =
         next.call.enabled !== prev.call.enabled ||
+        next.call.configured !== prev.call.configured ||
         (Object.keys(next) as Array<keyof SiteConfig>).some(
           (k) => k !== 'call' && next[k] !== prev[k],
         )

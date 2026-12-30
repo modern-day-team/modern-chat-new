@@ -36,6 +36,7 @@ const FavoriteDrawer = defineAsyncComponent(() => import('@/components/chat/Favo
 const NotificationDrawer = defineAsyncComponent(() => import('@/components/chat/NotificationDrawer.vue'))
 const PluginDrawer = defineAsyncComponent(() => import('@/components/chat/PluginDrawer.vue'))
 const CallOverlay = defineAsyncComponent(() => import('@/components/call/CallOverlay.vue'))
+const GroupCallOverlay = defineAsyncComponent(() => import('@/components/call/GroupCallOverlay.vue'))
 const AddFriendDialog = defineAsyncComponent(() => import('@/components/chat/AddFriendDialog.vue'))
 import { useWsStore } from '@/stores/ws'
 import type { ServerFrame } from '@/types/proto'
@@ -228,6 +229,7 @@ let listenersBound = false
 // ===== 一对一视频通话：call.* 帧旁路监听，不进消息状态机 =====
 const callRef = ref<InstanceType<typeof CallOverlay> | null>(null)
 let offCall: (() => void) | null = null
+let offGroupCall: (() => void) | null = null
 function onCallFrame(frame: ServerFrame) {
   void callRef.value?.handleFrame(frame)
 }
@@ -242,6 +244,24 @@ function startCallWithPeer(peerId: number, mediaType: 'audio' | 'video' = 'video
   void callRef.value?.startCall(peerId, mediaType, convStore.currentConv?.id ?? 0)
 }
 const callPeerId = computed(() => convStore.currentConv?.peer?.id ?? 0)
+// 通话入口显示条件：站点开启通话，且后端已配置语音服务器（configured 缺省视为已配置，兼容老后端）。
+const callReady = computed(() => site.config.call.enabled && site.config.call.configured !== false)
+
+// ===== 群聊语音通话（mesh）：同一套 call.group.* 帧旁路监听 =====
+const groupCallRef = ref<InstanceType<typeof GroupCallOverlay> | null>(null)
+const groupCallConvId = computed(() =>
+  convStore.currentConv?.type === 2 ? convStore.currentConv.id : 0,
+)
+function onGroupCallFrame(frame: ServerFrame) {
+  void groupCallRef.value?.handleFrame(frame)
+}
+function startGroupCall() {
+  if (!groupCallConvId.value) return
+  void groupCallRef.value?.startGroupCall(groupCallConvId.value)
+}
+function onGroupCallError(message: string) {
+  void MessagePlugin.warning(message)
+}
 
 /** 窄屏（<lg）：布局把详情面板强制收起，只看得见抽屉形态 */
 const narrow = useMediaQuery('(max-width: 1023px)')
@@ -264,6 +284,7 @@ function bindGlobalListeners() {
   offAnnouncement = ws.onFrame(onAnnouncementFrame)
   offNotify = ws.onFrame(onMessageNotify)
   offCall = ws.onFrame(onCallFrame)
+  offGroupCall = ws.onFrame(onGroupCallFrame)
   window.addEventListener('keydown', onKeydown)
 }
 
@@ -332,7 +353,10 @@ onUnmounted(() => {
   offNotify = null
   offCall?.()
   offCall = null
+  offGroupCall?.()
+  offGroupCall = null
   callRef.value?.onWsDisconnect()
+  groupCallRef.value?.onWsDisconnect()
   stopPluginHost()
   pluginsStore.reset()
   favoritesStore.reset()
@@ -414,7 +438,7 @@ onUnmounted(() => {
              窄屏下会直接压在群名上，详情面板常驻时还会浮到详情栏上方。 -->
         <template #actions>
           <UiButton
-            v-if="callPeerId && site.config.call.enabled"
+            v-if="callPeerId && callReady"
             variant="text"
             size="small"
             shape="square"
@@ -425,7 +449,7 @@ onUnmounted(() => {
             <CallIcon size="16px" />
           </UiButton>
           <UiButton
-            v-if="callPeerId && site.config.call.enabled"
+            v-if="callPeerId && callReady"
             variant="text"
             size="small"
             shape="square"
@@ -434,6 +458,18 @@ onUnmounted(() => {
             @click="startCallWithPeer(callPeerId, 'video')"
           >
             <CameraIcon size="16px" />
+          </UiButton>
+          <!-- 群聊语音通话：群会话显示入口；单聊没有 peer 时不显示 -->
+          <UiButton
+            v-if="groupCallConvId && callReady"
+            variant="text"
+            size="small"
+            shape="square"
+            :aria-label="t('call.groupStart')"
+            :title="t('call.groupStart')"
+            @click="startGroupCall"
+          >
+            <CallIcon size="16px" />
           </UiButton>
           <!-- 详情入口：宽屏下详情面板常驻时无需入口；窄屏（<lg）布局把它强制收起，
                所以那一段必须给出入口，否则手机上根本打不开群成员 / 群设置 -->
@@ -532,6 +568,12 @@ onUnmounted(() => {
       :send="sendCallFrame"
       :self-id="auth.user?.id ?? 0"
       @error="onCallError"
+    />
+    <GroupCallOverlay
+      ref="groupCallRef"
+      :send="sendCallFrame"
+      :self-id="auth.user?.id ?? 0"
+      @error="onGroupCallError"
     />
 
     <!-- 抽屉遮罩：点击空白处收起 -->

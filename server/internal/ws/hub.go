@@ -181,6 +181,8 @@ type Hub struct {
 	agentApprovals sync.Map
 	// calls 一对一通话的 WS 信令状态（只内存，不落库；二期再考虑跨实例共享）
 	calls *callManager
+	// groupCalls 群聊语音通话（mesh）的 WS 信令状态：每会话同时一路，只内存不落库
+	groupCalls *groupCallManager
 	// sessions 登录会话表。Hub 在 main 中先于 router 构造，SessionStore 由
 	// router 创建后经 Serve 传入，因此只能在握手时回填（见 setSessions）；
 	// 连接级复核与定时巡检据此判断 sid 是否已被撤销。
@@ -254,6 +256,7 @@ func NewHub(deps *Deps) *Hub {
 		deps: deps, done: make(chan struct{}), outboxWake: make(chan struct{}, 1),
 		pushSem:          make(chan struct{}, pushSendWorkers),
 		calls:            newCallManager(),
+		groupCalls:       newGroupCallManager(),
 		memberFlights:    newUintSliceFlight(),
 		relatedFlights:   newUintSliceFlight(),
 		connStateFlights: newConnStateFlights(),
@@ -521,6 +524,7 @@ func (h *Hub) Unregister(c *Client) {
 	// 断线（含被踢）结束该设备参与的通话并通知对端。必须在分片锁外调用：
 	// endCallForDevice 内部会取其它分片锁做广播，锁内调用会死锁。
 	h.endCallForDevice(c.UserID, c.sid, "disconnect")
+	h.endGroupCallForUser(c.UserID)
 }
 
 // addOnlineLocked / removeOnlineLocked 必须由对应分片的写锁保护。

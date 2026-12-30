@@ -333,7 +333,7 @@ export interface SiteConfig {
   /** 视频单条上限（MB） */
   maxVideoMB: number
   /** 语音/视频通话总开关（站长后台可关） */
-  call: { enabled: boolean }
+  call: { enabled: boolean; configured?: boolean }
   /** 直传失败是否允许回退服务器中转（默认 false；老后端不传时按关闭处理） */
   uploadRelayFallback?: boolean
   /** 端到端加密全局开关（老后端不传时按开启处理） */
@@ -419,6 +419,18 @@ export interface AdminSettingsPayload {
   callStunServers?: string
   /** 普通用户每月可用通话分钟数（默认 300） */
   callQuotaMinutes?: number
+  /** 语音凭据网关地址（签发 TURN 临时凭据）；留空用环境变量 */
+  callVoiceGwUrl?: string
+  /** 语音网关共享密钥：只写不读 */
+  callVoiceGwSecret?: string
+  /** 已配置网关密钥（前端提示「留空表示不修改」） */
+  hasCallVoiceGwSecret?: boolean
+  /** 静态 TURN 兜底地址／账号／密码（网关不可用时使用） */
+  callTurnUrl?: string
+  callTurnUser?: string
+  callTurnPass?: string
+  /** 已配置静态 TURN 密码（只写不读） */
+  hasCallTurnPass?: boolean
     /** 端到端加密全局开关（仅管理端可改，默认开启） */
     e2eeEnabled?: boolean
   }

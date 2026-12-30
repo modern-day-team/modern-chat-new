@@ -131,6 +131,12 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchCall(c, &f)
+	case "call.group.join", "call.group.leave", "call.group.offer", "call.group.answer", "call.group.cand", "call.group.relay":
+		// 群聊语音通话信令（mesh）：同一控制帧令牌桶。
+		if !c.allowCtrlFrame() {
+			return
+		}
+		h.dispatchGroupCall(c, &f)
 	case "agent.invoke", "agent.cancel", "agent.approve":
 		// Agent 触发与取消：同一控制帧桶；触发还要再走消息限流（handleChat 内）。
 		if !c.allowCtrlFrame() {
