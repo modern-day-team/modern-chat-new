@@ -14,11 +14,11 @@ type fakeCallQuotaStore struct {
 	used      uint32
 	videoUsed uint32
 	limit     int
-	getErr   error
-	setErr   error
-	resetErr error
-	sets     []int
-	resets   int
+	getErr    error
+	setErr    error
+	resetErr  error
+	sets      []int
+	resets    int
 }
 
 func (f *fakeCallQuotaStore) Limit(userID uint64, period string) (uint32, int, error) {
