@@ -1,7 +1,9 @@
 package ws
 
 import (
+	"sort"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -42,10 +44,15 @@ type groupCallMember struct {
 	UserID   uint   `json:"userId"`
 	Nickname string `json:"nickname"`
 	Avatar   string `json:"avatar"`
+	// joinedAt 加入通话的时刻：离开/断线时用于结算该成员的通话时长配额。
+	joinedAt time.Time
 }
 
 // groupCallManager 群通话状态：convID -> 通话。每个会话同时只允许一路群通话。
+// 所有方法都在 mu 保护下访问 calls/members；对外返回的 groupCallInfo 是副本，
+// 调用方在锁外广播不会与并发 join/leave 产生 map 竞态。
 type groupCallManager struct {
+	mu    sync.Mutex
 	calls map[uint]*groupCallInfo
 }
 
@@ -53,8 +60,8 @@ func newGroupCallManager() *groupCallManager {
 	return &groupCallManager{calls: map[uint]*groupCallInfo{}}
 }
 
-// callByConv 取会话当前群通话（并做超时兜底清理）。
-func (m *groupCallManager) callByConv(convID uint) *groupCallInfo {
+// callByConvLocked 取会话当前群通话（持有 m.mu 时调用；过期条目顺手清理）。
+func (m *groupCallManager) callByConvLocked(convID uint) *groupCallInfo {
 	c := m.calls[convID]
 	if c == nil {
 		return nil
@@ -66,58 +73,89 @@ func (m *groupCallManager) callByConv(convID uint) *groupCallInfo {
 	return c
 }
 
-// callByID 按 callId 查群通话（跨会话定位，用于 join/leave 的幂等校验）。
-func (m *groupCallManager) callByID(id string) *groupCallInfo {
+// clone 返回通话状态副本：成员 map 单独复制，调用方在锁外读取/广播不会与
+// 并发 join/leave 产生 map 竞态。
+func (c *groupCallInfo) clone() *groupCallInfo {
+	if c == nil {
+		return nil
+	}
+	members := make(map[uint]groupCallMember, len(c.members))
+	for uid, mem := range c.members {
+		members[uid] = mem
+	}
+	return &groupCallInfo{id: c.id, convID: c.convID, mediaType: c.mediaType, created: c.created, members: members}
+}
+
+// callByConv 取会话当前群通话的只读副本（并做超时兜底清理）。
+func (m *groupCallManager) callByConv(convID uint) *groupCallInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.callByConvLocked(convID).clone()
+}
+
+// callByIDLocked 按 callId 查群通话（持有 m.mu 时调用）。
+func (m *groupCallManager) callByIDLocked(id string) *groupCallInfo {
 	if id == "" {
 		return nil
 	}
 	for _, c := range m.calls {
-		if c.id == id {
-			if time.Since(c.created) > groupCallMaxTTL {
-				delete(m.calls, c.convID)
-				return nil
-			}
-			return c
+		if c.id != id {
+			continue
 		}
+		if time.Since(c.created) > groupCallMaxTTL {
+			delete(m.calls, c.convID)
+			return nil
+		}
+		return c
 	}
 	return nil
 }
 
-// ensure 获取或创建会话的群通话；同一会话已有别的 callId 时返回已有通话（不覆盖）。
-func (m *groupCallManager) ensure(convID uint, callID, mediaType string, creator groupCallMember) *groupCallInfo {
-	if c := m.callByConv(convID); c != nil {
-		if c.id != callID {
-			return c
-		}
-		return c
-	}
-	c := &groupCallInfo{
-		id:        callID,
-		convID:    convID,
-		mediaType: mediaType,
-		created:   time.Now(),
-		members:   map[uint]groupCallMember{creator.UserID: creator},
-	}
-	m.calls[convID] = c
-	return c
+// callByID 按 callId 查群通话的只读副本（跨会话定位，用于 join/leave 的幂等校验）。
+func (m *groupCallManager) callByID(id string) *groupCallInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.callByIDLocked(id).clone()
 }
 
 // join 把成员加入群通话；返回加入后的成员快照与是否为新加入。
+// 返回的是副本：调用方在锁外广播时不会与并发 join/leave 竞态。
 func (m *groupCallManager) join(convID uint, callID, mediaType string, creator groupCallMember) (*groupCallInfo, bool) {
-	c := m.ensure(convID, callID, mediaType, creator)
-	if c.id != callID {
-		return c, false
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.callByConvLocked(convID)
+	if c == nil {
+		if creator.joinedAt.IsZero() {
+			creator.joinedAt = time.Now()
+		}
+		c = &groupCallInfo{
+			id: callID, convID: convID, mediaType: mediaType,
+			created: time.Now(), members: map[uint]groupCallMember{creator.UserID: creator},
+		}
+		m.calls[convID] = c
+		return c.clone(), true
 	}
-	_, existed := c.members[creator.UserID]
+	if c.id != callID {
+		return c.clone(), false
+	}
+	existing, existed := c.members[creator.UserID]
 	if len(c.members) >= groupCallMaxMembers && !existed {
-		return c, false
+		return c.clone(), false
+	}
+	if existed && creator.joinedAt.IsZero() {
+		creator.joinedAt = existing.joinedAt
+	}
+	if creator.joinedAt.IsZero() {
+		creator.joinedAt = time.Now()
 	}
 	c.members[creator.UserID] = creator
-	return c, true
+	return c.clone(), true
 }
 
-// leave 移除成员；成员清空时删除整路通话。
+// leave 移除成员；成员清空时删除整路通话（保留给单元测试/简单调用）。
 func (m *groupCallManager) leave(convID, userID uint) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	c := m.calls[convID]
 	if c == nil {
 		return
@@ -128,34 +166,60 @@ func (m *groupCallManager) leave(convID, userID uint) {
 	}
 }
 
-// snapshotAll 返回全部群通话的当前列表（断线清理用，调用方不持有管理器锁）。
+// leaveByCall 按 callId 移除成员，返回被移除成员（含加入时间，用于配额结算）与
+// 剩余通话快照；callId 不匹配时不动状态，避免误删同会话新发起的通话。
+func (m *groupCallManager) leaveByCall(callID string, userID uint) (groupCallMember, bool, *groupCallInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.callByIDLocked(callID)
+	if c == nil {
+		return groupCallMember{}, false, nil
+	}
+	member, ok := c.members[userID]
+	if !ok {
+		return groupCallMember{}, false, c.clone()
+	}
+	delete(c.members, userID)
+	if len(c.members) == 0 {
+		delete(m.calls, c.convID)
+		return member, true, nil
+	}
+	return member, true, c.clone()
+}
+
+// snapshotAll 返回全部群通话的当前副本（断线清理用，调用方不持有管理器锁）。
 func (m *groupCallManager) snapshotAll() []*groupCallInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	out := make([]*groupCallInfo, 0, len(m.calls))
 	for _, c := range m.calls {
 		if time.Since(c.created) > groupCallMaxTTL {
 			delete(m.calls, c.convID)
 			continue
 		}
-		out = append(out, c)
+		out = append(out, c.clone())
 	}
 	return out
 }
 
 // remove 结束并移除整路群通话。
 func (m *groupCallManager) remove(convID uint) *groupCallInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	c := m.calls[convID]
 	if c != nil {
 		delete(m.calls, convID)
 	}
-	return c
+	return c.clone()
 }
 
-// snapshotMembers 返回成员列表快照（稳定顺序，便于前端 diff）。
+// snapshotMembers 返回成员列表快照（按 userId 排序，便于前端 diff）。
 func (c *groupCallInfo) snapshotMembers() []groupCallMember {
 	out := make([]groupCallMember, 0, len(c.members))
 	for _, mem := range c.members {
 		out = append(out, mem)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UserID < out[j].UserID })
 	return out
 }
 
@@ -263,8 +327,12 @@ func (h *Hub) handleGroupCallLeave(c *Client, f *clientFrame) {
 
 // removeGroupCallMember 从群通话移除成员并广播状态；最后一人移除时广播 ended。
 func (h *Hub) removeGroupCallMember(call *groupCallInfo, userID uint, reason string) {
-	h.groupCalls.leave(call.convID, userID)
-	left := h.groupCalls.callByConv(call.convID)
+	member, removed, left := h.groupCalls.leaveByCall(call.id, userID)
+	if !removed {
+		return
+	}
+	// 群通话按成员加入时间结算月度配额：此前只检查剩余额度但从未记入用量。
+	h.recordCallUsageForUser(userID, member.joinedAt)
 	if left == nil {
 		h.broadcastGroupCall(call, ginH{"type": "call.group.ended", "callId": call.id, "reason": reason})
 		return

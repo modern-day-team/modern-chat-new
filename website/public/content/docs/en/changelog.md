@@ -30,6 +30,12 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Group call concurrency safety and E2EE preview fixes** — fixed concurrent map access in group call state, group call duration not counted toward quota, and ciphertext/placeholder text leaking into sidebar previews on encrypted edits/deletes
+- **Group call concurrent crash**: `groupCallManager`'s `calls`/`members` maps had no lock, so concurrent join/leave/relay from multiple WS read loops could trigger Go's `concurrent map read and map write` fatal error; all access is now under a mutex, callers receive member snapshots, and member snapshots are sorted by userId
+- **Group call quota not recorded**: joining a group call checked remaining quota but never wrote usage on leave/disconnect; each member's duration is now settled on leave using their join time (same path as single-call `recordCallUsageForUser`)
+- **E2EE edit/delete preview leak**: encrypted `message_update` synchronously wrote `enc2.` into the conversation `lastMessagePreview` and composer, and the decrypt placeholder "decrypting…" briefly entered previews/reply snapshots; admin deletion of the last message could also write ciphertext or a local optimistic negative id into `lastMessageId`. Ciphertext now shows an encrypted placeholder and only fills preview/reply/editor after real plaintext is decrypted; deletion scans backward for the latest persisted message
+- **WS listener isolation**: an exception in a plugin host `onFrame` listener no longer aborts the main state machine for that frame
+
 **Voice/video calls could not access microphone and camera** — the nginx `Permissions-Policy` response header used empty lists `camera=()` / `microphone=()`, which disables the feature for every origin (including this site), so browsers rejected `getUserMedia` before even showing the permission prompt
 - Changed the three `Permissions-Policy` lines in `deploy/nginx.conf.example` and `deploy/nginx.compose.conf` to `geolocation=(), camera=(self), microphone=(self)`, with a comment explaining that empty lists must not be used
 - **Capture inside the user gesture on mobile**: `CallOverlay.startCall/accept` and `GroupCallOverlay.startGroupCall` now call `getUserMedia` inside the click gesture before awaiting the ICE config; iOS Safari and some Android browsers drop the gesture after a network await, so the previous order was rejected with `NotAllowedError`

@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,7 +22,7 @@ func TestGroupCallJoinLeaveLifecycle(t *testing.T) {
 	}
 
 	c2, ok := m.join(10, "call-1", "audio", groupMember(2))
-	if !ok || c2 != c1 {
+	if !ok || c2 == nil || c2.id != c1.id || c2.convID != c1.convID {
 		t.Fatal("second join should reuse the same call")
 	}
 	if _, ok := m.join(10, "call-2", "audio", groupMember(3)); ok {
@@ -70,11 +71,16 @@ func TestGroupCallCallByIDAndRemove(t *testing.T) {
 func TestGroupCallCallByConvExpires(t *testing.T) {
 	m := newGroupCallManager()
 	m.join(9, "call-9", "audio", groupMember(1))
+	m.mu.Lock()
 	m.calls[9].created = time.Now().Add(-groupCallMaxTTL - time.Second)
+	m.mu.Unlock()
 	if c := m.callByConv(9); c != nil {
 		t.Fatal("expired call must be dropped")
 	}
-	if len(m.calls) != 0 {
+	m.mu.Lock()
+	left := len(m.calls)
+	m.mu.Unlock()
+	if left != 0 {
 		t.Fatal("expired entry must be removed from map")
 	}
 }
@@ -83,7 +89,9 @@ func TestGroupCallSnapshotAllDropsExpired(t *testing.T) {
 	m := newGroupCallManager()
 	m.join(1, "c1", "audio", groupMember(1))
 	m.join(2, "c2", "audio", groupMember(2))
+	m.mu.Lock()
 	m.calls[1].created = time.Now().Add(-groupCallMaxTTL - time.Second)
+	m.mu.Unlock()
 	all := m.snapshotAll()
 	if len(all) != 1 || all[0].convID != 2 {
 		t.Fatalf("snapshotAll = %+v, want only conv 2", all)
@@ -99,5 +107,42 @@ func TestGroupCallMemberLimit(t *testing.T) {
 	}
 	if _, ok := m.join(5, "big", "audio", groupMember(groupCallMaxMembers+1)); ok {
 		t.Fatal("join beyond member limit must be rejected")
+	}
+}
+
+// 并发 join/leave/查询/广播快照：验证所有 map 访问都在管理器锁内，
+// 配合 -race 可捕获漏锁导致的并发 map 读写崩溃。
+func TestGroupCallManagerConcurrentAccess(t *testing.T) {
+	m := newGroupCallManager()
+	var wg sync.WaitGroup
+	for i := 1; i <= 16; i++ {
+		wg.Add(1)
+		go func(uid uint) {
+			defer wg.Done()
+			for j := 0; j < 40; j++ {
+				_, _ = m.join(10, "call-1", "audio", groupMember(uid))
+				_ = m.callByID("call-1")
+				_ = m.callByConv(10)
+				_ = m.snapshotAll()
+				_, _, _ = m.leaveByCall("call-1", uid)
+			}
+		}(uint(i))
+	}
+	wg.Wait()
+}
+
+func TestGroupCallLeaveByCallMismatchKeepsState(t *testing.T) {
+	m := newGroupCallManager()
+	m.join(3, "call-a", "audio", groupMember(1))
+	// callId 不匹配时不能误删同会话的新通话状态。
+	if _, removed, _ := m.leaveByCall("call-b", 1); removed {
+		t.Fatal("mismatched callId must not remove a member")
+	}
+	if c := m.callByID("call-a"); c == nil || !c.has(1) {
+		t.Fatalf("mismatched callId must keep state: %+v", c)
+	}
+	member, removed, left := m.leaveByCall("call-a", 1)
+	if !removed || left != nil || member.UserID != 1 || member.joinedAt.IsZero() {
+		t.Fatalf("leaveByCall: removed=%v left=%+v member=%+v", removed, left, member)
 	}
 }
