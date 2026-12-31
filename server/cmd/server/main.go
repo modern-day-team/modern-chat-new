@@ -374,6 +374,7 @@ func main() {
 		MCP:       mcpManager,
 		Workflows: store.NewAgentWorkflowStore(db),
 		CallQuota: store.NewCallQuotaStore(db),
+		SFUSecret: cfg.JWTSecret,
 	}
 	if clusterBus != nil {
 		hubDeps.Broadcaster = clusterBus

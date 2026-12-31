@@ -163,7 +163,8 @@ type siteSetting struct {
 	HasCallTurnPass bool `json:"hasCallTurnPass"`
 	// CallSfuUrl 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；
 	// 留空则用环境变量 SFU_URL，都为空时视频通话仍走 P2P。
-	CallSfuUrl string `json:"callSfuUrl"`
+	// 用指针：未传时保持原值，避免旧前端整体 PUT 时把已配置的 SFU 地址清空。
+	CallSfuUrl *string `json:"callSfuUrl"`
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文收发）。
 	// 同样用指针：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 	E2EEEnabled *bool `json:"e2eeEnabled"`
@@ -296,7 +297,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		CallTurnUrl:          ops.CallTurnURL,
 		CallTurnUser:         ops.CallTurnUser,
 		HasCallTurnPass:      ops.CallTurnPass != "",
-		CallSfuUrl:           ops.CallSfuURL,
+		CallSfuUrl:           &ops.CallSfuURL,
 		E2EEEnabled:          &ops.E2EEEnabled,
 	}
 	view.Security = securitySetting{
@@ -471,14 +472,17 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 			return
 		}
 		// 视频 SFU 地址必须是 ws:// 或 wss:// 的 WebSocket 地址（浏览器 new WebSocket 只接受这两种协议）。
-		sfuURL := strings.TrimSpace(req.Site.CallSfuUrl)
-		sfuStored := ""
-		if h.settings != nil {
-			sfuStored = strings.TrimSpace(h.settings.Ops().CallSfuURL)
-		}
-		if sfuURL != "" && sfuURL != sfuStored && !validWSURL(sfuURL) {
-			httpx.Fail(c, http.StatusBadRequest, "视频 SFU 地址需以 ws:// 或 wss:// 开头，例如 wss://video.example.com/websocket")
-			return
+		// 指针判空：未传时跳过校验（保持原值），避免旧前端整体 PUT 误报格式错误。
+		if req.Site.CallSfuUrl != nil {
+			sfuURL := strings.TrimSpace(*req.Site.CallSfuUrl)
+			sfuStored := ""
+			if h.settings != nil {
+				sfuStored = strings.TrimSpace(h.settings.Ops().CallSfuURL)
+			}
+			if sfuURL != "" && sfuURL != sfuStored && !validWSURL(sfuURL) {
+				httpx.Fail(c, http.StatusBadRequest, "视频 SFU 地址需以 ws:// 或 wss:// 开头，例如 wss://video.example.com/websocket")
+				return
+			}
 		}
 	}
 
@@ -641,8 +645,10 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		if v := strings.TrimSpace(s.CallTurnPass); v != "" {
 			updates[store.KeySiteCallTurnPass] = v
 		}
-		// 视频 SFU 地址：留空表示清空（回落到环境变量 SFU_URL）。
-		updates[store.KeySiteCallSfuURL] = strings.TrimSpace(s.CallSfuUrl)
+		// 视频 SFU 地址：未传保持原值；显式传空字符串表示清空（回落到环境变量 SFU_URL）。
+		if s.CallSfuUrl != nil {
+			updates[store.KeySiteCallSfuURL] = strings.TrimSpace(*s.CallSfuUrl)
+		}
 		// e2eeEnabled 同理：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 		if s.E2EEEnabled != nil {
 			updates[store.KeyE2EEEnabled] = strconv.FormatBool(*s.E2EEEnabled)

@@ -98,6 +98,8 @@ type Deps struct {
 	ClusterEvents EventSubscriber
 	//CallQuota 语音通话月度配额（nil 表示不限时长，供测试使用）
 	CallQuota *store.CallQuotaStore
+	// SFUSecret 签发 SFU 房间令牌的密钥（同 JWT_SECRET）；为空时不签发，前端回落 P2P。
+	SFUSecret string
 }
 
 // AgentAIOptions 是 Hub 执行 Agent run 所需的 AI 配置（与 /api/ai/chat 共用一套）。
