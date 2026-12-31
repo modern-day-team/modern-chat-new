@@ -5,7 +5,7 @@ import { MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { exceedsAutoLoadLimit } from '@/config/videoPreference'
 import { usePrefsStore } from '@/stores/prefs'
-import { uploadApi } from '@/core/network/endpoints'
+import { uploadApi } from '@/api'
 import { acquireVideoMetaSlot } from '@/composables/videoMetaQueue'
 
 /**

@@ -7,7 +7,7 @@ import { MB_BYTES } from '@/config/videoPreference'
 vi.mock('@/composables/useAppI18n', () => ({ useAppI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/i18n', () => ({ currentLang: () => 'zh-CN', setLang: vi.fn() }))
 const metaMedia = vi.hoisted(() => vi.fn())
-vi.mock('@/core/network/endpoints', () => ({ uploadApi: { meta: metaMedia } }))
+vi.mock('@/api', () => ({ uploadApi: { meta: metaMedia } }))
 
 import VideoPlayer from './VideoPlayer.vue'
 import { usePrefsStore } from '@/stores/prefs'

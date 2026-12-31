@@ -6,7 +6,7 @@ import { DashboardIcon } from '@/components/ui/icons'
 import { onMounted, ref } from 'vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatLocaleDateTime } from '@/composables/format'
-import { adminApi, type AdminAudit } from '@/core/network/endpoints'
+import { adminApi, type AdminAudit } from '@/api'
 
 /**
  * 操作审计面板：分页列表 + 动作名中文化。

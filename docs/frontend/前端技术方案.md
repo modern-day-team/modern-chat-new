@@ -33,13 +33,12 @@
 web/src/
 ├── main.ts                 # 应用装配：pinia / i18n / router；不注册任何组件库插件（见 §7）
 ├── App.vue                 # 根组件：RouterView + 全局样式
-├── core/                   # 【内核】同步可用、不含密码学库与浏览器 AI
+├── core/                   # 【内核】传输原语；同步可用、不含业务与密码学库/浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token；透传调用方 AbortSignal
 │   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
 │   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ deps（依赖注入）
 │   │   │                   #   / tracked（主流程 + uploadForm 入口）；超时 / 取消 / 统一 rawFetch
-│   │   ├── endpoints/      # REST 用例清单，按域分文件：types.ts 集中类型，index.ts 为 barrel
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手超时/online 快速恢复/握手统计
 │   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
 │   │   └── safeRedirect.ts # 站内跳转白名单
@@ -50,6 +49,11 @@ web/src/
 │   └── storage/            # 本地缓存内核
 │       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
 │       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
+├── api/                    # 【接口层】后端交互用例：只依赖 core/ 与 types/，应用能力走注入
+│   ├── {auth,user,chat,agent,plugin,admin,site}.ts  # 按域拆分的 REST 用例
+│   ├── types.ts            # 接口类型集中定义
+│   ├── paths.ts            # 路径拼装（encodeURIComponent 口径）
+│   └── index.ts            # barrel：业务代码统一从 '@/api' 导入
 ├── optional/               # 【可选层】只能被动态 import，不进主包
 │   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）
 │   └── agent/              # 端侧 Agent：ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
@@ -115,37 +119,42 @@ web/src/
 ### 2.1 分层与模块边界（高内聚低耦合）
 
 ```
-views / features/*        业务层：只调用 stores 与 endpoints 用例，不拼 URL、不发裸 fetch
+views / features/*        业务层：只调用 stores 与 api 用例，不拼 URL、不发裸 fetch
 stores / composables      状态与组合层：状态机、副作用编排；跨模块能力经 store 暴露
-core/                     内核：同步可 import，不含第三方密码学库与浏览器专有 API
+api/                      接口层：REST 用例清单（typed）；只依赖 core/ 与 types/，应用能力走注入
+core/                     内核：同步可 import，不含业务、第三方密码学库与浏览器专有 API
 optional/                 可选层：只允许动态 import()，按需下载
 components/ui             自研控件层：所有页面共享，令牌化样式
 components/declarative    插件声明式 UI 渲染器（内核）
 ```
 
-**内核 / 可选层分层（`core/` ↔ `optional/`）**
+**内核 / 接口 / 可选层分层（`core/` → `api/` → `optional/`）**
 
-内核要薄，但不是把所有功能都扔进 `optional/`——分界线是「同步可用性」：
+内核要薄——分界线是「它是不是传输原语」：REST 用例清单（原 `core/network/endpoints`）属于业务可用例，
+放在 `api/` 接口层，内核只留 `http/rawFetch/ws` 等传输能力。
 
 | 判据 | 归属 |
 |---|---|
 | 渲染时必须同步判断（密文前缀、Agent 信封 JSON） | `core/` |
 | 零依赖纯工具（base64url / UTF-8 / 字节拼接） | `core/` |
-| 传输、契约、错误归一化 | `core/` |
+| 传输原语（http / rawFetch / ws）、错误归一化 | `core/` |
+| REST 用例清单（typed API client） | `api/` |
 | 第三方密码学库（noble 曲线）、Web Crypto 加解密 | `optional/e2ee/` |
 | 浏览器专有 API（`window.ai` / `LanguageModel`） | `optional/agent/` |
 
 规则与闸门：
 
-- **`core/` 不得静态 import `optional/`**，`optional/` 可以静态依赖 `core/`（方向只能由外向内）。
+- **`core/` 只允许静态依赖 `core/`、`types/` 与第三方包**：不得静态 import `optional/`、`api/` 与任何应用层
+  （`stores/` / `composables/` / `i18n/` / `components/` / `views/` / `features/` / `router/` / `lib/`）。
   `import type` 与动态 `import()` 放行，测试文件不参与校验。
-- **`core/` 不得静态 import 应用层**（`stores/` / `composables/` / `i18n/` / `components/` / `views/` /
-  `features/` / `router/`）：依赖方向恒为「应用 → 内核」。需要应用能力时走注入点；上传层即通过
-  `core/network/upload/deps.ts` 的 `configureUploadDeps()` 注入站点中转开关、文案与
-  `cacheUploadedBlob`（`main.ts` 装配，未注入时用保守默认值），不再直接 import `@/stores/site` / `@/i18n`。
-- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）同时校验上述两条规则。`core/` 无豁免通道；
-  `stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`——会话密钥环
-  需要同步调用 AES-GCM 信封，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
+- **`api/` 只允许静态依赖 `api/`、`core/`、`types/` 与第三方包**：不得静态 import `optional/` 与应用层；
+  需要应用能力时走注入点——上传层通过 `core/network/upload/deps.ts` 的 `configureUploadDeps()` 注入
+  站点中转开关、文案与 `cacheUploadedBlob`（`main.ts` 装配，未注入时用保守默认值），不再直接
+  import `@/stores/site` / `@/i18n`。
+- `optional/` 可以静态依赖 `core/`（方向只能由外向内）；除登记例外外，其他目录不得静态 import `optional/`。
+- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）按白名单 `LAYER_RULES` 校验上述分层；
+  `core/` 与 `api/` 无豁免通道，`stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`
+  ——会话密钥环需要同步调用 AES-GCM 信封，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
 - 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），
   两者都不在主入口 chunk 的引用列表里。
 
@@ -153,15 +162,15 @@ components/declarative    插件声明式 UI 渲染器（内核）
   非 JSON 响应走同文件的 `rawFetch()`（同一套鉴权 / 超时 / 401 / 取消语义）。调用方传入的
   `AbortSignal` 透传到底层请求：预取消不发请求、进行中取消原样抛 `AbortError`（不归一成超时 `ApiError`）。
   并发 401 走单飞：同一失效会话只清理一次登录态、只回调一次 auth store、只跳转一次，写入新 token 时复位。
-  端点一律登记在 `core/network/endpoints` 用例清单里（typed，即业务可用例）；WS 传输
-  （连接/心跳/退避重连/握手统计）在 `core/network/ws` 的 `WsChannel`，不含业务。
+  端点一律登记在 `api/` 接口层用例清单里（`@/api` barrel；类型 `api/types.ts`，路径拼装 `api/paths.ts`）；
+  WS 传输（连接/心跳/退避重连/握手统计）在 `core/network/ws` 的 `WsChannel`，不含业务。
   业务侧的 WS 状态机（在线集合、断线横幅、kicked 下线、会话探测）在 `stores/ws.ts`，
   通过回调驱动通道——传输不 import 业务 store，依赖方向恒为 `业务 → core`。
 - **本地缓存内核**：`core/storage/idb.ts`（IndexedDB 打开器）与 `core/storage/boundedCache.ts`
   （带上限 localStorage 缓存，语音时长 / 波形共用）只做存储原语，不含业务键名；
   业务侧不得各自再写 open / 降级或淘汰逻辑。
 - **业务模块互不侵入**：`features/{chat,contacts,settings}` 各含 README（归属清单 + 边界规则）。
-  规则：模块间只允许经由共享层（stores / core/ / components/ui / endpoints 用例）调用对方能力；
+  规则：模块间只允许经由共享层（stores / core/ / api/ / components/ui）调用对方能力；
   模块间跳转用 router 与事件，不直接操作对方组件内部状态。新文件直接落 `features/<模块>/`，
   存量文件按 README 归属清单随重构逐步迁入。已知耦合（ConvSidebar 同时承载会话与联系人、
   DetailPanel 内联好友操作）见各 README「已知耦合」节，隔离需先设计模块间接口再动文件。
@@ -455,13 +464,13 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 ## 10. 测试现状与建议
 
-**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 48 个 spec 文件 / 459 用例（2026-12-30），覆盖：
+**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 48 个 spec 文件 / 476 用例（2026-12-31），覆盖：
 
 - E2EE 密码学与端侧 Agent 信封（`optional/e2ee/crypto.test.ts`、`core/message/agentEnvelope.test.ts`、`optional/agent/preset.test.ts`）
 - 会话排序 / 断线补拉 / 消息合并 / 本地搜索 / 站点配置浅比较（`stores/*.test.ts`）
 - 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
 - 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
-- 网络层（含调用方取消语义）/ 上传重试 / 重连退避 / 安全跳转（`core/network/*.test.ts`）
+- 网络层（含调用方取消语义）/ 上传重试 / 重连退避 / 安全跳转（`core/network/*.test.ts`）、接口路径拼装（`api/paths.test.ts`）
 - 本地缓存（`core/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库
 - 格式化 / 下载 / 浮层与反馈控件 / 通话逻辑 / 视频与语音逻辑 / 深链解析 / i18n 键一致性
 

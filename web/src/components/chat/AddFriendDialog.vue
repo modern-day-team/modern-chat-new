@@ -7,7 +7,7 @@ import { MessagePlugin } from '@/components/ui/feedback'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { userApi } from '@/core/network/endpoints'
+import { userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useFriendsStore } from '@/stores/friends'
 import type { User } from '@/types/proto'

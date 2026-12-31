@@ -55,7 +55,7 @@ import {
 } from '@/composables/uploadCache'
 import QRCode from 'qrcode'
 
-import { authApi, systemApi, type TwofaStatus, type VersionInfo } from '@/core/network/endpoints'
+import { authApi, systemApi, type TwofaStatus, type VersionInfo } from '@/api'
 import type { UserSession } from '@/types/proto'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'

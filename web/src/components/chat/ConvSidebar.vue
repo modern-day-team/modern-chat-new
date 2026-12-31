@@ -14,7 +14,7 @@ import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMe
 import { useAppI18n } from '@/composables/useAppI18n'
 import { copyText } from '@/composables/clipboard'
 import { GROUP_AVATAR_COLOR } from '@/config/avatar'
-import { convApi, searchApi, userApi } from '@/core/network/endpoints'
+import { convApi, searchApi, userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
 import { useFriendsStore } from '@/stores/friends'

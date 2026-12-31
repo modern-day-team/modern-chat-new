@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 
 import { MessagePlugin } from '@/components/ui/feedback'
 
-import { authApi } from '@/core/network/endpoints'
+import { authApi } from '@/api'
 import { ApiError, CLIENT_IDENTITY } from '@/core/network/http'
 import { WsChannel } from '@/core/network/ws'
 import type { ServerFrame } from '@/types/proto'

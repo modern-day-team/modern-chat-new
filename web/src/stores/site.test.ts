@@ -2,11 +2,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-import type { SiteConfig } from '@/core/network/endpoints'
+import type { SiteConfig } from '@/api'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }))
 
-vi.mock('@/core/network/endpoints', () => ({
+vi.mock('@/api', () => ({
   siteApi: {
     get: mocks.get,
     // 测试关注「值变化是否替换 config」；ETag/304 分支由服务端与 http 层测试覆盖，

@@ -25,7 +25,7 @@ import {
   searchApi,
   userApi,
   type AIMessage,
-} from '@/core/network/endpoints'
+} from '@/api'
 import { uuid } from '@/core/network/uuid'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'

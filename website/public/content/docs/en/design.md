@@ -1449,3 +1449,27 @@ No contract / migration changes; revertable on its own. This round handles two k
 
 - `http.test.ts` adds concurrent 401 single-flight (one callback / one redirect, each request still throws 401) and reset after re-login; `ws.reconnect.test.ts` adds no reconnect after the threshold callback calls `disconnect()` synchronously; `upload/index.test.ts` adds the progress throttling case.
 - `npm test` 48 files / 476 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build`, `node scripts/check-layers.mjs` all green; `contracts/` fingerprints unchanged.
+
+### 14.16 Frontend layering cleanup: REST use-case registry moved out of the kernel (2026-12-31)
+
+No behavior or contract change — pure directory move plus a stricter layering gate.
+
+**Background**: `web/src/core` treated "technical primitives" as "kernel" and accumulated plenty of non-kernel content (endpoints 1,144 lines, upload 823, storage 209, codec 125). This first phase moves the REST use-case registry into a dedicated API layer `api/`; the kernel keeps only transport primitives.
+
+**1. endpoints → `web/src/api/`**
+
+- 10 source files (`index/types/paths/auth/user/chat/agent/plugin/admin/site`) plus `paths.test.ts` were moved with `git mv` to `web/src/api/`; internal `../http` imports now use `@/core/network/http`; `chat.ts` keeps `uploadForm` from `@/core/network/upload` for now (moves to `api/upload` with the upload layer in the next phase).
+- 38 business files (stores / composables / components / views / tests) only switch `@/core/network/endpoints` to `@/api`, with no call-site changes; the `vi.mock('../http')` in `paths.test.ts` now targets `@/core/network/http`.
+
+**2. Stricter layering gate (`scripts/check-layers.mjs`)**
+
+- Switched from a blacklist (core must not import app layers / optional) to the allowlist `LAYER_RULES`:
+  - `core/` may only statically depend on `core/`, `types/` and third-party packages (relative paths resolving outside src such as `../../../package.json` are allowed);
+  - `api/` may only statically depend on `api/`, `core/`, `types/` and third-party packages;
+  - `optional/` must not be statically imported by core / api; other directories importing optional still go through the `ALLOW` registry (currently only `stores/e2ee.ts`).
+- Probe verification: `core/__probe_core.ts` importing `@/api`, and `api/__probe_api.ts` importing `@/stores/auth` or `@/optional/e2ee/message` were all rejected (exit 1); the gate passes again after removing the probes.
+
+**Verification and regression guards**
+
+- `web`: `npm test` 48 files / 476 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 387.8 KB, unchanged from before), `node scripts/check-layers.mjs` all green.
+- `docs/frontend/前端技术方案.md` (directory tree / layering rules / registry location), `CHANGELOG.md` and the website mirrors are updated in the same commit.

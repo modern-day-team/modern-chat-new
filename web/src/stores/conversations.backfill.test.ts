@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import type { MessagesPage } from '@/core/network/endpoints'
+import type { MessagesPage } from '@/api'
 import type { Message } from '@/types/proto'
 import { collectBackfillMessages, needsBackfill } from './conversations'
 

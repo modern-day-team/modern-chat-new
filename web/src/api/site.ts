@@ -1,4 +1,4 @@
-import { ApiError, http, rawFetch } from '../http'
+import { ApiError, http, rawFetch } from '@/core/network/http'
 import type { SiteConfig, VersionInfo } from './types'
 
 /** 站点公开信息（登录页也用，不需要 token） */

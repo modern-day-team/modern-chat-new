@@ -13,7 +13,7 @@ import {
   parseEnvelope,
   type ParsedEnvelope,
 } from '@/optional/e2ee/message'
-import { e2eeApi, convApi } from '@/core/network/endpoints'
+import { e2eeApi, convApi } from '@/api'
 import { useAuthStore } from './auth'
 
 /** 从明文内容中提取站内上传 URL（加密后服务端无法抽取，用于 GC 保护集上报）。 */

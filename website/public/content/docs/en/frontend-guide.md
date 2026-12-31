@@ -33,12 +33,11 @@ Design principle: **keep the kernel thin**. Accounts / friends / conversations /
 web/src/
 ├── main.ts                 # App assembly: pinia / i18n / router; no component-library plugin registration (see §7)
 ├── App.vue                 # Root: RouterView + global styles + unread badge
-├── core/                   # kernel: sync-importable, no third-party crypto and no browser-only APIs
+├── core/                   # kernel: transport primitives; sync-importable, no business logic, no third-party crypto or browser-only APIs
 │   ├── network/            # single outbound network layer (business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token; honors caller AbortSignal
 │   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / deps (dependency injection)
 │   │   │                   #   / tracked (main flow + uploadForm entry); timeouts / cancellation / unified rawFetch
-│   │   ├── endpoints/      # REST use-case registry split by domain: types.ts holds types, index.ts is the barrel
 │   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/connect timeout/online fast recovery/handshake stats
 │   │   ├── uuid.ts         # UUID v4 (falls back to getRandomValues / Math.random outside secure contexts)
 │   │   └── safeRedirect.ts # in-site redirect whitelist
@@ -47,6 +46,11 @@ web/src/
 │   └── storage/            # local cache kernel
 │       ├── idb.ts          # IndexedDB opener shared by message/upload/poster caches (keys stay isolated)
 │       └── boundedCache.ts # bounded localStorage JSON cache (voice duration/waveform; parsed mirror)
+├── api/                    # API layer: backend use cases, may only depend on core/ and types/ (app abilities go through injection)
+│   ├── {auth,user,chat,agent,plugin,admin,site}.ts  # REST use cases split by domain
+│   ├── types.ts            # shared API types
+│   ├── paths.ts            # path building (encodeURIComponent semantics)
+│   └── index.ts            # barrel: business code imports everything from '@/api'
 ├── optional/               # optional layer: dynamic import() only, never in the main bundle
 │   ├── e2ee/               # X25519 identity, conversation key wrapping, AES-GCM envelope (noble split out)
 │   └── agent/              # ondevice/ (built-in browser model adapter) + preset.ts (market deep link)
@@ -87,36 +91,39 @@ web/src/
 ### 2.1 Layering & module boundaries (high cohesion, low coupling)
 
 ```
-views / features/*        business layer: only calls stores and endpoints use cases; never builds URLs or bare-fetches
+views / features/*        business layer: only calls stores and api use cases; never builds URLs or bare-fetches
 stores / composables      state & composition layer: state machines, side-effect orchestration; cross-module abilities exposed via stores
-core/                     kernel: sync-importable, no third-party crypto libs and no browser-only APIs
+api/                      API layer: typed REST use-case registry; only depends on core/ and types/, app abilities go through injection
+core/                     kernel: sync-importable, no business logic, no third-party crypto libs and no browser-only APIs
 optional/                 optional layer: dynamic import() only, downloaded on demand
 components/ui             shared widget layer: tokenized styles
 components/declarative    plugin declarative-UI renderer (kernel)
 ```
 
-**Kernel / optional-layer split (`core/` ↔ `optional/`)**
+**Kernel / API / optional-layer split (`core/` → `api/` → `optional/`)**
 
-The kernel should stay thin, but that does not mean pushing everything into `optional/` — the dividing line is *sync availability*:
+The kernel must stay thin — the dividing line is "is this a transport primitive": the REST use-case registry (formerly `core/network/endpoints`) is a business use-case list and belongs to the `api/` layer; the kernel keeps only transport capabilities such as `http/rawFetch/ws`.
 
 | Criterion | Home |
 |---|---|
 | Must be judged synchronously while rendering (cipher prefix, Agent envelope JSON) | `core/` |
 | Zero-dependency pure helpers (base64url / UTF-8 / byte concat) | `core/` |
-| Transport, contracts, error normalization | `core/` |
+| Transport primitives (http / rawFetch / ws), error normalization | `core/` |
+| REST use-case registry (typed API client) | `api/` |
 | Third-party crypto (noble curves), Web Crypto encryption | `optional/e2ee/` |
 | Browser-only APIs (`window.ai` / `LanguageModel`) | `optional/agent/` |
 
 Rules and gate:
 
-- **`core/` must not statically import `optional/`**; `optional/` may depend on `core/` (the direction only ever points inward). `import type` and dynamic `import()` are allowed; test files are exempt.
-- **`core/` must not statically import app-layer modules** (`stores/` / `composables/` / `i18n/` / `components/` / `views/` / `features/` / `router/`): the dependency direction only ever points app → kernel. App capabilities are injected instead; the upload layer injects the site relay-fallback switch, messages and `cacheUploadedBlob` through `configureUploadDeps()` in `core/network/upload/deps.ts` (wired in `main.ts`, with conservative defaults when not injected) and no longer imports `@/stores/site` / `@/i18n`.
-- Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job, enforces both rules above. `core/` has no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
+- **`core/` may only statically depend on `core/`, `types/` and third-party packages**: it must not statically import `optional/`, `api/` or any app layer (`stores/` / `composables/` / `i18n/` / `components/` / `views/` / `features/` / `router/` / `lib/`). `import type` and dynamic `import()` are allowed; test files are exempt.
+- **`api/` may only statically depend on `api/`, `core/`, `types/` and third-party packages**: it must not statically import `optional/` or app layers; app capabilities go through injection — the upload layer injects the site relay-fallback switch, messages and `cacheUploadedBlob` through `configureUploadDeps()` in `core/network/upload/deps.ts` (wired in `main.ts`, with conservative defaults when not injected) and no longer imports `@/stores/site` / `@/i18n`.
+- `optional/` may statically depend on `core/` (the direction only ever points inward); apart from registered exceptions, other directories must not statically import `optional/`.
+- Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job, enforces the layering above through the allowlist `LAYER_RULES`. `core/` and `api/` have no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
 - Result today: the noble curves ship as their own chunk (`ed25519-*.js`) and the on-device Agent implementation as another (`agent-*.js`); neither appears in the main entry's chunk list.
 
-- **Single network outlet**: REST goes through `http()` in `core/network/http` (Bearer injection, error normalization, 401 clears token); non-JSON responses go through `rawFetch()` in the same file (same auth / timeout / 401 / cancellation semantics). A caller-supplied `AbortSignal` is forwarded to the underlying request: a pre-aborted signal sends nothing, an in-flight abort throws `AbortError` as-is (not normalized into a timeout `ApiError`). Concurrent 401s go through a single-flight handler: one failed session clears login state, invokes the callback and redirects only once, reset when a new token is written. Every endpoint is registered in the typed use-case registry `core/network/endpoints`; the WS transport (connect / heartbeat / exponential-backoff reconnect / handshake-failure stats) lives in `WsChannel` in `core/network/ws`, business-free. The business WS state machine (online set, offline banner, kicked sign-out, session probe) stays in `stores/ws.ts` and drives the channel through callbacks — dependencies always point `business → core`.
+- **Single network outlet**: REST goes through `http()` in `core/network/http` (Bearer injection, error normalization, 401 clears token); non-JSON responses go through `rawFetch()` in the same file (same auth / timeout / 401 / cancellation semantics). A caller-supplied `AbortSignal` is forwarded to the underlying request: a pre-aborted signal sends nothing, an in-flight abort throws `AbortError` as-is (not normalized into a timeout `ApiError`). Concurrent 401s go through a single-flight handler: one failed session clears login state, invokes the callback and redirects only once, reset when a new token is written. Every endpoint is registered in the `api/` layer registry (the `@/api` barrel; types in `api/types.ts`, path building in `api/paths.ts`); the WS transport (connect / heartbeat / exponential-backoff reconnect / handshake-failure stats) lives in `WsChannel` in `core/network/ws`, business-free. The business WS state machine (online set, offline banner, kicked sign-out, session probe) stays in `stores/ws.ts` and drives the channel through callbacks — dependencies always point `business → core`.
 - **Local cache kernel**: `core/storage/idb.ts` (IndexedDB opener) and `core/storage/boundedCache.ts` (bounded localStorage cache shared by voice duration / waveform) provide storage primitives only and carry no business keys; business code must not re-implement open / fallback or eviction logic.
-- **Business modules don't invade each other**: `features/{chat,contacts,settings}` each carry a README (ownership list + boundary rules + known coupling). Modules may reach each other only through shared layers (stores / core/ / components/ui / endpoint use cases); navigation between modules uses the router and events, never direct mutation of another module's component state. New files land directly in `features/<module>/`; existing files migrate per the README lists. Known coupling (ConvSidebar carries both conversations and contacts; DetailPanel inlines friend actions) is listed in each README — isolation requires designing the inter-module interfaces before moving files.
+- **Business modules don't invade each other**: `features/{chat,contacts,settings}` each carry a README (ownership list + boundary rules + known coupling). Modules may reach each other only through shared layers (stores / core/ / api/ / components/ui); navigation between modules uses the router and events, never direct mutation of another module's component state. New files land directly in `features/<module>/`; existing files migrate per the README lists. Known coupling (ConvSidebar carries both conversations and contacts; DetailPanel inlines friend actions) is listed in each README — isolation requires designing the inter-module interfaces before moving files.
 - **Design tokens centralized**: the source of truth is `assets/tokens.css` (project-owned `--td-*`) + `assets/main.css` (`--mc-*`); pages must not scatter hardcoded colors. Gate: `web/scripts/audit-tokens.mjs` (reports only, never rewrites), exempting `var(--token, fallback)` and domain-data colors in JS (avatar palette / color picker). Current baseline is 32 findings: the AuthScene decorative art (a fixed visual) and dark scrims (always-black by design) are intentional; the rest (e.g. AvatarBadge `#e4efff`) map to tokens during visual refactoring.
 
 ---
@@ -395,7 +402,7 @@ A set of rules that regress easily on phones; follow them whenever the chat page
 
 ## 10. Testing Status & Suggestions
 
-**Status**: the frontend now has Vitest automated tests (`npm test` runs `vitest run --pool=forks`; under Node 26 the default threads pool hangs, so forks is required). There are 48 spec files / 459 cases (2026-12-30), covering E2EE crypto & on-device Agent envelopes (`optional/e2ee/crypto.test.ts`, `core/message/agentEnvelope.test.ts`, `optional/agent/preset.test.ts`), conversation ordering/backfill/message merge/local search/site config shallow compare (`stores/*.test.ts`), message rules/virtual-list item reuse/merge-forward snapshots/plugin market (`components/chat/*.test.ts`, `declarative/markdown.test.ts`), plugin sandbox/permissions/UI description validation (`composables/plugin/*.test.ts`), network layer incl. caller cancellation/upload retry/reconnect backoff/safe redirect (`core/network/*.test.ts`), local caches (`core/storage/boundedCache.test.ts`, `idb.test.ts`: external-change detection, failure isolation, late IDB success close), formatting/download/overlay controls/call logic/video & voice logic/deep-link parsing/i18n key parity.
+**Status**: the frontend now has Vitest automated tests (`npm test` runs `vitest run --pool=forks`; under Node 26 the default threads pool hangs, so forks is required). There are 48 spec files / 476 cases (2026-12-31), covering E2EE crypto & on-device Agent envelopes (`optional/e2ee/crypto.test.ts`, `core/message/agentEnvelope.test.ts`, `optional/agent/preset.test.ts`), conversation ordering/backfill/message merge/local search/site config shallow compare (`stores/*.test.ts`), message rules/virtual-list item reuse/merge-forward snapshots/plugin market (`components/chat/*.test.ts`, `declarative/markdown.test.ts`), plugin sandbox/permissions/UI description validation (`composables/plugin/*.test.ts`), network layer incl. caller cancellation/upload retry/reconnect backoff/safe redirect (`core/network/*.test.ts`) and API path building (`api/paths.test.ts`), local caches (`core/storage/boundedCache.test.ts`, `idb.test.ts`: external-change detection, failure isolation, late IDB success close), formatting/download/overlay controls/call logic/video & voice logic/deep-link parsing/i18n key parity.
 
 **Browser-level smoke (Playwright)**: `npm run test:e2e`, configured in `web/playwright.config.ts`, cases in `web/e2e/`.
 
