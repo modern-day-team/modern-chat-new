@@ -85,6 +85,28 @@ test('登录页可渲染且启动过程没有未捕获异常', async ({ page }) 
   expect(errors, `页面出现未捕获异常：\n${errors.join('\n')}`).toHaveLength(0)
 })
 
+test('认证页快捷设置 tooltip 不被视口裁切', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await stubApi(page)
+  await page.goto('login')
+
+  const trigger = page.locator('.quick-prefs button').first()
+  await expect(trigger).toBeVisible()
+  await trigger.hover()
+
+  const tip = page.locator('.ui-tooltip')
+  await expect(tip).toBeVisible()
+  const box = await tip.boundingBox()
+  const vp = page.viewportSize()
+  expect(box).not.toBeNull()
+  expect(vp).not.toBeNull()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.y).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(vp!.width)
+  expect(box!.y + box!.height).toBeLessThanOrEqual(vp!.height)
+  expect(errors).toHaveLength(0)
+})
+
 test('未登录访问受保护深链会被守卫重定向并保留 redirect', async ({ page }) => {
   const errors = collectPageErrors(page)
   await stubApi(page)

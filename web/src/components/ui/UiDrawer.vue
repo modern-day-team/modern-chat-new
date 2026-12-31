@@ -2,7 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { useAppI18n } from '@/composables/useAppI18n'
-import { handleTabKey, lockBodyScroll, unlockBodyScroll } from '@/composables/useOverlay'
+import {
+  handleTabKey,
+  isTopModal,
+  isTopOverlay,
+  lockBodyScroll,
+  registerOverlay,
+  unlockBodyScroll,
+  unregisterOverlay,
+} from '@/composables/useOverlay'
 
 /**
  * 右侧抽屉（UnoCSS 实现，替代 TDesign Drawer）。
@@ -30,11 +38,13 @@ function close() {
 const panelEl = ref<HTMLElement | null>(null)
 let restoreFocus: HTMLElement | null = null
 let scrollLocked = false
+let overlayId: symbol | null = null
 
 watch(
   () => props.visible,
   async (v) => {
     if (v) {
+      if (!overlayId) overlayId = registerOverlay(true)
       restoreFocus = document.activeElement as HTMLElement | null
       if (!scrollLocked) {
         lockBodyScroll()
@@ -43,6 +53,8 @@ watch(
       await nextTick()
       panelEl.value?.focus()
     } else {
+      unregisterOverlay(overlayId)
+      overlayId = null
       if (scrollLocked) {
         unlockBodyScroll()
         scrollLocked = false
@@ -51,21 +63,26 @@ watch(
       restoreFocus = null
     }
   },
+  { immediate: true },
 )
 
 function onKeydown(e: KeyboardEvent) {
-  if (!props.visible) return
+  if (!props.visible || !isTopOverlay(overlayId)) return
   if (e.key === 'Escape') {
+    // 只关最上层浮层：抽屉里弹确认框时 Esc 不应把抽屉一起关掉
+    e.stopImmediatePropagation()
     close()
     return
   }
   // Tab 环在抽屉内：否则焦点会走到背后页面的列表上，误触切换会话
-  handleTabKey(e, panelEl.value)
+  if (isTopModal(overlayId)) handleTabKey(e, panelEl.value)
 }
 
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
+  unregisterOverlay(overlayId)
+  overlayId = null
   if (scrollLocked) {
     unlockBodyScroll()
     scrollLocked = false

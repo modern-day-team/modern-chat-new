@@ -56,7 +56,8 @@ function clear() {
 
 function toggle() {
   if (props.disabled) return
-  open.value = !open.value
+  if (open.value) open.value = false
+  else openPanel()
 }
 
 // ===== 键盘操作（读屏与纯键盘用户依赖它选中选项） =====

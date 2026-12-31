@@ -298,7 +298,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **Motion**: all transitions come from tokens (`var(--mc-dur-*)` / `var(--mc-ease-*)`); a bare `ease-out` is treated as non-conforming. Slider thumb growth on drag, switch-knob spring, and button press `scale(0.97)` are already implemented inside the controls — business code doesn't need to care.
 
-**Overlays & keyboard (`composables/useOverlay.ts`)**: when `UiDialog` / `UiDrawer` opens it locks body scroll (reference-counted, nestable), moves focus into the container, cycles Tab/Shift+Tab inside the container, and returns focus on close; `UiSelect` is `role=combobox` + `role=listbox`, supporting ↑/↓/Home/End/Enter/Esc and `aria-activedescendant`, with options as `role=option` + `aria-selected`.
+**Overlays & keyboard (`composables/useOverlay.ts`)**: when `UiDialog` / `UiDrawer` / `UiDialogHost` (global confirm) opens it locks body scroll (reference-counted, nestable), moves focus into the container, cycles Tab/Shift+Tab inside the container, and returns focus on close. All overlays register on a shared layer stack: **Esc closes only the topmost overlay** (a confirm dialog or dropdown inside a drawer never closes the drawer underneath), and only the topmost modal owns the Tab focus trap. `UiPopup` is non-modal and sits above modals (z-index 2700) so a `UiSelect` dropdown inside a dialog is never hidden behind the mask. `UiTooltip` flips below the anchor when there is not enough room above and clamps itself to the viewport. `UiSelect` is `role=combobox` + `role=listbox`, supporting ↑/↓/Home/End/Enter/Esc and `aria-activedescendant`, with options as `role=option` + `aria-selected`.
 
 ### 8.2 Media Messages (image / audio / video)
 
