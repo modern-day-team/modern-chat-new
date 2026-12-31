@@ -1622,20 +1622,30 @@ export const useConversationsStore = defineStore('conversations', () => {
       case 'message_update': {
         const list = messagesByConv[frame.convId]
         const msg = msgById(frame.convId, frame.id)
+        const cipher = isCipher(frame.content)
+        const lastType = msg?.msgType ?? convById(frame.convId)?.lastMessageType ?? 'text'
         if (msg) {
           msg.editedAt = frame.editedAt
-          if (isCipher(frame.content)) {
+          if (cipher) {
             decryptIncoming(
               frame.convId,
               frame.content,
               (plain) => {
                 if (msg) applyPlainToMessage(msg, plain, true)
+                // 解密占位文本只用于消息气泡，不能写进引用快照与侧栏预览
+                if (plain === DECRYPT_PENDING_TEXT) return
+                const plainCipher = isCipher(plain)
                 for (const m of list ?? []) {
-                  if (m.replyTo?.id === frame.id) m.replyTo.content = plain
+                  if (m.replyTo?.id === frame.id) m.replyTo.content = plainCipher ? '' : plain
                 }
                 const cv = convById(frame.convId)
-                if (cv && cv.lastMessageId === frame.id)
-                  cv.lastMessagePreview = isCipher(plain) ? '' : plain
+                if (cv && cv.lastMessageId === frame.id) {
+                  cv.lastMessagePreview = plainCipher ? '' : plain
+                  cv.lastMessageType = plainCipher ? 'encrypted' : lastType
+                }
+                if (editingMessage.value?.id === frame.id && !plainCipher) {
+                  editingMessage.value.content = plain
+                }
               },
               // 编辑帧同一消息 id 的密文会变化，不能按 id 去重，回退按 content 去重
               frame.content,
@@ -1647,11 +1657,15 @@ export const useConversationsStore = defineStore('conversations', () => {
             }
           }
         }
-        if (editingMessage.value?.id === frame.id) {
+        if (editingMessage.value?.id === frame.id && !cipher) {
           editingMessage.value.content = frame.content
         }
         const conv = convById(frame.convId)
-        if (conv && conv.lastMessageId === frame.id) conv.lastMessagePreview = frame.content
+        if (conv && conv.lastMessageId === frame.id) {
+          // 密文编辑先显示加密占位，等异步解密回调再回填明文，绝不把 enc2. 写进预览
+          conv.lastMessagePreview = cipher ? '' : frame.content
+          conv.lastMessageType = cipher ? 'encrypted' : lastType
+        }
         break
       }
       case 'reaction': {
@@ -1693,11 +1707,26 @@ export const useConversationsStore = defineStore('conversations', () => {
             conv.unreadCount = Math.max(0, conv.unreadCount - 1)
           }
           if (conv.lastMessageId === frame.messageId) {
-            const last = list?.length ? list[list.length - 1] : undefined
+            // 本地可能还有未落库的乐观消息（id<=0），它不能当服务端最后一条；
+            // 向前找最近一条已落库消息，避免把负 id 写进会话 lastMessageId。
+            let last: Message | undefined
+            if (list) {
+              for (let i = list.length - 1; i >= 0; i -= 1) {
+                if (list[i]!.id > 0) {
+                  last = list[i]
+                  break
+                }
+              }
+            }
             if (last) {
+              const lastCipher = isCipher(last.content)
               conv.lastMessageId = last.id
-              conv.lastMessagePreview = last.isRecalled ? '' : last.content
-              conv.lastMessageType = last.isRecalled ? 'recalled' : last.msgType
+              conv.lastMessagePreview = last.isRecalled || lastCipher ? '' : last.content
+              conv.lastMessageType = last.isRecalled
+                ? 'recalled'
+                : lastCipher
+                  ? 'encrypted'
+                  : last.msgType
               conv.lastMessageAt = last.createdAt
               reorderConversation(frame.convId)
             } else {
@@ -1853,8 +1882,8 @@ export const useConversationsStore = defineStore('conversations', () => {
           convId,
           confirmed.content,
           (plain) => {
-            confirmed.content = plain
-            applyDecryptedMentions(convId, confirmed, true)
+            applyPlainToMessage(confirmed, plain, true)
+            if (plain === DECRYPT_PENDING_TEXT) return
             const cc = convById(convId)
             if (cc && cc.lastMessageId === frame.id) {
               cc.lastMessagePreview = isCipher(plain) ? '' : plain
@@ -1926,6 +1955,7 @@ export const useConversationsStore = defineStore('conversations', () => {
         newMsg.content,
         (plain) => {
           applyPlainToMessage(newMsg, plain, true)
+          if (plain === DECRYPT_PENDING_TEXT) return
           const c2 = convById(convId)
           if (c2 && c2.lastMessageId === frame.id) {
             c2.lastMessagePreview = isCipher(plain) ? '' : plain

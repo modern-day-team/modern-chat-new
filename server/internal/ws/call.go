@@ -535,26 +535,29 @@ func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
 	return maxCallQuotaMinutes * 60
 }
 
-// recordCallUsage 把本次通话时长累加到双方当月的配额上。
-func (h *Hub) recordCallUsage(info callInfo) {
-	if h.deps == nil || h.deps.CallQuota == nil {
+// recordCallUsageForUser 把某用户从 startedAt 起的通话时长计入当月配额。
+// 单聊双方与群聊每个成员离开时都走这一处，保证配额口径一致。
+func (h *Hub) recordCallUsageForUser(userID uint, startedAt time.Time) {
+	if h.deps == nil || h.deps.CallQuota == nil || startedAt.IsZero() {
 		return
 	}
-	if info.acceptedAt.IsZero() {
+	if h.quotaExemptUser(uint64(userID)) {
 		return
 	}
-	seconds := time.Since(info.acceptedAt).Seconds()
+	seconds := time.Since(startedAt).Seconds()
 	if seconds < 1 {
 		return
 	}
-	secs := uint32(seconds)
-	period := store.Period(time.Now())
-	for _, uid := range []uint64{uint64(info.fromUID), uint64(info.toUID)} {
-		if h.quotaExemptUser(uid) {
-			continue
-		}
-		if _, err := h.deps.CallQuota.Add(uid, period, secs); err != nil {
-			slog.Warn("call quota record failed", "err", err.Error(), "user", uid)
-		}
+	if _, err := h.deps.CallQuota.Add(uint64(userID), store.Period(time.Now()), uint32(seconds)); err != nil {
+		slog.Warn("call quota record failed", "err", err.Error(), "user", userID)
 	}
+}
+
+// recordCallUsage 把本次单聊通话时长累加到双方当月的配额上。
+func (h *Hub) recordCallUsage(info callInfo) {
+	if info.acceptedAt.IsZero() {
+		return
+	}
+	h.recordCallUsageForUser(info.fromUID, info.acceptedAt)
+	h.recordCallUsageForUser(info.toUID, info.acceptedAt)
 }

@@ -78,7 +78,14 @@ export const useWsStore = defineStore('ws', () => {
   })
 
   function handleFrame(frame: ServerFrame) {
-    frameListeners.forEach((fn) => fn(frame))
+    // 旁路监听器（如插件宿主）抛错不能阻断主状态机处理帧
+    frameListeners.forEach((fn) => {
+      try {
+        fn(frame)
+      } catch (e) {
+        console.warn('[ws] frame listener failed:', e)
+      }
+    })
     switch (frame.type) {
       case 'presence':
         if (frame.online) onlineUsers.value.add(frame.userId)

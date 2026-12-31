@@ -30,6 +30,12 @@
 
 ### 修复
 
+**群聊通话并发安全与 E2EE 预览修复**：修复群通话状态 map 并发读写、群通话时长未计配额，以及密文编辑/删除时侧栏预览泄露密文或占位文本
+- **群通话并发崩溃**：`groupCallManager` 的 `calls`/`members` map 原先没有锁，多个 WS 读循环并发 join/leave/relay 会触发 Go 运行时 `concurrent map read and map write`；现所有访问在互斥锁内完成，对外返回成员副本，成员快照按 userId 排序
+- **群通话配额漏记**：加入群通话只检查剩余额度但离开/断线时从未写入用量；现按成员加入时间在离开时统一结算月度配额（与单聊 `recordCallUsageForUser` 同一口径）
+- **E2EE 编辑/删除预览泄露**：密文 `message_update` 同步把 `enc2.` 写进会话 `lastMessagePreview` 与编辑框，且异步解密占位文本「正在解密…」会短暂进入预览/引用快照；管理员删除最后一条消息时也可能把密文或本地乐观消息的负 id 写进 `lastMessageId`。现密文状态统一显示加密占位，仅在解密出真实明文后回填预览/引用/编辑内容，删除后向前找最近一条已落库消息
+- **WS 旁路监听隔离**：单个插件宿主 `onFrame` 监听器抛错不再中断主状态机处理该帧
+
 **修复语音/视频通话无法获取麦克风与摄像头权限**：nginx 响应头 `Permissions-Policy` 把 `camera=()` / `microphone=()` 写成了空列表（空列表表示对任何来源彻底禁用），浏览器在弹出授权框前就拒绝 `getUserMedia`
 - `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 的三处 `Permissions-Policy` 改为 `geolocation=(), camera=(self), microphone=(self)`，并加注释说明不能写成空列表
 - **移动端手势内先采集**：`CallOverlay.startCall/accept` 与 `GroupCallOverlay.startGroupCall` 改为在用户点击的手势内先调 `getUserMedia`，再 `await` ICE 配置；iOS Safari 与部分安卓浏览器在网络等待后手势会失效，之前的顺序会被直接拒绝（NotAllowedError）
