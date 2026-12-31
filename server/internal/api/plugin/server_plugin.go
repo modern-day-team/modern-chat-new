@@ -219,6 +219,7 @@ func (h *ServerPluginHandler) Delete(c *gin.Context) {
 		httpx.Internal(c, err)
 		return
 	}
+	serverplugin.ForgetPluginLimiters(row.ID)
 	if h.runtime != nil {
 		if err := h.runtime.ClearKV(row.ID); err != nil {
 			slog.Warn("server plugin kv cleanup failed", "plugin", row.Name, "err", err.Error())
@@ -248,6 +249,20 @@ func (h *ServerPluginHandler) Pages(c *gin.Context) {
 		out = append(out, p)
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// safeDynamicContentType 收敛插件动态响应的 Content-Type：只允许 JSON 或纯文本。
+// 代理上游或 WASM 返回 text/html / image/svg+xml 等类型时，若浏览器直接打开
+// /api/ext/... 会以同源文档执行脚本，因此绝不透传这类可执行文档类型。
+func safeDynamicContentType(body []byte, requested string) string {
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(requested, ";")[0]))
+	if ct == "application/json" || strings.HasSuffix(ct, "+json") {
+		return "application/json; charset=utf-8"
+	}
+	if len(body) > 0 && json.Valid(body) {
+		return "application/json; charset=utf-8"
+	}
+	return "text/plain; charset=utf-8"
 }
 
 // Dynamic 处理 /api/ext/:plugin/*path：静态响应、HTTPS 代理或 WASM。
@@ -294,6 +309,7 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 		if status < 100 || status > 599 {
 			status = http.StatusOK
 		}
+		c.Header("X-Content-Type-Options", "nosniff")
 		c.Data(status, "application/json; charset=utf-8", res.Response.Body)
 		return
 	}
@@ -320,11 +336,8 @@ func (h *ServerPluginHandler) dynamic(c *gin.Context, public bool) {
 		httpx.Fail(c, http.StatusBadGateway, "上游服务不可用")
 		return
 	}
-	ct := http.DetectContentType(resp)
-	if ct == "" {
-		ct = "application/json; charset=utf-8"
-	}
-	c.Data(status, ct, resp)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(status, safeDynamicContentType(resp, ""), resp)
 }
 
 // wasm 把请求交给管理员安装的 WASM 沙箱处理。
@@ -349,7 +362,14 @@ func (h *ServerPluginHandler) wasm(c *gin.Context, name, path string, public boo
 		Query: c.Request.URL.RawQuery, Headers: headers,
 	}
 	if len(body) > 0 {
-		req.Body = json.RawMessage(body)
+		if json.Valid(body) {
+			req.Body = json.RawMessage(body)
+		} else {
+			// 非 JSON 请求体（纯文本/表单）编码成 JSON 字符串，保证 stdin 信封始终是合法 JSON；
+			// 插件读取 body 时得到字符串而不是整个请求 502。
+			quoted, _ := json.Marshal(string(body))
+			req.Body = json.RawMessage(quoted)
+		}
 	}
 	if !public {
 		if u := middleware.UserFrom(c); u != nil {
@@ -362,17 +382,18 @@ func (h *ServerPluginHandler) wasm(c *gin.Context, name, path string, public boo
 		httpx.Fail(c, http.StatusBadGateway, "插件执行失败")
 		return
 	}
-	contentType := "application/json; charset=utf-8"
+	requestedCT := ""
 	for k, v := range resp.Headers {
 		if strings.EqualFold(k, "Content-Type") && v != "" && !strings.ContainsAny(v, "\r\n") {
-			contentType = v
+			requestedCT = v
 		}
 	}
 	payload := resp.Body
 	if len(payload) == 0 {
 		payload = json.RawMessage("null")
 	}
-	c.Data(resp.Status, contentType, payload)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(resp.Status, safeDynamicContentType(payload, requestedCT), payload)
 }
 
 // byID 解析并查找插件。

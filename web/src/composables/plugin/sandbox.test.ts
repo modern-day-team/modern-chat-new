@@ -36,6 +36,12 @@ describe('bootHtml 转义与注入', () => {
     expect(html).toContain('<\\/script>')
   })
 
+  it('在途 RPC 有上限，避免 pending 表无界增长', () => {
+    const html = bootHtml('', [], 'tk', 'https://app.example')
+    expect(html).toContain('pending.size >= 128')
+    expect(html).toContain('too many pending calls')
+  })
+
   it('身份令牌与宿主 origin 被注入', () => {
     const html = bootHtml('', ['ok.example'], 'tok-abc', 'https://app.example')
     expect(html).toContain('var TK = "tok-abc";')

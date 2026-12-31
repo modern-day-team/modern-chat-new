@@ -15,7 +15,11 @@ The plugin manager groups permissions by capability (data reading / sending & wr
 
 ## SDK
 
-The host object injected into user plugins is `api`. Bare `fetch` does not work inside the opaque-origin sandbox — use `api.request` instead. Responses are capped at 2 MB. SDK v5 adds conversation write operations, message history, file upload and declarative UI controls (`tabs`, `steps`, `empty`, `loading`, `upload`). A `markdown` component is also available: plugins supply plain Markdown text in `content` and the host parses it safely into rich text (no `v-html`, http(s)-only links, length/block caps), so plugins cannot inject HTML or scripts.
+The host object injected into user plugins is `api`. Bare `fetch` does not work inside the opaque-origin sandbox — use `api.request` instead. Requests are limited to GET/POST/PUT/PATCH/DELETE with a 1 MB request body, 2 MB response cap and a 15-second timeout. `api.storage` keys are 1-120 characters, each plugin holds at most 500 keys, and keys plus values share a 256 KB quota. A plugin can register at most 50 message renderers, apply at most 64 theme variables per call, and run at most 32 concurrent host calls (128 pending sandbox RPCs). SDK v5 adds conversation write operations, message history, file upload and declarative UI controls (`tabs`, `steps`, `empty`, `loading`, `upload`). A `markdown` component is also available: plugins supply plain Markdown text in `content` and the host parses it safely into rich text (no `v-html`, http(s)-only links, length/block caps), so plugins cannot inject HTML or scripts.
+
+## Server plugins
+
+Server plugin routes under `/api/ext/*` and `/api/ext-public/*` only emit JSON or `text/plain` responses with `X-Content-Type-Options: nosniff`; upstream or WASM responses declaring `text/html` or `image/svg+xml` are never passed through as executable documents. Non-JSON request bodies sent to WASM handlers are encoded as a JSON string in the stdin envelope's `body`. Duplicate `pages.id`, `routes(method+path)` and `jobs.name` declarations are rejected, and admin force-purge removes the plugin's `plugin_user_data` rows in the same transaction.
 
 ## Events
 

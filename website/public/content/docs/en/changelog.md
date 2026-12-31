@@ -19,6 +19,15 @@ Released versions keep only a summary (categories + headline items) and an archi
 - **Exact ciphertext prefix check**: `HasEncryptedMessages` changed from `LIKE 'enc%'` to matching only `enc1.%` / `enc2.%`, so plaintext starting with "enc" is no longer misdetected as encrypted history
 - **Tests**: added unit tests for v2 wrap round-trip / conversation binding, legacy compatibility, master-key ring rotation and rewrap flag, and invalid configuration; `go test ./...` all green
 
+**Plugin pipeline hardening and resource bounds** — closed resource-limit gaps and a same-origin XSS surface in both plugin hosts, and fixed orphan KV cleanup on admin force-purge
+- **Fixed `api.message.edit` always failing**: `usePluginHost` called the async `editMessage()` without `await`, so `postMessage` threw `DataCloneError` while cloning a Promise and the plugin always saw a failure; it now awaits the result and returns a boolean
+- **User plugin resource bounds**: `api.storage` keys are 1-120 characters, max 500 keys per plugin, and both key and value count toward the 256 KB quota (closing the huge-empty-key quota bypass); `api.request` now has a 15-second timeout, a method whitelist and a 1 MB request body cap, with all response bodies capped at 2 MB; `registerMessageRenderer` validates the message type and allows at most 50 renderers; `theme.apply` accepts at most 64 variables; each plugin is limited to 32 concurrent host calls and 128 pending sandbox RPCs
+- **Same-origin XSS hardening for server plugin responses**: `/api/ext/*` and `/api/ext-public/*` only emit `application/json` or `text/plain` with `X-Content-Type-Options: nosniff`, so upstream or WASM responses declaring `text/html` / `image/svg+xml` are no longer executed as same-origin documents; plugin code downloads also send `nosniff` and `no-store`
+- **WASM non-JSON request bodies**: non-JSON bodies are encoded as a JSON string in the stdin envelope's `body` instead of failing the whole request with 502
+- **Admin force-purge orphan KV cleanup**: `PurgeByName` now deletes matching `plugin_user_data` rows in the same transaction; deleting a server plugin also clears its `auth.qr` / `db.query` rate-limiter state
+- **Server plugin manifest validation**: duplicate `pages.id`, `routes(method+path)` and `jobs.name` declarations are rejected
+- **Tests**: added unit tests for dynamic response Content-Type sanitization, duplicate manifest declarations and the sandbox RPC limit
+
 ### Fixed
 
 **Voice/video calls could not access microphone and camera** — the nginx `Permissions-Policy` response header used empty lists `camera=()` / `microphone=()`, which disables the feature for every origin (including this site), so browsers rejected `getUserMedia` before even showing the permission prompt

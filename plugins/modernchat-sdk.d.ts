@@ -264,7 +264,7 @@ interface McApi {
   }
   toast(text: string, kind?: 'info' | 'success' | 'warning' | 'error'): Promise<void>
 
-  /** 每插件独立命名空间的键值存储（需 storage，值 ≤64KB） */
+  /** 每插件独立命名空间的键值存储（需 storage，key 1-120 字符、值 ≤64KB，总量 ≤256KB、≤500 键） */
   storage: {
     get(key: string): Promise<string | null>
     set(key: string, value: string): Promise<void>
@@ -291,7 +291,8 @@ interface McApi {
     chat(messages: McAIMessage[]): Promise<{ content: string }>
   }
   /** 经主站转发的网络请求（需 net，且域名必须在 manifest.allowedHosts 里） */
+  /** 宿主代发请求（需 net，方法 GET/POST/PUT/PATCH/DELETE，请求体 ≤1MB、响应体 ≤2MB、超时 15s） */
   request(url: string, opts?: McRequestOptions): Promise<McResponse>
-  /** 改主题变量（需 ui:theme，仅 --td-* 令牌） */
+  /** 改主题变量（需 ui:theme，仅 --td-* 令牌，单次最多 64 个） */
   theme: { apply(vars: Record<string, string>): Promise<void> }
 }

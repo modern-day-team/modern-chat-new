@@ -151,11 +151,30 @@ func (s *PluginStore) CountByUser(userID uint) (int64, error) {
 }
 
 // PurgeByName 强制卸载：userID=0 表示删除所有用户安装的该插件（物理删除，比全局下架更彻底）。
+// 同时清理被删除插件记录的 plugin_user_data，避免站长强制卸载后留下孤儿 KV 数据。
 func (s *PluginStore) PurgeByName(name string, userID uint) (int64, error) {
-	q := s.db.Where("name = ?", name)
-	if userID > 0 {
-		q = q.Where("installed_by = ?", userID)
+	var affected int64
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&model.Plugin{}).Where("name = ?", name)
+		if userID > 0 {
+			q = q.Where("installed_by = ?", userID)
+		}
+		var ids []uint
+		if err := q.Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		res := tx.Where("id IN ?", ids).Delete(&model.Plugin{})
+		if res.Error != nil {
+			return res.Error
+		}
+		affected = res.RowsAffected
+		return tx.Where("plugin_id IN ?", ids).Delete(&model.UserPluginData{}).Error
+	})
+	if err != nil {
+		return 0, err
 	}
-	res := q.Delete(&model.Plugin{})
-	return res.RowsAffected, res.Error
+	return affected, nil
 }

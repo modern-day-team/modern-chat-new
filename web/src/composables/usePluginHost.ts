@@ -99,6 +99,8 @@ interface Runtime {
   /** pong 校验定时器：超时说明当前文档已不是原插件（自导航/损坏），卸载整个 runtime */
   verifyTimer: ReturnType<typeof setTimeout> | null
   rendererTypes: Set<string>
+  /** 该插件当前在途的宿主调用数：超限拒绝，防止一个插件并发打满宿主 */
+  inFlight: number
   renderSeq: number
   pendingRenders: Map<number, { resolve: (d: PanelDesc) => void; reject: (e: Error) => void }>
   /** window message 监听器：卸载运行时必须解绑，否则泄漏 */
@@ -149,6 +151,24 @@ function boundedText(v: unknown, max: number): string {
 
 /** 上传种类白名单：与 mediaApi.upload 的 kind 参数逐项对应 */
 const UPLOAD_KINDS = ['image', 'audio', 'sticker', 'file', 'video'] as const
+
+/** 插件宿主侧资源边界：单个插件不能把主站内存/存储/请求队列打满 */
+const STORAGE_KEY_MAX = 120
+const STORAGE_MAX_KEYS = 500
+const STORAGE_TOTAL_MAX = 256 * 1024
+const RENDERER_TYPE_MAX = 50
+const THEME_VAR_MAX = 64
+const REQUEST_TIMEOUT_MS = 15_000
+const REQUEST_BODY_MAX = 1024 * 1024
+const REQUEST_RESPONSE_MAX = 2 * 1024 * 1024
+const MAX_INFLIGHT_CALLS = 32
+const MSG_TYPE_RE = /^[a-z0-9_-]{1,32}$/
+
+function validStorageKey(raw: unknown): string | null {
+  const key = String(raw ?? '')
+  if (!key || key.length > STORAGE_KEY_MAX) return null
+  return key
+}
 
 function createHost() {
   const state = reactive<PluginHostState>({ started: false, panels: {}, pages: {}, actions: {} })
@@ -206,23 +226,43 @@ function createHost() {
       reply(runtime, callId, false, undefined, `permission denied: ${apiName}`)
       return
     }
+    if (runtime.inFlight >= MAX_INFLIGHT_CALLS) {
+      reply(runtime, callId, false, undefined, 'too many pending calls')
+      return
+    }
+    runtime.inFlight += 1
     try {
       switch (apiName) {
         case 'send': {
           const [convId, payload, msgType] = args as [number, unknown, string | undefined]
           const content = typeof payload === 'string' ? payload : JSON.stringify(payload)
+          const type = String(msgType || 'text')
+          const id = positiveId(convId)
+          if (!id || typeof content !== 'string' || content.length > 48 * 1024 || !MSG_TYPE_RE.test(type)) {
+            reply(runtime, callId, false, undefined, 'invalid message payload')
+            break
+          }
           useWsStore().send({
             type: 'chat',
-            convId: Number(convId),
+            convId: id,
             clientMsgId: uuid(),
             content,
-            msgType: msgType || 'text',
+            msgType: type,
           })
           reply(runtime, callId, true)
           break
         }
         case 'registerMessageRenderer': {
-          runtime.rendererTypes.add(String(args[0]))
+          const type = String(args[0] ?? '').trim()
+          if (!MSG_TYPE_RE.test(type)) {
+            reply(runtime, callId, false, undefined, 'invalid message type')
+            break
+          }
+          if (!runtime.rendererTypes.has(type) && runtime.rendererTypes.size >= RENDERER_TYPE_MAX) {
+            reply(runtime, callId, false, undefined, `too many renderers (max ${RENDERER_TYPE_MAX})`)
+            break
+          }
+          runtime.rendererTypes.add(type)
           reply(runtime, callId, true)
           break
         }
@@ -237,37 +277,62 @@ function createHost() {
           break
         }
         case 'storage.get': {
-          const key = String(args[0])
+          const key = validStorageKey(args[0])
+          if (!key) {
+            reply(runtime, callId, false, undefined, 'invalid storage key')
+            break
+          }
           reply(runtime, callId, true, localStorage.getItem(storageKey(runtime.plugin.id, key)))
           break
         }
         case 'storage.set': {
-          const key = String(args[0])
+          const key = validStorageKey(args[0])
           const value = String(args[1] ?? '')
+          if (!key) {
+            reply(runtime, callId, false, undefined, 'invalid storage key')
+            break
+          }
           if (value.length > 64 * 1024) {
             reply(runtime, callId, false, undefined, 'storage value too large')
-            return
+            break
           }
-          // 每插件总量配额 256KB：localStorage 全站共享，没有总量上限的话
-          // 一个插件可以用海量小 key 把整站本地存储吃满，殃及其他插件与偏好
-          const prefix = `mc_plug_${runtime.plugin.id}_`
-          let total = value.length
+          // 每插件总量配额 256KB、最多 500 键：key 与 value 都计入配额，
+          // 否则可用超长 key（value 为空）绕过总量限制把 localStorage 撑爆。
+          const prefix = storagePrefix(runtime.plugin.id)
+          let total = 0
+          let count = 0
+          let exists = false
           for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i)
-            if (k && k.startsWith(prefix) && k !== prefix + key) {
-              total += (localStorage.getItem(k) ?? '').length
+            if (!k?.startsWith(prefix)) continue
+            const existingKey = k.slice(prefix.length)
+            count += 1
+            if (existingKey === key) {
+              exists = true
+              continue
             }
+            total += existingKey.length + (localStorage.getItem(k) ?? '').length
           }
-          if (total > 256 * 1024) {
+          if (!exists && count >= STORAGE_MAX_KEYS) {
+            reply(runtime, callId, false, undefined, `too many storage keys (max ${STORAGE_MAX_KEYS})`)
+            break
+          }
+          total += key.length + value.length
+          if (total > STORAGE_TOTAL_MAX) {
             reply(runtime, callId, false, undefined, 'storage quota exceeded (256KB per plugin)')
-            return
+            break
           }
           localStorage.setItem(storageKey(runtime.plugin.id, key), value)
           reply(runtime, callId, true)
           break
         }
         case 'storage.remove': {
-          localStorage.removeItem(storageKey(runtime.plugin.id, String(args[0] ?? '')))
+          const key = validStorageKey(args[0])
+          if (!key) {
+            reply(runtime, callId, false, undefined, 'invalid storage key')
+            break
+          }
+          localStorage.removeItem(storageKey(runtime.plugin.id, key))
           reply(runtime, callId, true)
           break
         }
@@ -278,7 +343,7 @@ function createHost() {
             const k = localStorage.key(i)
             if (k?.startsWith(prefix)) keys.push(k.slice(prefix.length))
           }
-          reply(runtime, callId, true, keys.sort().slice(0, 500))
+          reply(runtime, callId, true, keys.sort().slice(0, STORAGE_MAX_KEYS))
           break
         }
         case 'request': {
@@ -289,67 +354,100 @@ function createHost() {
             parsed = new URL(url)
           } catch {
             reply(runtime, callId, false, undefined, 'invalid url')
-            return
+            break
           }
           if (!['http:', 'https:'].includes(parsed.protocol) || !hostAllowed(parsed.hostname, runtime.plugin.allowedHosts)) {
             reply(runtime, callId, false, undefined, `host not allowed: ${parsed.hostname}`)
-            return
+            break
           }
-          const res = await fetch(url, {
-            method: opts.method ?? 'GET',
-            headers: opts.headers,
-            body: opts.body,
-            // 插件代理请求不带任何凭据：默认 same-origin 会把 mc_auth Cookie
-            // 一起发给 allowed_hosts 里声明的本站域名
-            credentials: 'omit',
-          })
-          // 响应体上限 2MB：插件代理在宿主进程里读响应，无上限的话一个
-          // allowed_hosts 指向的大文件就能把宿主内存打爆
-          const MAX_BODY = 2 * 1024 * 1024
-          let text = ''
-          if (res.body) {
-            const reader = res.body.getReader()
-            const chunks: Uint8Array[] = []
-            let received = 0
-            for (;;) {
-              const { done, value } = await reader.read()
-              if (done) break
-              received += value.byteLength
-              if (received > MAX_BODY) {
-                await reader.cancel()
+          const method = String(opts.method ?? 'GET').toUpperCase()
+          if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+            reply(runtime, callId, false, undefined, 'invalid request method')
+            break
+          }
+          const requestBody = opts.body
+          if (requestBody !== undefined && (typeof requestBody !== 'string' || requestBody.length > REQUEST_BODY_MAX)) {
+            reply(runtime, callId, false, undefined, 'request body must be a string ≤1MB')
+            break
+          }
+          const ctrl = new AbortController()
+          const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS)
+          try {
+            const res = await fetch(url, {
+              method,
+              headers: opts.headers,
+              body: requestBody,
+              // 插件代理请求不带任何凭据：默认 same-origin 会把 mc_auth Cookie
+              // 一起发给 allowed_hosts 里声明的本站域名
+              credentials: 'omit',
+              signal: ctrl.signal,
+            })
+            // 响应体上限 2MB：插件代理在宿主进程里读响应，无上限的话一个
+            // allowed_hosts 指向的大文件就能把宿主内存打爆
+            let text = ''
+            if (res.body) {
+              const reader = res.body.getReader()
+              const chunks: Uint8Array[] = []
+              let received = 0
+              for (;;) {
+                const { done, value } = await reader.read()
+                if (done) break
+                received += value.byteLength
+                if (received > REQUEST_RESPONSE_MAX) {
+                  await reader.cancel()
+                  reply(runtime, callId, false, undefined, 'response too large (max 2MB)')
+                  return
+                }
+                chunks.push(value)
+              }
+              const merged = new Uint8Array(received)
+              let offset = 0
+              for (const chunk of chunks) {
+                merged.set(chunk, offset)
+                offset += chunk.byteLength
+              }
+              text = new TextDecoder().decode(merged)
+            } else {
+              text = await res.text()
+              if (text.length > REQUEST_RESPONSE_MAX) {
                 reply(runtime, callId, false, undefined, 'response too large (max 2MB)')
                 return
               }
-              chunks.push(value)
             }
-            const merged = new Uint8Array(received)
-            let offset = 0
-            for (const chunk of chunks) {
-              merged.set(chunk, offset)
-              offset += chunk.byteLength
+            let body: unknown = text
+            try {
+              body = JSON.parse(text)
+            } catch {
+              /* keep text */
             }
-            text = new TextDecoder().decode(merged)
-          } else {
-            text = await res.text()
+            reply(runtime, callId, true, { status: res.status, ok: res.ok, body })
+          } catch (e) {
+            reply(
+              runtime,
+              callId,
+              false,
+              undefined,
+              ctrl.signal.aborted ? 'request timeout' : String((e as Error)?.message ?? e),
+            )
+          } finally {
+            clearTimeout(timer)
           }
-          let body: unknown = text
-          try {
-            body = JSON.parse(text)
-          } catch {
-            /* keep text */
-          }
-          reply(runtime, callId, true, { status: res.status, ok: res.ok, body })
           break
         }
         case 'theme.apply': {
           const vars = args[0] as Record<string, unknown>
           if (!vars || typeof vars !== 'object') {
             reply(runtime, callId, false, undefined, 'invalid css vars')
-            return
+            break
           }
-          for (const [k, v] of Object.entries(vars)) {
+          const entries = Object.entries(vars)
+          if (entries.length > THEME_VAR_MAX) {
+            reply(runtime, callId, false, undefined, `too many css vars (max ${THEME_VAR_MAX})`)
+            break
+          }
+          for (const [k, v] of entries) {
             // 仅放行 --td-* 设计令牌（项目自有令牌层），杜绝任意 CSS 注入
-            if (typeof k === 'string' && /^--td-[a-z0-9-]+$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/url\(|;|\{/i.test(v)) {
+            if (typeof k === 'string' && k.length <= 64 && /^--td-[a-z0-9-]+$/i.test(k) && typeof v === 'string' && v.length <= 100 && !/url\(|;|\{/i.test(v)) {
               // 第一次改某个变量时记下原值：插件停用/卸载后要还原，
               // 否则主站会一直停留在「被这个插件换过肤」的状态，只有刷新才恢复
               if (!runtime.themeVars.has(k)) {
@@ -953,10 +1051,11 @@ function createHost() {
           const content = boundedText(args[1], 8000)
           if (!messageId || !content.trim()) {
             reply(runtime, callId, false, undefined, 'invalid message id or content')
-            return
+            break
           }
-          // editMessage 内部按站点 maxMessageLength 再校验一次，服务端复核时限
-          const ok = useConversationsStore().editMessage(messageId, content)
+          // editMessage 是异步函数：必须 await 后再回传 boolean，否则 postMessage
+          // 会尝试克隆 Promise 直接抛 DataCloneError，插件侧永远收到失败。
+          const ok = await useConversationsStore().editMessage(messageId, content)
           reply(runtime, callId, true, ok)
           break
         }
@@ -1062,6 +1161,8 @@ function createHost() {
       }
     } catch (e) {
       reply(runtime, callId, false, undefined, String((e as Error)?.message ?? e))
+    } finally {
+      runtime.inFlight -= 1
     }
   }
 
@@ -1139,6 +1240,7 @@ function createHost() {
       verified: true,
       verifyTimer: null,
       rendererTypes: new Set(),
+      inFlight: 0,
       renderSeq: 0,
       pendingRenders: new Map(),
       onMessage,
