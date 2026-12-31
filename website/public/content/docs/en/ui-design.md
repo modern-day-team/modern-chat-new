@@ -32,7 +32,7 @@ Viewport heights use `dvh` (`100%` kept as a fallback for older browsers). Form 
 - UnoCSS `/alpha` does not work with CSS variables — use the `-soft` / `-line` token tiers instead.
 - Message images must never use `loading="lazy"` (breaks virtual-list height measurement).
 - Message bodies use `{{ }}` interpolation; `v-html` is banned project-wide.
-- On phones the chat page shows either the conversation list or the message pane, never both; a hidden pane must hide its drag handle as well.
+- On phones the chat page shows either the conversation list or the message pane, never both; opening a conversation also hides the icon rail to give the message pane full width, and a hidden pane must hide its drag handle as well.
 
 ## Acceptance
 

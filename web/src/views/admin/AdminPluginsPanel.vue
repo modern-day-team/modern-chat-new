@@ -109,7 +109,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 
 <template>
   <div class="mc-admin__panel" role="tabpanel">
-    <p class="mc-admin__hint">{{ t('admin.pluginHint') }}</p>
     <UiTable
       row-key="name"
       :data="plugins"
@@ -157,12 +156,6 @@ async function toggleGlobalDisabled(row: AdminPluginRow) {
 </template>
 
 <style scoped>
-.mc-admin__hint {
-  margin: 0 0 12px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 .mc-admin__empty {
   display: flex;
   flex-direction: column;

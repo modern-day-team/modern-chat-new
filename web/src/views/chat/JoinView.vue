@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import UiButton from '@/components/ui/UiButton.vue'
+import AuthScene from '@/components/common/AuthScene.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
+import QuickPrefs from '@/components/common/QuickPrefs.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from '@/components/ui/feedback'
@@ -9,11 +11,17 @@ import { inviteApi, type InviteInfo } from '@/api'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { useConversationsStore } from '@/stores/conversations'
+import { useSiteStore } from '@/stores/site'
 
 const route = useRoute()
 const router = useRouter()
 const convStore = useConversationsStore()
+const site = useSiteStore()
 const { t, te } = useAppI18n()
+
+/** 与登录页保持同一套品牌资产与背景，邀请页不“换网站” */
+const brandIconUrl = `${import.meta.env.BASE_URL}icon-192.png`
+const siteName = computed(() => (site.loaded ? site.config.name : t('app.name')))
 
 const token = computed(() => String(route.params.token ?? ''))
 const info = ref<InviteInfo | null>(null)
@@ -65,63 +73,133 @@ function goChat() {
 
 <template>
   <div class="mc-join">
-    <div class="mc-join__card">
-      <h1 class="mc-join__title">{{ t('join.title') }}</h1>
+    <AuthScene />
+    <div class="mc-join__top">
+      <QuickPrefs />
+    </div>
+    <main class="mc-container mc-container--narrow">
+      <div class="mc-join__card">
+        <div class="mc-join__brand">
+          <img class="mc-join__mark" :src="brandIconUrl" alt="" width="32" height="32" />
+          <span class="mc-join__product">{{ siteName }}</span>
+        </div>
+        <h1 class="mc-join__title">{{ t('join.title') }}</h1>
 
-      <div v-if="loading" class="text-placeholder">{{ t('common.loading') }}</div>
+        <div v-if="loading" class="text-placeholder">{{ t('common.loading') }}</div>
 
-      <div v-else-if="info" class="mc-join__group">
-        <AvatarBadge
-          :name="info.name ?? '#'"
-          :src="info.avatar"
-          :color="GROUP_AVATAR_COLOR"
-          :size="56"
-        />
-        <div class="mc-join__meta">
-          <div class="mc-join__name">{{ info.name || t('join.untitled') }}</div>
-          <div class="text-placeholder">
-            {{ t('join.members', { n: info.memberCount }) }}
+        <div v-else-if="info" class="mc-join__group">
+          <AvatarBadge
+            :name="info.name ?? '#'"
+            :src="info.avatar"
+            :color="GROUP_AVATAR_COLOR"
+            :size="56"
+          />
+          <div class="mc-join__meta">
+            <div class="mc-join__name">{{ info.name || t('join.untitled') }}</div>
+            <div class="text-placeholder">
+              {{ t('join.members', { n: info.memberCount }) }}
+            </div>
           </div>
         </div>
-      </div>
 
-      <p v-if="error" class="mc-join__error">{{ error }}</p>
+        <p v-if="error" class="mc-join__error">{{ error }}</p>
 
-      <div class="mc-join__actions">
-        <!-- 加载失败且没有群信息时，提供内联重试入口 -->
-        <UiButton v-if="error && !info" theme="primary" block @click="loadInfo">
-          {{ t('admin.retry') }}
-        </UiButton>
-        <UiButton v-if="info" theme="primary" block :loading="joining" @click="join">
-          {{ t('join.action') }}
-        </UiButton>
-        <UiButton variant="text" block @click="goChat">{{ t('join.goChat') }}</UiButton>
+        <div class="mc-join__actions">
+          <!-- 加载失败且没有群信息时，提供内联重试入口 -->
+          <UiButton v-if="error && !info" theme="primary" block @click="loadInfo">
+            {{ t('admin.retry') }}
+          </UiButton>
+          <UiButton v-if="info" theme="primary" block size="large" :loading="joining" @click="join">
+            {{ t('join.action') }}
+          </UiButton>
+          <UiButton variant="text" block @click="goChat">{{ t('join.goChat') }}</UiButton>
+        </div>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 
 <style scoped>
-/* 邀请页：外框 mc-container--narrow，窄屏左右留白 = --mc-gutter，卡片不再写死宽度 */
+/* 与登录页（AuthView）同构：AuthScene 铺底 + 窄档容器 + 品牌行卡片，
+   从群邀请链接进入时视觉与 /login 一致，不再是一张裸卡片。 */
 .mc-join {
-  min-height: 100vh;
+  position: relative;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 64px var(--mc-gutter) 32px;
+  overflow-y: auto;
+}
+
+@media (min-width: 480px) {
+  .mc-join {
+    justify-content: center;
+    padding-block: 32px 48px;
+  }
+}
+
+.mc-join__top {
+  position: fixed;
+  top: var(--mc-sp-4);
+  right: var(--mc-gutter);
+  z-index: 2;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: var(--mc-page-y) 0;
-  background: var(--td-bg-color-page);
+  padding: var(--mc-sp-1) var(--mc-sp-2);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-border);
+  box-shadow: var(--mc-shadow-1);
 }
 
 .mc-join__card {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--mc-sp-4);
-  padding: var(--mc-sp-8) var(--mc-sp-6);
-  border: 1px solid var(--mc-hairline);
+  width: 100%;
+  padding: var(--mc-sp-6) var(--mc-sp-5) var(--mc-sp-4);
+  border: 1px solid var(--td-component-border);
   border-radius: var(--mc-radius-lg);
   background: var(--td-bg-color-container);
-  box-shadow: var(--mc-elev-2);
+}
+
+@media (min-width: 480px) {
+  .mc-join__card {
+    padding: var(--mc-sp-8) var(--mc-sp-6) var(--mc-sp-6);
+    box-shadow: var(--mc-elev-2);
+  }
+}
+
+.mc-join__brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mc-sp-2);
+}
+
+.mc-join__mark {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--mc-radius-sm);
+  flex-shrink: 0;
+  display: block;
+  box-shadow: 0 0 0 1px var(--mc-hairline);
+}
+
+:root[theme-mode='dark'] .mc-join__mark {
+  box-shadow: 0 0 0 1px var(--mc-hairline-strong);
+}
+
+.mc-join__product {
+  font-size: var(--mc-fs-emphasis);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--td-text-color-secondary);
 }
 
 .mc-join__title {

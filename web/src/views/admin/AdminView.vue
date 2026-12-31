@@ -800,7 +800,7 @@ function buildColumns() {
     { colKey: 'username', title: t('admin.colUsername') },
     { colKey: 'role', title: t('admin.colRole'), width: 90 },
     { colKey: 'status', title: t('admin.colStatus'), width: 160 },
-    { colKey: 'ops', title: t('admin.colOps'), width: 300 },
+    { colKey: 'ops', title: t('admin.colOps'), width: 560 },
   ]
 }
 
@@ -2020,7 +2020,7 @@ function isBanned(row: AdminUserRow): boolean {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
+  gap: 2px 6px;
 }
 
 .mc-admin__ops > * {
@@ -2639,9 +2639,19 @@ function isBanned(row: AdminUserRow): boolean {
     flex-direction: column;
   }
 
+  /* 窄屏上图标单独占一行很浪费高度，直接收起装饰图标 */
+  .mc-admin__announce-icon {
+    display: none;
+  }
+
   .mc-admin__announce-form {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  /* 纵向后 flex:1 会把输入框高度压成内容高（只剩 20px），这里恢复自然高度 */
+  .mc-admin__announce-form > :first-child {
+    flex: none;
   }
 
   .mc-admin__detail-grid {

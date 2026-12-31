@@ -136,7 +136,7 @@ async function cancel(id: number) {
     <div v-if="isOwner" class="mc-owner__bar">
       <div class="mc-owner__text">
         <div class="mc-owner__title">
-          {{ t('admin.ownerBarOwner') }}
+          <span class="mc-owner__title-main">{{ t('admin.ownerBarOwner') }}</span>
           <span v-if="!outgoing" class="mc-owner__hint">{{ t('admin.ownerBarDesc') }}</span>
           <span v-else class="mc-owner__hint">
             {{ t('admin.ownerOutgoing', { name: outgoing.toNickname || outgoing.toUsername }) }}
@@ -209,10 +209,16 @@ async function cancel(id: number) {
 .mc-owner__title {
   display: flex;
   align-items: baseline;
-  gap: var(--mc-sp-2);
+  flex-wrap: wrap;
+  gap: 2px var(--mc-sp-2);
   font-size: var(--mc-fs-body);
   font-weight: 600;
   color: var(--mc-text-strong);
+}
+
+.mc-owner__title-main {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .mc-owner__hint {

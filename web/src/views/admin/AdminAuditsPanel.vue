@@ -29,8 +29,8 @@ const auditColumns = ref<any[]>([])
 function buildColumns() {
   auditColumns.value = [
     { colKey: 'createdAt', title: t('admin.auditTime'), width: 170 },
-    { colKey: 'action', title: t('admin.auditAction'), width: 120 },
-    { colKey: 'targetName', title: t('admin.auditTarget'), width: 140 },
+    { colKey: 'action', title: t('admin.auditAction'), width: 170 },
+    { colKey: 'targetName', title: t('admin.auditTarget'), width: 160 },
     { colKey: 'detail', title: t('admin.auditDetail') },
     { colKey: 'ip', title: t('admin.auditIp'), width: 130 },
   ]
@@ -79,6 +79,29 @@ function actionLabel(action: string): string {
     announce: t('admin.actAnnounce'),
     web_update: t('admin.actWebUpdate'),
     auto_update: t('admin.actAutoUpdate'),
+    web_update_auto: t('admin.actAutoUpdate'),
+    web_update_channel: t('admin.actWebUpdateChannel'),
+    web_update_boot: t('admin.actWebUpdateBoot'),
+    transfer_owner: t('admin.actTransferOwner'),
+    accept_owner: t('admin.actAcceptOwner'),
+    decline_owner: t('admin.actDeclineOwner'),
+    cancel_owner: t('admin.actCancelOwner'),
+    set_call_quota: t('admin.actSetCallQuota'),
+    outbox_replay: t('admin.actOutboxReplay'),
+    save_settings: t('admin.actSaveSettings'),
+    test_smtp: t('admin.actTestSmtp'),
+    plugin_install: t('admin.actPluginInstall'),
+    plugin_update: t('admin.actPluginUpdate'),
+    server_plugin_install: t('admin.actServerPluginInstall'),
+    server_plugin_update: t('admin.actServerPluginUpdate'),
+    server_plugin_wasm_upload: t('admin.actServerPluginWasmUpload'),
+    server_plugin_toggle: t('admin.actServerPluginToggle'),
+    server_plugin_delete: t('admin.actServerPluginDelete'),
+    e2ee_rotate: t('admin.actE2eeRotate'),
+    e2ee_toggle: t('admin.actE2eeToggle'),
+    'github.login': t('admin.actGithubLogin'),
+    'github.config': t('admin.actGithubConfig'),
+    'github.token': t('admin.actGithubToken'),
   }
   return map[action] ?? action
 }
@@ -110,7 +133,9 @@ defineExpose({ reload: fetchAudits })
 
       <template #createdAt="{ row }">{{ formatDate(row.createdAt) }}</template>
       <template #action="{ row }">
-        <UiTag variant="outline" size="small">{{ actionLabel(row.action) }}</UiTag>
+        <UiTag variant="outline" size="small" class="mc-admin__audit-action">
+          <span class="mc-admin__audit-action-text">{{ actionLabel(row.action) }}</span>
+        </UiTag>
       </template>
       <template #targetName="{ row }">
         {{ row.targetName || '—' }}
@@ -152,6 +177,19 @@ defineExpose({ reload: fetchAudits })
 }
 
 /* ===== 审计详情列（超长省略） ===== */
+.mc-admin__audit-action {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mc-admin__audit-action-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mc-admin__audit-detail {
   display: inline-block;
   max-width: 360px;
