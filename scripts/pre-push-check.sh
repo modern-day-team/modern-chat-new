@@ -116,6 +116,7 @@ else
   run "版本一致性 sh scripts/check-version.sh" sh scripts/check-version.sh
   run "契约金样本 node scripts/check-contracts.mjs --check" node scripts/check-contracts.mjs --check
   run "插件市场 node scripts/sync-plugins.mjs --check" node scripts/sync-plugins.mjs --check
+  run "后端分层 node scripts/check-layers-server.mjs" node scripts/check-layers-server.mjs
   run "文档同步 node website/scripts/check-docs-sync.mjs（不一致时先跑 website/scripts/sync-docs.sh）" \
     node website/scripts/check-docs-sync.mjs
 fi

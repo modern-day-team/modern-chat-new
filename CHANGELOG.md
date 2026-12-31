@@ -56,6 +56,13 @@
 - **注入**：`configureHttpDeps({ clientHeaders })` 写入拷贝后的请求头，`request()` 与 `rawFetch()` 共用；未注入（如单测）不带 `X-Client-*` 头；`main.ts` 在 `app.use(pinia)` 之前装配；`stores/ws.ts` 的 `CLIENT_IDENTITY` 改从 `@/lib/clientIdentity` 导入
 - **测试**：新增 `lib/clientIdentity.test.ts`（7 个用例：UA 解析、设备 ID 持久化与降级、请求头生成）；`http.test.ts` 新增 3 个注入用例（未注入不带头、`request()` / `rawFetch()` 共用、赋值时拷贝）；`api/upload/index.test.ts` 的签发用例显式注入请求头后再断言；`npm test` 49 文件 486 用例、type-check、oxlint / eslint、build（gzip 388.6 KB）、contracts、`check-layers` 全绿
 
+**分层解耦：前端应用层反向依赖收口 + 后端分层护栏**：修掉 `stores` / `composables` 对 `components` 的反向依赖，前端分层闸门扩到应用层，新增后端 Go 包依赖校验
+- **轻提示窄接口**：新增 `lib/notice.ts`（`setNoticeHandler`），`main.ts` 注册 `MessagePlugin`；`stores/ws.ts`、`stores/conversations.ts`、`composables/usePluginHost.ts` 改依赖 `@/lib/notice`，不再 import `@/components/ui/feedback`
+- **纯规则下沉**：`components/chat/messageRules.ts` 及测试迁到 `lib/messageRules.ts`，`stores/conversations.ts` 与 chat 组件/工具改 `@/lib/messageRules`
+- **前端闸门扩展**：`scripts/check-layers.mjs` 的 `LAYER_RULES` 新增 `lib` 白名单与 `stores` / `composables` / `components` 反向约束（不得依赖 components / views / router / features 等）；探针验证四类越层均被拦截
+- **后端分层护栏**：新增 `scripts/check-layers-server.mjs`（214 个 Go 文件）校验 api 域间互导 / service→Gin / store→net/http / model 叶子 / 平台包等规则，接入 CI `repo` job 与 pre-push 常跑组；`server/internal/README.md` 同步
+- **测试**：新增 `lib/notice.test.ts`（3 用例）；`npm test` 50 文件 494 用例、type-check、oxlint / eslint、build（gzip 389.5 KB）、contracts、两套 check-layers 全绿
+
 ### 文档
 
 **更新日志精简与历史归档**：`CHANGELOG.md` 只保留 `[未发布]` 完整条目与各已发布版本摘要，完整原文按版本移入 `docs/changelog/`（英文镜像放 `docs/changelog/en/`）

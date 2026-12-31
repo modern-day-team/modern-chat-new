@@ -234,6 +234,8 @@ jobs:
         run: node scripts/sync-plugins.mjs --check
       - name: check-contracts --check（金样本指纹、版本与 WS 帧一致）
         run: node scripts/check-contracts.mjs --check
+      - name: check-layers-server（后端分层：api 域间 / service→Gin / store→HTTP / 平台包）
+        run: node scripts/check-layers-server.mjs
       - name: check-docs-sync（文档映射、中文镜像与死链）
         run: node website/scripts/check-docs-sync.mjs
       - name: 日志：结果汇总

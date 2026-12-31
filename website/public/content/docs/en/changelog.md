@@ -56,6 +56,13 @@ Released versions keep only a summary (categories + headline items) and an archi
 - **Injection**: `configureHttpDeps({ clientHeaders })` stores a copy of the headers shared by `request()` and `rawFetch()`; without injection (e.g. unit tests) no `X-Client-*` headers are sent; `main.ts` wires it before `app.use(pinia)`; `stores/ws.ts` imports `CLIENT_IDENTITY` from `@/lib/clientIdentity`
 - **Tests**: new `lib/clientIdentity.test.ts` (7 cases: UA parsing, device ID persistence and fallback, header generation); `http.test.ts` adds 3 injection cases (no headers without injection, shared by `request()` / `rawFetch()`, copied on injection); the presign case in `api/upload/index.test.ts` injects headers explicitly before asserting; `npm test` 49 files / 486 tests, type-check, oxlint / eslint, build (gzip 388.6 KB), contracts and `check-layers` all green
 
+**Layering decoupling: frontend app-layer reverse dependencies closed + backend layering gate** — removes the reverse imports from `stores` / `composables` to `components`, extends the frontend gate to app layers, and adds a Go package dependency check
+- **Narrow toast interface**: new `lib/notice.ts` (`setNoticeHandler`); `main.ts` registers `MessagePlugin`; `stores/ws.ts`, `stores/conversations.ts` and `composables/usePluginHost.ts` now depend on `@/lib/notice` instead of importing `@/components/ui/feedback`
+- **Pure rules moved down**: `components/chat/messageRules.ts` and its test move to `lib/messageRules.ts`; `stores/conversations.ts` and the chat components/helpers import `@/lib/messageRules`
+- **Frontend gate extended**: `scripts/check-layers.mjs` `LAYER_RULES` gains a `lib` allowlist and reverse constraints for `stores` / `composables` / `components` (must not depend on components / views / router / features, etc.); probes for four kinds of violations are rejected
+- **Backend layering gate**: new `scripts/check-layers-server.mjs` (214 Go files) checks api cross-domain imports / service→Gin / store→net/http / model as a leaf / platform packages, wired into the CI `repo` job and the pre-push common group; `server/internal/README.md` updated
+- **Tests**: new `lib/notice.test.ts` (3 cases); `npm test` 50 files / 494 tests, type-check, oxlint / eslint, build (gzip 389.5 KB), contracts and both `check-layers` scripts all green
+
 ### Docs
 
 **Changelog slimmed with per-version archives** — `CHANGELOG.md` now keeps the full `[Unreleased]` entries and summaries for released versions; full per-version records moved to `docs/changelog/` (English mirror records in `docs/changelog/en/`)

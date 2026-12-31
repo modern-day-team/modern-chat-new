@@ -50,8 +50,10 @@ web/src/
 │   ├── types.ts            # 接口类型集中定义
 │   ├── paths.ts            # 路径拼装（encodeURIComponent 口径）
 │   └── index.ts            # barrel：业务代码统一从 '@/api' 导入（上传从 '@/api/upload' 导入）
-├── lib/                    # 【客户端基础设施】共享原语（core/ 与 api/ 不得引用）
+├── lib/                    # 【客户端基础设施】共享原语与依赖倒置接口（core/ 与 api/ 不得引用）
 │   ├── clientIdentity.ts   # 客户端标识：UA 解析 / 设备 ID / 版本号（main.ts 注入 http 请求头；WS 握手共用）
+│   ├── notice.ts           # 轻提示窄接口（stores / composables 用它，main.ts 注册 MessagePlugin 实现）
+│   ├── messageRules.ts     # 消息规则纯函数（撤回时限 / @ 成员识别 / 媒体类型判定）
 │   └── storage/            # 本地缓存原语（原 core/storage）
 │       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
 │       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
@@ -154,10 +156,18 @@ components/declarative    插件声明式 UI 渲染器（内核）
   需要应用能力时走注入点——上传层通过 `api/upload/deps.ts` 的 `configureUploadDeps()` 注入
   站点中转开关、文案与 `cacheUploadedBlob`（`main.ts` 装配，未注入时用保守默认值），不再直接
   import `@/stores/site` / `@/i18n`。
+- **`lib/` 只允许静态依赖 `lib/`、`core/`、`types/` 与第三方包**：共享基础设施不得反向依赖状态层 /
+  组件层；需要 UI 或运行时能力走注册/注入（如 `lib/notice.ts` 的 `setNoticeHandler` 由 `main.ts` 装配）。
+- **应用层反向依赖也受约束**：`stores/` 与 `composables/` 不得静态 import `components/` / `views/` /
+  `router/` / `features/`；`components/` 不得静态 import `views/` / `router/` / `features/`。
+  状态层要弹轻提示时依赖 `lib/notice` 窄接口（`main.ts` 注册 `MessagePlugin` 实现），纯规则放 `lib/`
+  （如 `lib/messageRules.ts`），不再直接 import `@/components/ui/feedback` 或组件目录里的纯逻辑。
 - `optional/` 可以静态依赖 `core/`（方向只能由外向内）；除登记例外外，其他目录不得静态 import `optional/`。
-- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）按白名单 `LAYER_RULES` 校验上述分层；
-  `core/` 与 `api/` 无豁免通道，`stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`
-  ——会话密钥环需要同步调用 AES-GCM 信封与字节工具，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
+- 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）按白名单 `LAYER_RULES` 校验上述分层
+  （core / api / lib 为白名单，stores / composables / components 按允许集反向约束）；
+  `core/` 与 `api/` 无豁免通道，`stores/` 里的静态引用 optional 例外登记在脚本 `ALLOW` 表并注明原因
+  （当前仅 `stores/e2ee.ts`——会话密钥环需要同步调用 AES-GCM 信封与字节工具，把 message 也动态化会迫使
+  e2ee store 全部读写变异步）。
 - 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），
   两者都不在主入口 chunk 的引用列表里。
 
@@ -471,11 +481,12 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 ## 10. 测试现状与建议
 
-**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 49 个 spec 文件 / 486 用例（2026-12-31），覆盖：
+**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 50 个 spec 文件 / 494 用例（2026-12-31），覆盖：
 
 - E2EE 密码学与端侧 Agent 信封（`optional/e2ee/crypto.test.ts`、`core/message/agentEnvelope.test.ts`、`optional/agent/preset.test.ts`）
 - 会话排序 / 断线补拉 / 消息合并 / 本地搜索 / 站点配置浅比较（`stores/*.test.ts`）
-- 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
+- 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`lib/messageRules.test.ts`、`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
+- 轻提示窄接口（`lib/notice.test.ts`）：未注册处理器时静默忽略、按级别转发与复位
 - 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
 - 网络层（含调用方取消语义）/ 重连退避 / 安全跳转（`core/network/*.test.ts`）、上传超时与重试（`api/upload/index.test.ts`）、接口路径拼装（`api/paths.test.ts`）
 - 本地缓存（`lib/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库

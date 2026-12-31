@@ -1540,3 +1540,24 @@ No behavior change; `core/network/http.ts` only does transport now.
 - `http.test.ts` adds 3 injection cases (no `X-Client-*` without injection, `request()` and `rawFetch()` share injected headers, copied on injection); the "presign carries device headers" case in `api/upload/index.test.ts` now injects headers explicitly before asserting.
 - `web`: `npm test` 49 files / 486 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 388.6 KB), `node scripts/check-layers.mjs` all green; `check-layers` needs no change (`lib/` was already outside the kernel allowlist).
 - `docs/frontend/前端技术方案.md`, `CHANGELOG.md` and the website mirrors are updated in the same commit.
+
+### 14.20 App-layer dependency cleanup and backend layering gate (2026-12-31)
+
+**Survey findings**: the frontend had 4 reverse imports from `stores / composables` to `components` (`conversations.ts`, `ws.ts`, `usePluginHost.ts` importing `MessagePlugin` from `components/ui/feedback`; `conversations.ts` importing the pure `components/chat/messageRules` logic); all other cross-layer directions follow "app → API → kernel". On the Go side the package graph already satisfies "no cross-domain `api/*` imports", "`service` has no Gin / transport dependency", "`store` has no HTTP semantics or business-layer dependency" and "`model` is a leaf", but those were documented in the README only, with no CI gate.
+
+**1. Frontend: narrow interface + shared lib break the reverse imports**
+
+- New `web/src/lib/notice.ts` (dependency inversion): `notice.{info,success,warning,error}` go through the handler registered with `setNoticeHandler`; `main.ts` registers `MessagePlugin` from `components/ui/feedback` at startup. `stores/ws.ts`, `stores/conversations.ts` and `composables/usePluginHost.ts` depend on `lib/notice` instead of importing `@/components/ui/feedback`; when no handler is registered the calls are silently ignored (no UI dependency in unit tests).
+- `components/chat/messageRules.ts` and its test were `git mv`'d to `web/src/lib/messageRules.ts` (pure functions: recall window / @-mention detection / media type / recall-notice TTL); `stores/conversations.ts` and the chat components/helpers import `@/lib/messageRules`.
+- Verification: new `lib/notice.test.ts` (3 cases); `npm test` 50 files / 494 cases, type-check, oxlint / eslint, build (gzip 389.5 KB) and contracts all green.
+
+**2. Frontend gate extension (`scripts/check-layers.mjs`)**
+
+- `LAYER_RULES` gains: `lib/` may only depend on `lib/`, `core/`, `types/`; `stores/` and `composables/` must not import `components`, `views`, `router`, `features`; `components/` must not import `views`, `router`, `features`. Static `optional/` imports remain allowed only via `ALLOW` (`stores/e2ee.ts`); core / api have no exemption.
+- Probe verification: `stores` importing `@/components/...`, `composables` importing components, `components` importing views, and `lib` importing stores are all rejected (exit 1); passes again after removing the probes.
+
+**3. Backend layering gate (`scripts/check-layers-server.mjs`)**
+
+- A new Node script scans `server/internal/**/*.go` (skipping `_test.go`, 214 files) against `server/internal/README.md`: `api/<domain>` must not import other api packages; `service` must not depend on Gin / api / router / middleware / ws; `store` must not depend on business layers or `gin` / `net/http`; `model` is a leaf; `httpx` must not depend on business / persistence / assembly layers; `ws` / `middleware` must not depend on `api` / `router`; platform packages (cluster / config / logx / metrics / textutil / version / passhash / bounded / avatar) must not depend on business / assembly layers. `router` is the composition root and is unrestricted.
+- Probe verification: `service` importing Gin, `api/chat` importing `api/admin`, and `store` importing `net/http` are all rejected (exit 1).
+- Wired into the CI `repo` job (`check-layers-server` step) and the `scripts/pre-push-check.sh` common group; `server/internal/README.md` updates the `ws/` dependency row (adds service / middleware) and records gate rule 7.

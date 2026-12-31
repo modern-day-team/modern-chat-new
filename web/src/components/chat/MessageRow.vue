@@ -26,7 +26,7 @@ import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import { useConversationsStore } from '@/stores/conversations'
 import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
-import { canRecallMessage } from './messageRules'
+import { canRecallMessage } from '@/lib/messageRules'
 import { messageRowKey } from './messageRowContext'
 import { useUploadCacheUrl } from '@/composables/useUploadCacheUrl'
 

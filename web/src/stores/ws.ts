@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { MessagePlugin } from '@/components/ui/feedback'
+import { notice } from '@/lib/notice'
 
 import { authApi } from '@/api'
 import { ApiError } from '@/core/network/http'
@@ -115,17 +115,17 @@ export const useWsStore = defineStore('ws', () => {
         // 立即把对应的乐观消息标为失败，不让气泡空转 8 秒等超时；原因仍用 toast 告知
         if (frame.clientMsgId) {
           if (conversations.markSendFailed(frame.clientMsgId) && frame.reason) {
-            void MessagePlugin.error(frame.reason)
+            void notice.error(frame.reason)
           }
           break
         }
         // 服务端返回的业务错误（撤回/编辑/表情校验失败等）：直接提示用户
-        if (frame.reason) void MessagePlugin.error(frame.reason)
+        if (frame.reason) void notice.error(frame.reason)
         break
       case 'server_restart': {
         // 服务更新重启前的系统通知：连接随后会断开并自动重连。
         // toast 是本地 UI 状态，不受 WebSocket 断开影响。
-        void MessagePlugin.info({
+        void notice.info({
           // 兜底文案只在服务端漏传 message/类型不对时使用，避免把非字符串直接渲染进 DOM
           content: typeof frame.message === 'string' && frame.message
             ? frame.message

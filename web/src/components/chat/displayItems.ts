@@ -1,6 +1,6 @@
 import { formatDateLabel } from '@/composables/format'
 import type { Message } from '@/types/proto'
-import { recallNoticeVisible } from './messageRules'
+import { recallNoticeVisible } from '@/lib/messageRules'
 
 export interface DisplayItem {
   key: string
