@@ -7,30 +7,72 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 import { useAppI18n } from '@/composables/useAppI18n'
+import {
+  handleTabKey,
+  isTopModal,
+  isTopOverlay,
+  lockBodyScroll,
+  registerOverlay,
+  unlockBodyScroll,
+  unregisterOverlay,
+} from '@/composables/useOverlay'
 
 import UiButton from './UiButton.vue'
 import { dialogInternals, mcDialog } from './feedback'
 
 const { t } = useAppI18n()
 const cardRef = ref<HTMLElement | null>(null)
+let restoreFocus: HTMLElement | null = null
+let scrollLocked = false
+let overlayId: symbol | null = null
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') dialogInternals.onDismiss()
+  if (!mcDialog.visible || !isTopOverlay(overlayId)) return
+  if (e.key === 'Escape') {
+    // 只关最上层浮层：确认框盖在抽屉/弹窗上时，Esc 不应把下层一起关掉
+    e.stopImmediatePropagation()
+    dialogInternals.onDismiss()
+    return
+  }
+  // 确认框是模态的：Tab 焦点环必须留在卡片内
+  if (isTopModal(overlayId)) handleTabKey(e, cardRef.value)
 }
 
 watch(
   () => mcDialog.visible,
   (v) => {
     if (v) {
-      window.addEventListener('keydown', onKeydown)
+      if (!overlayId) overlayId = registerOverlay(true)
+      restoreFocus = document.activeElement as HTMLElement | null
+      if (!scrollLocked) {
+        lockBodyScroll()
+        scrollLocked = true
+      }
+      document.addEventListener('keydown', onKeydown)
       void nextTick(() => cardRef.value?.focus())
     } else {
-      window.removeEventListener('keydown', onKeydown)
+      document.removeEventListener('keydown', onKeydown)
+      unregisterOverlay(overlayId)
+      overlayId = null
+      if (scrollLocked) {
+        unlockBodyScroll()
+        scrollLocked = false
+      }
+      restoreFocus?.focus?.()
+      restoreFocus = null
     }
   },
 )
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  unregisterOverlay(overlayId)
+  overlayId = null
+  if (scrollLocked) {
+    unlockBodyScroll()
+    scrollLocked = false
+  }
+})
 </script>
 
 <template>

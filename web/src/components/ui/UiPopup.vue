@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import { isTopOverlay, registerOverlay, unregisterOverlay } from '@/composables/useOverlay'
+
 /**
  * 浮层（UnoCSS 实现，替代 TDesign Popup）。
  *
@@ -38,6 +40,7 @@ defineOptions({ inheritAttrs: false })
 const anchorEl = ref<HTMLElement | null>(null)
 const panelEl = ref<HTMLElement | null>(null)
 const innerOpen = ref(false)
+let overlayId: symbol | null = null
 /** Esc 关闭时把焦点归还触发元素；其它关闭途径（点外部）不抢焦点 */
 let restoreFocusOnClose = false
 
@@ -130,6 +133,7 @@ function focusAnchor() {
 
 watch(open, async (v) => {
   if (v) {
+    if (!overlayId) overlayId = registerOverlay(false)
     // 滚动/尺寸监听只在浮层打开期间挂载：关闭时不该为每个 UiPopup
     // 都留一对全局监听（页面上十几个气泡菜单，累积起来是真实开销）
     window.addEventListener('resize', close)
@@ -137,6 +141,8 @@ watch(open, async (v) => {
     await place()
     if (props.autoFocus) focusPanel()
   } else {
+    unregisterOverlay(overlayId)
+    overlayId = null
     window.removeEventListener('resize', close)
     window.removeEventListener('scroll', onDocScroll, true)
     // 只有键盘关闭（Esc）才归还焦点；点外部关闭时用户已把焦点移走，不能抢回来
@@ -145,7 +151,7 @@ watch(open, async (v) => {
       focusAnchor()
     }
   }
-})
+}, { immediate: true })
 
 function onDocPointerDown(e: MouseEvent) {
   if (!open.value) return
@@ -155,10 +161,11 @@ function onDocPointerDown(e: MouseEvent) {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && open.value) {
-    restoreFocusOnClose = true
-    close()
-  }
+  if (e.key !== 'Escape' || !open.value || !isTopOverlay(overlayId)) return
+  // 只关最上层浮层：模态框里的下拉菜单按 Esc 不应连带关闭模态框
+  e.stopImmediatePropagation()
+  restoreFocusOnClose = true
+  close()
 }
 
 onMounted(() => {
@@ -172,6 +179,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', close)
   window.removeEventListener('scroll', onDocScroll, true)
+  unregisterOverlay(overlayId)
+  overlayId = null
 })
 </script>
 
@@ -218,7 +227,9 @@ onBeforeUnmount(() => {
 
 .ui-popup__panel {
   position: fixed;
-  z-index: 2000;
+  /* 必须高于 UiDialog/UiDrawer（2500）与全局确认框（2600）：
+     否则模态框里的 UiSelect 下拉会被遮罩压在下面，既看不见也点不到 */
+  z-index: 2700;
   /* 浮层材质：半透明 + 模糊，让下方内容透出来，层次比纯色更真 */
   background: var(--mc-material);
   backdrop-filter: var(--mc-blur);

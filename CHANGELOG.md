@@ -30,6 +30,14 @@
 
 ### 修复
 
+**浮层层级与提示定位修复**：嵌套浮层按 Esc 会连下层一起关闭、模态框里的下拉被遮罩压住、右上角 tooltip 被视口裁切
+- `useOverlay.ts` 新增浮层层级栈（`registerOverlay` / `unregisterOverlay` / `isTopOverlay` / `isTopModal`）：`UiDialog`、`UiDrawer`、`UiPopup`、`UiDialogHost` 统一登记；Esc 只关最上层，Tab 焦点环只由最上层模态浮层接管
+- `UiDialogHost`（全局确认框）补齐 body 滚动锁、焦点环与关闭后焦点归还，避免确认框盖在抽屉上时 Esc 同时关掉抽屉
+- `UiPopup` z-index 2000 → 2700，修复 `AgentManagerDialog` / `DetailPanel` 等模态框内的 `UiSelect` 下拉被遮罩压住、看不见也点不到
+- `UiTooltip` 顶部空间不足时自动翻到元素下方、左右夹在视口内，并支持长文案换行（认证页右上角快捷按钮不再把提示裁出屏幕）
+- `UiSelect` 鼠标点开下拉时同步初始化键盘高亮项，点开后直接按 Enter 也能选中当前项
+- E2E 新增 tooltip 视口边界断言；Vitest 新增浮层栈单元测试
+
 **修复开启强制中继后语音通话完全无法连接**：站长把语音网关地址误填成裸主机名（`xmh`）后 voicegw 签发 TURN 凭据全部失败，`/api/call/config` 只下发 STUN，而强制中继要求 `iceTransportPolicy=relay` —— 浏览器拿不到任何 relay candidate，连接永远建立不起来
 - **强制中继前置条件**：`/api/call/config` 新增 `resolveForceRelay` 判定，TURN 凭据未签发时不再下发 `forceRelay=true`（降级为直连/P2P），并在响应中返回 `forceRelayUnavailable: true` 供前端提示，不再出现「开了强制中继反而打不通」
 - **后台保存校验语音网关地址**：`callVoiceGwUrl` 必须是带主机名的 `http://` 或 `https://` 绝对地址，填成裸主机名/错别字时直接拒绝并提示正确格式

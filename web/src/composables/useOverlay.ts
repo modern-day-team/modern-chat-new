@@ -9,6 +9,36 @@
 let lockCount = 0
 let prevOverflow = ''
 
+/**
+ * 浮层层级栈：后打开的浮层在栈顶，Esc 只关闭栈顶那一层。
+ * 模态浮层另记一份，Tab 焦点环只由最上层模态浮层接管（下拉等非模态浮层不抢焦点环）。
+ */
+const overlayStack: symbol[] = []
+const modalStack: symbol[] = []
+
+export function registerOverlay(modal: boolean): symbol {
+  const id = Symbol('overlay')
+  overlayStack.push(id)
+  if (modal) modalStack.push(id)
+  return id
+}
+
+export function unregisterOverlay(id: symbol | null | undefined) {
+  if (!id) return
+  const oi = overlayStack.lastIndexOf(id)
+  if (oi >= 0) overlayStack.splice(oi, 1)
+  const mi = modalStack.lastIndexOf(id)
+  if (mi >= 0) modalStack.splice(mi, 1)
+}
+
+export function isTopOverlay(id: symbol | null | undefined): boolean {
+  return !!id && overlayStack[overlayStack.length - 1] === id
+}
+
+export function isTopModal(id: symbol | null | undefined): boolean {
+  return !!id && modalStack[modalStack.length - 1] === id
+}
+
 /** 打开浮层时锁住页面滚动（可嵌套：多个浮层同时打开只在最后一个关闭时解锁） */
 export function lockBodyScroll() {
   if (lockCount === 0) {

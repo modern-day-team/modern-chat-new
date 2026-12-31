@@ -3,7 +3,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import UiButton from './UiButton.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { handleTabKey, lockBodyScroll, unlockBodyScroll } from '@/composables/useOverlay'
+import {
+  handleTabKey,
+  isTopModal,
+  isTopOverlay,
+  lockBodyScroll,
+  registerOverlay,
+  unlockBodyScroll,
+  unregisterOverlay,
+} from '@/composables/useOverlay'
 
 /**
  * 模态对话框（UnoCSS 实现，替代 TDesign Dialog）。
@@ -37,6 +45,7 @@ const emit = defineEmits<{
 const { t } = useAppI18n()
 const panelEl = ref<HTMLElement | null>(null)
 let restoreFocus: HTMLElement | null = null
+let overlayId: symbol | null = null
 
 const widthStyle = computed(() =>
   typeof props.width === 'number' ? `${props.width}px` : props.width,
@@ -57,19 +66,22 @@ function onConfirm() {
 let scrollLocked = false
 
 function onKeydown(e: KeyboardEvent) {
-  if (!props.visible) return
+  if (!props.visible || !isTopOverlay(overlayId)) return
   if (e.key === 'Escape') {
+    // 只关最上层浮层：嵌套确认框/抽屉不会跟着一起被 Esc 关掉
+    e.stopImmediatePropagation()
     close()
     return
   }
   // Tab 环在弹窗内：否则键盘用户会 Tab 到背景页的按钮上
-  handleTabKey(e, panelEl.value)
+  if (isTopModal(overlayId)) handleTabKey(e, panelEl.value)
 }
 
 watch(
   () => props.visible,
   async (v) => {
     if (v) {
+      if (!overlayId) overlayId = registerOverlay(true)
       restoreFocus = document.activeElement as HTMLElement | null
       if (!scrollLocked) {
         lockBodyScroll()
@@ -78,6 +90,8 @@ watch(
       await nextTick()
       panelEl.value?.focus()
     } else {
+      unregisterOverlay(overlayId)
+      overlayId = null
       if (scrollLocked) {
         unlockBodyScroll()
         scrollLocked = false
@@ -86,11 +100,14 @@ watch(
       restoreFocus = null
     }
   },
+  { immediate: true },
 )
 
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
+  unregisterOverlay(overlayId)
+  overlayId = null
   if (scrollLocked) {
     unlockBodyScroll()
     scrollLocked = false

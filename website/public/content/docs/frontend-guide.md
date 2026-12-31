@@ -369,7 +369,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **动效**：所有过渡从令牌取（`var(--mc-dur-*)` / `var(--mc-ease-*)`），裸写 `ease-out` 视为不符合约定。滑块拖动放大、开关滑钮 spring、按钮按压 `scale(0.97)` 均已在控件内实现，业务代码不用管。
 
-**浮层与键盘（`composables/useOverlay.ts`）**：`UiDialog` / `UiDrawer` 打开时锁 body 滚动（引用计数，可嵌套）、把焦点移入容器、Tab/Shift+Tab 在容器内循环、关闭后归还焦点；`UiSelect` 是 `role=combobox` + `role=listbox`，支持 ↑/↓/Home/End/Enter/Esc 与 `aria-activedescendant`，选项用 `role=option` + `aria-selected`。
+**浮层与键盘（`composables/useOverlay.ts`）**：`UiDialog` / `UiDrawer` / `UiDialogHost`（全局确认框）打开时锁 body 滚动（引用计数，可嵌套）、把焦点移入容器、Tab/Shift+Tab 在容器内循环、关闭后归还焦点。浮层统一登记到层级栈：**Esc 只关闭最上层浮层**（抽屉里弹确认框或下拉菜单时不会连带关闭下层），Tab 焦点环只由最上层模态浮层接管；`UiPopup` 是非模态浮层，z-index 高于模态框（2700），保证模态框里的 `UiSelect` 下拉不被遮罩压住。`UiTooltip` 顶部空间不足时自动翻到元素下方并夹在视口内。`UiSelect` 是 `role=combobox` + `role=listbox`，支持 ↑/↓/Home/End/Enter/Esc 与 `aria-activedescendant`，选项用 `role=option` + `aria-selected`。
 
 ### 8.2 媒体消息（图片 / 语音 / 视频）
 

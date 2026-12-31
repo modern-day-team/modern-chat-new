@@ -30,6 +30,14 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Overlay layering and tooltip positioning fixes** — pressing Esc in a nested overlay closed the layer underneath too, dropdowns inside modals were hidden behind the mask, and tooltips near the top edge were clipped by the viewport
+- `useOverlay.ts` now has a shared overlay layer stack (`registerOverlay` / `unregisterOverlay` / `isTopOverlay` / `isTopModal`): `UiDialog`, `UiDrawer`, `UiPopup` and `UiDialogHost` all register; Esc closes only the topmost layer and only the topmost modal owns the Tab focus trap
+- `UiDialogHost` (global confirm) now locks body scroll, traps focus and restores focus on close, so a confirm over a drawer no longer closes the drawer on Esc
+- `UiPopup` z-index raised from 2000 to 2700 so `UiSelect` dropdowns inside modals such as `AgentManagerDialog` / `DetailPanel` are no longer covered by the mask
+- `UiTooltip` flips below the anchor when there is not enough room above, clamps horizontally to the viewport and wraps long text (the quick-prefs buttons in the auth page no longer clip their tooltip off-screen)
+- `UiSelect` initializes the keyboard-highlighted option when opened by mouse, so pressing Enter right after clicking selects it
+- Added an E2E viewport-bounds assertion for tooltips and Vitest unit tests for the overlay stack
+
 **Fixed voice calls failing to connect after enabling forced relay** — the site owner had entered a bare hostname (`xmh`) as the voice gateway URL, so voicegw TURN credential issuance failed every time; `/api/call/config` then only returned STUN while forced relay requires `iceTransportPolicy=relay`, leaving the browser with no relay candidates and the call never connecting
 - **Precondition for forced relay**: `/api/call/config` now decides via `resolveForceRelay` and no longer returns `forceRelay=true` when no TURN credential was issued (falls back to direct/P2P), returning `forceRelayUnavailable: true` so the front end can notify the user instead of silently failing
 - **Validate the gateway URL on save**: `callVoiceGwUrl` must be an absolute `http://` or `https://` URL with a hostname; bare hostnames or typos are rejected with a format hint
