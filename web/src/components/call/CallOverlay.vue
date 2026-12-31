@@ -6,7 +6,7 @@
  * 把 startCall() 接到会话侧入口，并通过 send 事件上行。
  */
 import { uuid } from '@/core/network/uuid'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon,
 } from '@/components/ui/icons'
@@ -16,8 +16,8 @@ import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
-  endedPresentation, formatDuration, normalizeMediaType, safeParseJson, shouldHandleFrame,
-  type CallState, type IceServer, type MediaType,
+  classifyMediaError, endedPresentation, formatDuration, normalizeMediaType, safeParseJson,
+  shouldHandleFrame, type CallState, type IceServer, type MediaType,
 } from './logic'
 
 const props = defineProps<{
@@ -61,6 +61,12 @@ let disconnectTimer: ReturnType<typeof setTimeout> | null = null
 let starting = false
 let accepting = false
 const pendingIce: RTCIceCandidateInit[] = []
+
+// 媒体现在在 state 进入 connecting 之前就已采集（必须在用户手势内），
+// 此时浮窗里的 <video> 还没挂载；元素挂载后再补绑本地预览，否则画面是黑的。
+watch(localVideo, (el) => {
+  if (el && localStream.value) el.srcObject = localStream.value
+})
 
 const statusText = computed(() => {
   if (state.value === 'incoming') {
@@ -173,6 +179,13 @@ function createPC(): boolean {
     return false
   }
   pc = new RTCPeerConnection({ iceServers: iceServers.value, ...(forceRelay.value ? { iceTransportPolicy: 'relay' as RTCIceTransportPolicy } : {}) })
+  // 媒体可能在 PC 之前就已采集（必须在用户手势内先 getUserMedia，见 startCall/accept），
+  // 这里补挂已有音轨，避免「先建 PC 再采集」的顺序依赖。
+  if (localStream.value) {
+    for (const track of localStream.value.getTracks()) {
+      if (!pc.getSenders().some((s) => s.track === track)) pc.addTrack(track, localStream.value)
+    }
+  }
   pc.onicecandidate = (e) => {
     if (e.candidate && state.value !== 'idle') {
       post({ type: 'call.ice', callId: callId.value, candidate: JSON.stringify(e.candidate) })
@@ -255,18 +268,29 @@ function checkCallQuota() {
 
 async function getMedia(): Promise<boolean> {
   try {
-    localStream.value = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: mediaType.value === 'video',
-    })
+    // 已采集过就复用：主叫在 startCall 的手势内先拿到了媒体，
+    // 被叫接听时则在 accept 的手势内采集，这里不会重复弹权限。
+    if (!localStream.value) {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new DOMException('unsupported', 'NotSupportedError')
+      }
+      localStream.value = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: mediaType.value === 'video',
+      })
+    }
     if (localVideo.value) localVideo.value.srcObject = localStream.value
-    for (const track of localStream.value.getTracks()) {
-      pc?.addTrack(track, localStream.value)
+    if (pc) {
+      for (const track of localStream.value.getTracks()) {
+        if (!pc.getSenders().some((s) => s.track === track)) pc.addTrack(track, localStream.value)
+      }
     }
     return true
-  } catch {
-    emit('error', t('call.micDenied'))
-    finish('error')
+  } catch (err) {
+    // 按 DOMException.name 区分「拒绝授权 / 没有设备 / 被占用 / 非 HTTPS」，
+    // 笼统的「无法访问麦克风与摄像头」会让用户不知道该怎么处理。
+    emit('error', t(`call.${classifyMediaError(err)}` as 'call.micDenied'))
+    finish('error', true)
     return false
   }
 }
@@ -307,14 +331,15 @@ function armConnectingTimer() {
   }, 30_000)
 }
 
-function finish(reason: string) {
+function finish(reason: string, silent = false) {
   if (callId.value) post({ type: 'call.hangup', callId: callId.value })
   cleanup()
   state.value = 'ended'
   callId.value = ''
   // 让结束态短暂展示后回到 idle
   setTimeout(() => { if (state.value === 'ended') state.value = 'idle' }, 1800)
-  if (reason && reason !== 'hangup') emit('error', t(`call.${reason}` as 'call.rejected'))
+  // silent：调用方已经弹过更具体的提示（如按原因细分的媒体权限错误），不再叠加通用提示
+  if (!silent && reason && reason !== 'hangup') emit('error', t(`call.${reason}` as 'call.rejected'))
 }
 
 /** 主叫发起通话（由会话侧「视频通话」按钮调用）。 */
@@ -322,6 +347,11 @@ async function startCall(toUserId: number, type: MediaType = 'video', convId = 0
   if (state.value !== 'idle' || starting) return
   starting = true
   try {
+    mediaType.value = type
+    // 必须在用户手势内申请媒体：iOS Safari 与部分安卓浏览器在 await 网络请求之后
+    // 手势会失效，此时再调 getUserMedia 会被直接拒绝（NotAllowedError），
+    // 表现就是「无法访问麦克风或摄像头权限」。
+    if (!(await getMedia())) return
     await loadIceConfig()
     callId.value = uuid()
     peerId.value = toUserId
@@ -344,15 +374,22 @@ async function accept() {
   const targetCallId = callId.value
   accepting = true
   try {
-    await loadIceConfig()
-    // 等待 ICE 配置 / 权限弹窗期间对方可能已挂断或自己点了拒绝
-    if (state.value !== 'incoming' || callId.value !== targetCallId) return
-    if (!createPC() || !(await getMedia())) {
+    // 先申请媒体（仍在用户手势内），再拉 ICE 配置：顺序反过来会让
+    // iOS Safari / 部分安卓浏览器因手势过期而拒绝授权。
+    if (!(await getMedia())) {
       if (state.value !== 'incoming' || callId.value !== targetCallId) cleanup()
       return
     }
+    await loadIceConfig()
+    // 等待 ICE 配置 / 权限弹窗期间对方可能已挂断或自己点了拒绝
     if (state.value !== 'incoming' || callId.value !== targetCallId) {
       cleanup()
+      return
+    }
+    if (!createPC()) {
+      cleanup()
+      state.value = 'idle'
+      callId.value = ''
       return
     }
     state.value = 'connecting'

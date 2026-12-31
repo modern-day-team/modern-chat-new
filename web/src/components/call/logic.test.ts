@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '@/types/proto'
 import {
-  endedPresentation, formatDuration, isCallFrame, normalizeMediaType, safeParseJson, shouldHandleFrame,
+  classifyMediaError, endedPresentation, formatDuration, isCallFrame, normalizeMediaType,
+  safeParseJson, shouldHandleFrame,
   type FrameFilterContext,
 } from './logic'
 
@@ -89,5 +90,36 @@ describe('endedPresentation', () => {
     expect(endedPresentation('timeout')).toEqual({ panel: true, toast: 'call.timeout' })
     expect(endedPresentation('error')).toEqual({ panel: true, toast: 'call.error' })
     expect(endedPresentation(undefined)).toEqual({ panel: true, toast: null })
+  })
+})
+
+describe('classifyMediaError', () => {
+  const domErr = (name: string) => Object.assign(new Error(name), { name })
+
+  it('权限被拒 / 策略拦截：提示去站点权限里重新允许', () => {
+    expect(classifyMediaError(domErr('NotAllowedError'))).toBe('mediaErrDenied')
+    expect(classifyMediaError(domErr('PermissionDeniedError'))).toBe('mediaErrDenied')
+    expect(classifyMediaError(domErr('SecurityError'))).toBe('mediaErrDenied')
+  })
+
+  it('没有设备：与「被拒绝」区分开', () => {
+    expect(classifyMediaError(domErr('NotFoundError'))).toBe('mediaErrNotFound')
+    expect(classifyMediaError(domErr('DevicesNotFoundError'))).toBe('mediaErrNotFound')
+    expect(classifyMediaError(domErr('OverconstrainedError'))).toBe('mediaErrNotFound')
+  })
+
+  it('设备被占用：提示关闭占用程序', () => {
+    expect(classifyMediaError(domErr('NotReadableError'))).toBe('mediaErrBusy')
+    expect(classifyMediaError(domErr('TrackStartError'))).toBe('mediaErrBusy')
+    expect(classifyMediaError(domErr('AbortError'))).toBe('mediaErrBusy')
+  })
+
+  it('未知的 DOMException name：落到通用未知分支', () => {
+    expect(classifyMediaError(domErr('WhateverError'))).toBe('mediaErrUnknown')
+  })
+
+  it('拿不到具体错误且运行环境没有 mediaDevices：提示浏览器不支持', () => {
+    expect(classifyMediaError(null)).toBe('mediaErrUnsupported')
+    expect(classifyMediaError(undefined)).toBe('mediaErrUnsupported')
   })
 })

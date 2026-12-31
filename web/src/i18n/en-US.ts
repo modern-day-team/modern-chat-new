@@ -425,6 +425,12 @@ export default {
     micDenied: 'Cannot access microphone or camera; check browser permissions',
     unsupported: 'This browser does not support video calls',
     duration: 'Duration',
+    mediaErrDenied: 'You denied microphone/camera access. Allow it in the browser site settings and try again',
+    mediaErrNotFound: 'No microphone or camera device found',
+    mediaErrBusy: 'Microphone or camera is in use by another program; close it and try again',
+    mediaErrInsecure: 'This page is not a secure HTTPS context, so the browser blocks microphone and camera',
+    mediaErrUnsupported: 'This browser does not support microphone/camera capture',
+    mediaErrUnknown: 'Cannot access microphone or camera; check browser permissions and try again',
     // Group voice call (mesh)
     groupStart: 'Start group voice call',
     groupJoin: 'Join group voice call',
