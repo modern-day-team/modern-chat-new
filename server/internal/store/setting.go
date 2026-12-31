@@ -78,8 +78,10 @@ const (
 	// 语音/视频通话：默认开启；关闭后前端隐藏入口、WS 信令拒绝发起。
 	KeySiteCallEnabled      = "site.callEnabled"
 	KeySiteCallQuotaMinutes = "site.callQuotaMinutes"
-	KeySiteCallForceRelay   = "site.callForceRelay"
-	KeySiteCallStunServers  = "site.callStunServers"
+	// KeySiteCallVideoQuotaMinutes 普通用户每月可用视频通话分钟数（默认 60；0 表示不限制）。
+	KeySiteCallVideoQuotaMinutes = "site.callVideoQuotaMinutes"
+	KeySiteCallForceRelay        = "site.callForceRelay"
+	KeySiteCallStunServers       = "site.callStunServers"
 	// 语音通话中转服务器：网关地址（签发 TURN 临时凭据）+ 共享密钥。
 	// 后台配置后无需改 .env 重启；留空则回落到环境变量 VOICE_GW_URL/VOICE_GW_SECRET。
 	KeySiteCallVoiceGWURL    = "site.callVoiceGwUrl"
@@ -130,7 +132,7 @@ var knownKeys = map[string]bool{
 	KeySiteName: true, KeySiteAllowRegister: true,
 	KeySiteMaintenanceMode: true, KeySiteMaintenanceMsg: true, KeySiteRequireInviteCode: true,
 	KeySiteRequireEmailVerify: true, KeySiteCallEnabled: true,
-	KeySiteCallQuotaMinutes: true, KeySiteCallForceRelay: true, KeySiteCallStunServers: true,
+	KeySiteCallQuotaMinutes: true, KeySiteCallVideoQuotaMinutes: true, KeySiteCallForceRelay: true, KeySiteCallStunServers: true,
 	KeySiteCallVoiceGWURL: true, KeySiteCallVoiceGWSecret: true,
 	KeySiteCallTurnURL: true, KeySiteCallTurnUser: true, KeySiteCallTurnPass: true, KeySiteCallSfuURL: true,
 	KeyE2EEEnabled:       true,
@@ -322,10 +324,13 @@ type Ops struct {
 	// RequireEmailVerify 注册需邮箱验证（默认开）
 	RequireEmailVerify bool
 	// CallEnabled 语音/视频通话（默认开；关闭后 WS 信令拒绝发起）
-	CallEnabled      bool
+	CallEnabled bool
+	// CallQuotaMinutes 语音通话月度额度（分钟，0 表示不限制）。
 	CallQuotaMinutes int
-	CallForceRelay   bool
-	CallStunServers  []string
+	// CallVideoQuotaMinutes 视频通话月度额度（分钟，0 表示不限制）。
+	CallVideoQuotaMinutes int
+	CallForceRelay        bool
+	CallStunServers       []string
 	// CallVoiceGWURL 语音凭据网关地址（签发 TURN 临时凭据）；空则用环境变量。
 	CallVoiceGWURL string
 	// CallVoiceGWSecret 网关共享密钥（HMAC-SHA256）；空则用环境变量。
@@ -415,18 +420,19 @@ func DefaultOps() Ops {
 		RequireInviteCode:  false,
 		// 默认要求邮箱验证：站点的第一件事通常是配好 SMTP。
 		// 首个账号（站长）在 Register 里豁免，不会把部署者锁在门外。
-		RequireEmailVerify: true,
-		CallEnabled:        true,
-		CallQuotaMinutes:   300,
-		CallForceRelay:     false,
-		E2EEEnabled:        true,
-		MaxMessageLength:   1000,
-		RecallMinutes:      2,
-		MaxGroupMembers:    200,
-		MaxImageMB:         8,
-		MaxAudioMB:         5,
-		MaxFileMB:          20,
-		MaxVideoMB:         30,
+		RequireEmailVerify:    true,
+		CallEnabled:           true,
+		CallQuotaMinutes:      300,
+		CallVideoQuotaMinutes: 60,
+		CallForceRelay:        false,
+		E2EEEnabled:           true,
+		MaxMessageLength:      1000,
+		RecallMinutes:         2,
+		MaxGroupMembers:       200,
+		MaxImageMB:            8,
+		MaxAudioMB:            5,
+		MaxFileMB:             20,
+		MaxVideoMB:            30,
 		// 默认禁止中转：配置了对象存储就必须直传，直传失败不能被静默回退。
 		AllowRelayFallback: false,
 		LoginMaxAttempts:   5,
@@ -501,8 +507,14 @@ func OpsFrom(all map[string]string) Ops {
 	}
 
 	if v := strings.TrimSpace(all[KeySiteCallQuotaMinutes]); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		// 0 也是有效值：表示语音通话不限制时长。
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			out.CallQuotaMinutes = n
+		}
+	}
+	if v := strings.TrimSpace(all[KeySiteCallVideoQuotaMinutes]); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			out.CallVideoQuotaMinutes = n
 		}
 	}
 	if strings.TrimSpace(all[KeySiteCallForceRelay]) == "true" {

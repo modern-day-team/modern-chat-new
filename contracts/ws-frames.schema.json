@@ -136,6 +136,12 @@
         },
         {
           "$ref": "#/$defs/C_call_group_relay"
+        },
+        {
+          "$ref": "#/$defs/C_call_group_invite"
+        },
+        {
+          "$ref": "#/$defs/C_call_usage"
         }
       ]
     },
@@ -242,6 +248,12 @@
         },
         {
           "$ref": "#/$defs/S_call_group_ended"
+        },
+        {
+          "$ref": "#/$defs/S_call_group_invite"
+        },
+        {
+          "$ref": "#/$defs/S_call_sfu"
         }
       ]
     },
@@ -1755,6 +1767,110 @@
       },
       "required": [
         "callId"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_group_invite": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.invite"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toUserId": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "callId",
+        "toUserId"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_group_invite": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.group.invite"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "convId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "convName": {
+          "type": "string"
+        },
+        "inviterId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inviterName": {
+          "type": "string"
+        },
+        "mediaType": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        }
+      },
+      "required": [
+        "callId",
+        "convId",
+        "convName",
+        "inviterId",
+        "inviterName"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_sfu": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.sfu"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "callId",
+        "token"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_usage": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.usage"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      },
+      "required": [
+        "callId",
+        "seconds"
       ],
       "additionalProperties": false
     }

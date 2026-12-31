@@ -12,6 +12,15 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Added
 
+**Voice/video call time quotas and group voice call enhancements** — voice and video call minutes are limited separately (0 = unlimited); group voice calls now auto-close after 60 seconds with a single participant and support inviting members
+- **Quota model**: `call_quota` gains `video_used_seconds` (migration `0052_call_quota_video`); voice usage goes to `used_seconds`, video usage to `video_used_seconds`; direct calls, group calls and periodic front-end reports all accumulate by media type
+- **Site settings**: `site.callVideoQuotaMinutes` defaults to 60; `site.callQuotaMinutes` now treats 0 as unlimited (default 300); admin gets a standalone "Voice / Video call configuration" section below object storage
+- **Quota API**: `/api/call/quota` adds `voice` / `video` dimensions (used seconds, remaining seconds, unlimited flag); `/api/call/usage` lets the client report seconds during a call (deducted from the WS hangup settlement to avoid double counting); admin `/api/admin/users/:id/call-quota` returns voice/video used, remaining and combined remaining
+- **Notices**: voice keeps the 30/10 minute reminders; video warns at 30 minutes ("You have 30 minutes of video call time left"), shows a persistent countdown below 10 minutes with a 15-second live reminder, and ends when exhausted
+- **Settings page**: new "Time remaining" section showing voice/video remaining and used time from the server (unlimited shown as "Unlimited")
+- **User management**: each user row gets a "View voice/video call time" button and dialog showing the user name, total remaining, voice remaining, video remaining and used time
+- **Group voice call**: a call with only one participant auto-closes after 60 seconds (`call.group.ended` reason=timeout); the chat header shows "Voice call in progress — {n}"; the floating panel adds an "Invite members" button and invitees get a "From {inviter} in {conv}: you are invited to a group voice call" prompt to join or dismiss
+
 **Video calls via SFU (optional)** — when the site owner configures a `wss://` SFU URL, video calls are relayed through the SFU; voice calls keep using P2P / TURN
 - **Configuration**: new site setting `site.callSfuUrl` (env `SFU_URL` as fallback); the admin "video call SFU URL" field takes `wss://video.example.com/websocket`, and leaving it empty keeps video on P2P
 - **API and validation**: `/api/call/config` now returns `sfuUrl` (address only, no credentials); saving validates that it is an absolute `ws://` or `wss://` URL

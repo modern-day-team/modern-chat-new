@@ -48,6 +48,7 @@ import {
   type AdminUpdateStatus,
   type AdminUserDetail,
   type AdminUserRow,
+  type AdminCallQuota,
   type VersionInfo,
 } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -737,6 +738,58 @@ const detailEditing = ref(false)
 const detailSaving = ref(false)
 const detailForm = reactive({ nickname: '', email: '' })
 
+// ---- 用户语音/视频通话时长 ----
+const callQuotaVisible = ref(false)
+const callQuotaLoading = ref(false)
+const callQuotaUser = ref<{ id: number; name: string } | null>(null)
+const callQuotaData = ref<AdminCallQuota | null>(null)
+
+async function openCallQuota(row: AdminUserRow) {
+  callQuotaVisible.value = true
+  callQuotaUser.value = { id: row.id, name: row.nickname || row.username }
+  callQuotaData.value = null
+  callQuotaLoading.value = true
+  try {
+    const res = await adminApi.callQuota(row.id)
+    callQuotaData.value = res.quota
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+    callQuotaVisible.value = false
+  } finally {
+    callQuotaLoading.value = false
+  }
+}
+
+const callQuotaUserName = computed(() => callQuotaUser.value?.name ?? '')
+const callQuotaAvatar = computed(() => {
+  const id = callQuotaUser.value?.id ?? 0
+  const row = users.value.find((u) => u.id === id)
+  return row?.avatar ?? ''
+})
+const formatQuotaSec = (s: number): string => {
+  const sec = Math.max(0, Math.floor(s))
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const r = sec % 60
+  if (h > 0) return `${h} 小时 ${m} 分钟`
+  if (m > 0) return `${m} 分钟 ${r} 秒`
+  return `${r} 秒`
+}
+const quotaTotalText = computed(() => {
+  const q = callQuotaData.value
+  if (!q) return '—'
+  return q.totalUnlimited ? t('admin.callQuotaUnlimited') : formatQuotaSec(q.remainingTotalSeconds)
+})
+const quotaDimText = (dim: { unlimited: boolean; remainingSeconds: number } | undefined): string => {
+  if (!dim) return '—'
+  return dim.unlimited ? t('admin.callQuotaUnlimited') : formatQuotaSec(dim.remainingSeconds)
+}
+const quotaUsedText = computed(() => {
+  const q = callQuotaData.value
+  if (!q) return '—'
+  return `${t('admin.callVoiceShort')} ${formatQuotaSec(q.voice.usedSeconds)} | ${t('admin.callVideoShort')} ${formatQuotaSec(q.video.usedSeconds)}`
+})
+
 // 列定义保持宽松结构（UiTable 封装按 colKey 渲染插槽），避免表格泛型递归过深
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const columns = ref<any[]>([])
@@ -1258,6 +1311,9 @@ function isBanned(row: AdminUserRow): boolean {
               </UiButton>
               <UiButton variant="text" size="small" @click="resetPassword(row)">
                 {{ t('admin.resetPassword') }}
+              </UiButton>
+              <UiButton variant="text" size="small" @click="openCallQuota(row)">
+                {{ t('admin.viewCallQuota') }}
               </UiButton>
             </div>
           </template>
@@ -1836,6 +1892,46 @@ function isBanned(row: AdminUserRow): boolean {
         <p v-if="detail.user.bannedUntil" class="mc-admin__detail-ban">
           {{ t('admin.detailBanned', { reason: detail.user.banReason || '—' }) }}
         </p>
+      </div>
+      <p v-else class="text-placeholder">{{ t('admin.detailEmpty') }}</p>
+    </UiDialog>
+
+    <!-- 查看语音 / 视频通话时长 -->
+    <UiDialog
+      v-model:visible="callQuotaVisible"
+      :header="t('admin.callQuotaTitle')"
+      width="460px"
+      :footer="false"
+    >
+      <p v-if="callQuotaLoading" class="text-placeholder">{{ t('admin.loading') }}</p>
+      <div v-else-if="callQuotaData" class="mc-admin__quota">
+        <div class="mc-admin__quota-head">
+          <AvatarBadge
+            :name="callQuotaUserName"
+            :src="callQuotaAvatar"
+            :color="'var(--td-brand-color)'"
+            :size="40"
+          />
+          <strong>{{ callQuotaUserName }}</strong>
+        </div>
+        <dl class="mc-admin__detail-grid">
+          <div>
+            <dt>{{ t('admin.quotaTotalRemaining') }}</dt>
+            <dd class="num">{{ quotaTotalText }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('admin.quotaVoiceRemaining') }}</dt>
+            <dd class="num">{{ quotaDimText(callQuotaData.voice) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('admin.quotaVideoRemaining') }}</dt>
+            <dd class="num">{{ quotaDimText(callQuotaData.video) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('admin.quotaUsed') }}</dt>
+            <dd class="num">{{ quotaUsedText }}</dd>
+          </div>
+        </dl>
       </div>
       <p v-else class="text-placeholder">{{ t('admin.detailEmpty') }}</p>
     </UiDialog>
@@ -2463,6 +2559,23 @@ function isBanned(row: AdminUserRow): boolean {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 20px;
   margin: 16px 0 0;
+}
+
+.mc-admin__quota {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mc-admin__quota-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.mc-admin__quota-head strong {
+  font-size: 16px;
 }
 
 .mc-admin__detail-grid dt {

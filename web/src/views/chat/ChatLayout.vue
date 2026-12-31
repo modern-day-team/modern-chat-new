@@ -40,6 +40,8 @@ const GroupCallOverlay = defineAsyncComponent(() => import('@/components/call/Gr
 const AddFriendDialog = defineAsyncComponent(() => import('@/components/chat/AddFriendDialog.vue'))
 import { useWsStore } from '@/stores/ws'
 import { useCallLauncherStore } from '@/stores/callLauncher'
+import { useGroupCallStore } from '@/stores/groupCall'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import type { ServerFrame } from '@/types/proto'
 
 const router = useRouter()
@@ -265,6 +267,19 @@ function startGroupCall() {
 }
 function onGroupCallError(message: string) {
   void MessagePlugin.warning(message)
+}
+
+// ===== 群聊语音通话邀请：被邀请人收到 call.group.invite 后弹窗提示 =====
+const groupCallStore = useGroupCallStore()
+/** 接受群通话邀请：切到该群并加入通话。 */
+async function acceptGroupCallInvite() {
+  const inv = groupCallStore.pendingInvite
+  if (!inv) return
+  groupCallStore.clearInvite()
+  if (convStore.currentConvId !== inv.convId) {
+    convStore.currentConvId = inv.convId
+  }
+  if (groupCallRef.value?.startGroupCall) await groupCallRef.value.startGroupCall(inv.convId)
 }
 
 /** 窄屏（<lg）：布局把详情面板强制收起，只看得见抽屉形态 */
@@ -583,6 +598,33 @@ onUnmounted(() => {
       @error="onGroupCallError"
     />
 
+    <!-- 群聊语音通话邀请：被邀请人弹窗确认后加入 -->
+    <UiDialog
+      :visible="groupCallStore.pendingInvite !== null"
+      :header="t('call.groupTitle')"
+      :footer="false"
+      @update:visible="(v: boolean) => { if (!v) groupCallStore.clearInvite() }"
+    >
+      <div v-if="groupCallStore.pendingInvite" class="mc-group-invite">
+        <p class="mc-group-invite__text">
+          {{
+            t('call.groupInviteHint', {
+              conv: groupCallStore.pendingInvite.convName,
+              inviter: groupCallStore.pendingInvite.inviterName,
+            })
+          }}
+        </p>
+        <div class="mc-group-invite__actions">
+          <UiButton variant="outline" size="small" @click="groupCallStore.clearInvite()">
+            {{ t('call.groupInviteDecline') }}
+          </UiButton>
+          <UiButton theme="primary" size="small" @click="acceptGroupCallInvite">
+            {{ t('call.groupInviteAccept') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
     <!-- 抽屉遮罩：点击空白处收起 -->
     <div v-if="hasOpenDrawer" class="mc-layout__scrim" @click="layout.closeAll()" />
   </div>
@@ -595,6 +637,27 @@ onUnmounted(() => {
   overflow: hidden;
   /* 抽屉浮层的定位上下文 */
   position: relative;
+}
+
+/* 群聊语音通话邀请弹窗 */
+.mc-group-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 260px;
+}
+
+.mc-group-invite__text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--td-text-color-primary);
+}
+
+.mc-group-invite__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* ===== 布局：可拖拽宽度 + 抽屉形态 ===== */

@@ -77,6 +77,8 @@ type clientFrame struct {
 	MediaType string `json:"mediaType"`
 	SDP       string `json:"sdp"`
 	Candidate string `json:"candidate"`
+	// Seconds 通话进行中上报的已用秒数（call.usage），用于挂断结算时去重。
+	Seconds uint32 `json:"seconds"`
 	// Agent 运行时：agent.invoke 带 agentId；agent.cancel/agent.approve 带 runId/approvalId。
 	AgentID    uint64 `json:"agentId"`
 	RunID      uint64 `json:"runId"`
@@ -124,14 +126,14 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchControl(c, &f)
-	case "call.invite", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.hangup":
+	case "call.invite", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.hangup", "call.usage":
 		// 通话信令同走控制帧令牌桶（20/s + burst 40，trickle ICE 足够）：
 		// 被限流时静默丢弃，下一帧 candidate 会补上，避免刷 toast。
 		if !c.allowCtrlFrame() {
 			return
 		}
 		h.dispatchCall(c, &f)
-	case "call.group.join", "call.group.leave", "call.group.offer", "call.group.answer", "call.group.cand", "call.group.relay":
+	case "call.group.join", "call.group.leave", "call.group.offer", "call.group.answer", "call.group.cand", "call.group.relay", "call.group.invite":
 		// 群聊语音通话信令（mesh）：同一控制帧令牌桶。
 		if !c.allowCtrlFrame() {
 			return

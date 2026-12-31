@@ -27,6 +27,7 @@ import { canRecallMessage, recallNoticeDeadline } from '@/lib/messageRules'
 import { DisplayItemBuilder } from './displayItems'
 import { ensureRendered } from './pluginRenders'
 import { useLayoutStore } from '@/stores/layout'
+import { useGroupCallStore } from '@/stores/groupCall'
 import { usePrefsStore } from '@/stores/prefs'
 import { useWsStore } from '@/stores/ws'
 import type { Conversation, Message } from '@/types/proto'
@@ -49,6 +50,13 @@ const stickToBottom = ref(true)
 const unseenCount = ref(0)
 
 const conv = computed(() => convStore.currentConv)
+const groupCallStore = useGroupCallStore()
+// 当前会话正在群语音通话中的成员数（0 表示没有群通话，不显示横幅）。
+const groupCallBannerCount = computed(() =>
+  conv.value && groupCallStore.active && groupCallStore.activeConvId === conv.value.id
+    ? groupCallStore.activeMemberCount
+    : 0,
+)
 const messages = computed(() => convStore.currentMessages)
 
 // ===== 撤回提示 =====
@@ -1072,6 +1080,12 @@ provide(messageRowKey, {
       </div>
     </header>
 
+    <!-- 群聊语音通话横幅：正在进行语音通话——N人（仅当前会话正在群通话时显示） -->
+    <div v-if="groupCallBannerCount > 0" class="mc-msgpane__groupcall" role="status">
+      <span class="mc-msgpane__groupcall-dot" aria-hidden="true" />
+      <span>{{ t('call.groupBanner', { n: groupCallBannerCount }) }}</span>
+    </div>
+
     <!-- 群公告：折叠时一行摘要，展开看全文与发布者 -->
     <div
       v-if="conv?.type === 2 && conv.announcement"
@@ -1327,6 +1341,32 @@ provide(messageRowKey, {
   padding: 0 20px;
   border-bottom: 1px solid var(--td-component-border);
   background: var(--td-bg-color-container);
+}
+
+/* 群聊语音通话横幅：正在进行语音通话——N人 */
+.mc-msgpane__groupcall {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 20px;
+  font-size: 13px;
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
+  border-bottom: 1px solid var(--td-component-border);
+}
+
+.mc-msgpane__groupcall-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--td-success-color, #2ba471);
+  animation: mc-groupcall-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes mc-groupcall-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
 }
 
 /* 右上角动作区（由 ChatLayout 通过 #actions 插槽传入）：

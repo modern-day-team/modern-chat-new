@@ -13,7 +13,7 @@
  * 本端就把与**所有成员**的连接切到 relay 强制中继——保证群内互通。
  */
 import { uuid } from '@/core/network/uuid'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CallOffIcon, MicrophoneIcon, SoundMuteIcon,
 } from '@/components/ui/icons'
@@ -21,6 +21,10 @@ import UiButton from '@/components/ui/UiButton.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { useConversationsStore } from '@/stores/conversations'
+import { useGroupCallStore } from '@/stores/groupCall'
+import UiDialog from '@/components/ui/UiDialog.vue'
+import { UsergroupIcon } from '@/components/ui/icons'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import { classifyMediaError, classifyRoute, routeLabelKey, type IceServer } from './logic'
 
@@ -36,6 +40,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ error: [message: string] }>()
 const { t } = useAppI18n()
+const groupCallStore = useGroupCallStore()
 
 /** 通话状态：idle 未开始 / active 已加入 */
 const active = ref(false)
@@ -59,7 +64,9 @@ const offered = new Set<number>()
 const pendingIce = new Map<number, RTCIceCandidateInit[]>()
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let quotaTimer: ReturnType<typeof setInterval> | null = null
-let quotaRemaining: number | null = null
+const quotaRemaining = ref<number | null>(null)
+let quotaWarned30 = false
+let quotaReportTimer: ReturnType<typeof setInterval> | null = null
 let starting = false
 // 群通话路线：每条 mesh 连接的路线（内网直连 / P2P / 服务器中转）；汇总后显示最差的一条
 const routeByPeer = ref<Record<number, 'lan' | 'p2p' | 'relay'>>({})
@@ -67,6 +74,48 @@ let routeTimer: ReturnType<typeof setInterval> | null = null
 
 const otherMembers = computed(() => members.value.filter((m) => m.userId !== props.selfId))
 const memberCount = computed(() => members.value.length)
+
+// ===== 邀请群成员加入当前群通话 =====
+const inviteVisible = ref(false)
+const convStore = useConversationsStore()
+const inviteCandidates = computed(() => {
+  if (!convId.value) return []
+  const inCall = new Set(members.value.map((m) => m.userId))
+  const list = convStore.membersByConv[convId.value] ?? []
+  return list
+    .filter((m) => m.userId !== props.selfId && !inCall.has(m.userId))
+    .map((m) => ({ id: m.userId, name: m.user?.nickname || m.user?.username || `用户 ${m.userId}` }))
+})
+function inviteMember(userId: number, name: string) {
+  if (!callId.value || !userId) return
+  post({ type: 'call.group.invite', callId: callId.value, toUserId: userId })
+  inviteVisible.value = false
+  emit('error', t('call.groupInviteSent', { name }))
+}
+
+// 浮窗常驻显示剩余时长（限时用户）：剩余 ≤ 10 分钟高亮。
+const quotaLeftSeconds = computed(() =>
+  quotaRemaining.value === null ? null : Math.max(0, quotaRemaining.value - elapsed.value),
+)
+const showQuotaCountdown = computed(() => active.value && quotaLeftSeconds.value !== null)
+const quotaNear = computed(() => {
+  const l = quotaLeftSeconds.value
+  return l !== null && l <= 600
+})
+const quotaText = computed(() => {
+  const l = quotaLeftSeconds.value ?? 0
+  const m = Math.floor(l / 60)
+  return `${m}:${String(l % 60).padStart(2, '0')}`
+})
+// 群通话状态同步到共享 store：message pane 顶部显示「正在进行语音通话——N人」。
+watch(
+  [active, convId, memberCount],
+  ([isActive, cid, n]) => {
+    if (isActive && cid) groupCallStore.setActive(cid, n)
+    else groupCallStore.clearActive()
+  },
+  { immediate: true },
+)
 
 const statusText = computed(() => {
   if (!active.value) return ''
@@ -317,6 +366,10 @@ async function offerToMember(userId: number) {
 function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   if (quotaTimer) { clearInterval(quotaTimer); quotaTimer = null }
+  if (quotaReportTimer) { clearInterval(quotaReportTimer); quotaReportTimer = null }
+  reportUsageTick()
+  quotaWarned30 = false
+  quotaReported = 0
   stopGroupRoutePolling()
   routeByPeer.value = {}
   localStream.value?.getTracks().forEach((t) => t.stop())
@@ -334,7 +387,7 @@ function cleanup() {
   micOn.value = true
   relayOnly.value = false
   elapsed.value = 0
-  quotaRemaining = null
+  quotaRemaining.value = null
 }
 
 /** 离开通话（主动退出）。 */
@@ -378,6 +431,7 @@ async function startGroupCall(targetConvId: number) {
     elapsedTimer = setInterval(() => { elapsed.value += 1 }, 1000)
     void loadQuota()
     quotaTimer = setInterval(() => { checkQuota() }, 1000)
+    quotaReportTimer = setInterval(reportUsageTick, 15_000)
     startGroupRoutePolling()
   } finally {
     starting = false
@@ -386,19 +440,49 @@ async function startGroupCall(targetConvId: number) {
 
 async function loadQuota() {
   try {
-    const data = await http.get<{ remainingSeconds: number; exempt: boolean }>('/call/quota')
-    quotaRemaining = data.exempt ? null : data.remainingSeconds
+    const data = await http.get<{
+      exempt?: boolean
+      voice?: { remainingSeconds: number; unlimited: boolean }
+      remainingSeconds?: number
+    }>('/call/quota')
+    // 群语音通话走 voice 维度；unlimited 或豁免时表示不限时长。
+    if (data.exempt || !data.voice || data.voice.unlimited) {
+      quotaRemaining.value = null
+    } else {
+      quotaRemaining.value = data.voice.remainingSeconds
+    }
   } catch {
-    quotaRemaining = null
+    quotaRemaining.value = null
   }
 }
 
+// 群语音通话每 15 秒上报已产生的时长（与单聊一致，便于断线时仍能结算）。
+let quotaReported = 0
+function reportUsageTick() {
+  if (!active.value) return
+  const delta = elapsed.value - quotaReported
+  if (delta <= 0) return
+  quotaReported = elapsed.value
+  // 经 WS 上报已用秒数（去重表），HTTP 累加配额。
+  post({ type: 'call.usage', callId: callId.value, seconds: delta })
+  void http.post('/call/usage', { seconds: delta, mediaType: 'audio' }).catch(() => undefined)
+}
+
 function checkQuota() {
-  if (quotaRemaining === null) return
-  const left = quotaRemaining - elapsed.value
+  if (quotaRemaining.value === null) return
+  const left = quotaRemaining.value - elapsed.value
   if (left <= 0) {
     emit('error', t('call.quotaExhausted'))
     leave()
+    return
+  }
+  if (left <= 600 && elapsed.value % 15 === 0) {
+    emit('error', t('call.voiceWarn10'))
+    return
+  }
+  if (left <= 1800 && !quotaWarned30) {
+    quotaWarned30 = true
+    emit('error', t('call.voiceWarn30'))
   }
 }
 
@@ -411,6 +495,17 @@ function toggleMic() {
 async function handleFrame(frame: ServerFrame) {
   if (!frame.type.startsWith('call.group.')) return
   switch (frame.type) {
+    case 'call.group.invite': {
+      // 被邀请人：弹窗提示「来自：{群聊}的{邀请人}邀请你进行群聊语音通话」。
+      groupCallStore.setInvite({
+        callId: frame.callId,
+        convId: frame.convId,
+        convName: frame.convName,
+        inviterId: frame.inviterId,
+        inviterName: frame.inviterName,
+      })
+      break
+    }
     case 'call.group.state': {
       if (frame.callId !== callId.value) return
       members.value = frame.members
@@ -555,11 +650,39 @@ defineExpose({ handleFrame, startGroupCall, leave, onWsDisconnect })
         <UiButton variant="text" shape="circle" size="small" :aria-label="micOn ? t('call.micOff') : t('call.micOn')" @click="toggleMic">
           <template #icon><MicrophoneIcon v-if="micOn" size="18px" /><SoundMuteIcon v-else size="18px" /></template>
         </UiButton>
+        <UiButton variant="text" shape="circle" size="small" :aria-label="t('call.groupInviteButton')" :title="t('call.groupInviteButton')" @click="inviteVisible = true">
+          <template #icon><UsergroupIcon size="18px" /></template>
+        </UiButton>
         <UiButton theme="danger" variant="text" shape="circle" size="small" :aria-label="t('call.groupLeave')" :title="t('call.groupLeave')" @click="leave">
           <template #icon><CallOffIcon size="18px" /></template>
         </UiButton>
       </div>
+      <span
+        v-if="showQuotaCountdown"
+        class="call-float__countdown call-float__quota"
+        :class="{ 'is-near': quotaNear }"
+        :title="t('call.quotaRemaining')"
+      >
+        {{ t('call.quotaRemaining') }} {{ quotaText }}
+      </span>
     </div>
+
+    <!-- 邀请群成员加入群通话 -->
+    <UiDialog v-if="inviteVisible" v-model:visible="inviteVisible" :header="t('call.groupInviteTitle')">
+      <div class="call-invite">
+        <p v-if="!inviteCandidates.length" class="call-invite__empty">{{ t('call.groupInviteEmpty') }}</p>
+        <button
+          v-for="m in inviteCandidates"
+          :key="m.id"
+          type="button"
+          class="call-invite__row"
+          @click="inviteMember(m.id, m.name)"
+        >
+          <span class="call-invite__name">{{ m.name }}</span>
+          <span class="call-invite__action">{{ t('call.groupInviteButton') }}</span>
+        </button>
+      </div>
+    </UiDialog>
   </Teleport>
 </template>
 
@@ -622,6 +745,54 @@ defineExpose({ handleFrame, startGroupCall, leave, onWsDisconnect })
 .call-float__countdown {
   font-size: 13px;
   color: var(--td-warning-color);
+}
+
+.call-float__quota {
+  margin-top: 6px;
+  color: var(--td-text-color-secondary);
+}
+
+.call-float__quota.is-near {
+  color: var(--td-warning-color);
+}
+
+.call-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow: auto;
+  min-width: 240px;
+}
+
+.call-invite__empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--td-text-color-secondary);
+}
+
+.call-invite__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--mc-radius-md, 8px);
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.call-invite__row:hover {
+  background: var(--td-bg-color-container-hover, rgba(255, 255, 255, 0.06));
+}
+
+.call-invite__action {
+  font-size: 12px;
+  color: var(--td-brand-color);
 }
 
 /* 连接路线标签（内网直连 / P2P / 服务器中转） */

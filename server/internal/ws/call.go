@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
@@ -294,7 +295,22 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 		h.handleCallSignal(c, f)
 	case "call.hangup":
 		h.handleCallHangup(c, f)
+	case "call.usage":
+		h.handleCallUsage(c, f)
 	}
+}
+
+// handleCallUsage 记录通话进行中前端上报的已用秒数（去重表），配额由 HTTP /api/call/usage 累加。
+// 单次上报上限 120 秒，避免异常客户端刷表。
+func (h *Hub) handleCallUsage(c *Client, f *clientFrame) {
+	if f.CallID == "" || f.Seconds == 0 {
+		return
+	}
+	sec := f.Seconds
+	if sec > 120 {
+		sec = 120
+	}
+	h.noteCallReported(f.CallID, c.UserID, sec)
 }
 
 // handleCallInvite 发起通话。校验顺序至关重要：在线状态必须放在好友/同会话
@@ -302,7 +318,12 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 // 「不在线」/「只能与好友…」两条不同错误探测对方的在线状态（presence 本来
 // 只广播给好友与同会话成员）。
 func (h *Hub) handleCallInvite(c *Client, f *clientFrame) {
-	if _, ok := h.callQuotaRemaining(uint64(c.UserID)); !ok {
+	// mediaType 只接受 video / audio，未知值归一为 audio（避免客户端按异常值渲染）
+	mediaType := f.MediaType
+	if mediaType != "video" && mediaType != "audio" {
+		mediaType = "audio"
+	}
+	if _, ok := h.callQuotaRemaining(uint64(c.UserID), mediaType); !ok {
 		h.sendError(c, "本月通话时长已用尽！")
 		return
 	}
@@ -346,11 +367,6 @@ func (h *Hub) handleCallInvite(c *Client, f *clientFrame) {
 		return
 	}
 	id := f.CallID
-	// mediaType 只接受 video / audio，未知值归一为 audio（避免客户端按异常值渲染）
-	mediaType := f.MediaType
-	if mediaType != "video" && mediaType != "audio" {
-		mediaType = "audio"
-	}
 	timer := time.AfterFunc(callInviteTTL, func() {
 		// snapshot 在锁内读取，避免 timer 与 accept 的 toSID 竞态。
 		if info, ok := h.calls.snapshot(id); ok && info.toSID == "" {
@@ -411,12 +427,12 @@ func (h *Hub) callPeer(c *Client, id string) (callInfo, uint, bool) {
 
 // handleCallAccept 被叫接听：幂等记录设备 sid，回主叫 accepted。
 func (h *Hub) handleCallAccept(c *Client, f *clientFrame) {
-	if _, ok := h.callQuotaRemaining(uint64(c.UserID)); !ok {
-		h.sendError(c, "本月通话时长已用尽！")
-		return
-	}
 	info, _, ok := h.callPeer(c, f.CallID)
 	if !ok || c.UserID != info.toUID {
+		return
+	}
+	if _, ok := h.callQuotaRemaining(uint64(c.UserID), info.mediaType); !ok {
+		h.sendError(c, "本月通话时长已用尽！")
 		return
 	}
 	// 多端重复接听只有第一条生效，避免改写 sid 与重复 offer。
@@ -511,6 +527,9 @@ func (h *Hub) handleCallHangup(c *Client, f *clientFrame) {
 
 const defaultCallQuotaMinutes = 300
 
+// defaultCallVideoQuotaMinutes 视频通话的站点默认额度（分钟）。
+const defaultCallVideoQuotaMinutes = 60
+
 // maxCallQuotaMinutes 上限，避免配置异常导致 uint32 溢出。
 const maxCallQuotaMinutes = 100000
 
@@ -529,51 +548,99 @@ func (h *Hub) quotaExemptUser(userID uint64) bool {
 	return u.IsOwner || u.Role == "admin"
 }
 
-// callQuotaRemaining 返回用户本月剩余可用秒数；第二个返回值为 false 表示额度已用尽。
-func (h *Hub) callQuotaRemaining(userID uint64) (uint32, bool) {
+// callQuotaRemaining 返回用户本月该媒体类型剩余可用秒数；第二个返回值为 false 表示额度已用尽。
+// mediaType 为 "video" 时按视频额度判定，其余按语音额度。
+// 额度为 0（站点配置 0 表示不限制）、用户被单独设为不限、或管理员/站长均返回 (0, true)。
+func (h *Hub) callQuotaRemaining(userID uint64, mediaType string) (uint32, bool) {
 	if h.quotaExemptUser(userID) {
 		return 0, true
 	}
 	if h.deps == nil || h.deps.CallQuota == nil {
 		return 0, true
 	}
-	used, limitMinutes, err := h.deps.CallQuota.Limit(userID, store.Period(time.Now()))
+	period := store.Period(time.Now())
+	voiceUsed, videoUsed, err := h.deps.CallQuota.GetUsage(userID, period)
+	if err != nil {
+		slog.Warn("call quota usage read failed", "err", err.Error(), "user", userID)
+		return 0, true
+	}
+	used := voiceUsed
+	if mediaType == "video" {
+		used = videoUsed
+	}
+	limitMinutes := h.quotaSiteLimitMinutes(mediaType)
+	_, userLimit, err := h.deps.CallQuota.Limit(userID, period)
 	if err != nil {
 		slog.Warn("call quota limit read failed", "err", err.Error(), "user", userID)
+	} else if userLimit == model.CallQuotaUnlimited {
+		return 0, true
+	} else if userLimit > 0 && mediaType != "video" {
+		// 按用户单独配置的上限仅作用于语音（历史语义）；视频额度用站点配置。
+		limitMinutes = userLimit
+	}
+	if limitMinutes <= 0 {
 		return 0, true
 	}
-	if limitMinutes == model.CallQuotaUnlimited {
-		return 0, true
-	}
-	limit := h.quotaLimitSeconds(limitMinutes)
+	limit := quotaSeconds(limitMinutes)
 	if used >= limit {
 		return 0, false
 	}
 	return limit - used, true
 }
 
-// quotaLimitSeconds 解析该用户本月可用的总秒数：limitMinutes<=0 表示沿用站点默认上限。
-func (h *Hub) quotaLimitSeconds(limitMinutes int) uint32 {
-	minutes := limitMinutes
-	if minutes <= 0 {
-		minutes = defaultCallQuotaMinutes
-		if h.deps != nil && h.deps.Settings != nil {
-			if v := h.deps.Settings.Ops().CallQuotaMinutes; v > 0 {
-				minutes = v
-			}
+// quotaSiteLimitMinutes 返回站点配置的该媒体类型月度额度（分钟，0 表示不限制）。
+func (h *Hub) quotaSiteLimitMinutes(mediaType string) int {
+	if h.deps != nil && h.deps.Settings != nil {
+		ops := h.deps.Settings.Ops()
+		if mediaType == "video" {
+			return ops.CallVideoQuotaMinutes
 		}
+		return ops.CallQuotaMinutes
 	}
-	// 边界守卫必须直接包住转换分支，CodeQL 的 UpperBoundCheckGuard 才能识别；
-	// 仅在 if 里赋值钳制仍会被 go/incorrect-integer-conversion 判为缺少上界检查。
+	if mediaType == "video" {
+		return defaultCallVideoQuotaMinutes
+	}
+	return defaultCallQuotaMinutes
+}
+
+// quotaSeconds 把分钟数转成秒（带边界守卫，便于 CodeQL 识别上界）。
+func quotaSeconds(minutes int) uint32 {
 	if minutes >= 0 && minutes <= maxCallQuotaMinutes {
 		return uint32(minutes) * 60
 	}
 	return maxCallQuotaMinutes * 60
 }
 
-// recordCallUsageForUser 把某用户从 startedAt 起的通话时长计入当月配额。
+// reportCallUsage 记录本次通话已上报的秒数（key=callId|uid），供挂断结算时扣除。
+func (h *Hub) noteCallReported(callID string, userID uint, seconds uint32) {
+	if callID == "" || seconds == 0 {
+		return
+	}
+	key := callID + "|" + strconv.FormatUint(uint64(userID), 10)
+	v, _ := h.callReported.LoadOrStore(key, new(atomic.Uint64))
+	v.(*atomic.Uint64).Add(uint64(seconds))
+}
+
+// takeCallReported 取出并删除本次通话已上报的秒数（挂断结算时调用一次）。
+func (h *Hub) takeCallReported(callID string, userID uint) uint32 {
+	if callID == "" {
+		return 0
+	}
+	key := callID + "|" + strconv.FormatUint(uint64(userID), 10)
+	if v, ok := h.callReported.LoadAndDelete(key); ok {
+		n := v.(*atomic.Uint64).Load()
+		if n > uint64(^uint32(0)) {
+			return ^uint32(0)
+		}
+		return uint32(n)
+	}
+	return 0
+}
+
+// recordCallUsageForUser 把某用户从 startedAt 起的通话时长计入当月配额（按媒体类型分开记）。
 // 单聊双方与群聊每个成员离开时都走这一处，保证配额口径一致。
-func (h *Hub) recordCallUsageForUser(userID uint, startedAt time.Time) {
+// callID 用于扣除通话中前端已定期上报的秒数，避免重复计数。
+func (h *Hub) recordCallUsageForUser(userID uint, startedAt time.Time, mediaType, callID string) {
 	if h.deps == nil || h.deps.CallQuota == nil || startedAt.IsZero() {
 		return
 	}
@@ -584,7 +651,13 @@ func (h *Hub) recordCallUsageForUser(userID uint, startedAt time.Time) {
 	if seconds < 1 {
 		return
 	}
-	if _, err := h.deps.CallQuota.Add(uint64(userID), store.Period(time.Now()), uint32(seconds)); err != nil {
+	reported := h.takeCallReported(callID, userID)
+	remaining := uint32(seconds)
+	if reported >= remaining {
+		return
+	}
+	remaining -= reported
+	if _, err := h.deps.CallQuota.AddForMedia(uint64(userID), store.Period(time.Now()), mediaType, remaining); err != nil {
 		slog.Warn("call quota record failed", "err", err.Error(), "user", userID)
 	}
 }
@@ -594,6 +667,6 @@ func (h *Hub) recordCallUsage(info callInfo) {
 	if info.acceptedAt.IsZero() {
 		return
 	}
-	h.recordCallUsageForUser(info.fromUID, info.acceptedAt)
-	h.recordCallUsageForUser(info.toUID, info.acceptedAt)
+	h.recordCallUsageForUser(info.fromUID, info.acceptedAt, info.mediaType, info.callID)
+	h.recordCallUsageForUser(info.toUID, info.acceptedAt, info.mediaType, info.callID)
 }

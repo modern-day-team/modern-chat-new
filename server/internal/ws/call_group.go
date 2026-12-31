@@ -28,6 +28,8 @@ const (
 	groupCallMaxTTL = 12 * time.Hour
 	// groupCallMaxMembers 单路群通话的成员上限，避免全站拉群后单点广播放大。
 	groupCallMaxMembers = 32
+	// groupCallWaitTimeout 群通话只有 1 人（发起者）时的等待时长：超时仍无人加入则自动关闭。
+	groupCallWaitTimeout = 60 * time.Second
 )
 
 // groupCallInfo 一路群通话的内存状态。
@@ -38,6 +40,9 @@ type groupCallInfo struct {
 	created   time.Time
 	// members 参与成员 uid -> 成员摘要（昵称/头像用于前端列表展示）。
 	members map[uint]groupCallMember
+	// waitTimer 单人等待计时器：发起后 60 秒无人加入则自动关闭（≥2 人时停止）。
+	// 只在管理器 mu 保护下读写（由 Hub 在 join/leave 后统一设置/停止）。
+	waitTimer *time.Timer
 }
 
 type groupCallMember struct {
@@ -116,6 +121,55 @@ func (m *groupCallManager) callByID(id string) *groupCallInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.callByIDLocked(id).clone()
+}
+
+// armsSingleWaiterLocked 单人等待计时器管理（调用方须持有 m.mu）。
+// 成员数 < 2 时在剩余等待期内触发 onTimeout（由 Hub 传入，负责广播 ended 并移除通话）；
+// 成员数 ≥ 2 时停掉计时器（已有人加入，不再是「无人加入」场景）。
+// 返回新建/保留的计时器（无则 nil）。
+func (m *groupCallManager) armSingleWaiter(callID string, onTimeout func(convID uint)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.callByIDLocked(callID)
+	if c == nil {
+		return
+	}
+	if len(c.members) >= 2 {
+		if c.waitTimer != nil {
+			c.waitTimer.Stop()
+			c.waitTimer = nil
+		}
+		return
+	}
+	if c.waitTimer != nil {
+		return // 已在计时中，不重复启动（避免每次 join 刷新 60s）
+	}
+	convID := c.convID
+	c.waitTimer = time.AfterFunc(groupCallWaitTimeout, func() {
+		// 到期仍只有 1 人：自动关闭该路群通话。先清计时器引用再回调，避免回调里再动它。
+		m.mu.Lock()
+		cur := m.callByIDLocked(callID)
+		if cur == nil || len(cur.members) >= 2 {
+			m.mu.Unlock()
+			return
+		}
+		cur.waitTimer = nil
+		m.mu.Unlock()
+		onTimeout(convID)
+	})
+}
+
+// stopWaiter 停止指定通话的等待计时器（通话结束时清理，避免计时器在已结束的通话上触发）。
+func (m *groupCallManager) stopWaiter(callID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.calls {
+		if c.id == callID && c.waitTimer != nil {
+			c.waitTimer.Stop()
+			c.waitTimer = nil
+			return
+		}
+	}
 }
 
 // join 把成员加入群通话；返回加入后的成员快照与是否为新加入。
@@ -277,12 +331,56 @@ func (h *Hub) dispatchGroupCall(c *Client, f *clientFrame) {
 		h.handleGroupCallRelay(c, f)
 	case "call.group.relay":
 		h.handleGroupCallForceRelay(c, f)
+	case "call.group.invite":
+		h.handleGroupCallInvite(c, f)
 	}
+}
+
+// handleGroupCallInvite 邀请群成员加入当前群通话：
+// 邀请人必须在通话中、被邀请人必须是同一群的成员（在线时收到邀请帧）；
+// 被邀请人前端弹出「来自：{群聊}的{邀请人}邀请你进行群聊语音通话」提示，可加入或忽略。
+func (h *Hub) handleGroupCallInvite(c *Client, f *clientFrame) {
+	call := h.groupCalls.callByID(f.CallID)
+	if call == nil || !call.has(c.UserID) {
+		return
+	}
+	if f.ToUserID == 0 || f.ToUserID == c.UserID {
+		return
+	}
+	// 被邀请人必须是该群会话的成员（不能拉非群成员进入群通话）。
+	if h.deps == nil || h.deps.Convs == nil {
+		return
+	}
+	m, _, err := h.deps.Convs.MemberWithConversation(call.convID, f.ToUserID)
+	if err != nil || m == nil {
+		return
+	}
+	// 已经在通话里的成员不用再邀请。
+	if call.has(f.ToUserID) {
+		return
+	}
+	inviter := h.groupCallMemberFor(c.UserID)
+	convName := ""
+	if conv, err := h.deps.Convs.ByID(call.convID); err == nil && conv != nil && conv.Name != nil {
+		convName = *conv.Name
+	}
+	if convName == "" {
+		convName = "群聊"
+	}
+	h.ToUsers([]uint{f.ToUserID}, ginH{
+		"type":        "call.group.invite",
+		"callId":      call.id,
+		"convId":      call.convID,
+		"convName":    convName,
+		"inviterId":   c.UserID,
+		"inviterName": inviter.Nickname,
+		"mediaType":   call.mediaType,
+	})
 }
 
 // handleGroupCallJoin 加入（或发起）群通话。
 func (h *Hub) handleGroupCallJoin(c *Client, f *clientFrame) {
-	if _, ok := h.callQuotaRemaining(uint64(c.UserID)); !ok {
+	if _, ok := h.callQuotaRemaining(uint64(c.UserID), "audio"); !ok {
 		h.sendError(c, "本月通话时长已用尽！")
 		return
 	}
@@ -312,6 +410,10 @@ func (h *Hub) handleGroupCallJoin(c *Client, f *clientFrame) {
 		h.sendError(c, "群通话已满或无法加入")
 		return
 	}
+	// 单人等待 60 秒：发起后若始终只有 1 人加入则自动关闭；≥2 人后自动停表。
+	h.groupCalls.armSingleWaiter(call.id, func(convID uint) {
+		h.endGroupCall(convID, call.id, "timeout")
+	})
 	// 全员广播最新成员快照：新成员据此与每个既有成员建立连接
 	h.broadcastGroupCall(call, groupCallStateFrame(call))
 }
@@ -331,13 +433,29 @@ func (h *Hub) removeGroupCallMember(call *groupCallInfo, userID uint, reason str
 	if !removed {
 		return
 	}
-	// 群通话按成员加入时间结算月度配额：此前只检查剩余额度但从未记入用量。
-	h.recordCallUsageForUser(userID, member.joinedAt)
+	// 群通话按成员加入时间结算月度配额（群语音属于 audio 维度）。
+	h.recordCallUsageForUser(userID, member.joinedAt, "audio", call.id)
 	if left == nil {
+		// 最后一人离开：先停等待计时器再通知 ended。
+		h.groupCalls.stopWaiter(call.id)
 		h.broadcastGroupCall(call, ginH{"type": "call.group.ended", "callId": call.id, "reason": reason})
 		return
 	}
 	h.broadcastGroupCall(left, groupCallStateFrame(left))
+	// 从 ≥2 人回到 1 人：重新开始 60 秒等待，届时仍无人加入则自动关闭。
+	h.groupCalls.armSingleWaiter(left.id, func(convID uint) {
+		h.endGroupCall(convID, left.id, "timeout")
+	})
+}
+
+// endGroupCall 结束整路群通话：清计时器、广播 ended、移除状态。
+func (h *Hub) endGroupCall(convID uint, callID, reason string) {
+	call := h.groupCalls.remove(convID)
+	if call == nil || call.id != callID {
+		return
+	}
+	h.groupCalls.stopWaiter(callID)
+	h.broadcastGroupCall(call, ginH{"type": "call.group.ended", "callId": call.id, "reason": reason})
 }
 
 // endGroupCallForUser 设备断开时把用户从所有群通话移除（通知其余成员清理连接）。

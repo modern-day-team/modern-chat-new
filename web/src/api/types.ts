@@ -100,6 +100,29 @@ export interface AdminUsersPage {
   pageSize: number
 }
 
+/** 单个媒体类型（语音或视频）的月度通话时长额度。 */
+export interface AdminCallQuotaMedia {
+  limitMinutes: number
+  unlimited: boolean
+  usedSeconds: number
+  remainingSeconds: number
+}
+
+/** 后台查看用户语音/视频通话时长（/admin/users/:id/call-quota）。 */
+export interface AdminCallQuota {
+  userId: number
+  period: string
+  siteLimitMinutes: number
+  limitMinutes: number
+  unlimited: boolean
+  usedSeconds: number
+  remainingSeconds: number
+  voice: AdminCallQuotaMedia
+  video: AdminCallQuotaMedia
+  remainingTotalSeconds: number
+  totalUnlimited: boolean
+}
+
 /** 后台用户列表筛选条件（空值表示不限） */
 export interface AdminUserFilter {
   kw?: string
@@ -417,8 +440,10 @@ export interface AdminSettingsPayload {
   callForceRelay?: boolean
   /** 额外配置的 STUN 服务器（逗号分隔，可多台） */
   callStunServers?: string
-  /** 普通用户每月可用通话分钟数（默认 300） */
+  /** 普通用户每月可用语音通话分钟数（默认 300；0 表示不限制） */
   callQuotaMinutes?: number
+  /** 普通用户每月可用视频通话分钟数（默认 60；0 表示不限制） */
+  callVideoQuotaMinutes?: number
   /** 语音凭据网关地址（签发 TURN 临时凭据）；留空用环境变量 */
   callVoiceGwUrl?: string
   /** 语音网关共享密钥：只写不读 */
