@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -26,20 +28,20 @@ import (
 // 逐个封装分发；管理后台凭同一份 CK 解密群消息用于审查。
 // 代价是服务端（管理员）具备解密能力——这是「管理面板可解密」的必要前提。
 type E2EEEscrow struct {
-	master     string
-	masterRaw  string
-	jwtSecret  string
-	convSecret *store.E2EEStore
-	settings   *store.SettingStore
+	masterRaw   string
+	previousRaw string
+	jwtSecret   string
+	convSecret  *store.E2EEStore
+	settings    *store.SettingStore
 
 	// 主密钥与 AEAD 只解析/构造一次：每页消息解密与每次成员取钥都会用到，
 	// 避免重复解码 base64/hex、HMAC 派生与 AES 密钥扩展。
-	masterOnce   sync.Once
-	masterCached []byte
-	masterErr    error
-	aeadOnce     sync.Once
-	aeadCached   cipher.AEAD
-	aeadErr      error
+	masterOnce    sync.Once
+	mastersCached [][]byte
+	masterErr     error
+	aeadOnce      sync.Once
+	aeadCached    cipher.AEAD
+	aeadErr       error
 
 	// 已解封会话密钥的内存缓存（有界 + TTL）：成员每次打开会话、后台每次翻页都会取钥，
 	// 命中后不再查库 + AES-GCM 解封。TTL 限制明文 CK 驻留时间，同时兜底外部
@@ -63,6 +65,11 @@ type convKeyFlight struct {
 const (
 	convKeyCacheMax = 4096
 	convKeyCacheTTL = 5 * time.Minute
+
+	// 托管密钥封装 v2：base64url(nonce12 || AES-256-GCM(KEK, ck))，KEK 由主密钥经
+	// HKDF-SHA256 按会话派生；无前缀的旧值仍按直接 AES-256-GCM 解封。
+	sealedV2Prefix = "v2:"
+	escrowKDFInfo  = "mc-escrow-ck-v2"
 )
 
 type convKeyCacheEntry struct {
@@ -74,17 +81,20 @@ type convKeyCacheEntry struct {
 // NewE2EEEscrow 构造托管器。convSecret 为会话密钥存储（nil 时只做加解密）；
 // settings 为全局设置（nil 时视为开启加密）；masterKey 为 E2EE_MASTER_KEY
 // （可为空，此时由 jwtSecret 派生）。
-func NewE2EEEscrow(convSecret *store.E2EEStore, settings *store.SettingStore, masterKey, jwtSecret string) *E2EEEscrow {
+func NewE2EEEscrow(convSecret *store.E2EEStore, settings *store.SettingStore, masterKey, jwtSecret string, previousMasterKeys ...string) *E2EEEscrow {
 	if strings.TrimSpace(masterKey) == "" && jwtSecret != "" {
 		slog.Warn("E2EE_MASTER_KEY is not set; deriving escrow master key from JWT_SECRET",
 			"impact", "rotating JWT_SECRET makes all escrowed conversation keys unreadable; set a dedicated 32-byte base64/hex E2EE_MASTER_KEY")
 	}
-	return &E2EEEscrow{convSecret: convSecret, settings: settings, masterRaw: masterKey, jwtSecret: jwtSecret}
+	return &E2EEEscrow{
+		convSecret: convSecret, settings: settings,
+		masterRaw: masterKey, previousRaw: strings.Join(previousMasterKeys, ","), jwtSecret: jwtSecret,
+	}
 }
 
 // UsesFallbackMasterKey 是否依赖 JWT_SECRET 派生主密钥（未单独配置 E2EE_MASTER_KEY）。
 func (e *E2EEEscrow) UsesFallbackMasterKey() bool {
-	// 仅看构造入参：e.master 是 masterKey() 派生后的缓存字段，不能参与判断。
+	// 只看构造入参，不依赖 masterKey() 是否已被调用。
 	return e != nil && strings.TrimSpace(e.masterRaw) == "" && e.jwtSecret != ""
 }
 
@@ -96,16 +106,26 @@ func (e *E2EEEscrow) GlobalEnabled() bool {
 	return e.settings.Ops().E2EEEnabled
 }
 
-// masterKey 返回 32 字节主密钥：优先环境变量 E2EE_MASTER_KEY（base64 或 hex），
+// masterKey 返回 32 字节主密钥（当前主密钥）：优先环境变量 E2EE_MASTER_KEY（base64 或 hex），
 // 否则由 JWT_SECRET 经 HMAC 派生（标签 mc-e2ee-master）。
 func (e *E2EEEscrow) masterKey() ([]byte, error) {
-	e.masterOnce.Do(func() {
-		e.masterCached, e.masterErr = e.resolveMasterKey()
-	})
-	return e.masterCached, e.masterErr
+	keys, err := e.masterKeys()
+	if err != nil {
+		return nil, err
+	}
+	return keys[0], nil
 }
 
-// aead 返回用主密钥构造的 AES-256-GCM（进程内缓存）。
+// masterKeys 返回主密钥环：当前主密钥在首位，其后是 E2EE_MASTER_KEY_PREVIOUS 中的旧主密钥。
+// 旧主密钥仅用于解封/惰性重封历史托管密钥，轮换主密钥时无需停服迁移。
+func (e *E2EEEscrow) masterKeys() ([][]byte, error) {
+	e.masterOnce.Do(func() {
+		e.mastersCached, e.masterErr = e.resolveMasterKeys()
+	})
+	return e.mastersCached, e.masterErr
+}
+
+// aead 返回用当前主密钥构造的 AES-256-GCM（进程内缓存，兼容旧调用方）。
 func (e *E2EEEscrow) aead() (cipher.AEAD, error) {
 	e.aeadOnce.Do(func() {
 		key, err := e.masterKey()
@@ -118,10 +138,28 @@ func (e *E2EEEscrow) aead() (cipher.AEAD, error) {
 	return e.aeadCached, e.aeadErr
 }
 
-func (e *E2EEEscrow) resolveMasterKey() ([]byte, error) {
-	if e.master != "" {
-		return decodeMasterKey(e.master)
+func (e *E2EEEscrow) resolveMasterKeys() ([][]byte, error) {
+	primary, err := e.resolvePrimaryMasterKey()
+	if err != nil {
+		return nil, err
 	}
+	keys := [][]byte{primary}
+	seen := map[string]bool{string(primary): true}
+	for _, raw := range splitKeyList(e.previousRaw) {
+		key, err := decodeMasterKey(raw)
+		if err != nil {
+			return nil, fmt.Errorf("E2EE_MASTER_KEY_PREVIOUS 格式无效: %w", err)
+		}
+		if seen[string(key)] {
+			continue
+		}
+		seen[string(key)] = true
+		keys = append(keys, key)
+	}
+	return keys, nil
+}
+
+func (e *E2EEEscrow) resolvePrimaryMasterKey() ([]byte, error) {
 	if raw := strings.TrimSpace(e.masterRaw); raw != "" {
 		return decodeMasterKey(raw)
 	}
@@ -134,9 +172,42 @@ func (e *E2EEEscrow) resolveMasterKey() ([]byte, error) {
 	return mac.Sum(nil), nil
 }
 
-// sealKey 包装会话密钥：base64(nonce12 || AES-256-GCM(master, ck))。
+// splitKeyList 解析逗号/分号/空白分隔的旧主密钥列表。
+func splitKeyList(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+}
+
+// escrowAAD 返回托管密钥封装的 AAD；v2 使用独立标签做域分离，旧格式保持原值。
+func escrowAAD(convID uint, v2 bool) []byte {
+	prefix := "mc-escrow-ck|"
+	if v2 {
+		prefix = "mc-escrow-ck-v2|"
+	}
+	return []byte(prefix + strconv.FormatUint(uint64(convID), 10))
+}
+
+// deriveEscrowKEK 由主密钥与会话 ID 经 HKDF-SHA256 派生该会话专用的密钥加密密钥（KEK），
+// 让不同会话的封装使用相互独立的 AES-GCM 密钥，避免同一主密钥下跨会话 nonce 碰撞风险。
+func deriveEscrowKEK(master []byte, convID uint) ([]byte, error) {
+	var salt [4]byte
+	binary.BigEndian.PutUint32(salt[:], uint32(convID))
+	return hkdf.Key(sha256.New, master, salt[:], escrowKDFInfo, 32)
+}
+
+// sealKey 用当前主密钥派生会话 KEK 并包装会话密钥：
+// v2:base64url(nonce12 || AES-256-GCM(KEK, ck))。
 func (e *E2EEEscrow) sealKey(convID uint, ck []byte) (string, error) {
-	aead, err := e.aead()
+	keys, err := e.masterKeys()
+	if err != nil {
+		return "", err
+	}
+	kek, err := deriveEscrowKEK(keys[0], convID)
+	if err != nil {
+		return "", err
+	}
+	aead, err := newGCM(kek)
 	if err != nil {
 		return "", err
 	}
@@ -144,32 +215,106 @@ func (e *E2EEEscrow) sealKey(convID uint, ck []byte) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	aad := []byte("mc-escrow-ck|" + strconv.FormatUint(uint64(convID), 10))
-	ct := aead.Seal(nil, nonce, ck, aad)
+	ct := aead.Seal(nil, nonce, ck, escrowAAD(convID, true))
 	out := append(nonce, ct...)
-	return base64.RawStdEncoding.EncodeToString(out), nil
+	return sealedV2Prefix + base64.RawURLEncoding.EncodeToString(out), nil
 }
 
-// openKey 解封会话密钥。
+// openKeyMeta 解封会话密钥，并返回是否需要按当前主密钥重封：
+// v2 封装用旧主密钥解出、或 legacy 无前缀封装都需要惰性重封。
+func (e *E2EEEscrow) openKeyMeta(convID uint, wrapped string) ([]byte, bool, error) {
+	wrapped = strings.TrimSpace(wrapped)
+	keys, err := e.masterKeys()
+	if err != nil {
+		return nil, false, err
+	}
+	if strings.HasPrefix(wrapped, sealedV2Prefix) {
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(wrapped, sealedV2Prefix))
+		if err != nil {
+			return nil, false, err
+		}
+		if len(raw) < 12+16 {
+			return nil, false, errors.New("会话密钥封装长度不足")
+		}
+		nonce, ct := raw[:12], raw[12:]
+		aad := escrowAAD(convID, true)
+		for idx, master := range keys {
+			kek, err := deriveEscrowKEK(master, convID)
+			if err != nil {
+				continue
+			}
+			aead, err := newGCM(kek)
+			if err != nil {
+				continue
+			}
+			ck, err := aead.Open(nil, nonce, ct, aad)
+			if err == nil {
+				return ck, idx != 0, nil
+			}
+		}
+		return nil, false, errors.New("会话密钥解封失败")
+	}
+	// legacy：base64.RawStdEncoding(nonce12 || AES-256-GCM(master, ck))，直接使用主密钥。
+	raw, err := base64.RawStdEncoding.DecodeString(wrapped)
+	if err != nil {
+		raw, err = base64.RawURLEncoding.DecodeString(wrapped)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if len(raw) < 12+16 {
+		return nil, false, errors.New("会话密钥封装长度不足")
+	}
+	nonce, ct := raw[:12], raw[12:]
+	aad := escrowAAD(convID, false)
+	for _, master := range keys {
+		aead, err := newGCM(master)
+		if err != nil {
+			continue
+		}
+		ck, err := aead.Open(nil, nonce, ct, aad)
+		if err == nil {
+			return ck, true, nil
+		}
+	}
+	return nil, false, errors.New("会话密钥解封失败")
+}
+
+// openKey 解封会话密钥（兼容旧调用方）。
 func (e *E2EEEscrow) openKey(convID uint, wrapped string) ([]byte, error) {
-	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimSpace(wrapped))
+	ck, _, err := e.openKeyMeta(convID, wrapped)
+	return ck, err
+}
+
+// openStoredKey 解封从数据库读出的封装；若仍是 legacy 或旧主密钥封装，则惰性重封为
+// 当前主密钥 v2 格式，使主密钥轮换可以在后续读取时逐步完成。
+func (e *E2EEEscrow) openStoredKey(convID uint, wrapped string) ([]byte, error) {
+	ck, needsRewrap, err := e.openKeyMeta(convID, wrapped)
 	if err != nil {
 		return nil, err
 	}
-	aead, err := e.aead()
-	if err != nil {
-		return nil, err
-	}
-	nonceSize := aead.NonceSize()
-	if len(raw) < nonceSize+16 {
-		return nil, errors.New("会话密钥封装长度不足")
-	}
-	aad := []byte("mc-escrow-ck|" + strconv.FormatUint(uint64(convID), 10))
-	ck, err := aead.Open(nil, raw[:nonceSize], raw[nonceSize:], aad)
-	if err != nil {
-		return nil, err
+	if needsRewrap {
+		e.rewrapStoredKey(convID, wrapped, ck)
 	}
 	return ck, nil
+}
+
+// rewrapStoredKey 尝试把旧封装替换为当前主密钥的 v2 封装；失败只告警不阻断读取。
+func (e *E2EEEscrow) rewrapStoredKey(convID uint, oldWrapped string, ck []byte) {
+	if e.convSecret == nil {
+		return
+	}
+	newWrapped, err := e.sealKey(convID, ck)
+	if err != nil {
+		slog.Warn("e2ee escrow rewrap seal failed", "conv", convID, "err", err.Error())
+		return
+	}
+	if newWrapped == oldWrapped {
+		return
+	}
+	if err := e.convSecret.RewrapConvSecret(convID, oldWrapped, newWrapped); err != nil {
+		slog.Warn("e2ee escrow rewrap persist failed", "conv", convID, "err", err.Error())
+	}
 }
 
 func (e *E2EEEscrow) cachedConvKey(convID uint) ([]byte, uint, bool) {
@@ -269,7 +414,7 @@ func (e *E2EEEscrow) loadOrCreateConvKey(convID uint) ([]byte, uint, error) {
 	if wrapped, keyID, ok, err := e.convSecret.GetConvSecretVersion(convID); err != nil {
 		return nil, 0, err
 	} else if ok && wrapped != "" {
-		ck, err := e.openKey(convID, wrapped)
+		ck, err := e.openStoredKey(convID, wrapped)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -294,7 +439,7 @@ func (e *E2EEEscrow) loadOrCreateConvKey(convID uint) ([]byte, uint, error) {
 		return nil, 0, err
 	}
 	if winner != "" && winner != wrapped {
-		ck, err := e.openKey(convID, winner)
+		ck, err := e.openStoredKey(convID, winner)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -320,7 +465,7 @@ func (e *E2EEEscrow) ConvKeyVersion(convID uint) ([]byte, uint, bool, error) {
 	if err != nil || !ok || wrapped == "" {
 		return nil, 0, false, err
 	}
-	ck, err := e.openKey(convID, wrapped)
+	ck, err := e.openStoredKey(convID, wrapped)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -360,7 +505,7 @@ func (e *E2EEEscrow) ConvKeyVersions(convID uint) (map[uint][]byte, uint, error)
 			if _, exists := out[v.KeyID]; exists {
 				continue
 			}
-			ck, err := e.openKey(convID, v.WrappedKey)
+			ck, err := e.openStoredKey(convID, v.WrappedKey)
 			if err != nil {
 				continue
 			}
@@ -387,7 +532,7 @@ func (e *E2EEEscrow) RotateConvKey(convID uint) (uint, []byte, error) {
 	if _, _, err := e.EnsureConvKeyVersion(convID); err != nil {
 		return 0, nil, err
 	}
-	// 乐观锁重试：多实例并发轮换时条件更新失败（key_id 已被改动）则重读当前版本重试。
+	// 乐观锁重试：多实例并发轮换时条件更新失败（key_id/wrapped_key 已被改动）则重读当前版本重试。
 	for attempt := 0; attempt < 3; attempt++ {
 		wrapped, oldID, ok, err := e.convSecret.GetConvSecretVersion(convID)
 		if err != nil {
@@ -399,7 +544,6 @@ func (e *E2EEEscrow) RotateConvKey(convID uint) (uint, []byte, error) {
 		if oldID == 0 {
 			oldID = 1
 		}
-		newID := oldID + 1
 		ck := make([]byte, 32)
 		if _, err := rand.Read(ck); err != nil {
 			return 0, nil, err
@@ -408,7 +552,8 @@ func (e *E2EEEscrow) RotateConvKey(convID uint) (uint, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		err = e.convSecret.RotateConvSecret(convID, oldID, wrapped, newID, newWrapped)
+		// 新版本号由存储在事务内按「当前 + 历史最大版本」计算，避免历史版本号回退冲突。
+		newID, err := e.convSecret.RotateConvSecret(convID, oldID, wrapped, newWrapped)
 		if errors.Is(err, store.ErrConvSecretVersionConflict) {
 			e.InvalidateConvKey(convID)
 			continue

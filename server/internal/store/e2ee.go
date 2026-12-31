@@ -137,6 +137,8 @@ func (s *E2EEStore) SetEnabled(convID uint, enabled bool) error {
 
 // SetEnabledWithRotate 在同一事务内更新开关并在需要时删除旧托管 CK，
 // 避免「删了 CK 但开关更新失败」或反向的中间不一致状态。
+// rotate 时必须连同历史版本表一起清空：否则重新开启后新密钥从 key_id=1 重新开始，
+// 会与残留的历史版本号冲突，后续轮换归档旧密钥时被 ON CONFLICT DO NOTHING 吞掉导致丢密钥。
 func (s *E2EEStore) SetEnabledWithRotate(convID uint, enabled, rotate bool) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.Conversation{}).Where("id = ?", convID).Update("e2ee_enabled", enabled).Error; err != nil {
@@ -145,7 +147,10 @@ func (s *E2EEStore) SetEnabledWithRotate(convID uint, enabled, rotate bool) erro
 		if !rotate {
 			return nil
 		}
-		return tx.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error
+		if err := tx.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecretVersion{}).Error
 	})
 }
 
@@ -242,18 +247,42 @@ func (s *E2EEStore) ListConvSecretVersions(convID uint) ([]ConvSecretVersion, er
 var ErrConvSecretVersionConflict = errors.New("会话密钥版本冲突")
 
 // RotateConvSecret 在同一事务内把旧当前密钥封存进版本表并条件更新为新密钥：
-// 仅当主行 key_id 仍等于 oldKeyID 时才更新，避免多实例并发轮换互相覆盖丢失密钥。
-func (s *E2EEStore) RotateConvSecret(convID, oldKeyID uint, oldWrapped string, newKeyID uint, newWrapped string) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+// 新版本号按「当前 + 历史最大版本」计算，避免历史版本号回退冲突；仅当主行
+// key_id 与 wrapped_key 都仍匹配旧值时才更新，防止覆盖并发轮换或主密钥重封的结果。
+func (s *E2EEStore) RotateConvSecret(convID, oldKeyID uint, oldWrapped, newWrapped string) (uint, error) {
+	var newKeyID uint
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
+		var maxID uint
+		if err := tx.Model(&model.E2EEConvSecretVersion{}).
+			Where("conversation_id = ?", convID).
+			Select("COALESCE(MAX(key_id), 0)").Scan(&maxID).Error; err != nil {
+			return err
+		}
+		archiveID := oldKeyID
+		var existing model.E2EEConvSecretVersion
+		err := tx.Where("conversation_id = ? AND key_id = ?", convID, oldKeyID).First(&existing).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+		case err != nil:
+			return err
+		case existing.WrappedKey != oldWrapped:
+			// 兼容历史残留（旧版本号被另一把密钥占用）：把当前密钥改存到新的空闲版本号。
+			archiveID = maxID + 1
+			maxID = archiveID
+		}
 		old := model.E2EEConvSecretVersion{
-			ConversationID: convID, KeyID: oldKeyID, WrappedKey: oldWrapped, CreatedAt: now,
+			ConversationID: convID, KeyID: archiveID, WrappedKey: oldWrapped, CreatedAt: now,
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&old).Error; err != nil {
 			return err
 		}
+		newKeyID = maxID + 1
+		if newKeyID <= oldKeyID {
+			newKeyID = oldKeyID + 1
+		}
 		res := tx.Model(&model.E2EEConvSecret{}).
-			Where("conversation_id = ? AND key_id = ?", convID, oldKeyID).
+			Where("conversation_id = ? AND key_id = ? AND wrapped_key = ?", convID, oldKeyID, oldWrapped).
 			Updates(map[string]any{"key_id": newKeyID, "wrapped_key": newWrapped, "updated_at": now})
 		if res.Error != nil {
 			return res.Error
@@ -263,20 +292,49 @@ func (s *E2EEStore) RotateConvSecret(convID, oldKeyID uint, oldWrapped string, n
 		}
 		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return newKeyID, nil
 }
 
-// DeleteConvSecret 删除会话托管密钥（用于重新开启且无历史密文时的安全轮换）。
+// RewrapConvSecret 仅把仍等于 oldWrapped 的当前/历史封装替换为 newWrapped（主密钥轮换惰性重封）。
+// 条件更新避免覆盖并发轮换后的新封装；返回 nil 即表示旧值已不存在或已替换。
+func (s *E2EEStore) RewrapConvSecret(convID uint, oldWrapped, newWrapped string) error {
+	if oldWrapped == newWrapped {
+		return nil
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		if err := tx.Model(&model.E2EEConvSecret{}).
+			Where("conversation_id = ? AND wrapped_key = ?", convID, oldWrapped).
+			Updates(map[string]any{"wrapped_key": newWrapped, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.E2EEConvSecretVersion{}).
+			Where("conversation_id = ? AND wrapped_key = ?", convID, oldWrapped).
+			Update("wrapped_key", newWrapped).Error
+	})
+}
+
+// DeleteConvSecret 删除会话托管密钥与历史版本（用于重新开启且无历史密文时的安全轮换）。
 func (s *E2EEStore) DeleteConvSecret(convID uint) error {
-	return s.db.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecret{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("conversation_id = ?", convID).Delete(&model.E2EEConvSecretVersion{}).Error
+	})
 }
 
 // HasEncryptedMessages 会话是否已有加密版本信封消息（enc1./enc2. …，决定能否安全轮换 CK）。
-// 用 LIMIT 1 的存在性查询，避免 COUNT(*) 扫全表。
+// 用 LIMIT 1 的存在性查询，避免 COUNT(*) 扫全表；前缀必须精确匹配信封，
+// 不能宽泛到 LIKE 'enc%'（普通明文如 "encounter" 会误判为已有密文）。
 func (s *E2EEStore) HasEncryptedMessages(convID uint) (bool, error) {
 	var exists []int
 	err := s.db.Model(&model.Message{}).
 		Select("1").
-		Where("conversation_id = ? AND content LIKE ?", convID, "enc%").
+		Where("conversation_id = ? AND (content LIKE ? OR content LIKE ?)", convID, "enc1.%", "enc2.%").
 		Limit(1).
 		Find(&exists).Error
 	return len(exists) > 0, err

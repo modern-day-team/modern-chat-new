@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -281,5 +283,147 @@ func TestE2EEEscrowDecryptContentEnc2(t *testing.T) {
 	}
 	if _, ok := EnvelopeKeyID("enc1.AAAA"); ok {
 		t.Fatal("enc1 must not expose key id")
+	}
+}
+
+func randomKey32(t *testing.T) []byte {
+	t.Helper()
+	ck := make([]byte, 32)
+	if _, err := rand.Read(ck); err != nil {
+		t.Fatal(err)
+	}
+	return ck
+}
+
+// legacySealForTest 按旧版无前缀格式封存：base64.RawStdEncoding(nonce12 || AES-GCM(master, ck))。
+func legacySealForTest(t *testing.T, master []byte, convID uint, ck []byte) string {
+	t.Helper()
+	aead, err := newGCM(master)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := make([]byte, 12)
+	if _, err := rand.Read(nonce); err != nil {
+		t.Fatal(err)
+	}
+	aad := []byte("mc-escrow-ck|" + strconv.FormatUint(uint64(convID), 10))
+	ct := aead.Seal(nil, nonce, ck, aad)
+	return base64.RawStdEncoding.EncodeToString(append(nonce, ct...))
+}
+
+func TestE2EEEscrowSealV2FormatAndConversationBinding(t *testing.T) {
+	e := newTestEscrow(t)
+	ck := randomKey32(t)
+	wrapped, err := e.sealKey(7, ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(wrapped, sealedV2Prefix) {
+		t.Fatalf("v2 seal missing prefix: %q", wrapped)
+	}
+	body := strings.TrimPrefix(wrapped, sealedV2Prefix)
+	if strings.ContainsAny(body, "+/=") {
+		t.Fatalf("v2 seal must be base64url without padding: %q", body)
+	}
+	got, needsRewrap, err := e.openKeyMeta(7, wrapped)
+	if err != nil || !bytes.Equal(got, ck) || needsRewrap {
+		t.Fatalf("v2 open: needsRewrap=%v err=%v", needsRewrap, err)
+	}
+	if _, _, err := e.openKeyMeta(8, wrapped); err == nil {
+		t.Fatal("v2 open should fail for a different conversation id")
+	}
+	// 同一会话两次封存使用随机 nonce，密文应不同但都能解开。
+	wrapped2, err := e.sealKey(7, ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrapped2 == wrapped {
+		t.Fatal("two seals of the same key must differ (random nonce)")
+	}
+	if got, _, err := e.openKeyMeta(7, wrapped2); err != nil || !bytes.Equal(got, ck) {
+		t.Fatalf("second seal open: err=%v", err)
+	}
+}
+
+func TestE2EEEscrowLegacySealStillOpensAndNeedsRewrap(t *testing.T) {
+	master := randomKey32(t)
+	ck := randomKey32(t)
+	e := NewE2EEEscrow(nil, nil, hex.EncodeToString(master), "")
+	legacy := legacySealForTest(t, master, 7, ck)
+	got, needsRewrap, err := e.openKeyMeta(7, legacy)
+	if err != nil || !bytes.Equal(got, ck) || !needsRewrap {
+		t.Fatalf("legacy open: needsRewrap=%v err=%v", needsRewrap, err)
+	}
+	if _, _, err := e.openKeyMeta(8, legacy); err == nil {
+		t.Fatal("legacy seal should fail for a different conversation id")
+	}
+	// openStoredKey 在无存储注入时仍应返回明文（重封失败不影响读取）。
+	if got, err := e.openStoredKey(7, legacy); err != nil || !bytes.Equal(got, ck) {
+		t.Fatalf("openStoredKey legacy: err=%v", err)
+	}
+}
+
+func TestE2EEEscrowMasterKeyRingRotation(t *testing.T) {
+	oldMaster := randomKey32(t)
+	newMaster := randomKey32(t)
+	ck := randomKey32(t)
+
+	oldEscrow := NewE2EEEscrow(nil, nil, hex.EncodeToString(oldMaster), "")
+	wrapped, err := oldEscrow.sealKey(7, ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 新主密钥 + 旧主密钥环：旧封装可解出，但标记需要重封。
+	rotated := NewE2EEEscrow(nil, nil, hex.EncodeToString(newMaster), "", hex.EncodeToString(oldMaster))
+	got, needsRewrap, err := rotated.openKeyMeta(7, wrapped)
+	if err != nil || !bytes.Equal(got, ck) || !needsRewrap {
+		t.Fatalf("ring open old seal: needsRewrap=%v err=%v", needsRewrap, err)
+	}
+	// 重封后使用新主密钥，旧主密钥单独不再可解。
+	rewrapped, err := rotated.sealKey(7, ck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, needsRewrap, err := rotated.openKeyMeta(7, rewrapped); err != nil || !bytes.Equal(got, ck) || needsRewrap {
+		t.Fatalf("open rewrapped: needsRewrap=%v err=%v", needsRewrap, err)
+	}
+	if _, _, err := oldEscrow.openKeyMeta(7, rewrapped); err == nil {
+		t.Fatal("old-only escrow must not open seal rewrapped under the new primary key")
+	}
+	// 旧主密钥环同样兼容 legacy 无前缀封装。
+	legacy := legacySealForTest(t, oldMaster, 7, ck)
+	if got, needsRewrap, err := rotated.openKeyMeta(7, legacy); err != nil || !bytes.Equal(got, ck) || !needsRewrap {
+		t.Fatalf("ring open legacy: needsRewrap=%v err=%v", needsRewrap, err)
+	}
+}
+
+func TestE2EEEscrowPreviousMasterKeyConfigValidation(t *testing.T) {
+	primary := hex.EncodeToString(randomKey32(t))
+	e := NewE2EEEscrow(nil, nil, primary, "", "not-a-valid-key")
+	if _, err := e.masterKeys(); err == nil {
+		t.Fatal("invalid previous master key must fail")
+	}
+	// 分隔符与重复项：支持逗号/分号/空白，重复主密钥去重。
+	oldKey := randomKey32(t)
+	ring := NewE2EEEscrow(nil, nil, primary, "", hex.EncodeToString(oldKey)+", "+hex.EncodeToString(oldKey)+"; "+primary)
+	keys, err := ring.masterKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 {
+		t.Fatalf("expected primary + one distinct previous key, got %d", len(keys))
+	}
+}
+
+func TestSplitKeyList(t *testing.T) {
+	got := splitKeyList("a,b; c\n\td")
+	want := []string{"a", "b", "c", "d"}
+	if len(got) != len(want) {
+		t.Fatalf("splitKeyList = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("splitKeyList = %v, want %v", got, want)
+		}
 	}
 }
