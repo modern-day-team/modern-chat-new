@@ -139,6 +139,9 @@
         },
         {
           "$ref": "#/$defs/C_call_group_invite"
+        },
+        {
+          "$ref": "#/$defs/C_call_usage"
         }
       ]
     },
@@ -1846,6 +1849,28 @@
       "required": [
         "callId",
         "token"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_usage": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.usage"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      },
+      "required": [
+        "callId",
+        "seconds"
       ],
       "additionalProperties": false
     }

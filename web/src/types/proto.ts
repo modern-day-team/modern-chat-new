@@ -389,6 +389,8 @@ export type ClientFrame =
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }
   | { type: 'call.hangup'; callId: string }
+  /** 通话进行中上报已用秒数（用于挂断结算去重）；配额由 HTTP /api/call/usage 累加 */
+  | { type: 'call.usage'; callId: string; seconds: number }
   /** 群聊语音通话（mesh）：加入/离开/离开后的成员快照由服务端广播 call.group.state */
   | { type: 'call.group.join'; callId: string; convId: number; mediaType: 'audio' }
   | { type: 'call.group.leave'; callId: string }

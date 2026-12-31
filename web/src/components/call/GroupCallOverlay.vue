@@ -463,6 +463,8 @@ function reportUsageTick() {
   const delta = elapsed.value - quotaReported
   if (delta <= 0) return
   quotaReported = elapsed.value
+  // 经 WS 上报已用秒数（去重表），HTTP 累加配额。
+  post({ type: 'call.usage', callId: callId.value, seconds: delta })
   void http.post('/call/usage', { seconds: delta, mediaType: 'audio' }).catch(() => undefined)
 }
 

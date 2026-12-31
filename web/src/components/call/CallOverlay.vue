@@ -479,6 +479,8 @@ function reportCallUsageTick() {
   const delta = elapsed.value - quotaReported
   if (delta <= 0) return
   quotaReported = elapsed.value
+  // 经 WS 上报已用秒数：服务端记录去重表，挂断结算时扣除已上报部分避免重复计数。
+  post({ type: 'call.usage', callId: callId.value, seconds: delta })
   void http
     .post('/call/usage', { seconds: delta, mediaType: mediaType.value })
     .catch(() => { /* 上报失败不打断通话，挂断时服务端会按已上报差额结算 */ })

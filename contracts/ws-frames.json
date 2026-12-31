@@ -37,6 +37,7 @@
     "call.answer": { "type": "call.answer", "callId": "c-3f2504e0", "sdp": "v=0..." },
     "call.ice": { "type": "call.ice", "callId": "c-3f2504e0", "candidate": "candidate:1 1 udp ..." },
     "call.hangup": { "type": "call.hangup", "callId": "c-3f2504e0" },
+    "call.usage": { "type": "call.usage", "callId": "c-3f2504e0", "seconds": 15 },
     "call.group.join": { "type": "call.group.join", "callId": "gc-3f2504e0", "convId": 1, "mediaType": "audio" },
     "call.group.leave": { "type": "call.group.leave", "callId": "gc-3f2504e0" },
     "call.group.offer": { "type": "call.group.offer", "callId": "gc-3f2504e0", "toUserId": 7, "sdp": "v=0..." },

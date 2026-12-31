@@ -295,7 +295,22 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 		h.handleCallSignal(c, f)
 	case "call.hangup":
 		h.handleCallHangup(c, f)
+	case "call.usage":
+		h.handleCallUsage(c, f)
 	}
+}
+
+// handleCallUsage 记录通话进行中前端上报的已用秒数（去重表），配额由 HTTP /api/call/usage 累加。
+// 单次上报上限 120 秒，避免异常客户端刷表。
+func (h *Hub) handleCallUsage(c *Client, f *clientFrame) {
+	if f.CallID == "" || f.Seconds == 0 {
+		return
+	}
+	sec := f.Seconds
+	if sec > 120 {
+		sec = 120
+	}
+	h.noteCallReported(f.CallID, c.UserID, sec)
 }
 
 // handleCallInvite 发起通话。校验顺序至关重要：在线状态必须放在好友/同会话
