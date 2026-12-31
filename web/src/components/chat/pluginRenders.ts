@@ -19,8 +19,8 @@ export const renderedMap = reactive<Record<number, RenderedDesc | 'failed' | und
 const pending = new Set<number>()
 
 export function ensureRendered(m: Message) {
-  // chatcard 是内核类型，不走插件渲染管线
-  if (m.msgType === 'text' || m.msgType === 'chatcard' || m.isRecalled) return
+  // chatcard 与 call（通话记录）是内核类型，不走插件渲染管线
+  if (m.msgType === 'text' || m.msgType === 'chatcard' || m.msgType === 'call' || m.isRecalled) return
   if (renderedMap[m.id] !== undefined || pending.has(m.id)) return
   pending.add(m.id)
   void (async () => {

@@ -433,6 +433,16 @@ export default {
     groupRelay: '部分成员无法直连，已切换为服务器中继',
     groupRelayAll: '全员已切换为服务器中继',
     relayUnavailable: '已开启强制中继，但 TURN 语音服务器未配置成功，本次通话已回退为直连/P2P',
+    // 通话记录消息（msgType=call）
+    recordTitle: '语音通话',
+    recordOutgoing: '呼出',
+    recordIncoming: '呼入',
+    recordAgain: '点击再次发起通话',
+    // 通话路线显示
+    routeTitle: '当前连接路线',
+    routeLan: '内网直连',
+    routeP2p: 'P2P',
+    routeRelay: '服务器中转',
   },
   join: {
     title: '加入群聊',

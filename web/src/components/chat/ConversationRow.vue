@@ -8,6 +8,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import { AVATAR_FALLBACK_COLOR, GROUP_AVATAR_COLOR } from '@/config/avatar'
 import { useConversationsStore } from '@/stores/conversations'
 import { useWsStore } from '@/stores/ws'
+import { formatCallDuration, parseCallRecord } from '@/lib/messageRules'
 import type { Conversation } from '@/types/proto'
 
 const props = defineProps<{
@@ -59,6 +60,12 @@ const preview = computed(() => {
   if (conv.lastMessageType === 'video') return t('chat.previewVideo')
   if (conv.lastMessageType === 'file') return t('message.quoteFile')
   if (conv.lastMessageType === 'chatcard') return t('message.quoteCard')
+  if (conv.lastMessageType === 'call') {
+    const rec = parseCallRecord(conv.lastMessagePreview)
+    return rec
+      ? `${t('call.recordTitle')} · ${formatCallDuration(rec.seconds)}`
+      : t('call.recordTitle')
+  }
   return conv.lastMessagePreview
 })
 

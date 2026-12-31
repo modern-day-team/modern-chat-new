@@ -4,7 +4,10 @@ import type { Message } from '@/types/proto'
 import {
   canRecallMessage,
   detectMentionIds,
+  formatCallDuration,
   isMediaMsgType,
+  isOutgoingCallRecord,
+  parseCallRecord,
   recallNoticeDeadline,
   recallNoticeVisible,
   RECALL_NOTICE_TTL,
@@ -97,5 +100,41 @@ describe('recallNoticeDeadline', () => {
       new Date(recalledAt).getTime() + RECALL_NOTICE_TTL,
     )
     expect(recallNoticeDeadline(msg())).toBe(0)
+  })
+})
+
+describe('通话记录消息', () => {
+  it('解析合法的 content JSON', () => {
+    const rec = parseCallRecord('{"peerId":7,"mediaType":"audio","seconds":93,"callerId":3}')
+    expect(rec).toEqual({ peerId: 7, mediaType: 'audio', seconds: 93, callerId: 3 })
+  })
+
+  it('缺字段 / 非法值 / 非 JSON 返回 null（回退通用渲染）', () => {
+    expect(parseCallRecord('')).toBe(null)
+    expect(parseCallRecord(null)).toBe(null)
+    expect(parseCallRecord('not-json')).toBe(null)
+    expect(parseCallRecord('{"peerId":0,"seconds":1,"callerId":1}')).toBe(null)
+    expect(parseCallRecord('{"peerId":7,"seconds":-1,"callerId":1}')).toBe(null)
+    expect(parseCallRecord('{"peerId":7,"seconds":1,"callerId":0}')).toBe(null)
+  })
+
+  it('mediaType 未知值归一为 audio；seconds 向下取整', () => {
+    const rec = parseCallRecord('{"peerId":7,"mediaType":"weird","seconds":12.9,"callerId":1}')
+    expect(rec?.mediaType).toBe('audio')
+    expect(rec?.seconds).toBe(12)
+  })
+
+  it('时长格式化：mm:ss，超过 1 小时用 h:mm:ss', () => {
+    expect(formatCallDuration(0)).toBe('00:00')
+    expect(formatCallDuration(93)).toBe('01:33')
+    expect(formatCallDuration(3725)).toBe('1:02:05')
+    expect(formatCallDuration(-5)).toBe('00:00')
+  })
+
+  it('只有发起方一侧算「我发起的」', () => {
+    const rec = parseCallRecord('{"peerId":7,"mediaType":"audio","seconds":10,"callerId":3}')!
+    expect(isOutgoingCallRecord(rec, 3)).toBe(true)
+    expect(isOutgoingCallRecord(rec, 7)).toBe(false)
+    expect(isOutgoingCallRecord(rec, undefined)).toBe(false)
   })
 })

@@ -10,6 +10,14 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ## [Unreleased]
 
+### Added
+
+**Call record messages and connection route display** — a finished voice/video call leaves a call record in the conversation, and the current connection route is shown during the call
+- **Call record**: when a call ends (answered for at least 1 second), the server writes a `msgType=call` message into the conversation. Its content is a JSON snapshot (`peerId/mediaType/seconds/callerId`), with the sender set to the caller — the record belongs to the caller's side and is visible to both parties
+- **Call again**: the record card shows direction (outgoing/incoming), peer nickname and duration; only the caller's side can click it (redials with the original media type). Ownership is determined by `callerId`
+- **Route display**: during a call, the selected candidate pair from `RTCPeerConnection.getStats()` is read every 3 seconds and the route is derived from both sides' `candidateType` and shown in the floating panel's status bar: host+host is "LAN direct", either side relay is "Server relay", otherwise "P2P"; group mesh calls aggregate all connections and show the worst one
+- **Compatibility**: conversation list previews, search hits, system notifications and the plugin render pipeline all handle `msgType=call` instead of falling back to "unknown message type"
+
 ### Security
 
 **E2EE escrow key wrapping upgraded and rotation hardened** — escrowed conversation keys moved from direct AES-GCM under the master key to v2 wrapping with per-conversation derived KEKs, and master-key rotation is now supported without downtime
