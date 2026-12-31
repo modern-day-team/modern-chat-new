@@ -1,4 +1,4 @@
-import { http } from '../http'
+import { http } from '@/core/network/http'
 import type { AgentCreateInput, AgentUpdateInput, AgentWorkflowInput } from './types'
 import type { Agent, AgentAudit, AgentBrief, AgentRun, AgentRunEvent, AgentWorkflow } from '@/types/proto'
 

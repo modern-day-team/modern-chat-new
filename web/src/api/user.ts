@@ -1,4 +1,4 @@
-import { http } from '../http'
+import { http } from '@/core/network/http'
 import { pathOf } from './paths'
 import type { FriendItem, FriendOutgoingItem, FriendRequestItem, User } from '@/types/proto'
 

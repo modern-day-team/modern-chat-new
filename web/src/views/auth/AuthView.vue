@@ -10,7 +10,7 @@ import { MessagePlugin } from '@/components/ui/feedback'
 import UiFormField from '@/components/ui/UiFormField.vue'
 import { LockOnIcon, MailIcon, UserIcon } from '@/components/ui/icons'
 
-import { authApi } from '@/core/network/endpoints'
+import { authApi } from '@/api'
 import AuthScene from '@/components/common/AuthScene.vue'
 import QuickPrefs from '@/components/common/QuickPrefs.vue'
 import { useAppI18n } from '@/composables/useAppI18n'

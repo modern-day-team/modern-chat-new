@@ -1,4 +1,4 @@
-import { ApiError, http, rawFetch } from '../http'
+import { ApiError, http, rawFetch } from '@/core/network/http'
 import { pathOf } from './paths'
 import type { AIMessage, ServerPluginPage } from './types'
 import type { Plugin } from '@/types/proto'

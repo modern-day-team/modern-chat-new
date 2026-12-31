@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // 网络层用 mock 顶替：本用例只断言「路径与查询参数怎么拼」，不关心传输实现。
-vi.mock('../http', () => ({
+vi.mock('@/core/network/http', () => ({
   ApiError: class extends Error {},
   http: {
     get: vi.fn(),
@@ -15,7 +15,7 @@ vi.mock('../http', () => ({
   rawFetch: vi.fn(),
 }))
 
-import { http } from '../http'
+import { http } from '@/core/network/http'
 import { adminApi } from './admin'
 import { authApi } from './auth'
 import { convApi, pushApi, stickerApi } from './chat'

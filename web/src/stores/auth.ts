@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 
 import { ApiError, onUnauthorized } from '@/core/network/http'
 
-import { authApi } from '@/core/network/endpoints'
+import { authApi } from '@/api'
 import type { LoginResult } from '@/types/proto'
 import { getToken, keepalivePost, setToken } from '@/core/network/http'
 import type { User } from '@/types/proto'

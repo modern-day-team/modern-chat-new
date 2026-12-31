@@ -13,7 +13,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiPopup from '@/components/ui/UiPopup.vue'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
-import { mediaApi, stickerApi, type Sticker } from '@/core/network/endpoints'
+import { mediaApi, stickerApi, type Sticker } from '@/api'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { formatMonthDayHm } from '@/composables/format'
 import { useAuthStore } from '@/stores/auth'

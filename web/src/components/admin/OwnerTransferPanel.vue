@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 
 import UiButton from '@/components/ui/UiButton.vue'
-import { ownerApi, type OwnerPending, type OwnerStaff } from '@/core/network/endpoints'
+import { ownerApi, type OwnerPending, type OwnerStaff } from '@/api'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useAuthStore } from '@/stores/auth'
 

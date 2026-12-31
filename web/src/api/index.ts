@@ -1,4 +1,4 @@
-// 接口层统一出口：业务代码只从 '@/core/network/endpoints' 导入。
+// 接口层统一出口：业务代码只从 '@/api' 导入。
 // 类型集中在 ./types，按域拆分的 api 对象各自成文件，避免单文件上千行难定位。
 export * from './types'
 export * from './auth'

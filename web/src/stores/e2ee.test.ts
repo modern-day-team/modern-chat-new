@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   rotateConvKey: vi.fn(),
 }))
 
-vi.mock('@/core/network/endpoints', () => ({
+vi.mock('@/api', () => ({
   e2eeApi: {
     getConvKey: mocks.getConvKey,
     getIdentity: mocks.getIdentity,

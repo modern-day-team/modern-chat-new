@@ -7,9 +7,9 @@ import UiTag from '@/components/ui/UiTag.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
-import { adminApi } from '@/core/network/endpoints'
+import { adminApi } from '@/api'
 import { useAppI18n } from '@/composables/useAppI18n'
-import type { AdminSettingsPayload, MailTemplateItem, StorageStats, BackupFile } from '@/core/network/endpoints'
+import type { AdminSettingsPayload, MailTemplateItem, StorageStats, BackupFile } from '@/api'
 
 const { t, te } = useAppI18n()
 

@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 /**
- * 内核分层护栏：`web/src/core/**` 是内核，`web/src/optional/**` 是可选层。
+ * 分层护栏：`web/src` 的依赖方向只能由外向内。
  *
- * 约定（见 docs/frontend/前端技术方案.md「内核 / 可选层分层」）：
- * - 内核**不得静态** import 可选层，否则可选层会被拖进主包，内核又变厚；
- * - 内核**不得静态** import 应用层（stores / composables / i18n / components / views /
- *   features / router），依赖方向恒为「应用 → 内核」，否则会形成循环依赖；
- * - 可选层可以静态依赖内核（方向只能由外向内）；
- * - 动态 `import()` 与 `import type` 不受限制（前者天然分包，后者运行时擦除）。
+ * 层次（见 docs/frontend/前端技术方案.md「分层与模块边界」）：
+ * - `core/`   传输原语（http / rawFetch / ws / uuid / safeRedirect / 密文前缀判定）。
+ *             只允许静态依赖 `core/`、`types/` 与第三方包；
+ * - `api/`    后端交互用例层（REST 用例清单、上传编排）。只允许静态依赖
+ *             `api/`、`core/`、`types/` 与第三方包；应用能力（站点开关 / 文案 /
+ *             缓存）走注入，不得反向依赖 stores / composables / i18n 等；
+ * - `optional/` 可选层：只允许被动态 import()，不得被 core / api 静态依赖；
+ *             其余目录可静态依赖它（例外登记在 ALLOW 并注明原因）；
+ * - `stores / composables / components / views / features / router / i18n / lib`
+ *             应用层：可依赖以上各层。
  *
- * `core/**` 的违规没有豁免通道；`core/` 以外的例外写在 ALLOW 里并注明原因，
+ * 动态 `import()` 与 `import type` 不受限制（前者天然分包，后者运行时擦除）。
+ * `core/` 与 `api/` 的违规没有豁免通道；`core/` 以外的静态引用例外写在 ALLOW 里并注明原因，
  * 新增例外必须在 PR 里说明，避免静默退化。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -28,8 +33,19 @@ const ALLOW = {
   'stores/e2ee.ts': 'E2EE 状态层需要同步信封工具',
 }
 
-/** 应用层顶层目录：内核目录不得静态引用它们（@/ 别名或相对路径都算）。 */
-const APP_LAYER_DIRS = ['stores', 'composables', 'components', 'views', 'features', 'router', 'i18n']
+/** 内层目录的静态依赖白名单（仅限 `web/src` 内的顶层目录）；未列出的层走通用规则。 */
+const LAYER_RULES = [
+  {
+    layer: 'core',
+    allow: ['core', 'types'],
+    reason: '内核只允许静态依赖 core/ 与 types/（传输原语不掺业务、应用层与可选层）',
+  },
+  {
+    layer: 'api',
+    allow: ['api', 'core', 'types'],
+    reason: 'api 层只允许静态依赖 api/、core/ 与 types/；应用能力请改为注入（main.ts）',
+  },
+]
 
 function walk(dir) {
   const out = []
@@ -72,13 +88,26 @@ function staticImports(code) {
   return hits
 }
 
-/** 说明符是否解析到应用层顶层目录（@/stores/x、../i18n 等）；类型/第三方包不算。 */
-function resolvesToAppLayer(relFile, spec) {
+/**
+ * 说明符解析到 `web/src` 下的顶层目录（`@/stores/x` → `stores`、`../i18n` → `i18n`）。
+ * 第三方包或解析到 src 之外（如 `../../../package.json`）返回 null。
+ */
+function resolvedLayer(relFile, spec) {
   let resolved
   if (spec.startsWith('@/')) resolved = spec.slice(2)
   else if (spec.startsWith('.')) resolved = posix.normalize(posix.join(posix.dirname(relFile), spec))
-  else return false
-  return APP_LAYER_DIRS.some(dir => resolved === dir || resolved.startsWith(`${dir}/`))
+  else return null
+  if (resolved === '..' || resolved.startsWith('../')) return null
+  return resolved.split('/')[0]
+}
+
+function topLayer(relFile) {
+  return relFile.split('/')[0]
+}
+
+function ruleFor(relFile) {
+  const layer = topLayer(relFile)
+  return LAYER_RULES.find((r) => r.layer === layer) ?? null
 }
 
 const violations = []
@@ -86,32 +115,32 @@ const usedAllow = new Set()
 
 for (const file of walk(SRC)) {
   const rel = relative(SRC, file).split('\\').join('/')
-  // 测试文件不进产物（vitest 側静态 import 可选层是为了直接验算法），不参与分层校验。
+  // 测试文件不进产物（vitest 侧静态 import 可选层是为了直接验算法），不参与分层校验。
   if (rel.endsWith('.test.ts')) continue
+  const rule = ruleFor(rel)
   for (const imp of staticImports(stripComments(readFileSync(file, 'utf8')))) {
     if (imp.isType) continue // import type / export type 运行时擦除
+    const target = resolvedLayer(rel, imp.spec)
     if (imp.spec.startsWith('@/optional/')) {
-      const target = imp.spec.slice('@/optional/'.length)
       if (rel.startsWith('core/')) {
         violations.push({ rel, stmt: imp.stmt, reason: '内核目录禁止静态引用可选层（无豁免通道）' })
+      } else if (rule) {
+        violations.push({ rel, stmt: imp.stmt, reason: `${rule.layer} 层禁止静态引用可选层` })
       } else if (ALLOW[rel]) {
         usedAllow.add(rel)
       } else {
-        violations.push({ rel, stmt: imp.stmt, reason: '未登记的静态引用' })
+        violations.push({ rel, stmt: imp.stmt, reason: '未登记的静态引用可选层' })
       }
+      continue
     }
-    if (rel.startsWith('core/') && resolvesToAppLayer(rel, imp.spec)) {
-      violations.push({
-        rel,
-        stmt: imp.stmt,
-        reason: `内核目录禁止静态引用应用层（${APP_LAYER_DIRS.join(' / ')}），请改为注入或下沉到上层`,
-      })
+    if (rule && target !== null && !rule.allow.includes(target)) {
+      violations.push({ rel, stmt: imp.stmt, reason: rule.reason })
     }
   }
 }
 
 if (violations.length) {
-  console.error('✗ 内核分层校验发现违规静态引用：')
+  console.error('✗ 分层校验发现违规静态引用：')
   for (const v of violations) {
     console.error(`  ${v.rel} ${v.stmt}`)
     console.error(`    ${v.reason}`)
@@ -128,9 +157,9 @@ if (stale.length) {
   for (const rel of stale) console.warn(`  ${rel}`)
 }
 
-console.log('✓ 内核分层校验通过：web/src/core 未静态依赖 web/src/optional 与应用层')
+console.log('✓ 分层校验通过：core/ 仅依赖 core/types，api/ 仅依赖 api/core/types；未静态引用 optional 与应用层')
 const allowed = Object.keys(ALLOW).filter((rel) => usedAllow.has(rel))
 if (allowed.length) {
-  console.log('  已登记例外（都在 stores/，不属于内核目录）：')
+  console.log('  已登记例外（都在 stores/，不属于 core/ 或 api/）：')
   for (const rel of allowed) console.log(`    ${rel}（${ALLOW[rel]}）`)
 }

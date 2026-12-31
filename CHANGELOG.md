@@ -31,6 +31,11 @@
 - **闸门加严**：`scripts/check-layers.mjs` 新增「`core/` 不得静态引用应用层（stores / composables / i18n / components / views / features / router）」校验，CI 前端 job 自动生效
 - **测试**：上传单测去掉对 i18n / stores / uploadCache 的 mock，新增超时、取消、统一 401 处理等 9 个用例；`npm test` 48 文件 472 用例、type-check、oxlint / eslint、build 全绿，契约指纹未变
 
+**内核瘦身（第一批）：REST 用例清单迁出内核**：`core/network/endpoints/` 整体迁到 `web/src/api/`（`@/api` barrel），内核只保留传输原语（`http` / `ws` / `uuid` / `safeRedirect`）
+- **搬迁**：10 个源文件（`index/types/paths/auth/user/chat/agent/plugin/admin/site`）与单测随迁；文件内 `../http` 改 `@/core/network/http`；`chat.ts` 的 `uploadForm` 暂留 `@/core/network/upload`（下一批随 upload 迁入 `api/upload`）
+- **业务侧零逻辑改动**：38 个 stores / composables / components / views / tests 仅把 `@/core/network/endpoints` 改为 `@/api`；`paths.test.ts` 的 mock 同步指向 `@/core/network/http`
+- **闸门升级**：`scripts/check-layers.mjs` 改为白名单 `LAYER_RULES`——`core/` 只允许依赖 `core/` 与 `types/`，新增 `api/` 只允许依赖 `api/` / `core/` / `types/`（均不得静态引 optional 与应用层）；探针验证三类违规均被拦截
+
 ### 文档
 
 **更新日志精简与历史归档**：`CHANGELOG.md` 只保留 `[未发布]` 完整条目与各已发布版本摘要，完整原文按版本移入 `docs/changelog/`（英文镜像放 `docs/changelog/en/`）

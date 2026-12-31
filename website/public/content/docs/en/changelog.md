@@ -31,6 +31,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 - **Stricter gate**: `scripts/check-layers.mjs` now also rejects static imports of app-layer modules (stores / composables / i18n / components / views / features / router) from `core/`, enforced in the frontend CI job
 - **Tests**: upload unit tests drop the i18n / stores / uploadCache mocks and add 9 cases for timeouts, cancellation and unified 401 handling; `npm test` 48 files / 472 tests, type-check, oxlint / eslint and build all green, contract fingerprints unchanged
 
+**Kernel slimming (phase 1): REST use-case registry moved out of core** — `core/network/endpoints/` moved to `web/src/api/` (`@/api` barrel); the kernel keeps only transport primitives (`http` / `ws` / `uuid` / `safeRedirect`)
+- **Move**: 10 source files (`index/types/paths/auth/user/chat/agent/plugin/admin/site`) moved with their test; internal `../http` imports now use `@/core/network/http`; `chat.ts` keeps `uploadForm` from `@/core/network/upload` for now (moves to `api/upload` in the next phase)
+- **No logic change outside paths**: 38 stores / composables / components / views / tests only switch `@/core/network/endpoints` to `@/api`; the `paths.test.ts` mock now targets `@/core/network/http`
+- **Stricter gate**: `scripts/check-layers.mjs` now uses an allowlist `LAYER_RULES` — `core/` may only depend on `core/` and `types/`, and the new `api/` layer may only depend on `api/` / `core/` / `types/` (neither may statically import optional or app layers); probes for all three violations are rejected
+
 ### Docs
 
 **Changelog slimmed with per-version archives** — `CHANGELOG.md` now keeps the full `[Unreleased]` entries and summaries for released versions; full per-version records moved to `docs/changelog/` (English mirror records in `docs/changelog/en/`)

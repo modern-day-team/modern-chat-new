@@ -10,7 +10,7 @@ import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 
 import { useAppI18n } from '@/composables/useAppI18n'
-import { pluginApi, serverPluginApi, type ServerPluginPage } from '@/core/network/endpoints'
+import { pluginApi, serverPluginApi, type ServerPluginPage } from '@/api'
 import { usePluginHost } from '@/composables/usePluginHost'
 import { startPluginHost } from '@/composables/pluginHostLazy'
 import { useAuthStore } from '@/stores/auth'

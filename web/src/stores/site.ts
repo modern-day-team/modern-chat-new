@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { siteApi, type SiteConfig } from '@/core/network/endpoints'
+import { siteApi, type SiteConfig } from '@/api'
 import { useE2EEStore } from './e2ee'
 
 /**

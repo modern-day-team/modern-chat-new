@@ -1549,3 +1549,27 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - `http.test.ts` 新增并发 401 单飞（只回调 / 只跳转一次、各自仍抛 401）与重新登录后复位；`ws.reconnect.test.ts` 新增阈值回调同步 `disconnect()` 后不再重连；`upload/index.test.ts` 新增进度节流用例。
 - `npm test` 48 文件 476 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`、`node scripts/check-layers.mjs` 全绿；`contracts/` 指纹未变。
+
+### 14.16 前端分层收口：REST 用例清单迁出内核（2026-12-31）
+
+零行为 / 零契约变更，纯目录搬迁与分层护栏升级。
+
+**背景**：`web/src/core` 把"技术基础性"当成"内核"，装进了大量不属于聊天最小闭环的内容（endpoints 1,144 行、upload 823 行、storage 209 行、codec 125 行）。本轮第一批将 REST 用例清单迁到独立接口层 `api/`，内核只保留传输原语。
+
+**1. endpoints → `web/src/api/`**
+
+- 10 个源文件（`index/types/paths/auth/user/chat/agent/plugin/admin/site`）及 `paths.test.ts` 整体 `git mv` 到 `web/src/api/`；文件内 `../http` 改 `@/core/network/http`；`chat.ts` 的 `uploadForm` 暂留 `@/core/network/upload`（下一批随 upload 迁入 `api/upload`）。
+- 业务侧 38 个文件（stores / composables / components / views / tests）只把 `@/core/network/endpoints` 改为 `@/api`，无任何调用改动；`paths.test.ts` 的 `vi.mock('../http')` 同步改为 `@/core/network/http`。
+
+**2. 分层闸门升级（`scripts/check-layers.mjs`）**
+
+- 从黑名单（core 不得引应用层 / optional）改为白名单 `LAYER_RULES`：
+  - `core/` 只允许静态依赖 `core/`、`types/` 与第三方包（`../../../package.json` 这类解析到 src 之外的相对路径放行）；
+  - `api/` 只允许静态依赖 `api/`、`core/`、`types/` 与第三方包；
+  - `optional/` 不得被 core / api 静态引用；其他目录静态引用 optional 仍走 `ALLOW` 登记（当前仅 `stores/e2ee.ts`）。
+- 探针验证：`core/__probe_core.ts` 引 `@/api`、`api/__probe_api.ts` 引 `@/stores/auth` 与 `@/optional/e2ee/message` 均被拦截（exit 1），删除探针后恢复通过。
+
+**验证与回归护栏**
+
+- `web`：`npm test` 48 文件 476 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 387.8 KB，与改动前持平）、`node scripts/check-layers.mjs` 全绿。
+- 同步 `docs/frontend/前端技术方案.md`（目录树 / 分层规则 / 接口清单位置）、`CHANGELOG.md` 与官网中英文镜像。

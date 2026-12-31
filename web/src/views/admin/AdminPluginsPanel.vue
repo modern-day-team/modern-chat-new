@@ -6,7 +6,7 @@ import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { ExtensionIcon } from '@/components/ui/icons'
 import { onMounted, ref } from 'vue'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { adminApi, type AdminPluginRow } from '@/core/network/endpoints'
+import { adminApi, type AdminPluginRow } from '@/api'
 import { confirmDialog } from './confirmDialog'
 
 /**

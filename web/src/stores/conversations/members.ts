@@ -6,7 +6,7 @@
  */
 import { reactive, ref } from 'vue'
 
-import { convApi } from '@/core/network/endpoints'
+import { convApi } from '@/api'
 import type { ConversationMember } from '@/types/proto'
 
 export function createMembers() {

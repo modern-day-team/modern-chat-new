@@ -1,4 +1,4 @@
-import { http } from '../http'
+import { http } from '@/core/network/http'
 import { pathOf } from './paths'
 import type { AuthPayload, LoginResult, TwofaEnableResult, TwofaStatus, User, UserSession } from '@/types/proto'
 

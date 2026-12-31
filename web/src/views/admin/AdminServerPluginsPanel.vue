@@ -6,7 +6,7 @@ import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { ServerIcon } from '@/components/ui/icons'
 import { onMounted, ref } from 'vue'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { adminApi, type ServerPluginRow } from '@/core/network/endpoints'
+import { adminApi, type ServerPluginRow } from '@/api'
 
 /**
  * 服务端插件面板：管理员粘贴 JSON manifest（可选附带 .wasm）安装，为全站提供

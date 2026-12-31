@@ -7,7 +7,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { copyText } from '@/composables/clipboard'
 import { formatMonthDayHm } from '@/composables/format'
-import { adminApi, type InviteCode } from '@/core/network/endpoints'
+import { adminApi, type InviteCode } from '@/api'
 
 /**
  * 注册邀请码面板：批量生成 / 停用启用 / 复制 / 过期与用尽状态。

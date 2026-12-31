@@ -49,7 +49,7 @@ import {
   type AdminUserDetail,
   type AdminUserRow,
   type VersionInfo,
-} from '@/core/network/endpoints'
+} from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()

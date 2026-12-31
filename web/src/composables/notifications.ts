@@ -1,4 +1,4 @@
-import { pushApi } from '@/core/network/endpoints'
+import { pushApi } from '@/api'
 
 /** 桌面通知：开关存本地，权限由浏览器控制 */
 const KEY = 'mc_notify_enabled'

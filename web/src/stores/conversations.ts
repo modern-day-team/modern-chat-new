@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 
-import { convApi, agentApi, type MessagesPage } from '@/core/network/endpoints'
+import { convApi, agentApi, type MessagesPage } from '@/api'
 import { uuid } from '@/core/network/uuid'
 import type {
   AgentApprovalState,

@@ -7,7 +7,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import { MessagePlugin } from '@/components/ui/feedback'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { http } from '@/core/network/http'
-import { serverPluginApi, type ServerPluginPage } from '@/core/network/endpoints'
+import { serverPluginApi, type ServerPluginPage } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import type { UIDescNode } from '@/types/proto'
 
