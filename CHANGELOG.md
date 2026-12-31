@@ -46,6 +46,11 @@
 - **字节工具**：`bytes.ts` 迁入 `optional/e2ee/`（E2EE 是唯一消费方）；`optional/e2ee/{conversation,identity,message,crypto.test}.ts` 改 `./bytes`，`stores/e2ee.ts` 与测试改 `@/optional/e2ee/bytes`（沿用既有 `ALLOW` 豁免）
 - **验证**：`npm test` 48 文件 476 用例、type-check、oxlint / eslint、build（gzip 387.8 KB）、contracts、`check-layers` 全绿
 
+**内核瘦身（第四批）：http 传输层去业务化**：UA 解析、设备 ID 与版本号从 `core/network/http.ts` 抽到 `lib/clientIdentity.ts`，由 `main.ts` 通过 `configureHttpDeps()` 注入请求头
+- **抽离**：`detectClientType` / `getDeviceId` / `CLIENT_IDENTITY` / `clientRequestHeaders` 移到 `web/src/lib/clientIdentity.ts`（`appVersion` 从 `package.json` 读）；`http.ts` 不再读 `navigator`、`localStorage` 与 `package.json`，只保留传输逻辑
+- **注入**：`configureHttpDeps({ clientHeaders })` 写入拷贝后的请求头，`request()` 与 `rawFetch()` 共用；未注入（如单测）不带 `X-Client-*` 头；`main.ts` 在 `app.use(pinia)` 之前装配；`stores/ws.ts` 的 `CLIENT_IDENTITY` 改从 `@/lib/clientIdentity` 导入
+- **测试**：新增 `lib/clientIdentity.test.ts`（7 个用例：UA 解析、设备 ID 持久化与降级、请求头生成）；`http.test.ts` 新增 3 个注入用例（未注入不带头、`request()` / `rawFetch()` 共用、赋值时拷贝）；`api/upload/index.test.ts` 的签发用例显式注入请求头后再断言；`npm test` 49 文件 486 用例、type-check、oxlint / eslint、build（gzip 388.6 KB）、contracts、`check-layers` 全绿
+
 ### 文档
 
 **更新日志精简与历史归档**：`CHANGELOG.md` 只保留 `[未发布]` 完整条目与各已发布版本摘要，完整原文按版本移入 `docs/changelog/`（英文镜像放 `docs/changelog/en/`）

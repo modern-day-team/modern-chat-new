@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, getToken, onUnauthorized, setToken } from '@/core/network/http'
+import { ApiError, configureHttpDeps, getToken, onUnauthorized, setToken } from '@/core/network/http'
 
 import {
   confirmUpload,
@@ -93,6 +93,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  configureHttpDeps({ clientHeaders: {} })
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -348,7 +349,16 @@ describe('上传进度节流', () => {
 })
 
 describe('presign / confirm 走统一 HTTP 出口', () => {
-  it('签发请求携带设备头与调用方取消信号', async () => {
+  it('签发请求携带注入的设备头与调用方取消信号', async () => {
+    // 客户端标识请求头由应用层注入（main.ts 调用 configureHttpDeps），内核不再静态生成
+    configureHttpDeps({
+      clientHeaders: {
+        'X-Client-Platform': 'web',
+        'X-Client-Type': 'Chrome | Windows',
+        'X-Client-Version': '0.19.0',
+        'X-Client-Device-ID': 'test-device',
+      },
+    })
     const fetchMock = vi.fn(
       async (_url: string, _init?: RequestInit) =>
         new Response(JSON.stringify({ supported: false }), { status: 200 }),
@@ -360,6 +370,7 @@ describe('presign / confirm 走统一 HTTP 出口', () => {
     expect(url).toBe('/api/upload/presign')
     const headers = init?.headers as Record<string, string>
     expect(headers['X-Client-Platform']).toBe('web')
+    expect(headers['X-Client-Device-ID']).toBe('test-device')
     expect(init?.signal).toBeInstanceOf(AbortSignal)
   })
 

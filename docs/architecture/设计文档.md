@@ -1616,3 +1616,27 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - `web`：`npm test` 48 文件 476 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 387.8 KB，与改动前持平）、`node scripts/check-layers.mjs` 全绿。
 - 同步 `docs/frontend/前端技术方案.md`（目录树 / 分层表 / 缓存与单测路径）、`CHANGELOG.md` 与官网中英文镜像。
+
+### 14.19 前端分层收口：http 传输层去业务化（2026-12-31）
+
+零行为变更，`core/network/http.ts` 只做传输。
+
+**背景**：`http.ts` 顶部混着三类客户端环境逻辑——UA 解析（`detectClientType`）、`localStorage` 设备 ID（`getDeviceId`）、从 `package.json` 读版本号；它们与「发请求 / 鉴权 / 超时 / 错误归一」无关，也让内核直接依赖浏览器环境与打包配置。沿用上传层 `deps.ts` 的注入模式，把它们交给应用层。
+
+**1. 新文件 `web/src/lib/clientIdentity.ts`**
+
+- 迁移 `detectClientType(ua?)`、`getDeviceId()`（`mc_device_id` 读写 + 隐私模式降级空串）、`CLIENT_IDENTITY`（`platform: 'web'` / `clientType` / `appVersion`）与 `clientRequestHeaders(identity?)`（组装四个 `X-Client-*` 请求头）。
+- `detectClientType` 支持显式传入 UA 字符串，便于单测；默认读 `navigator.userAgent`。
+
+**2. `http.ts` 注入请求头**
+
+- 删除 UA 解析 / 设备 ID / 版本号 import；新增 `configureHttpDeps({ clientHeaders })`，内部做浅拷贝后存入模块变量，`request()` 与 `rawFetch()` 统一展开 `...clientHeaders`。未注入时为空对象（单测 / 旧调用方不带这些头）。`keepalivePost` 保持原状（只带 Bearer）。
+- `main.ts` 在 `app.use(pinia)` 之前调用 `configureHttpDeps({ clientHeaders: clientRequestHeaders() })`，保证路由守卫触发的首批请求已带上标识头。
+- `stores/ws.ts` 的 `CLIENT_IDENTITY` 改为从 `@/lib/clientIdentity` 导入；WS 握手 query 参数不变。
+
+**验证与回归护栏**
+
+- 新增 `lib/clientIdentity.test.ts`（7 个用例）：`detectClientType` 主流浏览器 × 系统、空 UA / 未知浏览器；`getDeviceId` 持久化复用与 `localStorage` 异常降级；`CLIENT_IDENTITY` 版本来自 `package.json`、请求头四项字段、可覆盖 identity。
+- `http.test.ts` 新增 3 个注入用例（未注入不带 `X-Client-*`、`request()` 与 `rawFetch()` 共用注入头、注入时拷贝隔离）；`api/upload/index.test.ts` 的「签发请求携带设备头」用例改为显式注入后断言。
+- `web`：`npm test` 49 文件 486 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 388.6 KB）、`node scripts/check-layers.mjs` 全绿；`check-layers` 规则无需改动（`lib/` 本就不在内核白名单）。
+- 同步 `docs/frontend/前端技术方案.md`、`CHANGELOG.md` 与官网中英文镜像。

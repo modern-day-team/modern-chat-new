@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 
-import { ApiError, getToken, http, onUnauthorized, rawFetch, setToken } from './http'
+import { ApiError, configureHttpDeps, getToken, http, onUnauthorized, rawFetch, setToken } from './http'
 
 // REST 客户端 http：统一前缀 /api、Bearer 鉴权、错误归一、401 处理、超时。
 // 覆盖：ApiError、getToken/setToken、URL 构建、成功/失败归一、网络异常、超时、401 清理、skipAuth。
@@ -32,6 +32,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  configureHttpDeps({ clientHeaders: {} })
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -342,5 +343,53 @@ describe('401 并发单飞', () => {
     await expect(http.get('/me')).rejects.toMatchObject({ status: 401 })
     expect(unauthorized).toHaveBeenCalledTimes(1)
     expect(getToken()).toBe('')
+  })
+})
+
+// ---- 客户端标识注入 ----
+
+describe('客户端标识注入', () => {
+  it('未注入时不携带 X-Client-* 头', async () => {
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/me')
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    const headers = init?.headers as Record<string, string>
+    expect(headers['X-Client-Platform']).toBeUndefined()
+    expect(headers['X-Client-Device-ID']).toBeUndefined()
+  })
+
+  it('configureHttpDeps 注入的请求头同时用于 request() 与 rawFetch()', async () => {
+    configureHttpDeps({
+      clientHeaders: {
+        'X-Client-Platform': 'web',
+        'X-Client-Type': 'Chrome | Windows',
+        'X-Client-Version': '0.19.0',
+        'X-Client-Device-ID': 'dev-1',
+      },
+    })
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/me')
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    const headers = init?.headers as Record<string, string>
+    expect(headers['X-Client-Type']).toBe('Chrome | Windows')
+    expect(headers['X-Client-Device-ID']).toBe('dev-1')
+
+    const rawMock = mockFetch(() => new Response('ok', { status: 200 }))
+    await rawFetch('/api/site')
+    const [, rawInit] = rawMock.mock.calls[0] ?? []
+    const rawHeaders = rawInit?.headers as Record<string, string>
+    expect(rawHeaders['X-Client-Version']).toBe('0.19.0')
+    expect(rawHeaders['X-Client-Device-ID']).toBe('dev-1')
+  })
+
+  it('注入时拷贝，外部修改原对象不影响已注入的请求头', async () => {
+    const source: Record<string, string> = { 'X-Client-Type': 'Firefox | Linux' }
+    configureHttpDeps({ clientHeaders: source })
+    source['X-Client-Type'] = 'changed'
+    const fetchMock = mockFetch(() => new Response('{}', { status: 200 }))
+    await http.get('/me')
+    const [, init] = fetchMock.mock.calls[0] ?? []
+    const headers = init?.headers as Record<string, string>
+    expect(headers['X-Client-Type']).toBe('Firefox | Linux')
   })
 })
