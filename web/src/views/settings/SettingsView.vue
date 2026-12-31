@@ -95,6 +95,7 @@ const settingsSections = [
   'twofa',
   'cache',
   'extensions',
+  'call-quota',
   'about',
   'danger',
 ] as const

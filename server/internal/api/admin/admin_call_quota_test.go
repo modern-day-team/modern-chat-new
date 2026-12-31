@@ -11,8 +11,9 @@ import (
 )
 
 type fakeCallQuotaStore struct {
-	used     uint32
-	limit    int
+	used      uint32
+	videoUsed uint32
+	limit     int
 	getErr   error
 	setErr   error
 	resetErr error
@@ -25,6 +26,13 @@ func (f *fakeCallQuotaStore) Limit(userID uint64, period string) (uint32, int, e
 		return 0, 0, f.getErr
 	}
 	return f.used, f.limit, nil
+}
+
+func (f *fakeCallQuotaStore) GetUsage(userID uint64, period string) (uint32, uint32, error) {
+	if f.getErr != nil {
+		return 0, 0, f.getErr
+	}
+	return f.used, f.videoUsed, nil
 }
 
 func (f *fakeCallQuotaStore) SetLimit(userID uint64, period string, limitMinutes int) error {
