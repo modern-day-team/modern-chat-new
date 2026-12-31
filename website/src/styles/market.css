@@ -6,9 +6,11 @@
 }
 
 .mkt__head {
+  /* mc-page-head 默认是三段式 flex（左中右），会把标题挤到中间；与其他页头一致改为纵向堆叠 */
+  display: block;
   /* 标题 + 说明限在 form 档（640），行长舒服 */
   max-width: var(--mc-container-form);
-  margin-bottom: var(--sp-8);
+  margin: 0 0 var(--sp-8);
 }
 
 .mkt__head h1 {

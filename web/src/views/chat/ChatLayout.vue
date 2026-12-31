@@ -937,8 +937,12 @@ onUnmounted(() => {
   }
 }
 
-/* 手机（<md）：第二栏与消息区互斥显示；图标栏保留 */
+/* 手机（<md）：第二栏与消息区互斥显示；进入会话后图标栏也收起，
+   把 56px 宽度让给消息气泡与输入框（返回列表靠消息头的返回键）。 */
 @media (max-width: 767px) {
+  .mc-layout.has-conv :deep(.app-rail) {
+    display: none;
+  }
   /* 详情抽屉按视口收窄：280px 在 360px 屏上会顶满，留一点主区可见（点空白可关闭） */
   .mc-layout > .mc-pane--right.is-drawer {
     width: min(88vw, 320px);

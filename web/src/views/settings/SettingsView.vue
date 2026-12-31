@@ -102,10 +102,31 @@ const settingsSections = [
 type SettingsSectionId = (typeof settingsSections)[number]
 const activeSection = ref<SettingsSectionId>('appearance')
 let scrollFrame = 0
+/** 点击锚点后的临时锁定：底部几个区块无法滚到顶部阈值，不加锁会被“触底选最后一节”抢走高亮 */
+let pinnedSection: SettingsSectionId | null = null
+
+function releasePinnedSection() {
+  pinnedSection = null
+}
+
+function onScrollKeydown(e: KeyboardEvent) {
+  if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(e.key)) {
+    releasePinnedSection()
+  }
+}
 
 /** 顶部阈值以下最后一个区块即当前区块；比 IntersectionObserver 更稳定。 */
 function syncActiveSection() {
-  // 最后一节在页面底部可能无法滚到顶部阈值，触底时直接选中它
+  if (pinnedSection) {
+    const el = document.getElementById(pinnedSection)
+    const rect = el?.getBoundingClientRect()
+    // 锁定区块离开视口（用户手动滚远了）则释放锁定，回到普通滚动监听
+    if (el && rect && rect.bottom > 56 && rect.top < window.innerHeight - 24) {
+      activeSection.value = pinnedSection
+      return
+    }
+    pinnedSection = null
+  }
   if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 8) {
     activeSection.value = settingsSections.at(-1) ?? settingsSections[0]
     return
@@ -129,10 +150,15 @@ function onSettingsScroll() {
 
 function observeSections() {
   window.addEventListener('scroll', onSettingsScroll, { passive: true })
+  // 用户主动滚动时释放锚点锁定，否则点过一次底部的锚点后高亮会赖着不跟着滚
+  window.addEventListener('wheel', releasePinnedSection, { passive: true })
+  window.addEventListener('touchstart', releasePinnedSection, { passive: true })
+  window.addEventListener('keydown', onScrollKeydown)
   syncActiveSection()
 }
 
 function goToSection(id: SettingsSectionId) {
+  pinnedSection = id
   activeSection.value = id
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
   document.getElementById(id)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
@@ -166,7 +192,7 @@ const navGroups = computed<Array<{ title: string; items: SettingsNavItem[] }>>((
     ],
   },
   {
-    title: t('settings.navAbout'),
+    title: t('settings.navOther'),
     items: [{ id: 'about', label: t('settings.navAbout') }],
   },
 ])
@@ -464,6 +490,9 @@ function stopTwofaCd() {
 onBeforeUnmount(() => {
   stopTwofaCd()
   window.removeEventListener('scroll', onSettingsScroll)
+  window.removeEventListener('wheel', releasePinnedSection)
+  window.removeEventListener('touchstart', releasePinnedSection)
+  window.removeEventListener('keydown', onScrollKeydown)
   if (scrollFrame) window.cancelAnimationFrame(scrollFrame)
 })
 
@@ -1298,7 +1327,9 @@ function goBack() {
             }}
           </UiButton>
         </div>
-        <p v-else-if="!sessionsLoading" class="settings-card__hint">{{ t('settings.sessionsEmpty') }}</p>
+        <p v-if="!sessions.length && !sessionsLoading" class="settings-card__hint">
+          {{ t('settings.sessionsEmpty') }}
+        </p>
       </section>
 
       <!-- 两步验证（默认关闭，可开可关） -->
@@ -1475,7 +1506,7 @@ function goBack() {
           :description="t('settings.uploadCacheClearHint')"
         >
           <UiButton variant="outline" size="small" :loading="cacheBusy" @click="confirmClearUploadCache">
-            {{ t('settings.cacheClear') }}
+            {{ t('settings.uploadCacheClearBtn') }}
           </UiButton>
         </SettingsRow>
         <SettingsRow
@@ -1737,7 +1768,7 @@ function goBack() {
 }
 
 .settings-section {
-  scroll-margin-top: 72px;
+  scroll-margin-top: 60px;
 }
 
 .settings-card {

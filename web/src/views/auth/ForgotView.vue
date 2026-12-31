@@ -397,8 +397,9 @@ onMounted(() => {
 }
 
 .auth-steps__item.is-active .auth-steps__num {
-  /* 品牌实底上的白 22% 档：反白数字徽章的底 */
-  background: var(--td-brand-color-light);
+  /* 反白数字徽章的底：用品牌实底再亮/暗一档，确保白字可见
+     （初版误用 brand-color-light：亮色主题下是近白底，数字直接看不见） */
+  background: var(--td-brand-color-hover);
   color: var(--td-text-color-anti);
 }
 
