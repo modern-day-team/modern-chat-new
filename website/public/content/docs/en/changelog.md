@@ -30,6 +30,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Fixed voice calls failing to connect after enabling forced relay** — the site owner had entered a bare hostname (`xmh`) as the voice gateway URL, so voicegw TURN credential issuance failed every time; `/api/call/config` then only returned STUN while forced relay requires `iceTransportPolicy=relay`, leaving the browser with no relay candidates and the call never connecting
+- **Precondition for forced relay**: `/api/call/config` now decides via `resolveForceRelay` and no longer returns `forceRelay=true` when no TURN credential was issued (falls back to direct/P2P), returning `forceRelayUnavailable: true` so the front end can notify the user instead of silently failing
+- **Validate the gateway URL on save**: `callVoiceGwUrl` must be an absolute `http://` or `https://` URL with a hostname; bare hostnames or typos are rejected with a format hint
+- **Front-end notice**: direct and group calls now show "Forced relay is on but the TURN server is not configured properly; this call fell back to direct/P2P" when `forceRelayUnavailable` is returned
+
 **Fix broken brand icon on login, empty chat and website nav** — `<img>` pointing directly at `favicon.ico` fails to decode ICO in Chromium (`naturalWidth=0`), so the login card, forgot-password, SSO callback, empty chat state and website nav/footer showed the browser broken-image placeholder
 - Switched all brand marks to `icon-192.png` (displayed at 32/22px, scaled by the browser): `ChatLayout.vue`, `AuthView.vue`, `ForgotView.vue` and `SsoCallbackView.vue` now use `${BASE_URL}icon-192.png`
 - Added `website/public/icon-192.png` and updated `SiteNav.vue` / `SiteFooter.vue` to use `/icon-192.png`

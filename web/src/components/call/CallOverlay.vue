@@ -155,7 +155,11 @@ async function loadIceConfig() {
   try {
     // 必须走统一 REST 客户端（带 Bearer）：/api/call/config 在鉴权组，
     // 裸 fetch 不带 Authorization 会恒 401，STUN/TURN 从未下发（跨 NAT 打不通）
-    const data = await http.get<{ iceServers?: IceServer[]; forceRelay?: boolean }>('/call/config')
+    const data = await http.get<{
+      iceServers?: IceServer[]
+      forceRelay?: boolean
+      forceRelayUnavailable?: boolean
+    }>('/call/config')
     iceServers.value = data.iceServers ?? []
     // 多台 STUN 时先测速，只保留最快的一台；仅一台则跳过测速。
     const stunUrls = (data.iceServers ?? []).flatMap((s) => toUrls(s.urls)).filter((u) => u.startsWith("stun:"))
@@ -166,7 +170,10 @@ async function loadIceConfig() {
         return { ...s, urls: [...urls, ...fastest] }
       })
     }
+    // 后端只在 TURN 凭据可用时才接受 forceRelay；被降级说明站长开了强制中继但
+    // TURN 配不通，此时若仍按 relay 建连会永远拿不到 candidate。
     forceRelay.value = data.forceRelay === true
+    if (data.forceRelayUnavailable) emit('error', t('call.relayUnavailable'))
   } catch {
     // 失败时退回空配置：只有 host candidates，同网可用；跨网需部署 TURN，不阻断通话
   }

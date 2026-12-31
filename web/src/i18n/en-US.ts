@@ -440,6 +440,7 @@ export default {
     groupWaiting: 'Waiting for others to join…',
     groupRelay: 'Some members cannot connect directly — switched to server relay',
     groupRelayAll: 'All members are on server relay',
+    relayUnavailable: 'Forced relay is on but the TURN server is not configured properly; this call fell back to direct/P2P',
   },
   join: {
     title: 'Join group',
