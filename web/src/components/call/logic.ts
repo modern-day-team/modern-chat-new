@@ -151,3 +151,42 @@ export function classifyMediaError(err: unknown): MediaErrorKey {
   }
   return 'mediaErrUnknown'
 }
+
+// ===== 通话路线（内网直连 / P2P / 服务器中转） =====
+
+/**
+ * 通话当前使用的连接路线。
+ * - lan：双方在同一内网（host candidate 直连）
+ * - p2p：经 NAT 穿透后的公网直连（srflx / prflx）
+ * - relay：走 TURN 服务器中转（relay candidate）
+ */
+export type CallRoute = 'lan' | 'p2p' | 'relay'
+
+/**
+ * 由一对本地/远端 candidate 的类型推导路线。
+ *
+ * WebRTC 选中的 candidate pair 里，本地与远端各自的 candidateType 为
+ * host / srflx / prflx / relay 之一。两端都是 host 才是内网直连；任一端是 relay
+ * 说明数据要经 TURN 中转；其余（srflx / prflx）是 P2P 直连。
+ *
+ * 参数为 null/undefined（还没拿到 stats 或候选对尚未选出）时返回 null，调用方不显示。
+ */
+export function classifyRoute(
+  localType: string | null | undefined,
+  remoteType: string | null | undefined,
+): CallRoute | null {
+  const l = (localType ?? '').toLowerCase()
+  const r = (remoteType ?? '').toLowerCase()
+  if (!l || !r) return null
+  if (l === 'relay' || r === 'relay') return 'relay'
+  if (l === 'host' && r === 'host') return 'lan'
+  return 'p2p'
+}
+
+/** 路线对应的 i18n key（call.routeLan / routeP2p / routeRelay）。 */
+export function routeLabelKey(route: CallRoute | null): string | null {
+  if (!route) return null
+  if (route === 'lan') return 'call.routeLan'
+  if (route === 'relay') return 'call.routeRelay'
+  return 'call.routeP2p'
+}

@@ -16,8 +16,9 @@ import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
-  classifyMediaError, endedPresentation, formatDuration, normalizeMediaType, safeParseJson,
-  shouldHandleFrame, type CallState, type IceServer, type MediaType,
+  classifyMediaError, classifyRoute, endedPresentation, formatDuration, normalizeMediaType,
+  routeLabelKey, safeParseJson, shouldHandleFrame,
+  type CallRoute, type CallState, type IceServer, type MediaType,
 } from './logic'
 
 const props = defineProps<{
@@ -47,6 +48,9 @@ const camOn = ref(true)
 const elapsed = ref(0)
 const iceServers = ref<IceServer[]>([])
 const forceRelay = ref(false)
+// 当前连接路线（内网直连 / P2P / 服务器中转）：由 pc.getStats() 的 selected candidate pair 推导
+const route = ref<CallRoute | null>(null)
+let routeTimer: ReturnType<typeof setInterval> | null = null
 const quotaRemaining = ref<number | null>(null)
 const quotaWarned30 = ref(false)
 const quotaWarned10 = ref(false)
@@ -235,6 +239,7 @@ function createPC(): boolean {
         checkCallQuota()
       }, 1000)
       void loadCallQuota()
+      startRoutePolling()
     } else if (st === 'connected') {
       // 通话中从 disconnected 恢复：撤销宽限
       if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
@@ -251,6 +256,60 @@ async function loadCallQuota() {
     quotaRemaining.value = null
   }
 }
+
+/**
+ * 从 RTCPeerConnection 的统计里读出当前选中的候选对，推导连接路线。
+ *
+ * 选中的候选对由 selectedCandidatePairId（现代浏览器）或 candidatePair 的
+ * state === 'succeeded' 给出；两端 candidate 的 candidateType 决定路线。
+ */
+async function refreshRoute() {
+  if (!pc) return
+  try {
+    const stats = await pc.getStats()
+    let pairId: string | null = null
+    const pairs: Record<string, { localId?: string; remoteId?: string; state?: string; nominated?: boolean }> = {}
+    const candidates: Record<string, { candidateType?: string }> = {}
+    stats.forEach((report: { id: string; type: string; [k: string]: unknown }) => {
+      if (report.type === 'transport') {
+        const sel = report.selectedCandidatePairId
+        if (typeof sel === 'string' && sel) pairId = sel
+      } else if (report.type === 'candidate-pair') {
+        pairs[report.id] = report as never
+        if (report.nominated === true || report.state === 'succeeded') {
+          if (!pairId) pairId = report.id
+        }
+      } else if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+        candidates[report.id] = report as never
+      }
+    })
+    if (!pairId) {
+      route.value = null
+      return
+    }
+    const pair = pairs[pairId]
+    const local = pair?.localId ? candidates[pair.localId] : undefined
+    const remote = pair?.remoteId ? candidates[pair.remoteId] : undefined
+    route.value = classifyRoute(local?.candidateType, remote?.candidateType)
+  } catch {
+    route.value = null
+  }
+}
+
+function startRoutePolling() {
+  stopRoutePolling()
+  void refreshRoute()
+  routeTimer = setInterval(() => { void refreshRoute() }, 3000)
+}
+
+function stopRoutePolling() {
+  if (routeTimer) { clearInterval(routeTimer); routeTimer = null }
+}
+
+const routeText = computed(() => {
+  const key = routeLabelKey(route.value)
+  return key ? t(key as 'call.routeLan') : ''
+})
 
 function checkCallQuota() {
   const remaining = quotaRemaining.value
@@ -314,6 +373,8 @@ function cleanup() {
   if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
   if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
+  stopRoutePolling()
+  route.value = null
   localStream.value?.getTracks().forEach((track) => track.stop())
   localStream.value = null
   if (localVideo.value) localVideo.value.srcObject = null
@@ -565,6 +626,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <audio v-if="mediaType === 'audio'" ref="remoteAudio" autoplay />
       <div class="call-float__bar">
         <span class="call-float__status">{{ statusText }}</span>
+        <span v-if="routeText" class="call-float__route" :title="t('call.routeTitle')">{{ routeText }}</span>
         <span v-if="quotaCountdown" class="call-float__countdown" :title="t('call.quotaRemaining')">
           {{ quotaCountdown }}
         </span>
@@ -659,6 +721,22 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
 }
 .call-float__bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .call-float__status { flex: 1; font-size: var(--mc-fs-sm); color: var(--td-text-color-secondary); font-variant-numeric: tabular-nums; }
+/* 连接路线标签（内网直连 / P2P / 服务器中转）：小圆角胶囊，颜色与状态文字区分开 */
+.call-float__route {
+  padding: 1px 8px;
+  border-radius: var(--mc-radius-pill);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
+  white-space: nowrap;
+}
+.call-float__countdown {
+  font-size: var(--mc-fs-sm);
+  color: var(--td-warning-color);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .call-toast {
   position: fixed;
   left: 50%;

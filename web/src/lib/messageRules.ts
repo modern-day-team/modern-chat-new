@@ -83,3 +83,63 @@ export function recallNoticeDeadline(m: Message): number {
   const at = new Date(m.recalledAt).getTime()
   return Number.isFinite(at) ? at + RECALL_NOTICE_TTL : 0
 }
+
+// ===== 通话记录消息（msgType=call） =====
+
+/** 通话记录消息的内容快照（服务端写入，见 server/internal/ws/call_record.go）。 */
+export interface CallRecord {
+  /** 对方用户 id（相对发起方） */
+  peerId: number
+  /** 通话媒体类型 */
+  mediaType: 'audio' | 'video'
+  /** 通话时长（秒） */
+  seconds: number
+  /** 发起方用户 id（据此判断记录归属哪一侧） */
+  callerId: number
+}
+
+/**
+ * 解析通话记录消息的 content。
+ * 服务端写入的是 JSON；解析失败（历史数据 / 篡改）返回 null，由调用方回退到通用渲染。
+ */
+export function parseCallRecord(content: string | undefined | null): CallRecord | null {
+  if (!content) return null
+  let raw: unknown
+  try {
+    raw = JSON.parse(content)
+  } catch {
+    return null
+  }
+  if (!raw || typeof raw !== 'object') return null
+  const v = raw as Record<string, unknown>
+  const peerId = Number(v.peerId)
+  const seconds = Number(v.seconds)
+  const callerId = Number(v.callerId)
+  if (!Number.isFinite(peerId) || peerId <= 0) return null
+  if (!Number.isFinite(seconds) || seconds < 0) return null
+  if (!Number.isFinite(callerId) || callerId <= 0) return null
+  return {
+    peerId,
+    mediaType: v.mediaType === 'video' ? 'video' : 'audio',
+    seconds: Math.floor(seconds),
+    callerId,
+  }
+}
+
+/** 通话时长展示：mm:ss（超过 1 小时用 h:mm:ss）。 */
+export function formatCallDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
+}
+
+/**
+ * 通话记录是否属于自己发起的：只有发起方一侧才展示可点击「再次通话」的卡片流，
+ * 接收方一侧同样能看到记录，但不重复提供入口（避免双方都点）。
+ */
+export function isOutgoingCallRecord(rec: CallRecord, selfId: number | undefined): boolean {
+  return !!selfId && rec.callerId === selfId
+}

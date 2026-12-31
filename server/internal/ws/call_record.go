@@ -1,0 +1,123 @@
+package ws
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+)
+
+// 通话记录消息（msgType=call）：通话结束后由服务端写入双方所在的会话，
+// 让「打了多久、跟谁打的」在聊天记录里可见，并可点击再次发起通话。
+//
+// 消息 content 是 JSON 快照（与 chatcard 同思路），字段：
+//
+//	{"peerId":7,"mediaType":"audio","seconds":93,"callerId":3}
+//
+// callerId 是发起方 uid：前端据此判断这条记录是「我打给对方的」还是「对方打给我的」，
+// 从而把记录显示在正确的一侧（发起方一侧）。
+//
+// 为什么不落库成独立表：通话记录只用于展示与再次发起，挂在会话消息流里最自然，
+// 也让「最近消息预览」与消息列表共用同一套逻辑。
+
+// callRecordContent 通话记录消息的 JSON 内容。
+type callRecordContent struct {
+	// PeerID 对方用户 id（相对发起方）。
+	PeerID uint `json:"peerId"`
+	// MediaType audio / video。
+	MediaType string `json:"mediaType"`
+	// Seconds 通话时长（秒）。
+	Seconds int `json:"seconds"`
+	// CallerID 发起方用户 id。
+	CallerID uint `json:"callerId"`
+}
+
+// callRecordMessageType 是通话记录消息的 msgType。
+const callRecordMessageType = "call"
+
+// callRecordPayload 把通话信息序列化成通话记录消息的 content JSON。
+// 抽成独立函数便于单测（writeCallRecord 依赖数据库与 Hub 状态）。
+func callRecordPayload(info callInfo, seconds int) (string, error) {
+	payload, err := json.Marshal(callRecordContent{
+		PeerID:    info.toUID,
+		MediaType: info.mediaType,
+		Seconds:   seconds,
+		CallerID:  info.fromUID,
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(payload), nil
+}
+
+// shouldSkipCallRecord 是否跳过写通话记录：未接听（acceptedAt 为零）或时长不足 1 秒。
+// 与 recordCallUsage 同一口径，避免留下「0 秒通话」的空记录。
+func shouldSkipCallRecord(info callInfo, seconds int) bool {
+	return info.acceptedAt.IsZero() || seconds < 1
+}
+
+// writeCallRecord 在会话里写一条通话记录消息并广播给会话成员。
+//
+// 只在「真正通话过」时写：未接听（acceptedAt 为零）不写，避免留下空记录。
+// 失败只记日志：通话已经结束，记录写不进去不能反过来影响通话收尾。
+func (h *Hub) writeCallRecord(info callInfo, seconds int) {
+	if h.deps == nil || h.deps.Messages == nil || h.deps.Convs == nil {
+		return
+	}
+	if shouldSkipCallRecord(info, seconds) {
+		return
+	}
+	convID := info.convID
+	if convID == 0 {
+		// 发起时没带会话 id：按两人找到（或建）单聊会话再写记录。
+		conv, _, err := h.deps.Convs.EnsureSingle(info.fromUID, info.toUID)
+		if err != nil || conv == nil {
+			slog.Warn("call record: resolve conversation failed", "err", errText(err))
+			return
+		}
+		convID = conv.ID
+	}
+	// 通话记录写在单聊会话里；若发起时带的是别的会话（理论上不会），以会话成员为准。
+	members, err := h.MemberUserIDsCached(convID)
+	if err != nil || len(members) == 0 {
+		slog.Warn("call record: resolve members failed", "conv", convID, "err", errText(err))
+		return
+	}
+	payload, err := callRecordPayload(info, seconds)
+	if err != nil {
+		slog.Warn("call record: marshal failed", "err", err.Error())
+		return
+	}
+	msg := &model.Message{
+		ConversationID: convID,
+		// SenderID 用发起方：记录归属在发起方一侧，与「谁发起谁留痕」一致。
+		SenderID:    info.fromUID,
+		ClientMsgID: fmt.Sprintf("call-%s", info.callID),
+		MsgType:     callRecordMessageType,
+		Content:     payload,
+		CreatedAt:   time.Now(),
+	}
+	var outbox *model.MessageOutbox
+	if h.OutboxEnabled() {
+		outbox = model.NewMessageOutbox(members, msg.SenderID, msg.ClientMsgID, "")
+	}
+	if err := h.deps.Messages.CreateWithInbox(msg, members, outbox); err != nil {
+		slog.Warn("call record: create failed", "err", err.Error(), "conv", convID)
+		return
+	}
+	if outbox == nil {
+		h.DispatchNow(msg, members, msg.ClientMsgID, "")
+	} else {
+		h.NotifyOutbox()
+	}
+}
+
+// errText 把 error 转成可记录文本，nil 时返回空串。
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}

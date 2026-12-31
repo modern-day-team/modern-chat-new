@@ -8,17 +8,17 @@ import (
 // 忙线判定：同一用户不能在两路通话里；挂断后释放。
 func TestCallManagerBusyAndRelease(t *testing.T) {
 	m := newCallManager()
-	if !m.add("c1", 1, 2, "sid-a", nil) {
+	if !m.add("c1", 1, 2, "sid-a", nil, 1, "audio") {
 		t.Fatal("first call should be registered")
 	}
-	if m.add("c2", 1, 3, "sid-b", nil) {
+	if m.add("c2", 1, 3, "sid-b", nil, 1, "audio") {
 		t.Fatal("caller already busy should be rejected")
 	}
-	if m.add("c3", 2, 3, "sid-c", nil) {
+	if m.add("c3", 2, 3, "sid-c", nil, 1, "audio") {
 		t.Fatal("callee already busy should be rejected")
 	}
 	m.remove("c1")
-	if !m.add("c2", 1, 3, "sid-b", nil) {
+	if !m.add("c2", 1, 3, "sid-b", nil, 1, "audio") {
 		t.Fatal("busy flag should be released after remove")
 	}
 }
@@ -28,7 +28,7 @@ func TestCallManagerBusyAndRelease(t *testing.T) {
 // 双方收不到 call.ended、忙线提前释放（回归：gcLocked 曾对所有通话用 5 分钟）。
 func TestCallManagerGCKeepsAcceptedLongCall(t *testing.T) {
 	m := newCallManager()
-	if !m.add("long", 1, 2, "sid-a", nil) {
+	if !m.add("long", 1, 2, "sid-a", nil, 1, "audio") {
 		t.Fatal("add long call failed")
 	}
 	if !m.setToSID("long", "sid-b") {
@@ -43,7 +43,7 @@ func TestCallManagerGCKeepsAcceptedLongCall(t *testing.T) {
 	}
 
 	// 未接听的僵尸通话仍按 callMaxTTL 清理，并释放双方忙线。
-	if !m.add("ring", 3, 4, "sid-c", nil) {
+	if !m.add("ring", 3, 4, "sid-c", nil, 1, "audio") {
 		t.Fatal("add ringing call failed")
 	}
 	m.mu.Lock()
@@ -52,7 +52,7 @@ func TestCallManagerGCKeepsAcceptedLongCall(t *testing.T) {
 	if _, ok := m.snapshot("ring"); ok {
 		t.Fatal("未接听的过期通话应被清理")
 	}
-	if !m.add("after", 3, 5, "sid-d", nil) {
+	if !m.add("after", 3, 5, "sid-d", nil, 1, "audio") {
 		t.Fatal("清理僵尸通话后应释放忙线")
 	}
 }
@@ -61,7 +61,7 @@ func TestCallManagerGCKeepsAcceptedLongCall(t *testing.T) {
 func TestCallManagerGetRemove(t *testing.T) {
 	m := newCallManager()
 	timer := time.NewTimer(time.Hour)
-	if !m.add("c1", 1, 2, "sid-a", timer) {
+	if !m.add("c1", 1, 2, "sid-a", timer, 1, "audio") {
 		t.Fatal("add failed")
 	}
 	info, ok := m.snapshot("c1")
@@ -92,16 +92,16 @@ func TestCallManagerGetRemove(t *testing.T) {
 // 重复 callId 不得覆盖已有通话（H2：否则忙线永久泄漏）。
 func TestCallManagerDuplicateIDRejected(t *testing.T) {
 	m := newCallManager()
-	if !m.add("same", 1, 2, "sid-a", nil) {
+	if !m.add("same", 1, 2, "sid-a", nil, 1, "audio") {
 		t.Fatal("first add failed")
 	}
-	if m.add("same", 3, 4, "sid-c", nil) {
+	if m.add("same", 3, 4, "sid-c", nil, 1, "audio") {
 		t.Fatal("duplicate callId should be rejected")
 	}
 	if _, ok := m.snapshot("same"); !ok {
 		t.Fatal("original call should remain")
 	}
-	if !m.add("other", 3, 4, "sid-c", nil) {
+	if !m.add("other", 3, 4, "sid-c", nil, 1, "audio") {
 		t.Fatal("different callId with free users should succeed")
 	}
 }
@@ -109,7 +109,7 @@ func TestCallManagerDuplicateIDRejected(t *testing.T) {
 // 断线设备查找：主叫设备与非接听的被叫设备不影响通话（H4）。
 func TestCallManagerFindByDevice(t *testing.T) {
 	m := newCallManager()
-	if !m.add("c1", 1, 2, "sid-caller", nil) {
+	if !m.add("c1", 1, 2, "sid-caller", nil, 1, "audio") {
 		t.Fatal("add failed")
 	}
 	if got := m.findByDevice(1, "sid-caller"); len(got) != 1 || got[0] != "c1" {

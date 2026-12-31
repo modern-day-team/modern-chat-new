@@ -95,6 +95,7 @@ function searchPreview(hit: SearchHit): string {
   if (hit.msgType === 'sticker') return t('message.quoteSticker')
   if (hit.msgType === 'video') return t('message.quoteVideo')
   if (hit.msgType === 'chatcard') return t('message.quoteCard')
+  if (hit.msgType === 'call') return t('call.recordTitle')
   if (hit.msgType !== 'text') return t('message.unknownType', { type: hit.msgType })
   return hit.content
 }

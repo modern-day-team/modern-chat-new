@@ -26,7 +26,8 @@ import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import { useConversationsStore } from '@/stores/conversations'
 import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
-import { canRecallMessage } from '@/lib/messageRules'
+import { canRecallMessage, formatCallDuration, isOutgoingCallRecord, parseCallRecord } from '@/lib/messageRules'
+import { useCallLauncherStore } from '@/stores/callLauncher'
 import { messageRowKey } from './messageRowContext'
 import { useUploadCacheUrl } from '@/composables/useUploadCacheUrl'
 
@@ -119,6 +120,40 @@ const { t } = useAppI18n()
 const mine = computed(
   () => props.msg.senderId === auth.user?.id && props.msg.senderKind !== 'agent',
 )
+
+// ===== 通话记录消息（msgType=call） =====
+const callLauncher = useCallLauncherStore()
+/** 解析失败（历史脏数据）返回 null，模板回退到通用渲染。 */
+const callRecord = computed(() =>
+  props.msg.msgType === 'call' ? parseCallRecord(props.msg.content) : null,
+)
+/** 这条记录是不是「我发起的那通」：只有发起方一侧才展示可点击的「再次通话」。 */
+const callRecordOutgoing = computed(() =>
+  !!callRecord.value && isOutgoingCallRecord(callRecord.value, auth.user?.id),
+)
+/** 对方昵称：单聊优先取会话对端，群聊查成员表，未加载时回退到用户编号。 */
+const callRecordPeerName = computed(() => {
+  const rec = callRecord.value
+  if (!rec) return ''
+  const peerId = rec.peerId
+  const peer = convStore.currentConv?.peer
+  if (peer && peer.id === peerId) return peer.nickname
+  return ctx!.memberName(peerId)
+})
+const callRecordDuration = computed(() =>
+  callRecord.value ? formatCallDuration(callRecord.value.seconds) : '',
+)
+/** 通话方向图标文案：呼出 / 呼入。 */
+const callRecordDirection = computed(() => {
+  if (!callRecord.value) return ''
+  if (callRecordOutgoing.value) return t('call.recordOutgoing')
+  return t('call.recordIncoming')
+})
+function redialFromRecord() {
+  const rec = callRecord.value
+  if (!rec || !callRecordOutgoing.value) return
+  callLauncher.start(rec.peerId, rec.mediaType, props.msg.conversationId)
+}
 
 /** 撤回时限（本地提示用，服务端仍会再校验一次；与 MessagePane 共用同一判断） */
 function canRecall(m: Message): boolean {
@@ -547,6 +582,36 @@ onBeforeUnmount(clearPressTimer)
       </div>
       <!-- 合并转发卡片：固定高度摘要，详情走抽屉 -->
       <MergeForwardCard v-else-if="msg.msgType === 'chatcard'" :msg="msg" />
+
+      <!-- 通话记录：结束后由服务端写入，展示通话方向 / 时长 / 对方；
+           发起方一侧可点击再次发起同一类型的通话 -->
+      <div
+        v-else-if="callRecord"
+        class="mc-msg__call"
+        :class="{ 'is-outgoing': callRecordOutgoing, 'is-clickable': callRecordOutgoing && callLauncher.available() }"
+        :role="callRecordOutgoing && callLauncher.available() ? 'button' : undefined"
+        :tabindex="callRecordOutgoing && callLauncher.available() ? 0 : undefined"
+        :title="callRecordOutgoing ? t('call.recordAgain') : ''"
+        @click.stop="redialFromRecord"
+        @keydown.enter.stop="redialFromRecord"
+      >
+        <span class="mc-msg__call-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M6.5 3.5h3l1.5 4-2 1.5a12 12 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4.5 5.7 2 2 0 0 1 6.5 3.5Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        <span class="mc-msg__call-body">
+          <span class="mc-msg__call-title">{{ t('call.recordTitle') }} · {{ callRecordPeerName }}</span>
+          <span class="mc-msg__call-meta">
+            {{ callRecordDirection }} · {{ callRecordDuration }}
+          </span>
+        </span>
+      </div>
 
       <!-- 自定义类型：插件白名单渲染 -->
       <div v-else-if="msg.msgType !== 'text'" class="mc-msg__bubble custom">
@@ -1246,5 +1311,52 @@ onBeforeUnmount(clearPressTimer)
 
 .mc-msg__file-hint {
   font-size: 11px;
+}
+
+/* ===== 通话记录消息（msgType=call） ===== */
+.mc-msg__call {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 190px;
+  max-width: 260px;
+  padding: 8px 12px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--mc-radius-sm);
+  background: var(--td-bg-color-container);
+}
+.mc-msg__call.is-clickable {
+  cursor: pointer;
+}
+.mc-msg__call.is-clickable:hover {
+  border-color: var(--td-brand-color);
+}
+.mc-msg__call-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
+}
+.mc-msg__call-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mc-msg__call-title {
+  font-size: var(--mc-fs-body);
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mc-msg__call-meta {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
 }
 </style>

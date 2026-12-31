@@ -22,7 +22,7 @@ import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
-import { classifyMediaError, type IceServer } from './logic'
+import { classifyMediaError, classifyRoute, routeLabelKey, type IceServer } from './logic'
 
 interface GroupMember {
   userId: number
@@ -61,6 +61,9 @@ let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let quotaTimer: ReturnType<typeof setInterval> | null = null
 let quotaRemaining: number | null = null
 let starting = false
+// 群通话路线：每条 mesh 连接的路线（内网直连 / P2P / 服务器中转）；汇总后显示最差的一条
+const routeByPeer = ref<Record<number, 'lan' | 'p2p' | 'relay'>>({})
+let routeTimer: ReturnType<typeof setInterval> | null = null
 
 const otherMembers = computed(() => members.value.filter((m) => m.userId !== props.selfId))
 const memberCount = computed(() => members.value.length)
@@ -76,10 +79,69 @@ const relayHint = computed(() => {
   return otherMembers.value.length > 1 ? t('call.groupRelayAll') : t('call.groupRelay')
 })
 
+/** 群通话整体路线：取所有已连接成员里「最差」的一条（relay > p2p > lan）。 */
+const groupRoute = computed<'lan' | 'p2p' | 'relay' | null>(() => {
+  const rs = Object.values(routeByPeer.value)
+  if (!rs.length) return null
+  if (rs.includes('relay')) return 'relay'
+  if (rs.includes('p2p')) return 'p2p'
+  return 'lan'
+})
+const groupRouteText = computed(() => {
+  const key = routeLabelKey(groupRoute.value)
+  return key ? t(key as 'call.routeLan') : ''
+})
+
 function formatDuration(sec: number): string {
   const m = Math.floor(sec / 60)
   const s = sec % 60
   return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+}
+
+/**
+ * 刷新每条 mesh 连接的路线：读 pc.getStats() 的 selected candidate pair，
+ * 两端 candidateType 推导 内网直连 / P2P / 服务器中转。
+ */
+async function refreshGroupRoutes() {
+  const next: Record<number, 'lan' | 'p2p' | 'relay'> = {}
+  for (const [uid, pc] of peers) {
+    try {
+      const stats = await pc.getStats()
+      let pairId: string | null = null
+      const pairs: Record<string, { localId?: string; remoteId?: string; state?: string; nominated?: boolean }> = {}
+      const cands: Record<string, { candidateType?: string }> = {}
+      stats.forEach((report: { id: string; type: string; [k: string]: unknown }) => {
+        if (report.type === 'transport') {
+          const sel = report.selectedCandidatePairId
+          if (typeof sel === 'string' && sel) pairId = sel
+        } else if (report.type === 'candidate-pair') {
+          pairs[report.id] = report as never
+          if (!pairId && (report.nominated === true || report.state === 'succeeded')) pairId = report.id
+        } else if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
+          cands[report.id] = report as never
+        }
+      })
+      if (!pairId) continue
+      const pair = pairs[pairId]
+      const local = pair?.localId ? cands[pair.localId] : undefined
+      const remote = pair?.remoteId ? cands[pair.remoteId] : undefined
+      const r = classifyRoute(local?.candidateType, remote?.candidateType)
+      if (r) next[uid] = r
+    } catch {
+      // 单个连接取 stats 失败不影响其它成员
+    }
+  }
+  routeByPeer.value = next
+}
+
+function startGroupRoutePolling() {
+  stopGroupRoutePolling()
+  void refreshGroupRoutes()
+  routeTimer = setInterval(() => { void refreshGroupRoutes() }, 3000)
+}
+
+function stopGroupRoutePolling() {
+  if (routeTimer) { clearInterval(routeTimer); routeTimer = null }
 }
 
 function post(frame: ClientFrame): boolean {
@@ -255,6 +317,8 @@ async function offerToMember(userId: number) {
 function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   if (quotaTimer) { clearInterval(quotaTimer); quotaTimer = null }
+  stopGroupRoutePolling()
+  routeByPeer.value = {}
   localStream.value?.getTracks().forEach((t) => t.stop())
   localStream.value = null
   for (const pc of peers.values()) {
@@ -314,6 +378,7 @@ async function startGroupCall(targetConvId: number) {
     elapsedTimer = setInterval(() => { elapsed.value += 1 }, 1000)
     void loadQuota()
     quotaTimer = setInterval(() => { checkQuota() }, 1000)
+    startGroupRoutePolling()
   } finally {
     starting = false
   }
@@ -485,6 +550,7 @@ defineExpose({ handleFrame, startGroupCall, leave, onWsDisconnect })
       </div>
       <div class="call-float__bar">
         <span class="call-float__status">{{ statusText }}</span>
+        <span v-if="groupRouteText" class="call-float__route" :title="t('call.routeTitle')">{{ groupRouteText }}</span>
         <span v-if="relayHint" class="call-float__countdown" :title="relayHint">⚠</span>
         <UiButton variant="text" shape="circle" size="small" :aria-label="micOn ? t('call.micOff') : t('call.micOn')" @click="toggleMic">
           <template #icon><MicrophoneIcon v-if="micOn" size="18px" /><SoundMuteIcon v-else size="18px" /></template>
@@ -556,5 +622,16 @@ defineExpose({ handleFrame, startGroupCall, leave, onWsDisconnect })
 .call-float__countdown {
   font-size: 13px;
   color: var(--td-warning-color);
+}
+
+/* 连接路线标签（内网直连 / P2P / 服务器中转） */
+.call-float__route {
+  padding: 1px 8px;
+  border-radius: var(--mc-radius-pill);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
+  white-space: nowrap;
 }
 </style>

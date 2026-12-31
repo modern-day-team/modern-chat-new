@@ -28,6 +28,8 @@ const (
 
 // callInfo 一路通话的内存状态。
 type callInfo struct {
+	// callID 通话 ID（同时用于生成通话记录消息的 clientMsgId，保证幂等）。
+	callID     string
 	fromUID    uint
 	fromSID    string // 发起设备的 sid：answer/ice/accept 精确回传给它
 	toUID      uint
@@ -35,6 +37,11 @@ type callInfo struct {
 	created    time.Time
 	timer      *time.Timer // 60s 未接超时；accept 后停止
 	acceptedAt time.Time   // 接听时刻（配额计时起点）
+	// convID 通话所在会话（发起时带的会话 id；0 表示未指定）。
+	// 通话结束后要在这个会话里留一条通话记录消息。
+	convID uint
+	// mediaType 通话媒体类型（audio / video），用于通话记录展示。
+	mediaType string
 }
 
 // callManager 通话状态：callID -> 状态，uid -> callID（忙线判定）。
@@ -61,7 +68,7 @@ func newCallManager() *callManager {
 
 // add 登记一路通话；callId 已存在或任一方忙时返回 false。
 // callId 必须服务端校验去重：客户端可控的 ID 若重复 add 会覆盖旧状态并留下永久忙线。
-func (m *callManager) add(id string, from, to uint, fromSID string, timer *time.Timer) bool {
+func (m *callManager) add(id string, from, to uint, fromSID string, timer *time.Timer, convID uint, mediaType string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.gcLocked()
@@ -74,7 +81,10 @@ func (m *callManager) add(id string, from, to uint, fromSID string, timer *time.
 	if _, busy := m.byUID[to]; busy {
 		return false
 	}
-	m.calls[id] = &callInfo{fromUID: from, fromSID: fromSID, toUID: to, created: time.Now(), timer: timer}
+	m.calls[id] = &callInfo{
+		callID: id, fromUID: from, fromSID: fromSID, toUID: to,
+		created: time.Now(), timer: timer, convID: convID, mediaType: mediaType,
+	}
 	m.byUID[from] = id
 	m.byUID[to] = id
 	return true
@@ -234,6 +244,10 @@ func (h *Hub) ToUserExcept(userID uint, exceptSID string, frame any) {
 // 挂断 / 超时 / 断线走这里；拒绝是另一种语义（给主叫 rejected），单独处理。
 func (h *Hub) finishCall(id string, info callInfo, reason string) {
 	h.recordCallUsage(info)
+	// 通话记录：只有真正通话过（已接听且时长 ≥1s）才留痕，未接听不写。
+	if !info.acceptedAt.IsZero() {
+		h.writeCallRecord(info, int(time.Since(info.acceptedAt).Seconds()))
+	}
 	h.calls.remove(id)
 	// 任一方主动挂断才加冷却；超时/掉线属于自然结束，重连或重试应放行。
 	if reason == "hangup" {
@@ -330,21 +344,21 @@ func (h *Hub) handleCallInvite(c *Client, f *clientFrame) {
 		return
 	}
 	id := f.CallID
+	// mediaType 只接受 video / audio，未知值归一为 audio（避免客户端按异常值渲染）
+	mediaType := f.MediaType
+	if mediaType != "video" && mediaType != "audio" {
+		mediaType = "audio"
+	}
 	timer := time.AfterFunc(callInviteTTL, func() {
 		// snapshot 在锁内读取，避免 timer 与 accept 的 toSID 竞态。
 		if info, ok := h.calls.snapshot(id); ok && info.toSID == "" {
 			h.endCall(id, "timeout")
 		}
 	})
-	if !h.calls.add(id, c.UserID, f.ToUserID, c.sid, timer) {
+	if !h.calls.add(id, c.UserID, f.ToUserID, c.sid, timer, f.ConvID, mediaType) {
 		timer.Stop()
 		c.trySend(mustJSON(ginH{"type": "call.busy", "callId": id}))
 		return
-	}
-	// mediaType 只接受 video / audio，未知值归一为 audio（避免客户端按异常值渲染）
-	mediaType := f.MediaType
-	if mediaType != "video" && mediaType != "audio" {
-		mediaType = "audio"
 	}
 	frame := ginH{
 		"type": "call.incoming", "callId": id,

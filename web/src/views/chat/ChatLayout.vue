@@ -39,6 +39,7 @@ const CallOverlay = defineAsyncComponent(() => import('@/components/call/CallOve
 const GroupCallOverlay = defineAsyncComponent(() => import('@/components/call/GroupCallOverlay.vue'))
 const AddFriendDialog = defineAsyncComponent(() => import('@/components/chat/AddFriendDialog.vue'))
 import { useWsStore } from '@/stores/ws'
+import { useCallLauncherStore } from '@/stores/callLauncher'
 import type { ServerFrame } from '@/types/proto'
 
 const router = useRouter()
@@ -51,6 +52,7 @@ const favoritesStore = useFavoritesStore()
 const pluginsStore = usePluginsStore()
 const site = useSiteStore()
 const ws = useWsStore()
+const callLauncher = useCallLauncherStore()
 const { t, te } = useAppI18n()
 
 /** public/ 资源部署在 /app/ 下，必须带 BASE_URL 前缀；空态品牌图用 PNG（Chrome 的 <img> 不解码 .ico） */
@@ -158,6 +160,7 @@ function notifyPreview(frame: Extract<ServerFrame, { type: 'message' }>): string
   if (frame.msgType === 'audio') return t('chat.previewVoice')
   if (frame.msgType === 'sticker') return t('message.quoteSticker')
   if (frame.msgType === 'video') return t('chat.previewVideo')
+  if (frame.msgType === 'call') return t('call.recordTitle')
   if (frame.msgType !== 'text') return t('message.unknownType', { type: frame.msgType })
   // E2EE 会话服务端只有密文：不要把 enc1. 密文直接弹进桌面通知。
   if (isCipher(frame.content)) return t('message.encryptedPreview')
@@ -240,8 +243,9 @@ function onCallError(message: string) {
   void MessagePlugin.warning(message)
 }
 /** 会话侧「视频通话」按钮调用：对当前单聊对象发起通话 */
-function startCallWithPeer(peerId: number, mediaType: 'audio' | 'video' = 'video') {
-  void callRef.value?.startCall(peerId, mediaType, convStore.currentConv?.id ?? 0)
+function startCallWithPeer(peerId: number, mediaType: 'audio' | 'video' = 'video', convId = 0) {
+  // convId 缺省用当前会话：通话记录里的「再次通话」会显式传记录所在会话 id。
+  void callRef.value?.startCall(peerId, mediaType, convId || (convStore.currentConv?.id ?? 0))
 }
 const callPeerId = computed(() => convStore.currentConv?.peer?.id ?? 0)
 // 通话入口显示条件：站点开启通话，且后端已配置语音服务器（configured 缺省视为已配置，兼容老后端）。
@@ -338,6 +342,8 @@ async function bootstrap() {
 }
 
 onMounted(() => {
+  // 通话记录卡片里的「再次通话」通过共享注册表回调到这里（避免逐层传 prop）。
+  callLauncher.register((peerId, mediaType, convId) => startCallWithPeer(peerId, mediaType, convId))
   void bootstrap()
 })
 
@@ -357,6 +363,7 @@ onUnmounted(() => {
   offGroupCall = null
   callRef.value?.onWsDisconnect()
   groupCallRef.value?.onWsDisconnect()
+  callLauncher.register(null)
   stopPluginHost()
   pluginsStore.reset()
   favoritesStore.reset()

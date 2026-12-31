@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '@/types/proto'
 import {
-  classifyMediaError, endedPresentation, formatDuration, isCallFrame, normalizeMediaType,
+  classifyMediaError, classifyRoute, endedPresentation, formatDuration, isCallFrame, normalizeMediaType,
   safeParseJson, shouldHandleFrame,
   type FrameFilterContext,
 } from './logic'
@@ -121,5 +121,29 @@ describe('classifyMediaError', () => {
   it('拿不到具体错误且运行环境没有 mediaDevices：提示浏览器不支持', () => {
     expect(classifyMediaError(null)).toBe('mediaErrUnsupported')
     expect(classifyMediaError(undefined)).toBe('mediaErrUnsupported')
+  })
+})
+
+describe('classifyRoute', () => {
+  it('两端都是 host 才是内网直连', () => {
+    expect(classifyRoute('host', 'host')).toBe('lan')
+  })
+
+  it('任一端是 relay 即服务器中转', () => {
+    expect(classifyRoute('relay', 'host')).toBe('relay')
+    expect(classifyRoute('host', 'relay')).toBe('relay')
+    expect(classifyRoute('relay', 'srflx')).toBe('relay')
+  })
+
+  it('其余组合是 P2P 直连', () => {
+    expect(classifyRoute('srflx', 'srflx')).toBe('p2p')
+    expect(classifyRoute('host', 'srflx')).toBe('p2p')
+    expect(classifyRoute('prflx', 'srflx')).toBe('p2p')
+  })
+
+  it('未拿到候选类型时返回 null（调用方不显示）', () => {
+    expect(classifyRoute(null, 'host')).toBe(null)
+    expect(classifyRoute('host', undefined)).toBe(null)
+    expect(classifyRoute('', 'host')).toBe(null)
   })
 })

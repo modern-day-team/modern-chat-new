@@ -441,6 +441,16 @@ export default {
     groupRelay: 'Some members cannot connect directly — switched to server relay',
     groupRelayAll: 'All members are on server relay',
     relayUnavailable: 'Forced relay is on but the TURN server is not configured properly; this call fell back to direct/P2P',
+    // Call record message (msgType=call)
+    recordTitle: 'Voice call',
+    recordOutgoing: 'Outgoing',
+    recordIncoming: 'Incoming',
+    recordAgain: 'Click to call again',
+    // Call route display
+    routeTitle: 'Current connection route',
+    routeLan: 'LAN direct',
+    routeP2p: 'P2P',
+    routeRelay: 'Server relay',
   },
   join: {
     title: 'Join group',
