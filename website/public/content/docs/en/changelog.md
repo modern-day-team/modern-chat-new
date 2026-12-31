@@ -43,6 +43,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**SFU call review fixes and room isolation** — fix double audio, timer leak and leaked SFU connection after hangup, and add per-call room token auth for SFU
+- `CallOverlay`: the SFU remote stream is attached only to `<video>` (no longer also to `<audio>`, which played audio twice); `enterActive` has an idempotent guard and clears any existing timer so a late `connected` cannot revive an ended call; `cleanup` aborts an in-progress SFU handshake via `AbortController` and the WebSocket handshake times out after 15 seconds
+- `sfutoken`: the main server signs a short-lived HMAC token bound to the `callId` for every video call; the `call.sfu` frame is sent only to the caller and the answering device of that call; the frontend appends the token to the SFU URL (`?token=`); the SFU server on HK-2 verifies the token and isolates tracks per `room`, rejecting missing/invalid/expired tokens with 401
+- Admin `callSfuUrl` is now a pointer field: an old frontend sending a full PUT without it keeps the stored value instead of clearing it
+
 **Overlay layering and tooltip positioning fixes** — pressing Esc in a nested overlay closed the layer underneath too, dropdowns inside modals were hidden behind the mask, and tooltips near the top edge were clipped by the viewport
 - `useOverlay.ts` now has a shared overlay layer stack (`registerOverlay` / `unregisterOverlay` / `isTopOverlay` / `isTopModal`): `UiDialog`, `UiDrawer`, `UiPopup` and `UiDialogHost` all register; Esc closes only the topmost layer and only the topmost modal owns the Tab focus trap
 - `UiDialogHost` (global confirm) now locks body scroll, traps focus and restores focus on close, so a confirm over a drawer no longer closes the drawer on Esc
