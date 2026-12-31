@@ -1595,3 +1595,24 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - `web`：`npm test` 48 文件 476 用例（用例数不变，上传用例随目录迁到 `api/upload/index.test.ts`）、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 387.8 KB，与改动前持平）、`node scripts/check-layers.mjs` 全绿。
 - 同步 `docs/frontend/前端技术方案.md`（目录树 / 注入点路径 / 单测清单）、`CHANGELOG.md` 与官网中英文镜像。后续批次：`core/storage` → `lib/storage`、`core/codec/bytes.ts` → `optional/e2ee`。
+
+### 14.18 前端分层收口：缓存原语与字节工具下沉（2026-12-31）
+
+零行为 / 零契约变更，纯目录搬迁。
+
+**背景**：`core/` 最后两块不属于聊天最小闭环的内容——本地缓存原语（`storage/`，209 行）与零依赖字节工具（`codec/bytes.ts`，125 行）。前者只有应用层（语音波形/时长缓存、上传缓存、视频首帧缓存、消息索引缓存）在用，放在 `core/` 只是历史惯性；后者仅 E2EE 使用，应随 E2EE 归位。
+
+**1. `core/storage/` → `web/src/lib/storage/`**
+
+- 4 个文件（`idb.ts` / `boundedCache.ts` 及两个测试）`git mv` 到新建的 `web/src/lib/storage/`；5 个引用点（`components/chat/VoiceMessage.vue`、`voiceWaveform.ts`、`composables/uploadCache.ts`、`videoPosterCache.ts`、`stores/messageCache.ts`）路径改 `@/lib/storage/*`。
+- `lib/` 定位为应用层共享基础设施，不在 `core/` 与 `api/` 白名单内，`check-layers.mjs` 无需改代码即可拦住 core / api 引用它。
+
+**2. `core/codec/bytes.ts` → `web/src/optional/e2ee/bytes.ts`**
+
+- `git mv` 后 `optional/e2ee/{conversation,identity,message,crypto.test}.ts` 改相对导入 `./bytes`；`stores/e2ee.ts` 与 `stores/e2ee.test.ts` 改 `@/optional/e2ee/bytes`（`stores/e2ee.ts` 已在 `ALLOW` 表，仅补充注释说明新增字节工具来源）。
+- 内核 `core/` 只剩 `network/{http,ws,uuid,safeRedirect}` 与 `message/{envelope,agentEnvelope}`：6 个非测试文件约 648 行。
+
+**验证与回归护栏**
+
+- `web`：`npm test` 48 文件 476 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 387.8 KB，与改动前持平）、`node scripts/check-layers.mjs` 全绿。
+- 同步 `docs/frontend/前端技术方案.md`（目录树 / 分层表 / 缓存与单测路径）、`CHANGELOG.md` 与官网中英文镜像。

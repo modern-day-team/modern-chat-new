@@ -20,7 +20,7 @@ vi.mock('@/api', () => ({
   convApi: { members: vi.fn() },
 }))
 
-import { base64UrlToBytes, bytesToBase64Url } from '@/core/codec/bytes'
+import { base64UrlToBytes, bytesToBase64Url } from '@/optional/e2ee/bytes'
 import { encryptContent } from '@/optional/e2ee/message'
 import { generateIdentityKey } from '@/optional/e2ee/identity'
 import { wrapConversationKey } from '@/optional/e2ee/conversation'

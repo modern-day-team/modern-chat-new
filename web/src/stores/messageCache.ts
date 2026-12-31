@@ -1,5 +1,5 @@
 import type { Message } from '@/types/proto'
-import { createIdbOpener } from '@/core/storage/idb'
+import { createIdbOpener } from '@/lib/storage/idb'
 
 /**
  * 会话消息本地缓存（IndexedDB）：按「账号:会话」存已落库的消息（含解密后的明文），

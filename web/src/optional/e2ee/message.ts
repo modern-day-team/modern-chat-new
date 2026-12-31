@@ -7,7 +7,7 @@ import {
   concatBytes,
   buf,
   bufferSource,
-} from '@/core/codec/bytes'
+} from './bytes'
 // 前缀常量与明文判定属内核：渲染层必须能独立判断密文而不加载本层，这里 re-export
 // 保持既有调用方签名不变。
 import { ENC_PREFIX, ENC2_PREFIX, isEncrypted } from '@/core/message/envelope'

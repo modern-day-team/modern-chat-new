@@ -26,11 +26,12 @@ const SRC = join(ROOT, 'web', 'src')
 
 /** 允许静态引用可选层的非内核文件（相对 web/src）：{ 文件: 原因 }。 */
 const ALLOW = {
-  // E2EE 的会话密钥环需要同步调用 AES-GCM 信封（encryptContent / decryptContent 等）。
+  // E2EE 的会话密钥环需要同步调用 AES-GCM 信封（encryptContent / decryptContent 等）
+  // 与零依赖字节工具（optional/e2ee/bytes.ts，原 core/codec/bytes.ts）。
   // optional/e2ee/message 只含 Web Crypto 调用、无第三方依赖；真正重的 noble 曲线在
   // identity / conversation，那两个仍走动态 import。把 message 也动态化会迫使 e2ee
   // store 的全部读写变异步，收益不抵风险。
-  'stores/e2ee.ts': 'E2EE 状态层需要同步信封工具',
+  'stores/e2ee.ts': 'E2EE 状态层需要同步信封与字节工具',
 }
 
 /** 内层目录的静态依赖白名单（仅限 `web/src` 内的顶层目录）；未列出的层走通用规则。 */

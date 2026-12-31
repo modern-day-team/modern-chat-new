@@ -11,7 +11,7 @@
  * 便于单测覆盖；浏览器不可用时由调用方退化成等高占位柱，不影响播放与 seek。
  */
 
-import { BOUNDED_CACHE_LIMIT, readBoundedEntry, writeBoundedEntry } from '@/core/storage/boundedCache'
+import { BOUNDED_CACHE_LIMIT, readBoundedEntry, writeBoundedEntry } from '@/lib/storage/boundedCache'
 
 /** 波形柱数：气泡宽度 148–236px，24 根在窄气泡里仍能看清间隙。 */
 export const WAVEFORM_BARS = 24
