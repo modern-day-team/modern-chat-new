@@ -12,24 +12,37 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
-// CallQuotaAdminStore 站长侧语音通话配额读写（由 store.CallQuotaStore 实现）。
+// CallQuotaAdminStore 站长侧通话配额读写（由 store.CallQuotaStore 实现）。
 type CallQuotaAdminStore interface {
 	Limit(userID uint64, period string) (used uint32, limitMinutes int, err error)
+	GetUsage(userID uint64, period string) (voice uint32, video uint32, err error)
 	SetLimit(userID uint64, period string, limitMinutes int) error
 	Reset(userID uint64, period string) error
 }
 
-// SetCallQuotaStore 注入语音通话配额存储（可为 nil：语音通话未启用）。
+// SetCallQuotaStore 注入通话配额存储（可为 nil：通话未启用）。
 func (h *AdminHandler) SetCallQuotaStore(s CallQuotaAdminStore) { h.callQuota = s }
 
 func (h *AdminHandler) siteCallLimitMinutes() int {
 	if h.settings == nil {
 		return 300
 	}
-	if v := h.settings.Ops().CallQuotaMinutes; v > 0 {
-		return v
+	return h.settings.Ops().CallQuotaMinutes
+}
+
+func (h *AdminHandler) siteCallVideoLimitMinutes() int {
+	if h.settings == nil {
+		return 60
 	}
-	return 300
+	return h.settings.Ops().CallVideoQuotaMinutes
+}
+
+// callMediaQuota 单个媒体类型（语音或视频）的额度视图。
+type callMediaQuota struct {
+	LimitMinutes     int  `json:"limitMinutes"`
+	Unlimited        bool `json:"unlimited"`
+	UsedSeconds      int  `json:"usedSeconds"`
+	RemainingSeconds int  `json:"remainingSeconds"`
 }
 
 type callQuotaView struct {
@@ -40,30 +53,68 @@ type callQuotaView struct {
 	Unlimited        bool   `json:"unlimited"`
 	UsedSeconds      int    `json:"usedSeconds"`
 	RemainingSeconds int    `json:"remainingSeconds"`
+	// Voice / Video 分媒体维度的额度（语音含站长单独配置的按用户上限）。
+	Voice callMediaQuota `json:"voice"`
+	Video callMediaQuota `json:"video"`
+	// RemainingTotalSeconds 语音 + 视频剩余合计；任一维度不限时取另一维度剩余。
+	RemainingTotalSeconds int `json:"remainingTotalSeconds"`
+	// TotalUnlimited 语音与视频都不限时为 true（前端显示「无限制」）。
+	TotalUnlimited bool `json:"totalUnlimited"`
 }
 
-func (h *AdminHandler) quotaView(id uint, used uint32, userLimit int) callQuotaView {
-	siteLimit := h.siteCallLimitMinutes()
+func mediaQuota(limitMinutes int, used uint32, unlimited bool) callMediaQuota {
+	q := callMediaQuota{
+		LimitMinutes: limitMinutes,
+		Unlimited:    unlimited,
+		UsedSeconds:  int(used),
+	}
+	if unlimited {
+		return q
+	}
+	q.RemainingSeconds = limitMinutes*60 - int(used)
+	if q.RemainingSeconds < 0 {
+		q.RemainingSeconds = 0
+	}
+	return q
+}
+
+func (h *AdminHandler) quotaView(id uint, usedVoice, usedVideo uint32, userLimit int) callQuotaView {
+	siteVoice := h.siteCallLimitMinutes()
+	siteVideo := h.siteCallVideoLimitMinutes()
+
+	voiceLimit := siteVoice
+	voiceUnlimited := siteVoice <= 0
+	if userLimit == model.CallQuotaUnlimited {
+		voiceUnlimited = true
+		voiceLimit = 0
+	} else if userLimit > 0 {
+		voiceLimit = userLimit
+		voiceUnlimited = false
+	}
+	voice := mediaQuota(voiceLimit, usedVoice, voiceUnlimited)
+	video := mediaQuota(siteVideo, usedVideo, siteVideo <= 0)
+
 	view := callQuotaView{
 		UserID:           id,
 		Period:           store.Period(time.Now()),
-		SiteLimitMinutes: siteLimit,
-		LimitMinutes:     siteLimit,
-		UsedSeconds:      int(used),
+		SiteLimitMinutes: siteVoice,
+		LimitMinutes:     voice.LimitMinutes,
+		Unlimited:        voice.Unlimited,
+		UsedSeconds:      voice.UsedSeconds,
+		RemainingSeconds: voice.RemainingSeconds,
+		Voice:            voice,
+		Video:            video,
 	}
-	switch {
-	case userLimit == model.CallQuotaUnlimited:
-		view.LimitMinutes = 0
-		view.Unlimited = true
-		view.RemainingSeconds = 0
-	case userLimit > 0:
-		view.LimitMinutes = userLimit
-		view.RemainingSeconds = userLimit*60 - int(used)
-	default:
-		view.RemainingSeconds = siteLimit*60 - int(used)
-	}
-	if view.RemainingSeconds < 0 {
-		view.RemainingSeconds = 0
+	// 合计剩余：只累加未限制维度的剩余；两者都不限则标记 TotalUnlimited。
+	if voice.Unlimited && video.Unlimited {
+		view.TotalUnlimited = true
+	} else {
+		if !voice.Unlimited {
+			view.RemainingTotalSeconds += voice.RemainingSeconds
+		}
+		if !video.Unlimited {
+			view.RemainingTotalSeconds += video.RemainingSeconds
+		}
 	}
 	return view
 }
@@ -72,11 +123,16 @@ func (h *AdminHandler) loadQuota(id uint) (callQuotaView, error) {
 	if h.callQuota == nil {
 		return callQuotaView{}, nil
 	}
-	used, userLimit, err := h.callQuota.Limit(uint64(id), store.Period(time.Now()))
+	period := store.Period(time.Now())
+	usedVoice, usedVideo, err := h.callQuota.GetUsage(uint64(id), period)
 	if err != nil {
 		return callQuotaView{}, err
 	}
-	return h.quotaView(id, used, userLimit), nil
+	_, userLimit, err := h.callQuota.Limit(uint64(id), period)
+	if err != nil {
+		return callQuotaView{}, err
+	}
+	return h.quotaView(id, usedVoice, usedVideo, userLimit), nil
 }
 
 // CallQuota GET /api/admin/users/:id/call-quota

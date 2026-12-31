@@ -310,7 +310,11 @@ func resolveForceRelay(wantRelay, turnIssued bool) (forceRelay, unavailable bool
 	return true, false
 }
 
-// CallQuota GET /api/call/quota（需登录）。返回当前用户本月剩余通话时长。
+// CallQuota GET /api/call/quota（需登录）。返回当前用户本月语音与视频通话的
+// 额度、已用与剩余秒数（两个媒体类型分开统计）。
+//
+// 规则：管理员/站长豁免；用户单独配置的 limit_minutes = -1 表示该用户语音不限；
+// 站点配置为 0 表示该媒体类型不限制（unlimited=true，remainingSeconds=0）。
 func (h *SiteHandler) CallQuota(c *gin.Context) {
 	ops := store.DefaultOps()
 	if h.settings != nil {
@@ -323,39 +327,116 @@ func (h *SiteHandler) CallQuota(c *gin.Context) {
 			u = m
 		}
 	}
-
-	limitMinutes := ops.CallQuotaMinutes
-	if limitMinutes <= 0 {
-		limitMinutes = 300
-	}
 	if u == nil {
 		u = &model.User{}
 	}
 	exempt := u.Role == "admin" || u.Role == "owner"
 
-	used := 0
-	if !exempt && h.callQuota != nil {
-		v, userLimit, err := h.callQuota.Limit(uint64(u.ID), store.Period(time.Now()))
+	voiceLimitMinutes := ops.CallQuotaMinutes
+	videoLimitMinutes := ops.CallVideoQuotaMinutes
+
+	usedVoice, usedVideo := 0, 0
+	if h.callQuota != nil {
+		v, vv, err := h.callQuota.GetUsage(uint64(u.ID), store.Period(time.Now()))
 		if err != nil {
 			slog.Warn("call quota read failed", "err", err.Error(), "user", u.ID)
 		} else {
-			used = int(v)
-			if userLimit == model.CallQuotaUnlimited {
+			usedVoice, usedVideo = int(v), int(vv)
+		}
+		if !exempt {
+			_, userLimit, err := h.callQuota.Limit(uint64(u.ID), store.Period(time.Now()))
+			if err != nil {
+				slog.Warn("call quota limit read failed", "err", err.Error(), "user", u.ID)
+			} else if userLimit == model.CallQuotaUnlimited {
 				exempt = true
 			} else if userLimit > 0 {
-				limitMinutes = userLimit
+				voiceLimitMinutes = userLimit
 			}
 		}
 	}
-	limit := limitMinutes * 60
-	remaining := limit - used
-	if remaining < 0 {
-		remaining = 0
+
+	// 0 表示不限制；豁免用户同样不限制。
+	voiceUnlimited := exempt || voiceLimitMinutes <= 0
+	videoUnlimited := exempt || videoLimitMinutes <= 0
+	voiceRemaining := 0
+	if !voiceUnlimited {
+		voiceRemaining = voiceLimitMinutes*60 - usedVoice
+		if voiceRemaining < 0 {
+			voiceRemaining = 0
+		}
 	}
+	videoRemaining := 0
+	if !videoUnlimited {
+		videoRemaining = videoLimitMinutes*60 - usedVideo
+		if videoRemaining < 0 {
+			videoRemaining = 0
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"limitSeconds":     limit,
-		"usedSeconds":      used,
-		"remainingSeconds": remaining,
-		"exempt":           exempt,
+		"exempt": exempt,
+		// 兼容旧字段：语音维度
+		"limitSeconds":     voiceLimitMinutes * 60,
+		"usedSeconds":      usedVoice,
+		"remainingSeconds": voiceRemaining,
+		"unlimited":        voiceUnlimited,
+		"voice": gin.H{
+			"limitMinutes":     voiceLimitMinutes,
+			"usedSeconds":      usedVoice,
+			"remainingSeconds": voiceRemaining,
+			"unlimited":        voiceUnlimited,
+		},
+		"video": gin.H{
+			"limitMinutes":     videoLimitMinutes,
+			"usedSeconds":      usedVideo,
+			"remainingSeconds": videoRemaining,
+			"unlimited":        videoUnlimited,
+		},
 	})
+}
+
+// ReportCallUsage POST /api/call/usage（需登录）。
+// 通话进行中前端按固定间隔上报已产生的时长（秒），服务端累加到对应媒体类型的
+// 月度已用时长；用于用户中途断线/强退时也能及时结算，避免只在挂断时记账漏计。
+// 单次上报上限 120 秒（防止异常客户端刷额度），媒体类型只接受 audio / video。
+func (h *SiteHandler) ReportCallUsage(c *gin.Context) {
+	var u *model.User
+	if v, ok := c.Get("user"); ok {
+		if m, ok2 := v.(*model.User); ok2 {
+			u = m
+		}
+	}
+	if u == nil || u.ID == 0 {
+		http.Error(c.Writer, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var req struct {
+		Seconds   int    `json:"seconds"`
+		MediaType string `json:"mediaType"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数不合法"})
+		return
+	}
+	if req.Seconds <= 0 {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
+	}
+	if req.Seconds > 120 {
+		req.Seconds = 120
+	}
+	mediaType := req.MediaType
+	if mediaType != "video" {
+		mediaType = "audio"
+	}
+	if h.callQuota == nil {
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+		return
+	}
+	if _, err := h.callQuota.AddForMedia(uint64(u.ID), store.Period(time.Now()), mediaType, uint32(req.Seconds)); err != nil {
+		slog.Warn("call usage report failed", "err", err.Error(), "user", u.ID)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "上报通话时长失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

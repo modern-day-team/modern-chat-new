@@ -131,7 +131,7 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchCall(c, &f)
-	case "call.group.join", "call.group.leave", "call.group.offer", "call.group.answer", "call.group.cand", "call.group.relay":
+	case "call.group.join", "call.group.leave", "call.group.offer", "call.group.answer", "call.group.cand", "call.group.relay", "call.group.invite":
 		// 群聊语音通话信令（mesh）：同一控制帧令牌桶。
 		if !c.allowCtrlFrame() {
 			return

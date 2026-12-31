@@ -65,6 +65,9 @@ const quotaRemaining = ref<number | null>(null)
 const quotaWarned30 = ref(false)
 const quotaWarned10 = ref(false)
 const quotaExhausted = ref(false)
+// 本次通话已向服务端上报的秒数：每 15 秒上报一次，避免断线漏记。
+let quotaReported = 0
+let quotaReportTimer: ReturnType<typeof setInterval> | null = null
 let pc: RTCPeerConnection | null = null
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let incomingTimer: ReturnType<typeof setTimeout> | null = null
@@ -97,13 +100,17 @@ const quotaLeftSeconds = computed(() => {
   return left > 0 ? left : 0
 })
 
+// 浮窗常驻显示剩余时长：限时用户始终显示「剩余 mm:ss」；剩余 ≤ 10 分钟时用告警色高亮。
 const quotaCountdown = computed(() => {
   if (state.value !== 'active') return ''
   const left = quotaLeftSeconds.value
-  if (left === null || left > 600) return ''
-  const m = Math.floor(left / 60)
-  const s = left % 60
-  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0')
+  if (left === null) return ''
+  return formatQuotaLeft(left)
+})
+
+const quotaCountdownNear = computed(() => {
+  const left = quotaLeftSeconds.value
+  return left !== null && left <= 600
 })
 
 /** 返回是否发送成功；关键帧发送失败由调用方回滚状态（避免前后端状态分叉）。 */
@@ -262,10 +269,13 @@ function enterActive() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   state.value = 'active'
   elapsed.value = 0
+  quotaReported = 0
   elapsedTimer = setInterval(() => {
     elapsed.value += 1
     checkCallQuota()
   }, 1000)
+  if (quotaReportTimer) clearInterval(quotaReportTimer)
+  quotaReportTimer = setInterval(reportCallUsageTick, 15_000)
   void loadCallQuota()
   // SFU 走服务器转发，路线固定显示「服务器中转」；P2P 才需要从 stats 取候选对。
   if (isSfuMode()) route.value = 'relay'
@@ -340,10 +350,24 @@ async function startSfu(): Promise<boolean> {
   }
 }
 
+interface CallQuotaPayload {
+  exempt?: boolean
+  // 兼容旧字段（语音维度）
+  remainingSeconds?: number
+  voice?: { limitMinutes: number; usedSeconds: number; remainingSeconds: number; unlimited: boolean }
+  video?: { limitMinutes: number; usedSeconds: number; remainingSeconds: number; unlimited: boolean }
+}
+
 async function loadCallQuota() {
   try {
-    const data = await http.get<{ remainingSeconds: number; exempt: boolean }>('/call/quota')
-    quotaRemaining.value = data.exempt ? null : data.remainingSeconds
+    const data = await http.get<CallQuotaPayload>('/call/quota')
+    // 按当前媒体类型取对应维度的剩余秒数；unlimited 或豁免时为 null（不限时长）。
+    const dim = mediaType.value === 'video' ? data.video : data.voice
+    if (data.exempt || !dim || dim.unlimited) {
+      quotaRemaining.value = null
+    } else {
+      quotaRemaining.value = dim.remainingSeconds
+    }
   } catch {
     quotaRemaining.value = null
   }
@@ -403,25 +427,61 @@ const routeText = computed(() => {
   return key ? t(key as 'call.routeLan') : ''
 })
 
+/** 当前媒体类型的时长单位文案（语音/视频）。 */
+function quotaUnit(): 'voice' | 'video' {
+  return mediaType.value === 'video' ? 'video' : 'voice'
+}
+
+/** 按当前媒体类型取提示文案的 i18n key。 */
+function quotaKey(kind: 'warn30' | 'warn10' | 'exhausted' | 'countdown'): string {
+  return `call.${quotaUnit()}${kind}` as string
+}
+
 function checkCallQuota() {
   const remaining = quotaRemaining.value
   if (remaining === null) return
   const left = remaining - elapsed.value
   if (left <= 0) {
     quotaExhausted.value = true
-    emit('error', t('call.quotaExhausted'))
+    emit('error', t(quotaKey('exhausted') as 'call.quotaExhausted'))
     finish('quota')
     return
   }
   if (left <= 600 && !quotaWarned10.value) {
     quotaWarned10.value = true
-    emit('error', t('call.quotaWarn10'))
+    emit('error', t(quotaKey('warn10') as 'call.quotaWarn10'))
     return
   }
   if (left <= 1800 && !quotaWarned30.value) {
     quotaWarned30.value = true
-    emit('error', t('call.quotaWarn30'))
+    emit('error', t(quotaKey('warn30') as 'call.quotaWarn30'))
+    return
   }
+  // 视频通话剩余 10 分钟起：每 15 秒提示一次实时剩余时长（实时更新 m:ss）。
+  if (mediaType.value === 'video' && left <= 600 && elapsed.value % 15 === 0) {
+    emit('error', t('call.videoWarn10', { time: formatQuotaLeft(left) }))
+  }
+}
+
+/** 把剩余秒数格式化成 m:ss（用于 10 分钟倒计时提示）。 */
+function formatQuotaLeft(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const m = Math.floor(s / 60)
+  return `${m}:${String(s % 60).padStart(2, '0')}`
+}
+
+/**
+ * 通话进行中每 15 秒把已产生的时长上报到服务端（按语音/视频分别累计）。
+ * 用户强退或断线时，服务端仍能拿到大致已用时长，避免只在挂断时结算漏计。
+ */
+function reportCallUsageTick() {
+  if (state.value !== 'active') return
+  const delta = elapsed.value - quotaReported
+  if (delta <= 0) return
+  quotaReported = elapsed.value
+  void http
+    .post('/call/usage', { seconds: delta, mediaType: mediaType.value })
+    .catch(() => { /* 上报失败不打断通话，挂断时服务端会按已上报差额结算 */ })
 }
 
 async function getMedia(): Promise<boolean> {
@@ -462,6 +522,8 @@ async function flushPendingIce() {
 
 function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+  if (quotaReportTimer) { clearInterval(quotaReportTimer); quotaReportTimer = null }
+  reportCallUsageTick()
   if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
   if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
@@ -739,8 +801,13 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <div class="call-float__bar">
         <span class="call-float__status">{{ statusText }}</span>
         <span v-if="routeText" class="call-float__route" :title="t('call.routeTitle')">{{ routeText }}</span>
-        <span v-if="quotaCountdown" class="call-float__countdown" :title="t('call.quotaRemaining')">
-          {{ quotaCountdown }}
+        <span
+          v-if="quotaCountdown"
+          class="call-float__countdown"
+          :class="{ 'is-near': quotaCountdownNear }"
+          :title="t('call.quotaRemaining')"
+        >
+          {{ t('call.quotaRemaining') }} {{ quotaCountdown }}
         </span>
         <UiButton variant="text" shape="circle" size="small" :aria-label="micOn ? t('call.micOff') : t('call.micOn')" @click="toggleMic">
           <template #icon><MicrophoneIcon v-if="micOn" size="18px" /><SoundMuteIcon v-else size="18px" /></template>

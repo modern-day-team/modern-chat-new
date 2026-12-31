@@ -541,6 +541,7 @@ func New(d Deps) *gin.Engine {
 		// WebRTC ICE 配置（TURN 凭据只经此登录接口下发）
 		authed.GET("/call/config", siteH.CallConfig)
 		authed.GET("/call/quota", siteH.CallQuota)
+		authed.POST("/call/usage", siteH.ReportCallUsage)
 		authed.GET("/ai/status", aiH.Status)
 		authed.POST("/ai/chat", aiLimit, aiH.Chat)
 		// 服务端插件：页面声明与动态接口（仍需登录，按用户限流，避免插件接口被刷）

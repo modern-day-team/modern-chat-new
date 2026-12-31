@@ -1,6 +1,6 @@
 import { ApiError, http, rawFetch } from '@/core/network/http'
 import { pathOf } from './paths'
-import type { AdminAuditsPage, AdminBootState, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
+import type { AdminAuditsPage, AdminBootState, AdminCallQuota, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
 import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } from '@/types/proto'
 
 export const adminApi = {
@@ -19,6 +19,11 @@ export const adminApi = {
   kick: (id: number) => http.post<{ ok: true; wasOnline: boolean }>(`/admin/users/${id}/kick`),
   resetPassword: (id: number) =>
     http.post<{ newPassword: string }>(`/admin/users/${id}/reset-password`),
+  /** 查看用户语音/视频通话时长（已用 + 剩余 + 合计） */
+  callQuota: (id: number) => http.get<{ quota: AdminCallQuota }>(`/admin/users/${id}/call-quota`),
+  /** 调整用户通话时长上限：limitMinutes = 0 沿用站点默认、-1 不限、>0 单独上限；reset 清零已用 */
+  setCallQuota: (id: number, payload: { limitMinutes?: number; reset?: boolean }) =>
+    http.put<{ quota: AdminCallQuota }>(`/admin/users/${id}/call-quota`, payload),
   plugins: (page = 1, pageSize = 20) => http.get<AdminPluginsPage>('/admin/plugins', { page, pageSize }),
   setPluginGlobalDisabled: (name: string, disabled: boolean) =>
     http.post<{ ok: true; affected: number }>('/admin/plugins/global-disable', { name, disabled }),

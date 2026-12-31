@@ -185,6 +185,9 @@ type Hub struct {
 	calls *callManager
 	// groupCalls 群聊语音通话（mesh）的 WS 信令状态：每会话同时一路，只内存不落库
 	groupCalls *groupCallManager
+	// callReported 通话进行中前端已上报的已用秒数：key 为 "callId|uid"，值为秒数。
+	// WS 挂断结算时扣除已上报部分，避免与定期上报重复计数。
+	callReported sync.Map
 	// sessions 登录会话表。Hub 在 main 中先于 router 构造，SessionStore 由
 	// router 创建后经 Serve 传入，因此只能在握手时回填（见 setSessions）；
 	// 连接级复核与定时巡检据此判断 sid 是否已被撤销。

@@ -395,6 +395,8 @@ export type ClientFrame =
   | { type: 'call.group.offer' | 'call.group.answer'; callId: string; toUserId: number; sdp: string }
   | { type: 'call.group.cand'; callId: string; toUserId: number; candidate: string }
   | { type: 'call.group.relay'; callId: string }
+  /** 群聊语音通话邀请：邀请群内成员加入当前群通话 */
+  | { type: 'call.group.invite'; callId: string; toUserId: number }
   /** 触发 Agent：content 会先作为调用者的普通消息落库并广播，再启动流式 run */
   | { type: 'agent.invoke'; convId: number; agentId: number; clientMsgId: string; content: string }
   /** 取消运行中的 Agent；仅触发者或群主/管理员 */
@@ -511,6 +513,16 @@ export type ServerFrame =
   | { type: 'call.group.peer'; callId: string; convId: number; fromUserId: number; peerType: 'offer' | 'answer' | 'cand'; sdp?: string; candidate?: string }
   | { type: 'call.group.relay'; callId: string }
   | { type: 'call.group.ended'; callId: string; reason?: string }
+  /** 群聊语音通话邀请：被邀请人收到后弹提示「来自：{群聊}的{邀请人}邀请你进行群聊语音通话」 */
+  | {
+      type: 'call.group.invite'
+      callId: string
+      convId: number
+      convName: string
+      inviterId: number
+      inviterName: string
+      mediaType: 'audio' | 'video'
+    }
   | { type: 'pong' }
   /** 带 clientMsgId 表示某条上行消息被拒（禁言/敏感词/拉黑等），前端据此立即定位失败的乐观消息 */
   | { type: 'error'; reason: string; clientMsgId?: string }

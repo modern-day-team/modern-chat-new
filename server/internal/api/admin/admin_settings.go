@@ -147,8 +147,10 @@ type siteSetting struct {
 	CallForceRelay *bool `json:"callForceRelay"`
 	// CallStunServers 额外配置的 STUN 服务器（逗号分隔，可多台）。
 	CallStunServers *string `json:"callStunServers"`
-	// CallQuotaMinutes 普通用户每月可用通话分钟数（默认 300）。
+	// CallQuotaMinutes 普通用户每月可用语音通话分钟数（默认 300；0 表示不限制）。
 	CallQuotaMinutes *int `json:"callQuotaMinutes"`
+	// CallVideoQuotaMinutes 普通用户每月可用视频通话分钟数（默认 60；0 表示不限制）。
+	CallVideoQuotaMinutes *int `json:"callVideoQuotaMinutes"`
 	// CallVoiceGwUrl 语音凭据网关地址（签发 TURN 临时凭据）；留空则用环境变量。
 	CallVoiceGwUrl string `json:"callVoiceGwUrl"`
 	// CallVoiceGwSecret 网关共享密钥：只写不读（回显 hasCallVoiceGwSecret）。
@@ -282,23 +284,24 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	ops := h.settings.Ops()
 	stunJoined := strings.Join(ops.CallStunServers, ",")
 	view.Site = siteSetting{
-		Name:                 ops.SiteName,
-		AllowRegister:        ops.AllowRegister,
-		MaintenanceMode:      ops.MaintenanceMode,
-		MaintenanceMessage:   ops.MaintenanceMessage,
-		RequireInviteCode:    ops.RequireInviteCode,
-		RequireEmailVerify:   ops.RequireEmailVerify,
-		CallEnabled:          &ops.CallEnabled,
-		CallForceRelay:       &ops.CallForceRelay,
-		CallStunServers:      &stunJoined,
-		CallQuotaMinutes:     &ops.CallQuotaMinutes,
-		CallVoiceGwUrl:       ops.CallVoiceGWURL,
-		HasCallVoiceGwSecret: ops.CallVoiceGWSecret != "",
-		CallTurnUrl:          ops.CallTurnURL,
-		CallTurnUser:         ops.CallTurnUser,
-		HasCallTurnPass:      ops.CallTurnPass != "",
-		CallSfuUrl:           &ops.CallSfuURL,
-		E2EEEnabled:          &ops.E2EEEnabled,
+		Name:                  ops.SiteName,
+		AllowRegister:         ops.AllowRegister,
+		MaintenanceMode:       ops.MaintenanceMode,
+		MaintenanceMessage:    ops.MaintenanceMessage,
+		RequireInviteCode:     ops.RequireInviteCode,
+		RequireEmailVerify:    ops.RequireEmailVerify,
+		CallEnabled:           &ops.CallEnabled,
+		CallForceRelay:        &ops.CallForceRelay,
+		CallStunServers:       &stunJoined,
+		CallQuotaMinutes:      &ops.CallQuotaMinutes,
+		CallVideoQuotaMinutes: &ops.CallVideoQuotaMinutes,
+		CallVoiceGwUrl:        ops.CallVoiceGWURL,
+		HasCallVoiceGwSecret:  ops.CallVoiceGWSecret != "",
+		CallTurnUrl:           ops.CallTurnURL,
+		CallTurnUser:          ops.CallTurnUser,
+		HasCallTurnPass:       ops.CallTurnPass != "",
+		CallSfuUrl:            &ops.CallSfuURL,
+		E2EEEnabled:           &ops.E2EEEnabled,
 	}
 	view.Security = securitySetting{
 		LoginMaxAttempts: ops.LoginMaxAttempts,
@@ -630,8 +633,20 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		if s.CallStunServers != nil {
 			updates[store.KeySiteCallStunServers] = strings.TrimSpace(*s.CallStunServers)
 		}
-		if s.CallQuotaMinutes != nil && *s.CallQuotaMinutes > 0 {
-			updates[store.KeySiteCallQuotaMinutes] = strconv.Itoa(*s.CallQuotaMinutes)
+		// 0 是有效值（不限制时长），只在未传时保持原值。
+		if s.CallQuotaMinutes != nil && *s.CallQuotaMinutes >= 0 {
+			m := *s.CallQuotaMinutes
+			if m > 100000 {
+				m = 100000
+			}
+			updates[store.KeySiteCallQuotaMinutes] = strconv.Itoa(m)
+		}
+		if s.CallVideoQuotaMinutes != nil && *s.CallVideoQuotaMinutes >= 0 {
+			m := *s.CallVideoQuotaMinutes
+			if m > 100000 {
+				m = 100000
+			}
+			updates[store.KeySiteCallVideoQuotaMinutes] = strconv.Itoa(m)
 		}
 		// 语音网关地址：留空表示清空（回落到环境变量）。格式校验在 SaveSettings 里做。
 		updates[store.KeySiteCallVoiceGWURL] = strings.TrimSpace(s.CallVoiceGwUrl)

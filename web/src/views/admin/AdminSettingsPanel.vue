@@ -40,7 +40,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   },
   redis: { addr: '', db: '0', pass: '' },
   storage: { provider: 'custom', endpoint: '', region: '', bucket: '', accessKey: '', secretKey: '', publicBase: '' },
-  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, callSfuUrl: '', e2eeEnabled: true },
+  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVideoQuotaMinutes: 60, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, callSfuUrl: '', e2eeEnabled: true },
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },
@@ -341,73 +341,6 @@ onBeforeUnmount(() => {})
         </div>
       </label>
       <label class="mc-settings__field">
-        <span>{{ t('admin.siteCallEnabled') }}</span>
-        <div class="mc-settings__switch-row">
-          <UiSwitch :value="settingsForm.site.callEnabled" @change="(v: boolean) => (settingsForm.site.callEnabled = v)" />
-          <span class="text-placeholder">
-            {{ settingsForm.site.callEnabled ? t('admin.callEnabledOn') : t('admin.callEnabledOff') }}
-          </span>
-        </div>
-      </label>
-      <!-- 通话服务器配置：仅开启通话时显示，关闭时收起，避免无效配置让人误填 -->
-      <template v-if="settingsForm.site.callEnabled">
-        <label class="mc-settings__field mc-settings__field--wide">
-          <span>{{ t('admin.callStunServers') }}</span>
-          <UiInput v-model="settingsForm.site.callStunServers" :placeholder="t('admin.callStunServersPlaceholder')" />
-          <span class="mc-settings__note">{{ t('admin.callStunServersHint') }}</span>
-        </label>
-        <label class="mc-settings__field">
-          <span>{{ t('admin.callForceRelay') }}</span>
-          <div class="mc-settings__switch-row">
-            <UiSwitch :value="settingsForm.site.callForceRelay" @change="(v: boolean) => (settingsForm.site.callForceRelay = v)" />
-            <span class="text-placeholder">
-              {{ settingsForm.site.callForceRelay ? t('admin.callForceRelayOn') : t('admin.callForceRelayOff') }}
-            </span>
-          </div>
-        </label>
-        <label class="mc-settings__field">
-          <span>{{ t('admin.callQuotaMinutes') }}</span>
-          <UiInputNumber v-model="settingsForm.site.callQuotaMinutes" :min="0" :max="100000" :step="30" />
-          <span class="mc-settings__note">{{ t('admin.callQuotaMinutesHint') }}</span>
-        </label>
-        <label class="mc-settings__field mc-settings__field--wide">
-          <span>{{ t('admin.callVoiceGwUrl') }}</span>
-          <UiInput v-model="settingsForm.site.callVoiceGwUrl" :placeholder="t('admin.callVoiceGwUrlPlaceholder')" />
-          <span class="mc-settings__note">{{ t('admin.callVoiceGwUrlHint') }}</span>
-        </label>
-        <label class="mc-settings__field mc-settings__field--wide">
-          <span>{{ t('admin.callVoiceGwSecret') }}</span>
-          <UiInput
-            v-model="settingsForm.site.callVoiceGwSecret"
-            type="password"
-            :placeholder="settingsForm.site.hasCallVoiceGwSecret ? t('admin.secretPlaceholder') : ''"
-          />
-          <span v-if="settingsForm.site.hasCallVoiceGwSecret" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
-        </label>
-        <label class="mc-settings__field">
-          <span>{{ t('admin.callTurnUrl') }}</span>
-          <UiInput v-model="settingsForm.site.callTurnUrl" :placeholder="t('admin.callTurnUrlPlaceholder')" />
-        </label>
-        <label class="mc-settings__field">
-          <span>{{ t('admin.callTurnUser') }}</span>
-          <UiInput v-model="settingsForm.site.callTurnUser" />
-        </label>
-        <label class="mc-settings__field">
-          <span>{{ t('admin.callTurnPass') }}</span>
-          <UiInput
-            v-model="settingsForm.site.callTurnPass"
-            type="password"
-            :placeholder="settingsForm.site.hasCallTurnPass ? t('admin.secretPlaceholder') : ''"
-          />
-          <span v-if="settingsForm.site.hasCallTurnPass" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
-        </label>
-        <label class="mc-settings__field mc-settings__field--wide">
-          <span>{{ t('admin.callSfuUrl') }}</span>
-          <UiInput v-model="settingsForm.site.callSfuUrl" :placeholder="t('admin.callSfuUrlPlaceholder')" />
-          <span class="mc-settings__note">{{ t('admin.callSfuUrlHint') }}</span>
-        </label>
-      </template>
-      <label class="mc-settings__field">
         <span>{{ t('admin.siteE2EEEnabled') }}</span>
         <div class="mc-settings__switch-row">
           <UiSwitch :value="settingsForm.site.e2eeEnabled" @change="(v: boolean) => (settingsForm.site.e2eeEnabled = v)" />
@@ -696,6 +629,90 @@ onBeforeUnmount(() => {})
       <UiButton variant="outline" :loading="testingStorage" @click="testStorageConnection">{{ t('admin.testStorage') }}</UiButton>
     </div>
   </section>
+
+  <!-- 语音 / 视频通话配置（独立分组，放在对象存储之后） -->
+  <section class="mc-settings">
+    <div class="mc-settings__head">
+      <h3 class="mc-settings__title">{{ t('admin.callTitle') }}</h3>
+      <UiTag theme="success" variant="light">{{ t('admin.cfgLive') }}</UiTag>
+    </div>
+    <p class="mc-settings__desc text-placeholder">{{ t('admin.callDesc') }}</p>
+    <div class="mc-settings__grid">
+    <label class="mc-settings__field">
+      <span>{{ t('admin.siteCallEnabled') }}</span>
+      <div class="mc-settings__switch-row">
+        <UiSwitch :value="settingsForm.site.callEnabled" @change="(v: boolean) => (settingsForm.site.callEnabled = v)" />
+        <span class="text-placeholder">
+          {{ settingsForm.site.callEnabled ? t('admin.callEnabledOn') : t('admin.callEnabledOff') }}
+        </span>
+      </div>
+    </label>
+    <!-- 通话服务器配置：仅开启通话时显示，关闭时收起，避免无效配置让人误填 -->
+    <template v-if="settingsForm.site.callEnabled">
+      <label class="mc-settings__field mc-settings__field--wide">
+        <span>{{ t('admin.callStunServers') }}</span>
+        <UiInput v-model="settingsForm.site.callStunServers" :placeholder="t('admin.callStunServersPlaceholder')" />
+        <span class="mc-settings__note">{{ t('admin.callStunServersHint') }}</span>
+      </label>
+      <label class="mc-settings__field">
+        <span>{{ t('admin.callForceRelay') }}</span>
+        <div class="mc-settings__switch-row">
+          <UiSwitch :value="settingsForm.site.callForceRelay" @change="(v: boolean) => (settingsForm.site.callForceRelay = v)" />
+          <span class="text-placeholder">
+            {{ settingsForm.site.callForceRelay ? t('admin.callForceRelayOn') : t('admin.callForceRelayOff') }}
+          </span>
+        </div>
+      </label>
+      <label class="mc-settings__field">
+        <span>{{ t('admin.callQuotaMinutes') }}</span>
+        <UiInputNumber v-model="settingsForm.site.callQuotaMinutes" :min="0" :max="100000" :step="30" />
+        <span class="mc-settings__note">{{ t('admin.callQuotaMinutesHint') }}</span>
+        </label>
+        <label class="mc-settings__field">
+          <span>{{ t('admin.callVideoQuotaMinutes') }}</span>
+          <UiInputNumber v-model="settingsForm.site.callVideoQuotaMinutes" :min="0" :max="100000" :step="10" />
+          <span class="mc-settings__note">{{ t('admin.callVideoQuotaMinutesHint') }}</span>
+      </label>
+      <label class="mc-settings__field mc-settings__field--wide">
+        <span>{{ t('admin.callVoiceGwUrl') }}</span>
+        <UiInput v-model="settingsForm.site.callVoiceGwUrl" :placeholder="t('admin.callVoiceGwUrlPlaceholder')" />
+        <span class="mc-settings__note">{{ t('admin.callVoiceGwUrlHint') }}</span>
+      </label>
+      <label class="mc-settings__field mc-settings__field--wide">
+        <span>{{ t('admin.callVoiceGwSecret') }}</span>
+        <UiInput
+          v-model="settingsForm.site.callVoiceGwSecret"
+          type="password"
+          :placeholder="settingsForm.site.hasCallVoiceGwSecret ? t('admin.secretPlaceholder') : ''"
+        />
+        <span v-if="settingsForm.site.hasCallVoiceGwSecret" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
+      </label>
+      <label class="mc-settings__field">
+        <span>{{ t('admin.callTurnUrl') }}</span>
+        <UiInput v-model="settingsForm.site.callTurnUrl" :placeholder="t('admin.callTurnUrlPlaceholder')" />
+      </label>
+      <label class="mc-settings__field">
+        <span>{{ t('admin.callTurnUser') }}</span>
+        <UiInput v-model="settingsForm.site.callTurnUser" />
+      </label>
+      <label class="mc-settings__field">
+        <span>{{ t('admin.callTurnPass') }}</span>
+        <UiInput
+          v-model="settingsForm.site.callTurnPass"
+          type="password"
+          :placeholder="settingsForm.site.hasCallTurnPass ? t('admin.secretPlaceholder') : ''"
+        />
+        <span v-if="settingsForm.site.hasCallTurnPass" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
+      </label>
+      <label class="mc-settings__field mc-settings__field--wide">
+        <span>{{ t('admin.callSfuUrl') }}</span>
+        <UiInput v-model="settingsForm.site.callSfuUrl" :placeholder="t('admin.callSfuUrlPlaceholder')" />
+        <span class="mc-settings__note">{{ t('admin.callSfuUrlHint') }}</span>
+      </label>
+    </template>
+    </div>
+  </section>
+
 
   <!-- 保存 -->
   <div class="mc-settings__save">

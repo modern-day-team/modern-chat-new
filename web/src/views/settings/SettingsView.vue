@@ -12,6 +12,7 @@ import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import {
   ArrowLeftIcon,
+  CallIcon,
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
@@ -56,6 +57,7 @@ import {
 import QRCode from 'qrcode'
 
 import { authApi, systemApi, type TwofaStatus, type VersionInfo } from '@/api'
+import { http } from '@/core/network/http'
 import type { UserSession } from '@/types/proto'
 import { useAuthStore } from '@/stores/auth'
 import { useConversationsStore } from '@/stores/conversations'
@@ -159,6 +161,7 @@ const navGroups = computed<Array<{ title: string; items: SettingsNavItem[] }>>((
     items: [
       { id: 'cache', label: t('settings.navCache') },
       { id: 'extensions', label: t('settings.navPlugins') },
+      { id: 'call-quota', label: t('settings.navCallQuota') },
     ],
   },
   {
@@ -306,6 +309,7 @@ onMounted(async () => {
   void refreshCacheUsage()
   void loadTwofa()
   void loadSessions()
+  void loadCallQuota()
   await nextTick()
   observeSections()
   if (!auth.token || auth.user) return
@@ -870,6 +874,45 @@ function confirmLogoutOthers() {
 }
 
 // ===== 关于 =====
+
+// ===== 剩余时长（语音 / 视频通话额度，来自服务器 /api/call/quota）=====
+interface CallQuotaDim {
+  limitMinutes: number
+  usedSeconds: number
+  remainingSeconds: number
+  unlimited: boolean
+}
+const callQuota = ref<{ exempt?: boolean; voice?: CallQuotaDim; video?: CallQuotaDim } | null>(null)
+
+async function loadCallQuota() {
+  if (!auth.token) return
+  try {
+    callQuota.value = await http.get('/call/quota')
+  } catch {
+    callQuota.value = null
+  }
+}
+
+/** 把秒数格式化成「X 小时 Y 分钟」；不限制返回「无限制」。 */
+function formatQuotaSeconds(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  if (h > 0) return `${h} 小时 ${m} 分钟`
+  if (m > 0) return `${m} 分钟 ${sec} 秒`
+  return `${sec} 秒`
+}
+
+function callQuotaText(kind: 'voice' | 'video', field: 'remaining' | 'used'): string {
+  const data = callQuota.value
+  if (!data) return '—'
+  const dim = kind === 'voice' ? data.voice : data.video
+  if (!dim) return '—'
+  if (field === 'used') return formatQuotaSeconds(dim.usedSeconds)
+  if (data.exempt || dim.unlimited) return t('settings.callQuotaUnlimited')
+  return formatQuotaSeconds(dim.remainingSeconds)
+}
 
 const sessionsExpanded = ref(false)
 const visibleSessions = computed(() =>
@@ -1484,6 +1527,26 @@ function goBack() {
           @click="openAdmin"
         >
           <ChevronRightIcon class="settings-link-chevron" />
+        </SettingsRow>
+      </section>
+
+      <!-- 剩余时长：语音 / 视频通话额度（来自服务器） -->
+      <section id="call-quota" class="settings-card settings-section">
+        <h2 class="settings-card__title">
+          <CallIcon class="settings-card__icon" />
+          {{ t('settings.callQuotaTitle') }}
+        </h2>
+        <SettingsRow :title="t('settings.callVoiceRemaining')">
+          <span class="settings-row__value num">{{ callQuotaText('voice', 'remaining') }}</span>
+        </SettingsRow>
+        <SettingsRow :title="t('settings.callVideoRemaining')">
+          <span class="settings-row__value num">{{ callQuotaText('video', 'remaining') }}</span>
+        </SettingsRow>
+        <SettingsRow :title="t('settings.callVoiceUsed')" last>
+          <span class="settings-row__value num">{{ callQuotaText('voice', 'used') }}</span>
+        </SettingsRow>
+        <SettingsRow :title="t('settings.callVideoUsed')" last>
+          <span class="settings-row__value num">{{ callQuotaText('video', 'used') }}</span>
         </SettingsRow>
       </section>
 
