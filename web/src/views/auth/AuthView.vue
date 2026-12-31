@@ -26,8 +26,8 @@ const { t, te } = useAppI18n()
 /** 站点名：后台改了这里跟着变；接口没回来时用语言包兜底 */
 const siteName = computed(() => (site.loaded ? site.config.name : t('app.name')))
 
-/** public/ 资源部署在 /app/ 下，必须带 BASE_URL 前缀 */
-const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
+/** public/ 资源部署在 /app/ 下，必须带 BASE_URL 前缀；品牌图用 PNG（Chrome 的 <img> 不解码 .ico） */
+const brandIconUrl = `${import.meta.env.BASE_URL}icon-192.png`
 
 const mode = ref<'login' | 'register'>('login')
 const loading = ref(false)
@@ -479,7 +479,7 @@ onBeforeUnmount(() => {
     <main class="mc-container mc-container--narrow">
     <div class="auth-card">
         <div class="auth-card__brand">
-          <img class="auth-card__mark" :src="faviconUrl" alt="" width="32" height="32" />
+          <img class="auth-card__mark" :src="brandIconUrl" alt="" width="32" height="32" />
           <span class="auth-card__product">{{ siteName }}</span>
         </div>
 

@@ -77,6 +77,10 @@ test('登录页可渲染且启动过程没有未捕获异常', async ({ page }) 
   await expect(page.locator('.auth-card button[type="submit"]').first()).toBeVisible()
   // 标题取站点名（来自 /api/site 打桩），证明站点配置链路也是通的
   await expect(page.locator('body')).toContainText('ModernChat E2E')
+  // 品牌图必须真正解码成功：<img> 引 .ico 在 Chromium 会显示破图（naturalWidth=0）
+  await expect
+    .poll(async () => page.locator('.auth-card__mark').evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0)
 
   expect(errors, `页面出现未捕获异常：\n${errors.join('\n')}`).toHaveLength(0)
 })

@@ -53,8 +53,8 @@ const site = useSiteStore()
 const ws = useWsStore()
 const { t, te } = useAppI18n()
 
-/** public/ 资源部署在 /app/ 下，必须带 BASE_URL 前缀 */
-const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
+/** public/ 资源部署在 /app/ 下，必须带 BASE_URL 前缀；空态品牌图用 PNG（Chrome 的 <img> 不解码 .ico） */
+const brandIconUrl = `${import.meta.env.BASE_URL}icon-192.png`
 
 /** 第二栏视图：会话列表 / 联系人（由图标栏驱动） */
 const paneView = ref<'chats' | 'contacts'>('chats')
@@ -489,9 +489,9 @@ onUnmounted(() => {
         <div v-else class="mc-layout__empty">
           <div class="mc-empty">
             <div class="mc-empty__mark" aria-hidden="true">
-              <!-- 产品 favicon 作为空态门面标记 -->
+              <!-- 产品图标作为空态门面标记（PNG，避免 <img> 加载 .ico 破图） -->
               <img
-                :src="faviconUrl"
+                :src="brandIconUrl"
                 alt=""
                 width="32"
                 height="32"

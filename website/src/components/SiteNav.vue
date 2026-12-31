@@ -58,7 +58,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <div class="mc-container nav__inner">
       <RouterLink class="brand" to="/" :aria-label="t('site.title')">
         <span class="brand__mark">
-          <img src="/favicon.ico" alt="" width="22" height="22" />
+          <img src="/icon-192.png" alt="" width="22" height="22" />
         </span>
         <span class="brand__name">ModernChat</span>
         <span class="brand__ver mono">v{{ VERSION }}</span>
