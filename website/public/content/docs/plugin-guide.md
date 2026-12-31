@@ -113,7 +113,7 @@ function __mcActivate(api: McApi): void {
 
 - 沙箱 → 宿主的 `postMessage` 目标 origin 收紧为宿主真实 origin（此前 `*`）：插件自导航到外部站点后，旧文档的消息不再送达宿主；
 - iframe 带 `referrerpolicy="no-referrer"`：第三方媒体服务器拿不到站点 URL；
-- `api.request` 响应体上限 2MB（超限报错中止），`registerMessageAction` 每插件最多 10 个，`storage` 每插件总量 256KB——三条都是防单插件拖垮宿主的上限。
+- `api.request` 响应体上限 2MB、超时 15 秒、请求体 ≤1MB，方法只允许 GET/POST/PUT/PATCH/DELETE；`registerMessageAction` 每插件最多 10 个、`registerMessageRenderer` 最多 50 个；`storage` 每插件总量 256KB（key 与 value 都计入配额）、最多 500 键、key 1-120 字符；`theme.apply` 单次最多 64 个变量；每插件宿主调用并发上限 32、沙箱在途 RPC 上限 128——都是防单插件拖垮宿主的上限。
 
 示例：在面板按钮的 action 里播放
 
@@ -153,7 +153,7 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
 | `api.nav.openConversation(id)` | 切换到指定会话 | `ui:host` |
 | `api.nav.jumpToMessage(id)` | 在当前会话定位并高亮某条消息，返回是否找到 | `ui:host` |
 | `api.toast(text, kind?)` | 轻提示，`kind`: info/success/warning/error | `ui:host` |
-| `api.storage.get/set` | 独立命名空间 KV（单值 ≤64KB） | `storage` |
+| `api.storage.get/set` | 独立命名空间 KV（key 1-120 字符，单值 ≤64KB；每插件总量 ≤256KB、≤500 键） | `storage` |
 | `api.storage.remove(key)` / `api.storage.keys()` | 删除自己的存储键 / 列出自己的键（剥离命名空间前缀，≤500 个） | `storage` |
 | `api.addPage(desc)` / `setPage(desc)` / `removePage(id)` | 注册完整插件页面（标题、图标、描述式 UI 页面体），同名 id 覆盖 | `ui:page` |
 | `api.nav.openPluginPage(pluginId, pageId)` | 打开用户插件页面路由 | `ui:host` |
@@ -167,8 +167,8 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
 | `api.message.favorite(id, favorite?)` / `report(id, reason)` | 收藏 / 举报消息 | `message:send` |
 | `api.users.blockStatus/block/unblock(userId)` | 查询与维护屏蔽关系 | `ui:host` |
 | `api.file.upload(kind, dataUrl, filename)` | 把 `upload` 控件读到的数据上传到站内存储，返回 `{url,size,kind}`；≤1MB | `file:upload` |
-| `api.request(url, opts)` | 主站代发请求（浏览器侧执行，受 CORS 与 `allowedHosts` 双重约束，响应体上限 2MB）。**这是唯一可用的网络方式，裸 `fetch` 已失效** | `net` |
-| `api.theme.apply(vars)` | 改 `--td-*` 主题变量 | `ui:theme` |
+| `api.request(url, opts)` | 主站代发请求（浏览器侧执行，受 CORS 与 `allowedHosts` 双重约束；方法 GET/POST/PUT/PATCH/DELETE，请求体 ≤1MB，响应体上限 2MB，超时 15 秒）。**这是唯一可用的网络方式，裸 `fetch` 已失效** | `net` |
+| `api.theme.apply(vars)` | 改 `--td-*` 主题变量（单次最多 64 个） | `ui:theme` |
 
 ## 5. 事件
 
@@ -241,11 +241,11 @@ SDK 当前为 **v5**：`api.version === '5'` 时可用完整页面、账号数�
   ```
   `push` / `watch` 会登录、上传、按需启用；依赖未就绪时**只安装不启用**并打印原因。在线校验走 `POST /api/plugins/validate`（干跑，不落库、不改状态），与安装共用服务端的 Go 校验，因此不会出现「本地过了、安装 400」。认证优先级 `--token` > `MC_TOKEN` > `--user/--pass`（开启两步验证的账号请直接用 token）。
 - **调试**：插件 iframe 默认隐藏，打开 DevTools 的 frame 列表可选中它看 `console`；`__mcActivate` 抛错时控制台会有 `[plugin:名称] boot warning`
-- **自定义消息类型**：`api.registerMessageRenderer('weather', p => desc)` 注册，`api.send(convId, data, 'weather')` 发送；类型名需匹配 `^[a-z0-9_-]+$`
-- **存储**：`api.storage` 只存字符串，对象自己 `JSON.stringify`；v2 可用 `keys()` / `remove()` 清理本插件数据，仍受每插件 256KB 总配额约束
+- **自定义消息类型**：`api.registerMessageRenderer('weather', p => desc)` 注册，`api.send(convId, data, 'weather')` 发送；类型名需匹配 `^[a-z0-9_-]{1,32}$`，每插件最多 50 个渲染器
+- **存储**：`api.storage` 只存字符串，对象自己 `JSON.stringify`；key 1-120 字符、每插件最多 500 键，key 与 value 都计入 256KB 总配额；v2 可用 `keys()` / `remove()` 清理本插件数据
 - **草稿**：`api.draft.set()` 只作用于当前会话，适合「把搜索词/模板填进输入框」这类工作流；不会替用户发送消息，编辑消息时写入会被拒绝
 - **剪贴板**：`api.clipboard.writeText()` 只写不读，且受浏览器安全上下文与用户手势约束；失败时插件会收到明确错误
-- **网络**：服务端不出站，`api.request` 在浏览器执行，因此受目标站点 CORS 限制；需要跨域时用支持 CORS 的接口或自己的代理。**不要直接 `fetch`**：沙箱是 opaque origin，且 CSP 只放行 `allowedHosts`，裸 `fetch` 基本都会失败；必须用 `mc.request` / `api.request`
+- **网络**：服务端不出站，`api.request` 在浏览器执行，因此受目标站点 CORS 限制；需要跨域时用支持 CORS 的接口或自己的代理。请求方法仅 GET/POST/PUT/PATCH/DELETE，请求体 ≤1MB、响应体 ≤2MB、超时 15 秒。**不要直接 `fetch`**：沙箱是 opaque origin，且 CSP 只放行 `allowedHosts`，裸 `fetch` 基本都会失败；必须用 `mc.request` / `api.request`
 - **示例**：
   - `plugins/examples/weather.plugin.js` —— 侧边栏面板 + 自定义消息类型（JS）
   - `plugins/examples/conv-stats.plugin.ts` —— 会话统计，演示 `conv:read`、右键菜单动作、`table/progress/badge`（TypeScript）
@@ -318,7 +318,7 @@ GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .
 
 然后后台粘贴 `manifest.json`、选择 `qr-kit.wasm` 上传并启用。WASM 入口是标准 WASI `_start`：
 
-- **stdin**：JSON 请求信封 `{kind,plugin,method,path,query,headers,body,user,event,payload}`。
+- **stdin**：JSON 请求信封 `{kind,plugin,method,path,query,headers,body,user,event,payload}`。请求体是合法 JSON 时原样放入 `body`，非 JSON（纯文本/表单）编码为 JSON 字符串放入 `body`，保证信封始终可解析。
 - **stdout**：JSON 响应 `{status,headers,body}`。
 - **宿主调用**：导入 `env.mc_call(opPtr, opLen, reqPtr, reqLen, outPtr, outCap) int32`；返回写入 `outPtr` 的字节数，负数表示失败。
 
@@ -345,8 +345,9 @@ GOOS=wasip1 GOARCH=wasm go build -o qr-kit.wasm .
 - Webhook 携带 `X-MC-Plugin` 与 `X-MC-Signature`（HMAC-SHA256），第三方可校验来源。
 - 动态 API 默认要求本站登录；只有 `public: true` 的路由可通过 `/api/ext-public` 匿名访问。
 - 服务端不会把用户 JWT / Cookie 转发给第三方；WASM 只能拿到当前用户的 id / nickname / role。
+- 动态 API 响应 `Content-Type` 只允许 JSON 或 `text/plain`（`X-Content-Type-Options: nosniff`），代理上游或 WASM 返回的 `text/html` / `image/svg+xml` 等可执行文档类型不会透传，避免同源 XSS。
 - 页面 UI 与用户插件共用白名单组件，不解析 HTML / 任意 CSS。
-- `pages` / `routes` / `events` / `jobs` 各最多 20 项，页面体 ≤64KB；WASM ≤8MB。
+- `pages` / `routes` / `events` / `jobs` 各最多 20 项，页面体 ≤64KB；WASM ≤8MB；pages.id、routes(method+path)、jobs.name 不允许重复声明。
 - AI 密钥只在服务端；本地模型可设 `AI_ALLOW_PRIVATE=true`，默认禁止私网。
 
 ## S4. 路由与事件

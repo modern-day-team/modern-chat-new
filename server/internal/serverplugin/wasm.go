@@ -72,6 +72,12 @@ func allowQRStart(pluginID uint) bool {
 	return v.(*rate.Limiter).Allow()
 }
 
+// ForgetPluginLimiters 删除某插件的限流器状态（插件卸载后调用，避免 sync.Map 残留）。
+func ForgetPluginLimiters(pluginID uint) {
+	qrStartLimiters.Delete(pluginID)
+	dbQueryLimiters.Delete(pluginID)
+}
+
 // hostOps 是 WASM 宿主支持的全部 mc_call op，须与 dispatchHostCall 的 switch 同步。
 // 导出给测试自检：新增 op 必须进这个清单，避免实现了却漏登记。
 var hostOps = []string{

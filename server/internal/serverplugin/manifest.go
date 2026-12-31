@@ -155,10 +155,15 @@ func (m *Manifest) Validate() error {
 		return err
 	}
 
+	pageIDs := make(map[string]bool, len(m.Pages))
 	for i, p := range m.Pages {
 		if !pageIDRe.MatchString(p.ID) {
 			return fmt.Errorf("%w: pages[%d].id 需为 1-60 位字母数字下划线连字符", ErrInvalid, i)
 		}
+		if pageIDs[p.ID] {
+			return fmt.Errorf("%w: pages[%d].id 重复（%s）", ErrInvalid, i, p.ID)
+		}
+		pageIDs[p.ID] = true
 		if n := len([]rune(p.Title)); n < 1 || n > 60 {
 			return fmt.Errorf("%w: pages[%d].title 需为 1-60 个字符", ErrInvalid, i)
 		}
@@ -177,8 +182,10 @@ func (m *Manifest) Validate() error {
 		}
 	}
 
+	routeKeys := make(map[string]bool, len(m.Routes))
 	for i, rt := range m.Routes {
-		switch strings.ToUpper(rt.Method) {
+		method := strings.ToUpper(rt.Method)
+		switch method {
 		case "GET", "POST", "PUT", "PATCH", "DELETE":
 		default:
 			return fmt.Errorf("%w: routes[%d].method 不合法", ErrInvalid, i)
@@ -186,6 +193,11 @@ func (m *Manifest) Validate() error {
 		if !routePathRe.MatchString(rt.Path) || strings.Contains(rt.Path, "..") || strings.Contains(rt.Path, "//") {
 			return fmt.Errorf("%w: routes[%d].path 需以 / 开头且只含安全字符", ErrInvalid, i)
 		}
+		key := method + " " + rt.Path
+		if routeKeys[key] {
+			return fmt.Errorf("%w: routes[%d] 重复声明 %s %s", ErrInvalid, i, method, rt.Path)
+		}
+		routeKeys[key] = true
 		if rt.Scope != "" && rt.Scope != "user" && rt.Scope != "admin" {
 			return fmt.Errorf("%w: routes[%d].scope 只能是 user 或 admin", ErrInvalid, i)
 		}
@@ -233,10 +245,15 @@ func (m *Manifest) Validate() error {
 		}
 	}
 
+	jobNames := make(map[string]bool, len(m.Jobs))
 	for i, j := range m.Jobs {
 		if n := len([]rune(j.Name)); n < 1 || n > 60 {
 			return fmt.Errorf("%w: jobs[%d].name 需为 1-60 个字符", ErrInvalid, i)
 		}
+		if jobNames[j.Name] {
+			return fmt.Errorf("%w: jobs[%d].name 重复（%s）", ErrInvalid, i, j.Name)
+		}
+		jobNames[j.Name] = true
 		if err := checkEndpoint(j.Endpoint, m.AllowedHosts); err != nil {
 			return fmt.Errorf("%w: jobs[%d].endpoint %v", ErrInvalid, i, err)
 		}

@@ -89,6 +89,8 @@ func (h *PluginHandler) Code(c *gin.Context) {
 	// 同 site.go：不用 c.Data，避免 render.Data 预置 Content-Length 后 gzip 中间件
 	// 留下 Content-Encoding: gzip 却写出未压缩的小体积脚本。
 	c.Header("Content-Type", "text/javascript; charset=utf-8")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "no-store")
 	c.Status(http.StatusOK)
 	_, _ = c.Writer.Write([]byte(p.CodeText))
 }

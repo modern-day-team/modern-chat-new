@@ -99,6 +99,8 @@ export function bootHtml(pluginCode: string, allowedHosts: string[], token: stri
   });
   function call(name, args) {
     return new Promise(function (resolve, reject) {
+      // 在途调用上限：插件狂发 RPC 时先在沙箱侧拒绝，避免 pending 表与宿主队列无界增长
+      if (pending.size >= 128) { reject(new Error("too many pending calls")); return; }
       var callId = ++callSeq;
       pending.set(callId, { resolve: resolve, reject: reject });
       post({ __mc: "call", callId: callId, api: name, args: args });

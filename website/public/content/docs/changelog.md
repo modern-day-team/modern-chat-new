@@ -19,6 +19,15 @@
 - **密文前缀精确判定**：`HasEncryptedMessages` 从 `LIKE 'enc%'` 收紧为精确匹配 `enc1.%` / `enc2.%`，避免以 "enc" 开头的普通明文被误判为已有密文而阻止安全轮换
 - **测试**：新增 v2 封装往返/会话绑定、legacy 兼容、主密钥环轮换与重封标记、错误配置校验等单测；`go test ./...` 全绿
 
+**插件链路加固与资源边界收口**：修复插件宿主/服务端插件的资源上限缺口与同源 XSS 面，补齐强制卸载的数据清理
+- **修复 `api.message.edit` 必失败**：`usePluginHost` 调用异步 `editMessage()` 未 `await`，`postMessage` 克隆 Promise 直接抛 `DataCloneError`，插件永远收到失败；现等待结果后回传 boolean
+- **用户插件资源上限**：`api.storage` 限制 key 1-120 字符、每插件最多 500 键，key 与 value 都计入 256KB 配额（堵住超长空值 key 绕过配额）；`api.request` 增加 15 秒超时、方法白名单与 ≤1MB 请求体，响应体统一按 2MB 截断；`registerMessageRenderer` 限制类型格式与最多 50 个；`theme.apply` 单次最多 64 个变量；每插件宿主并发调用上限 32、沙箱在途 RPC 上限 128
+- **服务端插件动态响应防同源 XSS**：`/api/ext/*` 与 `/api/ext-public/*` 只允许 `application/json` 或 `text/plain` 响应并统一加 `X-Content-Type-Options: nosniff`，代理上游或 WASM 返回的 `text/html` / `image/svg+xml` 不再被浏览器作为同源文档执行；插件代码下发增加 `nosniff` + `no-store`
+- **WASM 非 JSON 请求体兼容**：请求体不是合法 JSON 时编码为 JSON 字符串放入 stdin 信封 `body`，不再导致整个请求 502
+- **站长强制卸载清理孤儿 KV**：`PurgeByName` 改为事务内按被删插件 id 同步清理 `plugin_user_data`；卸载服务端插件时同时清理 `auth.qr` / `db.query` 限流器状态
+- **服务端插件清单校验**：拒绝重复的 `pages.id`、`routes(method+path)`、`jobs.name` 声明
+- **测试**：新增动态响应 Content-Type 收敛、清单重复声明、沙箱 RPC 上限等单测
+
 ### 修复
 
 **修复语音/视频通话无法获取麦克风与摄像头权限**：nginx 响应头 `Permissions-Policy` 把 `camera=()` / `microphone=()` 写成了空列表（空列表表示对任何来源彻底禁用），浏览器在弹出授权框前就拒绝 `getUserMedia`
