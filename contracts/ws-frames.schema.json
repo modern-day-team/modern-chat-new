@@ -142,6 +142,12 @@
         },
         {
           "$ref": "#/$defs/C_call_usage"
+        },
+        {
+          "$ref": "#/$defs/C_call_switch"
+        },
+        {
+          "$ref": "#/$defs/C_call_video_state"
         }
       ]
     },
@@ -254,6 +260,12 @@
         },
         {
           "$ref": "#/$defs/S_call_sfu"
+        },
+        {
+          "$ref": "#/$defs/S_call_switched"
+        },
+        {
+          "$ref": "#/$defs/S_call_peer_state"
         }
       ]
     },
@@ -1871,6 +1883,97 @@
       "required": [
         "callId",
         "seconds"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_switch": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.switch"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mediaType": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        }
+      },
+      "required": [
+        "callId",
+        "mediaType"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_video_state": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.video-state"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "video": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "callId",
+        "video"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_switched": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.switched"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mediaType": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        },
+        "by": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "callId",
+        "mediaType",
+        "by"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_peer_state": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.peer-state"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "video": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "callId",
+        "video"
       ],
       "additionalProperties": false
     }

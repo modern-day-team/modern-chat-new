@@ -100,6 +100,10 @@ const (
 	KeySecurityLoginMaxAttempts = "security.loginMaxAttempts"
 	KeySecurityLoginLockMinutes = "security.loginLockMinutes"
 
+	// 媒体域名白名单：允许客户端把消息里的这些域名 URL 解析成图片/视频/语音/音频。
+	// 逗号/换行分隔，支持 *.example.com 通配子域；空数组表示不信任任何外部域名。
+	KeySiteMediaDomains = "site.mediaDomains"
+
 	// 聊天规则
 	KeyChatMaxMessageLen   = "chat.maxMessageLength"
 	KeyChatRecallMinutes   = "chat.recallMinutes"
@@ -136,6 +140,7 @@ var knownKeys = map[string]bool{
 	KeySiteCallVoiceGWURL: true, KeySiteCallVoiceGWSecret: true,
 	KeySiteCallTurnURL: true, KeySiteCallTurnUser: true, KeySiteCallTurnPass: true, KeySiteCallSfuURL: true,
 	KeyE2EEEnabled:       true,
+	KeySiteMediaDomains:  true,
 	KeyChatMaxMessageLen: true, KeyChatRecallMinutes: true, KeyChatMaxGroupMembers: true,
 	KeyChatBlockedWords: true,
 	KeyUploadMaxImageMB: true, KeyUploadMaxAudioMB: true, KeyUploadMaxFileMB: true,
@@ -342,7 +347,9 @@ type Ops struct {
 	// CallSfuURL 视频通话 SFU 的 WebSocket 地址；空则用环境变量 SFU_URL。
 	CallSfuURL string
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文处理）
-	E2EEEnabled      bool
+	E2EEEnabled bool
+	// MediaDomains 媒体域名白名单（精确域名或 *.example.com 通配子域），空表示不信任外部域名。
+	MediaDomains     []string
 	MaxMessageLength int
 	RecallMinutes    int
 	MaxGroupMembers  int
@@ -537,6 +544,7 @@ func OpsFrom(all map[string]string) Ops {
 	if strings.TrimSpace(all[KeyE2EEEnabled]) == "false" {
 		out.E2EEEnabled = false
 	}
+	out.MediaDomains = splitMediaDomains(all[KeySiteMediaDomains])
 
 	out.MaxMessageLength = clampInt(all[KeyChatMaxMessageLen], 100, 5000, def.MaxMessageLength)
 	out.RecallMinutes = clampInt(all[KeyChatRecallMinutes], 0, 60, def.RecallMinutes)
@@ -595,6 +603,40 @@ func splitBlockedWords(raw string) []string {
 		out = append(out, w)
 		if len(out) >= 200 {
 			break
+		}
+	}
+	return out
+}
+
+// splitMediaDomains 解析媒体域名白名单：逗号/换行分隔，去空白、小写化并去重。
+// 拒绝空串、单独的 *、0.0.0.0 等会等同于放开全部外部域名的条目；非法条目直接丢弃。
+func splitMediaDomains(raw string) []string {
+	// 始终返回非 nil 空切片：前端/客户端按数组处理，nil 会序列化成 null。
+	out := make([]string, 0, 8)
+	seen := map[string]bool{}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSuffix(strings.TrimSpace(line), "\r")
+		if line == "" {
+			continue
+		}
+		for _, part := range strings.Split(line, ",") {
+			dom := strings.ToLower(strings.TrimSpace(part))
+			if dom == "" || dom == "*" || dom == "0.0.0.0" || strings.ContainsAny(dom, " /\t") {
+				continue
+			}
+			// 仅接受 host 或 *.host 形态
+			host := strings.TrimPrefix(dom, "*.")
+			if host == "" || !strings.Contains(host, ".") {
+				continue
+			}
+			if seen[dom] {
+				continue
+			}
+			seen[dom] = true
+			out = append(out, dom)
+			if len(out) >= 200 {
+				return out
+			}
 		}
 	}
 	return out

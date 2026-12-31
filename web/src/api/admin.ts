@@ -6,6 +6,14 @@ import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } fro
 export const adminApi = {
   /** 概览统计 */
   stats: () => http.get<AdminStats>('/admin/stats'),
+  /** 通话服务器连接数（语音 / 视频通话中的人数） */
+  callStats: () => http.get<{ voice: number; video: number }>('/admin/call/stats'),
+  /** 批量断开通话：scope=all|audio|video，message 为管理员留言 */
+  dropCalls: (scope: 'all' | 'audio' | 'video', message: string) =>
+    http.post<{ ok: true; voice: number; video: number }>('/admin/call/drop', { scope, message }),
+  /** 断开所有在线连接（WS + 语音 + 视频），客户端提示后自动重连 */
+  disconnectAll: (message: string) =>
+    http.post<{ ok: true; conns: number }>('/admin/disconnect-all', { message }),
   users: (page = 1, pageSize = 20, filter?: AdminUserFilter) =>
     http.get<AdminUsersPage>('/admin/users', { page, pageSize, ...filter }),
   userDetail: (id: number) => http.get<AdminUserDetail>(`/admin/users/${id}`),

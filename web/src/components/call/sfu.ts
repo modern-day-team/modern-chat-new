@@ -22,6 +22,8 @@ export interface SfuFrame {
 export interface SfuSession {
   /** 关闭连接并释放 PeerConnection。 */
   close(): void
+  /** 底层 RTCPeerConnection（用于屏幕共享替换视频轨等）。 */
+  rtc?: RTCPeerConnection
 }
 
 /**
@@ -150,7 +152,7 @@ export async function connectSfu(
     }
   }
 
-  return { close }
+  return { close, rtc: pc }
 }
 
 /**

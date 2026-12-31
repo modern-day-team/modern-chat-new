@@ -560,6 +560,10 @@ func New(d Deps) *gin.Engine {
 	admin := api.Group("/admin", middleware.Auth(users, d.Cfg.JWTSecret, sessions), middleware.Ban(), middleware.Admin())
 	{
 		admin.GET("/stats", adminH.Stats)
+		// 通话服务器连接统计（后台概览 / 用户管理顶部展示）与批量断开
+		admin.GET("/call/stats", adminH.CallStats)
+		admin.POST("/call/drop", adminH.DropCalls)
+		admin.POST("/disconnect-all", adminH.DisconnectAll)
 		admin.GET("/users", adminH.Users)
 		admin.GET("/users/:id", adminH.UserDetail)
 		// RESTful 规范资源：用户资料 / 封禁 / 角色 / 会话 / 密码重置

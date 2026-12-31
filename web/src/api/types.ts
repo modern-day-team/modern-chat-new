@@ -361,6 +361,8 @@ export interface SiteConfig {
   uploadRelayFallback?: boolean
   /** 端到端加密全局开关（老后端不传时按开启处理） */
   e2eeEnabled?: boolean
+  /** 允许客户端把消息里这些域名解析成图片/视频/语音/音频的白名单（精确域名或 *.example.com） */
+  mediaDomains?: string[]
 }
 
 export interface ChatRules {
@@ -460,6 +462,8 @@ export interface AdminSettingsPayload {
   callSfuUrl?: string
     /** 端到端加密全局开关（仅管理端可改，默认开启） */
     e2eeEnabled?: boolean
+    /** 媒体域名白名单（换行/逗号分隔，支持 *.example.com） */
+    mediaDomains?: string
   }
   chat: ChatRules
   upload: UploadLimits

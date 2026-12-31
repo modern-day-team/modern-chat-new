@@ -391,6 +391,10 @@ export type ClientFrame =
   | { type: 'call.hangup'; callId: string }
   /** 通话进行中上报已用秒数（用于挂断结算去重）；配额由 HTTP /api/call/usage 累加 */
   | { type: 'call.usage'; callId: string; seconds: number }
+  /** 通话中切换媒体类型（语音 <-> 视频）：任一方发起，服务端广播 call.switched */
+  | { type: 'call.switch'; callId: string; mediaType: 'audio' | 'video' }
+  /** 上报自己摄像头/屏幕共享是否开启（供对端自动切换判断） */
+  | { type: 'call.video-state'; callId: string; video: boolean }
   /** 群聊语音通话（mesh）：加入/离开/离开后的成员快照由服务端广播 call.group.state */
   | { type: 'call.group.join'; callId: string; convId: number; mediaType: 'audio' }
   | { type: 'call.group.leave'; callId: string }
@@ -501,6 +505,10 @@ export type ServerFrame =
   | { type: 'call.accepted'; callId: string; fromSid: string }
   /** 视频通话走 SFU 时，服务端下发的短期房间令牌（按 callId 隔离媒体） */
   | { type: 'call.sfu'; callId: string; token: string }
+  /** 通话已切换媒体类型（语音 <-> 视频）：by 为发起切换的用户 id */
+  | { type: 'call.switched'; callId: string; mediaType: 'audio' | 'video'; by: number }
+  /** 对端上报的摄像头/屏幕共享状态（用于自动切换媒体类型） */
+  | { type: 'call.peer-state'; callId: string; video: boolean }
   | { type: 'call.rejected' | 'call.busy' | 'call.ended'; callId: string; reason?: string }
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }
@@ -530,6 +538,10 @@ export type ServerFrame =
   | { type: 'error'; reason: string; clientMsgId?: string }
   /** 服务更新即将重启：所有在线连接会被断开，前端需提示用户 */
   | { type: 'server_restart'; message: string }
+  /** 管理员断开全部连接：客户端提示后自动重连，不退出登录 */
+  | { type: 'disconnected'; message?: string }
+  /** 管理员批量断开通话后的提示（call.ended reason=admin 配套） */
+  | { type: 'notice'; level?: 'info' | 'warning'; message: string }
 
 // ===== 描述式 UI（§8.2，白名单组件） =====
 

@@ -189,6 +189,26 @@ export class WsChannel {
     old?.close()
   }
 
+  /**
+   * 服务端要求断开当前连接（管理员断开全部连接）：关闭当前 socket 并立刻重连，
+   * 不退出登录。不能等 onclose 自己排重连（旧 socket 已摘掉引用，onclose 会早退），
+   * 这里手动 clear 掉退避并重新 connect()。
+   */
+  reconnect(): void {
+    const old = this.socket
+    this.socket = null
+    this.clearConnectTimer()
+    this.stopHeartbeat()
+    old?.close()
+    if (this.closedByUser) return
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.reconnectDelay = 1000
+    this.connect()
+  }
+
   // ===== 心跳 =====
 
   /** 发一帧心跳并重置 8s pong 超时；超时只关闭本次连接的 socket，不误伤重连后的新连接 */
