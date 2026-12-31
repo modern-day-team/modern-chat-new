@@ -30,6 +30,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Fix broken brand icon on login, empty chat and website nav** — `<img>` pointing directly at `favicon.ico` fails to decode ICO in Chromium (`naturalWidth=0`), so the login card, forgot-password, SSO callback, empty chat state and website nav/footer showed the browser broken-image placeholder
+- Switched all brand marks to `icon-192.png` (displayed at 32/22px, scaled by the browser): `ChatLayout.vue`, `AuthView.vue`, `ForgotView.vue` and `SsoCallbackView.vue` now use `${BASE_URL}icon-192.png`
+- Added `website/public/icon-192.png` and updated `SiteNav.vue` / `SiteFooter.vue` to use `/icon-192.png`
+- Added an E2E smoke assertion that the brand image decodes (`naturalWidth > 0`) to prevent regressions
+
 **Group call concurrency safety and E2EE preview fixes** — fixed concurrent map access in group call state, group call duration not counted toward quota, and ciphertext/placeholder text leaking into sidebar previews on encrypted edits/deletes
 - **Group call concurrent crash**: `groupCallManager`'s `calls`/`members` maps had no lock, so concurrent join/leave/relay from multiple WS read loops could trigger Go's `concurrent map read and map write` fatal error; all access is now under a mutex, callers receive member snapshots, and member snapshots are sorted by userId
 - **Group call quota not recorded**: joining a group call checked remaining quota but never wrote usage on leave/disconnect; each member's duration is now settled on leave using their join time (same path as single-call `recordCallUsageForUser`)

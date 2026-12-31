@@ -30,6 +30,11 @@
 
 ### 修复
 
+**修复品牌图标在登录页 / 聊天空态 / 官网导航显示破图**：`<img>` 直接引用 `favicon.ico` 时 Chromium 无法解码 ICO（`naturalWidth=0`），登录卡片、忘记密码、SSO 回调、聊天空态与官网导航/页脚都显示浏览器破图占位
+- 统一改用 `icon-192.png`（32/22px 显示，浏览器正常缩放）：`ChatLayout.vue`、`AuthView.vue`、`ForgotView.vue`、`SsoCallbackView.vue` 改引用 `${BASE_URL}icon-192.png`
+- 官网新增 `website/public/icon-192.png`，`SiteNav.vue` / `SiteFooter.vue` 品牌图改引用 `/icon-192.png`
+- E2E 冒烟新增品牌图解码断言（`naturalWidth > 0`），防止回归
+
 **群聊通话并发安全与 E2EE 预览修复**：修复群通话状态 map 并发读写、群通话时长未计配额，以及密文编辑/删除时侧栏预览泄露密文或占位文本
 - **群通话并发崩溃**：`groupCallManager` 的 `calls`/`members` map 原先没有锁，多个 WS 读循环并发 join/leave/relay 会触发 Go 运行时 `concurrent map read and map write`；现所有访问在互斥锁内完成，对外返回成员副本，成员快照按 userId 排序
 - **群通话配额漏记**：加入群通话只检查剩余额度但离开/断线时从未写入用量；现按成员加入时间在离开时统一结算月度配额（与单聊 `recordCallUsageForUser` 同一口径）

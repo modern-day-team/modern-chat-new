@@ -42,7 +42,7 @@ const columns = [
     <div class="mc-container foot__inner mc-grid">
       <div class="foot__brand mc-col-4">
         <div class="foot__mark">
-          <span class="brand__mark"><img src="/favicon.ico" alt="" width="22" height="22" /></span>
+          <span class="brand__mark"><img src="/icon-192.png" alt="" width="22" height="22" /></span>
           <span>ModernChat</span>
         </div>
         <p class="foot__line">{{ t('footer.line') }}</p>

@@ -36,7 +36,7 @@ const site = useSiteStore()
 const { t, te } = useAppI18n()
 
 const siteName = computed(() => (site.loaded ? site.config.name : t('app.name')))
-const faviconUrl = `${import.meta.env.BASE_URL}favicon.ico`
+const brandIconUrl = `${import.meta.env.BASE_URL}icon-192.png`
 
 /** 正在用一次性票据换本站登录态 */
 const exchanging = ref(true)
@@ -145,7 +145,7 @@ onMounted(async () => {
     <AuthScene />
     <div class="sso-card" :class="{ 'is-error': failed }">
       <div class="sso-brand">
-        <img class="sso-brand__mark" :src="faviconUrl" alt="" width="32" height="32" />
+        <img class="sso-brand__mark" :src="brandIconUrl" alt="" width="32" height="32" />
         <span class="sso-brand__product">{{ siteName }}</span>
       </div>
 
