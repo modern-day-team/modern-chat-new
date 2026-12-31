@@ -227,7 +227,7 @@ func New(d Deps) *gin.Engine {
 	// 收藏域业务规则归位 service 内核：handler 依赖窄接口而非具体 store。
 	convH := chatapi.NewConversationHandler(users, friends, convs, msgs, moderation, settings, d.Storage)
 	modH := chatapi.NewModerationHandler(users, convs, msgs, moderation)
-	e2eeEscrow := service.NewE2EEEscrow(e2eeStore, settings, os.Getenv("E2EE_MASTER_KEY"), d.Cfg.JWTSecret)
+	e2eeEscrow := service.NewE2EEEscrow(e2eeStore, settings, os.Getenv("E2EE_MASTER_KEY"), d.Cfg.JWTSecret, os.Getenv("E2EE_MASTER_KEY_PREVIOUS"))
 	e2eeH := chatapi.NewE2EEHandler(e2eeStore, convs, audits).WithEscrow(e2eeEscrow)
 	agentH := chatapi.NewAgentHandler(agentStore, convs, d.WS)
 	workflowH := chatapi.NewAgentWorkflowHandler(workflowStore, agentStore, convs)

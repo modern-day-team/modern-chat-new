@@ -10,6 +10,15 @@
 
 ## [未发布]
 
+### 安全
+
+**E2EE 托管密钥封装升级与轮换加固**：托管会话密钥从「主密钥直接 AES-GCM」升级为按会话派生 KEK 的 v2 封装，并支持主密钥环平滑轮换
+- **v2 封装 + 按会话 HKDF**：新封存值格式为 `v2:base64url(nonce12 || AES-256-GCM(KEK, ck))`，`KEK = HKDF-SHA256(主密钥, salt=convId 4 字节大端, info="mc-escrow-ck-v2")`，AAD 改为 `mc-escrow-ck-v2|<convId>`；不同会话使用相互独立的密钥加密密钥。无前缀旧封装仍可解封，并在读取时惰性重封为 v2
+- **主密钥环**：新增 `E2EE_MASTER_KEY_PREVIOUS`（逗号/分号/空白分隔，可多把），轮换主密钥时旧封装先用旧主密钥解出再自动重封为新主密钥，无需停服批量迁移；主密钥配置错误会在首次取钥时报错而非静默失败
+- **修复历史版本残留丢密钥**：关闭后重新开启且无历史密文时，`SetEnabledWithRotate` 原本只删 `e2ee_conv_secrets`、残留 `e2ee_conv_secret_versions`，重新从 keyId=1 生成的新密钥在后续轮换归档时会被 `ON CONFLICT DO NOTHING` 吞掉导致旧密钥永久丢失；现在两表同事务清空，轮换新版本号按「当前 + 历史最大 keyId」+1 计算，更新条件同时校验 `wrapped_key`，并兼容历史版本号被占用时把当前密钥归档到新的空闲版本号
+- **密文前缀精确判定**：`HasEncryptedMessages` 从 `LIKE 'enc%'` 收紧为精确匹配 `enc1.%` / `enc2.%`，避免以 "enc" 开头的普通明文被误判为已有密文而阻止安全轮换
+- **测试**：新增 v2 封装往返/会话绑定、legacy 兼容、主密钥环轮换与重封标记、错误配置校验等单测；`go test ./...` 全绿
+
 ### 修复
 
 **修复语音/视频通话无法获取麦克风与摄像头权限**：nginx 响应头 `Permissions-Policy` 把 `camera=()` / `microphone=()` 写成了空列表（空列表表示对任何来源彻底禁用），浏览器在弹出授权框前就拒绝 `getUserMedia`

@@ -967,7 +967,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 **定位与威胁模型**：设计目标为防止「服务端 / 数据库泄露 / 运维窥探」读到消息正文；**不防**已中毒的客户端（XSS 仍可在解锁状态下读取内存中的身份私钥）。本机不再明文持久化私钥，改用口令加密 blob + IndexedDB，降低静态窃取与旧 `localStorage` 副本泄露风险。2026-12-16 起调整为**默认开启**：新会话默认 `e2ee_enabled=1`，迁移 `0047_e2ee_escrow` 回填存量会话，管理端全局开关 `e2ee.enabled` 默认开。同时在原 X25519 身份密钥 + 逐成员包装（下文「兼容路径」）之外新增**方案 A 服务端托管会话密钥**：`GET /api/e2ee/conversations/:id/key` 对已验证成员直接返回明文 CK（`key`），换设备/新成员无需口令身份或逐人重发；此时服务端（管理员）凭托管密钥具备解密能力，后台群聊审查即依赖该能力。
 
 **密钥体系（实用版，非 Signal 双棘轮）**
-- **方案 A 托管 CK**：每个会话一把 32B 随机 AES-256 密钥，以 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 封存于 `e2ee_conv_secrets`；主密钥取环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），格式为 32 字节 base64/hex。成员取钥时解封返回 `key`（base64url 无填充）；首次缺失时由服务端生成并封存。
+- **方案 A 托管 CK**：每个会话一把 32B 随机 AES-256 密钥，以 v2 封装 `v2:base64url(nonce12 || AES-256-GCM(KEK, ck))` 封存于 `e2ee_conv_secrets`，其中 `KEK = HKDF-SHA256(主密钥, salt=convId 4 字节大端, info="mc-escrow-ck-v2")`，AAD 为 `mc-escrow-ck-v2|<convId>`；无前缀旧封装仍按 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 兼容解封，并在读取时惰性重封为 v2。主密钥取环境变量 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），格式为 32 字节 base64/hex；轮换主密钥时把旧值放入 `E2EE_MASTER_KEY_PREVIOUS`（逗号/分号/空白分隔，可多把），旧封装用旧主密钥解出后自动重封为新主密钥。成员取钥时解封返回 `key`（base64url 无填充）；首次缺失时由服务端生成并封存。
 - **身份密钥 IK（兼容旧路径）**：每用户一对 X25519 长期密钥。`ik_priv`（32B）只在解锁后的内存中存在；持久副本为 `PBKDF2-SHA256(passphrase, salt16, 310000) → AES-256-GCM(ik_priv)` 的加密 blob，存 IndexedDB（`modernchat-e2ee/identity`），服务端另存一份用于跨设备恢复，无口令无法解出私钥。`ik_pub`（base64url 32B）上传服务端公开供他人包装，恢复时前端必须比对解出的公钥与服务端公钥。
 - **会话密钥 CK（兼容旧路径，已标记废弃）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥；CK 不落盘明文 localStorage，仅在当前页面内存缓存，由服务端托管按需下发。旧 X25519 身份/逐成员包装代码保留用于历史数据解密（前端模块仍按需动态加载，不进入首屏），待 desktop/mobile 确认全部切托管后移除。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
 - **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封支持 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`) 与版本化 `enc2.` + base64url(`[ver=2][keyId4][nonce12][ciphertext+tag]`)；`e2ee_conv_secrets.key_id` 记录当前版本，轮换后旧密钥封存 `e2ee_conv_secret_versions`，客户端取钥响应带 `keyId` 与 `keys:[{keyId,key}]` 以便解密历史。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
@@ -987,7 +987,7 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 **已知限制（明确不做）**
 - **附件不参与加密**：E2EE 仅覆盖文字/卡片正文；图片/语音/视频/文件消息发送明文 URL（文件本体也未加密），服务端与存储可看到 URL；需要端到端加密附件需另设计加密上传与附件密钥。
 - 无前向保密 / 双棘轮：CK 泄露可解该会话全部历史；换设备靠恢复口令重新分发。
-- **CK 轮换**：关闭后重新开启且会话尚无历史密文时自动删除旧托管 CK；支持成员（群聊限群主/管理员）调用 `POST /api/e2ee/conversations/:id/rotate` 手动轮换：旧当前 CK 封存 `e2ee_conv_secret_versions`，新消息用 `enc2.` + 新 `keyId` 加密，旧 `enc1./enc2.` 消息继续用历史密钥解密，轮换后广播 `e2ee_state` 让在线客户端重取密钥列表。
+- **CK 轮换**：关闭后重新开启且会话尚无历史密文时，在同一事务内删除旧托管 CK 与历史版本表（`e2ee_conv_secrets` + `e2ee_conv_secret_versions`），避免残留版本号与重新从 keyId=1 开始的新密钥冲突；支持成员（群聊限群主/管理员）调用 `POST /api/e2ee/conversations/:id/rotate` 手动轮换：旧当前 CK 封存 `e2ee_conv_secret_versions`，新版本号按「当前 + 历史最大 keyId」+1 计算，条件更新同时校验 `key_id` 与 `wrapped_key`（兼容历史残留冲突时把当前密钥归档到新的空闲版本号），新消息用 `enc2.` + 新 `keyId` 加密，旧 `enc1./enc2.` 消息继续用历史密钥解密，轮换后广播 `e2ee_state` 让在线客户端重取密钥列表。
 - 群成员变更：托管模式下新成员直接从 `GET /api/e2ee/conversations/:id/key` 取托管 CK，无需补发；兼容旧路径需任一在群且持有 CK 的成员为新人补发 wrappedCK。
 - 服务端仍见元数据：谁与谁通信、时间、`msgType`、密文长度；`msgType` 不加密以保留渲染分支。
 - 解锁后私钥在内存中，XSS 仍可窃取；缓解手段是零 HTML 注入面 + CSP（另项）。本地持久化已改为口令加密 blob，刷新后需重新解锁。

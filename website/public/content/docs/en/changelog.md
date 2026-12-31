@@ -10,6 +10,15 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ## [Unreleased]
 
+### Security
+
+**E2EE escrow key wrapping upgraded and rotation hardened** — escrowed conversation keys moved from direct AES-GCM under the master key to v2 wrapping with per-conversation derived KEKs, and master-key rotation is now supported without downtime
+- **v2 wrapping + per-conversation HKDF**: new sealed values use `v2:base64url(nonce12 || AES-256-GCM(KEK, ck))` with `KEK = HKDF-SHA256(master key, salt=convId 4 bytes big-endian, info="mc-escrow-ck-v2")` and AAD `mc-escrow-ck-v2|<convId>`, so each conversation gets an independent key-encryption key. Prefixless legacy values still decrypt and are lazily re-sealed as v2 on read
+- **Master key ring**: added `E2EE_MASTER_KEY_PREVIOUS` (comma/semicolon/whitespace separated, multiple keys allowed); during rotation old seals are opened with a previous key and re-sealed under the new primary key automatically, with no offline batch migration. Invalid master-key configuration now fails on first key access instead of being silently ignored
+- **Fixed lost-key bug on historical version residue**: when re-enabling a conversation with no encrypted history, `SetEnabledWithRotate` used to delete only `e2ee_conv_secrets` and leave `e2ee_conv_secret_versions` behind, so a new key restarting at keyId=1 collided with a stale historical row on later rotation and was silently swallowed by `ON CONFLICT DO NOTHING`, permanently losing the old key. Both tables are now cleared in the same transaction; rotation assigns `max(current, historical keyId) + 1`, the conditional update checks `wrapped_key` too, and legacy occupied version numbers are archived under a fresh free id
+- **Exact ciphertext prefix check**: `HasEncryptedMessages` changed from `LIKE 'enc%'` to matching only `enc1.%` / `enc2.%`, so plaintext starting with "enc" is no longer misdetected as encrypted history
+- **Tests**: added unit tests for v2 wrap round-trip / conversation binding, legacy compatibility, master-key ring rotation and rewrap flag, and invalid configuration; `go test ./...` all green
+
 ### Fixed
 
 **Voice/video calls could not access microphone and camera** — the nginx `Permissions-Policy` response header used empty lists `camera=()` / `microphone=()`, which disables the feature for every origin (including this site), so browsers rejected `getUserMedia` before even showing the permission prompt
