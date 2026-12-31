@@ -1573,3 +1573,25 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 
 - `web`：`npm test` 48 文件 476 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 387.8 KB，与改动前持平）、`node scripts/check-layers.mjs` 全绿。
 - 同步 `docs/frontend/前端技术方案.md`（目录树 / 分层规则 / 接口清单位置）、`CHANGELOG.md` 与官网中英文镜像。
+
+### 14.17 前端分层收口：上传层迁入接口层（2026-12-31）
+
+零行为 / 零契约变更，纯目录搬迁。
+
+**背景**：媒体上传属于扩展能力（不是聊天最小闭环），却占据了内核最大一块（823 行）。上文 §14.16 建立 `api/` 接口层后，上传编排天然落在这一层：它消费 `core/network/http` 的 `rawFetch` / `http`，又需要应用能力（站点中转开关、文案、本地 Blob 缓存）注入。
+
+**1. `core/network/upload/` → `web/src/api/upload/`**
+
+- 9 个文件（`deps/env/index/index.test/presign/retry/task/tracked/xhr`）整体 `git mv`；文件内 `../http` 改 `@/core/network/http`，其余相对导入不变。
+- 引用点 3 处：`api/chat.ts`（`uploadForm`）、`components/chat/UploadProgressStack.vue`（卡片与取消/重试）、`main.ts`（`configureUploadDeps` 装配，改为 `./api/upload`）。
+- `chat.ts` 的 `uploadForm` 从 `@/core/network/upload` 改 `@/api/upload`，上一批遗留的跨层引用归零。
+
+**2. 分层闸门无需改动**
+
+- `api/upload` 只依赖 `api/`、`core/`（`http`）、`types/` 与第三方包（`vue` 的 `reactive`），落回 `LAYER_RULES` 的既有白名单；`node scripts/check-layers.mjs` 直接通过。
+- 内核 `core/network/` 现在只剩 `http.ts` / `ws.ts` / `uuid.ts` / `safeRedirect.ts`（593 行），不再有业务编排；`core/` 整体 9 个文件 982 行（含待下一批下沉的 `codec/bytes.ts` 125 行、`storage/` 209 行）。
+
+**验证与回归护栏**
+
+- `web`：`npm test` 48 文件 476 用例（用例数不变，上传用例随目录迁到 `api/upload/index.test.ts`）、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 387.8 KB，与改动前持平）、`node scripts/check-layers.mjs` 全绿。
+- 同步 `docs/frontend/前端技术方案.md`（目录树 / 注入点路径 / 单测清单）、`CHANGELOG.md` 与官网中英文镜像。后续批次：`core/storage` → `lib/storage`、`core/codec/bytes.ts` → `optional/e2ee`。

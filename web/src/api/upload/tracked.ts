@@ -9,7 +9,7 @@
  */
 import { reactive } from 'vue'
 
-import { ApiError } from '../http'
+import { ApiError } from '@/core/network/http'
 
 import { uploadDeps } from './deps'
 import { asUploadResult, errorMessageOf, isAbortError, unwrapEnvelope } from './env'

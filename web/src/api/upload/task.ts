@@ -6,7 +6,7 @@
  */
 import { reactive } from 'vue'
 
-import { getToken } from '../http'
+import { getToken } from '@/core/network/http'
 
 export interface UploadTask {
   id: string

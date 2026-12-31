@@ -6,7 +6,7 @@ import router from './router'
 import i18n from './i18n'
 import { installSingleVideoPlayback } from './composables/singleVideoPlayback'
 import { cacheUploadedBlob } from './composables/uploadCache'
-import { configureUploadDeps } from './core/network/upload'
+import { configureUploadDeps } from './api/upload'
 import { usePrefsStore } from './stores/prefs'
 import { useSiteStore } from './stores/site'
 
@@ -26,7 +26,7 @@ app.use(pinia)
 app.use(i18n)
 app.use(router)
 
-// 上传内核（core/network/upload）不得反向依赖应用层：站点开关、文案与本地缓存由这里注入
+// 上传层（api/upload）不得反向依赖应用层：站点开关、文案与本地缓存由这里注入
 configureUploadDeps({
   relayFallback: () => useSiteStore().config.uploadRelayFallback === true,
   translate: key => i18n.global.t(key),

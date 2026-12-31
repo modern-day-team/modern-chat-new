@@ -10,7 +10,7 @@
  * - deps.ts    应用能力注入点（站点开关 / 文案 / 上传缓存），由 main.ts 装配
  * - tracked.ts 主流程编排：建卡片 → 直传或 multipart → 进度 → 返回接口体（含 uploadForm 入口）
  *
- * 业务代码统一从这里 import（`@/core/network/upload`），不要逐个子模块引用。
+ * 业务代码统一从这里 import（`@/api/upload`），不要逐个子模块引用。
  */
 export * from './deps'
 export * from './task'

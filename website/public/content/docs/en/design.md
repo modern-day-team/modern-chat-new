@@ -1473,3 +1473,25 @@ No behavior or contract change — pure directory move plus a stricter layering 
 
 - `web`: `npm test` 48 files / 476 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 387.8 KB, unchanged from before), `node scripts/check-layers.mjs` all green.
 - `docs/frontend/前端技术方案.md` (directory tree / layering rules / registry location), `CHANGELOG.md` and the website mirrors are updated in the same commit.
+
+### 14.17 Frontend layering cleanup: upload layer moved into the API layer (2026-12-31)
+
+No behavior or contract change — a pure directory move.
+
+**Background**: media upload is an extension capability (not part of the minimal chat loop) yet occupied the largest single block of the kernel (823 lines). With the `api/` layer established in §14.16, upload orchestration naturally belongs there: it consumes `rawFetch` / `http` from `core/network/http` and needs app capabilities (site relay switch, messages, local Blob cache) injected.
+
+**1. `core/network/upload/` → `web/src/api/upload/`**
+
+- 9 files (`deps/env/index/index.test/presign/retry/task/tracked/xhr`) moved with `git mv`; internal `../http` imports now use `@/core/network/http`, other relative imports unchanged.
+- Three call sites: `api/chat.ts` (`uploadForm`), `components/chat/UploadProgressStack.vue` (cards plus cancel/retry), and `main.ts` (`configureUploadDeps`, now `./api/upload`).
+- `chat.ts` now imports `uploadForm` from `@/api/upload`, clearing the cross-layer import left over from the previous phase.
+
+**2. Layering gate needs no change**
+
+- `api/upload` only depends on `api/`, `core/` (`http`), `types/` and a third-party package (`reactive` from `vue`), which already fits the `LAYER_RULES` allowlist; `node scripts/check-layers.mjs` passes as-is.
+- `core/network/` now holds only `http.ts` / `ws.ts` / `uuid.ts` / `safeRedirect.ts` (593 lines) with no business orchestration left; `core/` as a whole is 9 files / 982 lines (including `codec/bytes.ts` 125 lines and `storage/` 209 lines still to be demoted in the next phase).
+
+**Verification and regression guards**
+
+- `web`: `npm test` 48 files / 476 cases (same count; upload specs now live in `api/upload/index.test.ts`), `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 387.8 KB, unchanged), `node scripts/check-layers.mjs` all green.
+- `docs/frontend/前端技术方案.md` (directory tree / injection point path / spec list), `CHANGELOG.md` and the website mirrors are updated in the same commit. Next phase: `core/storage` → `lib/storage`, `core/codec/bytes.ts` → `optional/e2ee`.

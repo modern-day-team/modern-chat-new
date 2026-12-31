@@ -8,7 +8,7 @@
  * 本地磁盘存储（supported=false）在这里返回 null / supported=false，由 tracked.ts
  * 决定是否回退 multipart 中转。
  */
-import { ApiError, rawFetch } from '../http'
+import { ApiError, rawFetch } from '@/core/network/http'
 
 import { errorMessageOf, isAbortError } from './env'
 import { uploadDeps } from './deps'

@@ -36,6 +36,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 - **No logic change outside paths**: 38 stores / composables / components / views / tests only switch `@/core/network/endpoints` to `@/api`; the `paths.test.ts` mock now targets `@/core/network/http`
 - **Stricter gate**: `scripts/check-layers.mjs` now uses an allowlist `LAYER_RULES` — `core/` may only depend on `core/` and `types/`, and the new `api/` layer may only depend on `api/` / `core/` / `types/` (neither may statically import optional or app layers); probes for all three violations are rejected
 
+**Kernel slimming (phase 2): upload layer moved into the API layer** — `core/network/upload/` moved to `web/src/api/upload/`; the kernel now holds only transport primitives (`http` / `ws` / `uuid` / `safeRedirect`, ~650 lines)
+- **Move**: 9 files (`deps/env/index/index.test/presign/retry/task/tracked/xhr`) moved; internal `../http` imports now use `@/core/network/http`
+- **Three call sites**: `api/chat.ts` (`uploadForm`, clearing the cross-layer import left by phase 1), `components/chat/UploadProgressStack.vue`, and `main.ts` (`configureUploadDeps` now from `./api/upload`)
+- **Gate unchanged**: `api/upload` only depends on `api/` / `core/` / `types/` plus `vue`, matching the existing allowlist; `npm test` 48 files / 476 tests, type-check, oxlint / eslint, build (gzip 387.8 KB) and contracts all green
+
 ### Docs
 
 **Changelog slimmed with per-version archives** — `CHANGELOG.md` now keeps the full `[Unreleased]` entries and summaries for released versions; full per-version records moved to `docs/changelog/` (English mirror records in `docs/changelog/en/`)

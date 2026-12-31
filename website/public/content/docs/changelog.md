@@ -36,6 +36,11 @@
 - **业务侧零逻辑改动**：38 个 stores / composables / components / views / tests 仅把 `@/core/network/endpoints` 改为 `@/api`；`paths.test.ts` 的 mock 同步指向 `@/core/network/http`
 - **闸门升级**：`scripts/check-layers.mjs` 改为白名单 `LAYER_RULES`——`core/` 只允许依赖 `core/` 与 `types/`，新增 `api/` 只允许依赖 `api/` / `core/` / `types/`（均不得静态引 optional 与应用层）；探针验证三类违规均被拦截
 
+**内核瘦身（第二批）：上传层迁入接口层**：`core/network/upload/` 整体迁到 `web/src/api/upload/`，内核只剩传输原语（`http` / `ws` / `uuid` / `safeRedirect`，约 650 行）
+- **搬迁**：9 个文件（`deps/env/index/index.test/presign/retry/task/tracked/xhr`）随迁；文件内 `../http` 改 `@/core/network/http`
+- **引用点 3 处**：`api/chat.ts`（`uploadForm`，上一批遗留的跨层引用归零）、`components/chat/UploadProgressStack.vue`、`main.ts`（`configureUploadDeps` 改 `./api/upload`）
+- **闸门无需改动**：`api/upload` 只依赖 `api/` / `core/` / `types/` 与 `vue`，落回既有白名单；`npm test` 48 文件 476 用例、type-check、oxlint / eslint、build（gzip 387.8 KB）、contracts 全绿
+
 ### 文档
 
 **更新日志精简与历史归档**：`CHANGELOG.md` 只保留 `[未发布]` 完整条目与各已发布版本摘要，完整原文按版本移入 `docs/changelog/`（英文镜像放 `docs/changelog/en/`）

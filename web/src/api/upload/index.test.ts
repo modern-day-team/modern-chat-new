@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, getToken, onUnauthorized, setToken } from '../http'
+import { ApiError, getToken, onUnauthorized, setToken } from '@/core/network/http'
 
 import {
   confirmUpload,
