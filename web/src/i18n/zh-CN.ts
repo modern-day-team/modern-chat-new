@@ -432,6 +432,7 @@ export default {
     groupWaiting: '等待其他成员加入…',
     groupRelay: '部分成员无法直连，已切换为服务器中继',
     groupRelayAll: '全员已切换为服务器中继',
+    relayUnavailable: '已开启强制中继，但 TURN 语音服务器未配置成功，本次通话已回退为直连/P2P',
   },
   join: {
     title: '加入群聊',

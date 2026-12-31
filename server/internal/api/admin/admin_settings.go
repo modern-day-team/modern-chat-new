@@ -6,6 +6,7 @@ import (
 	"github.com/modern-day-team/modern-chat-new/server/internal/httpx"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -452,6 +453,20 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 			return
 		}
 	}
+	// 语音网关地址必须是 http(s):// 开头的绝对地址：填成裸主机名/错别字（如 "xmh"）时
+	// voicegw 会拼出无协议头的 URL，每次签发都失败，强制中继直接连不上。
+	// 只校验「本次改动」的值：库里已有的旧脏值不应把其它设置的保存也一起拦死。
+	if req.Site != nil {
+		gwURL := strings.TrimSpace(req.Site.CallVoiceGwUrl)
+		stored := ""
+		if h.settings != nil {
+			stored = strings.TrimSpace(h.settings.Ops().CallVoiceGWURL)
+		}
+		if gwURL != "" && gwURL != stored && !validHTTPURL(gwURL) {
+			httpx.Fail(c, http.StatusBadRequest, "语音网关地址需以 http:// 或 https:// 开头，例如 http://host:8099")
+			return
+		}
+	}
 
 	updates := collectSettingsUpdates(req)
 	if err := h.settings.Save(updates, middleware.UserFrom(c).ID); err != nil {
@@ -600,7 +615,7 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		if s.CallQuotaMinutes != nil && *s.CallQuotaMinutes > 0 {
 			updates[store.KeySiteCallQuotaMinutes] = strconv.Itoa(*s.CallQuotaMinutes)
 		}
-		// 语音网关地址：留空表示清空（回落到环境变量）。
+		// 语音网关地址：留空表示清空（回落到环境变量）。格式校验在 SaveSettings 里做。
 		updates[store.KeySiteCallVoiceGWURL] = strings.TrimSpace(s.CallVoiceGwUrl)
 		// 密钥只写不读：留空表示「不修改」已存密钥。
 		if v := strings.TrimSpace(s.CallVoiceGwSecret); v != "" {
@@ -792,4 +807,15 @@ func isAllDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+// validHTTPURL 判断是否为带主机名的 http/https 绝对地址。
+// 用于语音网关地址：填成裸主机名（如 "xmh"）时 voicegw 会拼出无协议头的 URL，
+// 每次签发都报 unsupported protocol scheme，强制中继因此永远连不上。
+func validHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }

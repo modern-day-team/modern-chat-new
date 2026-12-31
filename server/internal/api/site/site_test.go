@@ -55,3 +55,25 @@ func TestSiteGetETagAnd304(t *testing.T) {
 		t.Fatalf("stale etag status = %d, want 200", third.Code)
 	}
 }
+
+// 强制中继必须依赖 TURN：没有 TURN 凭据时 iceTransportPolicy=relay 让浏览器
+// 拿不到任何 candidate，连接永远建立不起来。resolveForceRelay 必须在此时降级。
+func TestResolveForceRelay(t *testing.T) {
+	cases := []struct {
+		name       string
+		wantRelay  bool
+		turnIssued bool
+		wantForce  bool
+		wantPrompt bool
+	}{
+		{"未开强制中继", false, false, false, false},
+		{"开了强制中继且有 TURN", true, true, true, false},
+		{"开了强制中继但 TURN 不可用：必须降级并提示", true, false, false, true},
+	}
+	for _, c := range cases {
+		force, unavailable := resolveForceRelay(c.wantRelay, c.turnIssued)
+		if force != c.wantForce || unavailable != c.wantPrompt {
+			t.Errorf("%s: got (%v,%v), want (%v,%v)", c.name, force, unavailable, c.wantForce, c.wantPrompt)
+		}
+	}
+}

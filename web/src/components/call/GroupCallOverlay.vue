@@ -139,7 +139,11 @@ async function pickFastestStun(urls: string[]): Promise<string[]> {
 async function loadIceConfig() {
   if (iceServers.value.length) return
   try {
-    const data = await http.get<{ iceServers?: IceServer[]; forceRelay?: boolean }>('/call/config')
+    const data = await http.get<{
+      iceServers?: IceServer[]
+      forceRelay?: boolean
+      forceRelayUnavailable?: boolean
+    }>('/call/config')
     iceServers.value = data.iceServers ?? []
     const stunUrls = (data.iceServers ?? [])
       .flatMap((s) => toUrls(s.urls))
@@ -151,7 +155,9 @@ async function loadIceConfig() {
         return { ...s, urls: [...keep, ...fastest] }
       })
     }
+    // 后端只在 TURN 凭据可用时才下发 forceRelay；被降级说明开了强制中继但 TURN 配不通。
     forceRelay.value = data.forceRelay === true
+    if (data.forceRelayUnavailable) emit('error', t('call.relayUnavailable'))
   } catch {
     // 失败时退回空配置：只有 host candidates，同网可用
   }

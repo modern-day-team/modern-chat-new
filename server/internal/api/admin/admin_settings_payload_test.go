@@ -118,3 +118,24 @@ func TestCollectSettingsUpdatesFieldPresence(t *testing.T) {
 		t.Fatalf("only publicBase should be written, got %d: %v", len(got2), got2)
 	}
 }
+
+// TestValidHTTPURL 语音网关地址必须是带主机名的 http/https 绝对地址：
+// 裸主机名（如站长误填的 "xmh"）会导致 voicegw 拼出无协议头的 URL 签不出 TURN 凭据。
+func TestValidHTTPURL(t *testing.T) {
+	ok := []string{
+		"http://154.36.163.110:8099",
+		"https://voice.example.com",
+		"http://host:8099/",
+	}
+	for _, s := range ok {
+		if !validHTTPURL(s) {
+			t.Errorf("validHTTPURL(%q) = false, want true", s)
+		}
+	}
+	bad := []string{"xmh", "", "  ", "154.36.163.110:8099", "ftp://host/x", "http://", "/relative", "http:/host"}
+	for _, s := range bad {
+		if validHTTPURL(s) {
+			t.Errorf("validHTTPURL(%q) = true, want false", s)
+		}
+	}
+}

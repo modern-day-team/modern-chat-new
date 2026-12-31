@@ -30,6 +30,11 @@
 
 ### 修复
 
+**修复开启强制中继后语音通话完全无法连接**：站长把语音网关地址误填成裸主机名（`xmh`）后 voicegw 签发 TURN 凭据全部失败，`/api/call/config` 只下发 STUN，而强制中继要求 `iceTransportPolicy=relay` —— 浏览器拿不到任何 relay candidate，连接永远建立不起来
+- **强制中继前置条件**：`/api/call/config` 新增 `resolveForceRelay` 判定，TURN 凭据未签发时不再下发 `forceRelay=true`（降级为直连/P2P），并在响应中返回 `forceRelayUnavailable: true` 供前端提示，不再出现「开了强制中继反而打不通」
+- **后台保存校验语音网关地址**：`callVoiceGwUrl` 必须是带主机名的 `http://` 或 `https://` 绝对地址，填成裸主机名/错别字时直接拒绝并提示正确格式
+- **前端提示**：一对一通话与群通话在收到 `forceRelayUnavailable` 时提示「已开启强制中继，但 TURN 语音服务器未配置成功，本次通话已回退为直连/P2P」
+
 **修复品牌图标在登录页 / 聊天空态 / 官网导航显示破图**：`<img>` 直接引用 `favicon.ico` 时 Chromium 无法解码 ICO（`naturalWidth=0`），登录卡片、忘记密码、SSO 回调、聊天空态与官网导航/页脚都显示浏览器破图占位
 - 统一改用 `icon-192.png`（32/22px 显示，浏览器正常缩放）：`ChatLayout.vue`、`AuthView.vue`、`ForgotView.vue`、`SsoCallbackView.vue` 改引用 `${BASE_URL}icon-192.png`
 - 官网新增 `website/public/icon-192.png`，`SiteNav.vue` / `SiteFooter.vue` 品牌图改引用 `/icon-192.png`

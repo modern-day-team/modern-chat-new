@@ -274,11 +274,31 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		})
 	}
 
+	// 强制中继必须有 TURN 才成立：iceTransportPolicy=relay 时浏览器只收集 relay
+	// candidate，如果没有下发任何 TURN 凭据，连接永远建立不起来（用户看到的就是
+	// 「开了强制中继之后完全连不上」）。所以 TURN 不可用时必须把 forceRelay 降级为
+	// false，并在响应里说明原因，让前端能给出提示。
+	forceRelay, relayUnavailable := resolveForceRelay(ops.CallForceRelay, turnIssued)
+
 	c.JSON(http.StatusOK, gin.H{
 		"enabled":    true,
 		"iceServers": servers,
-		"forceRelay": ops.CallForceRelay,
+		"forceRelay": forceRelay,
+		// 站长开了强制中继但拿不到 TURN 凭据：前端据此提示并已回退到直连/P2P。
+		"forceRelayUnavailable": relayUnavailable,
 	})
+}
+
+// resolveForceRelay 决定是否下发强制中继：开了强制中继但没有 TURN 凭据时降级为
+// false 并标记 unavailable，避免浏览器在 relay 策略下拿不到任何 candidate 而永远连不上。
+func resolveForceRelay(wantRelay, turnIssued bool) (forceRelay, unavailable bool) {
+	if !wantRelay {
+		return false, false
+	}
+	if !turnIssued {
+		return false, true
+	}
+	return true, false
 }
 
 // CallQuota GET /api/call/quota（需登录）。返回当前用户本月剩余通话时长。
