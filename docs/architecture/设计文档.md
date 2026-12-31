@@ -1640,3 +1640,24 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 - `http.test.ts` 新增 3 个注入用例（未注入不带 `X-Client-*`、`request()` 与 `rawFetch()` 共用注入头、注入时拷贝隔离）；`api/upload/index.test.ts` 的「签发请求携带设备头」用例改为显式注入后断言。
 - `web`：`npm test` 49 文件 486 用例、`npm run type-check`、`oxlint` / `eslint`、`npm run check:contracts`、`npm run build`（gzip 388.6 KB）、`node scripts/check-layers.mjs` 全绿；`check-layers` 规则无需改动（`lib/` 本就不在内核白名单）。
 - 同步 `docs/frontend/前端技术方案.md`、`CHANGELOG.md` 与官网中英文镜像。
+
+### 14.20 应用层依赖收口与后端分层护栏（2026-12-31）
+
+**依赖梳理结论**：前端 `stores / composables → components` 存在 4 处反向依赖（`conversations.ts`、`ws.ts`、`usePluginHost.ts` 引 `components/ui/feedback` 的 `MessagePlugin`；`conversations.ts` 引 `components/chat/messageRules` 纯逻辑），其余跨层方向符合「应用 → 接口 → 内核」；后端 Go 包依赖已满足 `api/<domain>` 域间无互导、`service` 无 Gin / 传输层依赖、`store` 无 HTTP 语义或业务层依赖、`model` 为叶子，但此前只有 README 文档约束、没有 CI 闸门。
+
+**1. 前端：用窄接口 + 共享 lib 拆掉反向依赖**
+
+- 新增 `web/src/lib/notice.ts`（依赖倒置）：`notice.{info,success,warning,error}` 走 `setNoticeHandler` 注册的句柄；`main.ts` 启动时把 `components/ui/feedback` 的 `MessagePlugin` 注册为处理器。`stores/ws.ts`、`stores/conversations.ts`、`composables/usePluginHost.ts` 改依赖 `lib/notice`，不再 import `@/components/ui/feedback`；未注册时静默忽略（单测无 UI 依赖）。
+- `components/chat/messageRules.ts` 及测试 `git mv` 到 `web/src/lib/messageRules.ts`（纯函数：撤回时限 / @ 成员识别 / 媒体类型 / 撤回提示 TTL），`stores/conversations.ts` 与 chat 组件/工具改从 `@/lib/messageRules` 导入。
+- 验证：新增 `lib/notice.test.ts`（3 用例）；`npm test` 50 文件 494 用例、type-check、oxlint / eslint、build（gzip 389.5 KB）、contracts 全绿。
+
+**2. 前端闸门扩展（`scripts/check-layers.mjs`）**
+
+- `LAYER_RULES` 增加白名单：`lib/` 只允许 `lib/`、`core/`、`types/`；`stores/` / `composables/` 禁止 `components`、`views`、`router`、`features`；`components/` 禁止 `views`、`router`、`features`。`optional/` 静态引用仍只对 `ALLOW`（`stores/e2ee.ts`）放开，core / api 无豁免。
+- 探针验证：`stores` 引 `@/components/...`、`composables` 引 components、`components` 引 views、`lib` 引 stores 均被拦截（exit 1），删除后通过。
+
+**3. 后端分层护栏（`scripts/check-layers-server.mjs`）**
+
+- 新增 Node 脚本扫描 `server/internal/**/*.go`（跳过 `_test.go`，214 个文件），按 `server/internal/README.md` 校验：`api/<domain>` 不得导入其它 api 包；`service` 不得依赖 Gin / api / router / middleware / ws；`store` 不得依赖业务层或 `gin` / `net/http`；`model` 为叶子；`httpx` 不得依赖业务 / 持久化 / 装配层；`ws` / `middleware` 不得依赖 `api` / `router`；平台能力包（cluster / config / logx / metrics / textutil / version / passhash / bounded / avatar）不得依赖业务 / 装配层。`router` 为组合根不设限。
+- 探针验证：`service` 引 Gin、`api/chat` 引 `api/admin`、`store` 引 `net/http` 均被拦截（exit 1）。
+- 接入 CI `repo` job（`check-layers-server` 步骤）与 `scripts/pre-push-check.sh` 常跑组；`server/internal/README.md` 更新 `ws/` 依赖行（补 service / middleware）并登记第 7 条护栏。

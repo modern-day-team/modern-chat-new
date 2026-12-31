@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Message } from '@/types/proto'
 import { DisplayItemBuilder } from './displayItems'
-import { RECALL_NOTICE_TTL } from './messageRules'
+import { RECALL_NOTICE_TTL } from '@/lib/messageRules'
 
 function message(id: number, createdAt: string, extra: Partial<Message> = {}): Message {
   return {

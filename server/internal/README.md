@@ -2,7 +2,7 @@
 
 > 目标：**传输（`api/<domain>`）→ 业务规则（`service`）→ 持久化（`store`）** 单向依赖；api 不直接跨域写 store，service 不依赖 Gin，store 不依赖 HTTP。
 
-## 目录（206 个 Go 文件）
+## 目录（214 个 Go 文件）
 
 | 目录 | 行数级别 | 职责 | 依赖方向 |
 |---|---|---|---|
@@ -12,7 +12,7 @@
 | `store/` | ~4.8k | GORM 查询与事务 | → model |
 | `model/` | ~700 | GORM 模型与响应视图 | 无 |
 | `middleware/` | ~1k | 鉴权、限流、维护、安全头 | → store / ws |
-| `ws/` | ~3.4k | 64 分片 Hub、帧分发、成员缓存 | → store / model |
+| `ws/` | ~3.4k | 64 分片 Hub、帧分发、成员缓存 | → store / model / service / middleware（与 api 同层，不得回指 api / router） |
 | `router/` | ~800 | 路由注册与组合根装配 | → api / middleware / ws |
 | `plugin/` `serverplugin/` | ~3k | 用户插件沙箱、WASM 服务端插件 | → service / store |
 | `cluster/` `config/` `logx/` `metrics/` `textutil/` `version/` | ~1.5k | 平台能力 | 无业务依赖 |
@@ -38,6 +38,7 @@
 4. **store 不返回 HTTP 语义**：查询不到返回 `(nil, nil)`，哨兵错误由 service 翻译成中文业务错误。
 5. **新增文件带域前缀**：`auth_*` / `admin_*` / `conversation_*` / `plugin_*` / `upload_*`，禁止再出现无前缀大文件。
 6. **跨域复用走 `httpx`**：不要在 api 包之间互相导入；共享的解析、校验、响应工具放 `httpx`。
+7. **分层护栏**：`node scripts/check-layers-server.mjs`（CI `repo` job 与 pre-push 常跑组）校验 Go 包依赖：api 域间互导、service 依赖 Gin / 传输层、store 依赖业务层或 `net/http` / Gin、model 依赖其它 internal 包、httpx 依赖业务层、ws / middleware 依赖 api / router、平台能力包依赖业务层均会失败；测试文件不参与校验，`router` 为组合根不设限。
 
 ## 已完成 / 下一步
 

@@ -7,8 +7,10 @@ import i18n from './i18n'
 import { installSingleVideoPlayback } from './composables/singleVideoPlayback'
 import { cacheUploadedBlob } from './composables/uploadCache'
 import { configureUploadDeps } from './api/upload'
+import { MessagePlugin } from './components/ui/feedback'
 import { configureHttpDeps } from './core/network/http'
 import { clientRequestHeaders } from './lib/clientIdentity'
+import { setNoticeHandler } from './lib/notice'
 import { usePrefsStore } from './stores/prefs'
 import { useSiteStore } from './stores/site'
 
@@ -26,6 +28,9 @@ const pinia = createPinia()
 
 // 传输层（core/network/http）不做 UA 解析 / 设备 ID / 版本号：客户端标识由应用层注入
 configureHttpDeps({ clientHeaders: clientRequestHeaders() })
+
+// UI 轻提示经 lib/notice 窄接口注入：stores / composables 不反向依赖 UI 层
+setNoticeHandler((kind, input) => MessagePlugin[kind](input))
 
 app.use(pinia)
 app.use(i18n)

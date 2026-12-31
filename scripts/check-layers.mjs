@@ -3,18 +3,20 @@
  * 分层护栏：`web/src` 的依赖方向只能由外向内。
  *
  * 层次（见 docs/frontend/前端技术方案.md「分层与模块边界」）：
- * - `core/`   传输原语（http / rawFetch / ws / uuid / safeRedirect / 密文前缀判定）。
- *             只允许静态依赖 `core/`、`types/` 与第三方包；
- * - `api/`    后端交互用例层（REST 用例清单、上传编排）。只允许静态依赖
- *             `api/`、`core/`、`types/` 与第三方包；应用能力（站点开关 / 文案 /
- *             缓存）走注入，不得反向依赖 stores / composables / i18n 等；
- * - `optional/` 可选层：只允许被动态 import()，不得被 core / api 静态依赖；
- *             其余目录可静态依赖它（例外登记在 ALLOW 并注明原因）；
- * - `stores / composables / components / views / features / router / i18n / lib`
- *             应用层：可依赖以上各层。
+ * - `core/`        传输原语（http / rawFetch / ws / uuid / safeRedirect / 密文前缀判定）。
+ *                  只允许静态依赖 `core/`、`types/` 与第三方包；
+ * - `api/`         后端交互用例层（REST 用例清单、上传编排）。只允许静态依赖
+ *                  `api/`、`core/`、`types/` 与第三方包；应用能力走注入；
+ * - `lib/`         客户端共享基础设施（clientIdentity / notice / storage / messageRules）。
+ *                  只允许静态依赖 `lib/`、`core/`、`types/` 与第三方包；
+ * - `stores/`      状态层：不得依赖 `components/`、`views/`、`router/`、`features/`；
+ * - `composables/` 组合层：不得依赖 `components/`、`views/`、`router/`、`features/`；
+ * - `components/`  组件层：不得依赖 `views/`、`router/`、`features/`；
+ * - `views/` / `router/` / `features/` 应用顶层：可依赖以上各层；
+ * - `optional/`    可选层：只允许被动态 import()，不得被任何目录静态依赖（例外登记在 ALLOW）。
  *
  * 动态 `import()` 与 `import type` 不受限制（前者天然分包，后者运行时擦除）。
- * `core/` 与 `api/` 的违规没有豁免通道；`core/` 以外的静态引用例外写在 ALLOW 里并注明原因，
+ * `core/` 与 `api/` 的违规没有豁免通道；其他目录的静态引用可选层例外写在 ALLOW 里并注明原因，
  * 新增例外必须在 PR 里说明，避免静默退化。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -34,7 +36,7 @@ const ALLOW = {
   'stores/e2ee.ts': 'E2EE 状态层需要同步信封与字节工具',
 }
 
-/** 内层目录的静态依赖白名单（仅限 `web/src` 内的顶层目录）；未列出的层走通用规则。 */
+/** 各层允许静态依赖的 `web/src` 顶层目录（白名单）；未列出的层沿用「顶层可依赖下层」不设限。 */
 const LAYER_RULES = [
   {
     layer: 'core',
@@ -45,6 +47,26 @@ const LAYER_RULES = [
     layer: 'api',
     allow: ['api', 'core', 'types'],
     reason: 'api 层只允许静态依赖 api/、core/ 与 types/；应用能力请改为注入（main.ts）',
+  },
+  {
+    layer: 'lib',
+    allow: ['lib', 'core', 'types'],
+    reason: 'lib/ 共享基础设施只允许静态依赖 lib/、core/ 与 types/；UI 反馈等应用能力走注册/注入',
+  },
+  {
+    layer: 'stores',
+    allow: ['stores', 'api', 'core', 'lib', 'types', 'config', 'i18n', 'content'],
+    reason: 'stores 状态层不得依赖 components / views / router / features（UI 提示走 lib/notice，纯规则放 lib/）',
+  },
+  {
+    layer: 'composables',
+    allow: ['composables', 'stores', 'api', 'core', 'lib', 'types', 'config', 'i18n', 'content'],
+    reason: 'composables 组合层不得依赖 components / views / router / features（UI 提示走 lib/notice）',
+  },
+  {
+    layer: 'components',
+    allow: ['components', 'composables', 'stores', 'api', 'core', 'lib', 'types', 'config', 'i18n', 'content'],
+    reason: 'components 组件层不得依赖 views / router / features（页面级编排留在 views/ 或路由层）',
   },
 ]
 
@@ -123,14 +145,16 @@ for (const file of walk(SRC)) {
     if (imp.isType) continue // import type / export type 运行时擦除
     const target = resolvedLayer(rel, imp.spec)
     if (imp.spec.startsWith('@/optional/')) {
-      if (rel.startsWith('core/')) {
-        violations.push({ rel, stmt: imp.stmt, reason: '内核目录禁止静态引用可选层（无豁免通道）' })
-      } else if (rule) {
-        violations.push({ rel, stmt: imp.stmt, reason: `${rule.layer} 层禁止静态引用可选层` })
+      if (rel.startsWith('core/') || rel.startsWith('api/')) {
+        violations.push({ rel, stmt: imp.stmt, reason: `${topLayer(rel)}/ 层禁止静态引用可选层（无豁免通道）` })
       } else if (ALLOW[rel]) {
         usedAllow.add(rel)
       } else {
-        violations.push({ rel, stmt: imp.stmt, reason: '未登记的静态引用可选层' })
+        violations.push({
+          rel,
+          stmt: imp.stmt,
+          reason: '禁止静态引用可选层（请用动态 import；确需同步请在 ALLOW 登记理由）',
+        })
       }
       continue
     }
@@ -147,7 +171,7 @@ if (violations.length) {
     console.error(`    ${v.reason}`)
   }
   console.error(
-    '\n可选层改用动态 import：const m = await import(\'@/optional/…\')；应用层能力改为注入（如 upload/deps.ts）；或在 ALLOW 里登记理由。',
+    '\n修复方式：可选层改用动态 import（const m = await import(\'@/optional/…\')）；应用能力改为注入（如 upload/deps.ts、lib/notice）；纯逻辑下沉 lib/；或在 ALLOW 里登记理由。',
   )
   process.exit(1)
 }
@@ -158,9 +182,11 @@ if (stale.length) {
   for (const rel of stale) console.warn(`  ${rel}`)
 }
 
-console.log('✓ 分层校验通过：core/ 仅依赖 core/types，api/ 仅依赖 api/core/types；未静态引用 optional 与应用层')
+console.log(
+  '✓ 分层校验通过：core / api / lib 白名单内依赖，stores / composables / components 未反向依赖 UI、路由或业务模块',
+)
 const allowed = Object.keys(ALLOW).filter((rel) => usedAllow.has(rel))
 if (allowed.length) {
-  console.log('  已登记例外（都在 stores/，不属于 core/ 或 api/）：')
+  console.log('  已登记例外（静态引用 optional）：')
   for (const rel of allowed) console.log(`    ${rel}（${ALLOW[rel]}）`)
 }

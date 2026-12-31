@@ -11,7 +11,7 @@ import type {
   ReplyBrief,
   SearchHit,
 } from '@/types/proto'
-import { MessagePlugin } from '@/components/ui/feedback'
+import { notice } from '@/lib/notice'
 import { useAuthStore } from './auth'
 import { useAgentsStore } from './agents'
 import { useBadgeStore } from './badge'
@@ -28,7 +28,7 @@ import {
   detectMentionIds,
   isMediaMsgType,
   recallNoticeVisible,
-} from '@/components/chat/messageRules'
+} from '@/lib/messageRules'
 import { useSiteStore } from './site'
 import { clearMessageCache, loadAllCachedMessages, loadCachedMessages } from './messageCache'
 import { createDrafts } from './conversations/drafts'
@@ -1449,7 +1449,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     if (!frame.runId) {
       // invoke 级失败：没有 run，乐观 prompt 用 clientMsgId 直接标失败
       if (frame.clientMsgId) markSendFailed(frame.clientMsgId)
-      if (frame.reason) void MessagePlugin.error(frame.reason)
+      if (frame.reason) void notice.error(frame.reason)
       return
     }
     const msg = agentStreams[frame.runId]
@@ -1461,7 +1461,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       }
       streamTick.value += 1
     }
-    if (frame.reason) void MessagePlugin.error(frame.reason)
+    if (frame.reason) void notice.error(frame.reason)
   }
 
   /** 最终 message 帧先于 agent_end 到达：用服务端消息替换临时气泡。 */

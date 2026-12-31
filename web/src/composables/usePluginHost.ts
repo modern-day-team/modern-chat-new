@@ -12,7 +12,7 @@
  */
 import { reactive, readonly } from 'vue'
 
-import { MessagePlugin } from '@/components/ui/feedback'
+import { notice } from '@/lib/notice'
 
 import type { PageDesc, Plugin, PanelDesc, ServerFrame } from '@/types/proto'
 import {
@@ -570,10 +570,10 @@ function createHost() {
             return
           }
           const kind = String(args[1] ?? 'info')
-          if (kind === 'success') void MessagePlugin.success(text)
-          else if (kind === 'warning') void MessagePlugin.warning(text)
-          else if (kind === 'error') void MessagePlugin.error(text)
-          else void MessagePlugin.info(text)
+          if (kind === 'success') void notice.success(text)
+          else if (kind === 'warning') void notice.warning(text)
+          else if (kind === 'error') void notice.error(text)
+          else void notice.info(text)
           reply(runtime, callId, true)
           break
         }
@@ -1235,7 +1235,7 @@ function createHost() {
       mountRuntime(row.p, row.code)
     }
     if (failed.length) {
-      void MessagePlugin.warning(
+      void notice.warning(
         failed.length === 1
           ? `插件「${failed[0]}」加载失败，可在插件管理中重新启用`
           : `${failed.length} 个插件加载失败：${failed.join('、')}`,
@@ -1273,7 +1273,7 @@ function createHost() {
       console.warn(`[plugin:${plugin.name}] reload failed:`, e)
     }
     if (!code) {
-      void MessagePlugin.error(`插件「${plugin.name}」加载失败，请稍后重试`)
+      void notice.error(`插件「${plugin.name}」加载失败，请稍后重试`)
       return
     }
     unmountRuntime(plugin.id)
