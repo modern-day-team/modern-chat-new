@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { readBoundedEntry, writeBoundedEntry } from '@/core/storage/boundedCache'
+import { readBoundedEntry, writeBoundedEntry } from '@/lib/storage/boundedCache'
 import { WAVEFORM_BARS, loadWaveform, peakHeightPercent, readCachedWaveform } from './voiceWaveform'
 
 /**

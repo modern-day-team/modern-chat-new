@@ -39,13 +39,9 @@ web/src/
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手超时/online 快速恢复/握手统计
 │   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
 │   │   └── safeRedirect.ts # 站内跳转白名单
-│   ├── codec/bytes.ts      # base64url / UTF-8 / 字节拼接（零依赖，E2EE 与上传共用）
-│   ├── message/            # 消息信封的**判定与解析**（无密码学原语）
-│   │   ├── envelope.ts     # enc1./enc2. 前缀与 isEncrypted（渲染必须同步判断）
-│   │   └── agentEnvelope.ts# 端侧 Agent 回复信封的 JSON 编解码
-│   └── storage/            # 本地缓存内核
-│       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
-│       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
+│   └── message/            # 消息信封的**判定与解析**（无密码学原语）
+│       ├── envelope.ts     # enc1./enc2. 前缀与 isEncrypted（渲染必须同步判断）
+│       └── agentEnvelope.ts# 端侧 Agent 回复信封的 JSON 编解码
 ├── api/                    # 【接口层】后端交互用例：只依赖 core/ 与 types/，应用能力走注入
 │   ├── {auth,user,chat,agent,plugin,admin,site}.ts  # 按域拆分的 REST 用例
 │   ├── upload/             # 上传编排：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
@@ -54,8 +50,12 @@ web/src/
 │   ├── types.ts            # 接口类型集中定义
 │   ├── paths.ts            # 路径拼装（encodeURIComponent 口径）
 │   └── index.ts            # barrel：业务代码统一从 '@/api' 导入（上传从 '@/api/upload' 导入）
+├── lib/                    # 【客户端基础设施】共享原语（core/ 与 api/ 不得引用）
+│   └── storage/            # 本地缓存原语（原 core/storage）
+│       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
+│       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
 ├── optional/               # 【可选层】只能被动态 import，不进主包
-│   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）
+│   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）；bytes.ts 零依赖字节工具
 │   └── agent/              # 端侧 Agent：ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
 ├── features/               # 业务模块（独立开发、互不侵入，各含 README 边界规则）
 │   ├── chat/               # 聊天（现有 components/chat 逐步迁入）
@@ -136,9 +136,10 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 判据 | 归属 |
 |---|---|
 | 渲染时必须同步判断（密文前缀、Agent 信封 JSON） | `core/` |
-| 零依赖纯工具（base64url / UTF-8 / 字节拼接） | `core/` |
 | 传输原语（http / rawFetch / ws）、错误归一化 | `core/` |
 | REST 用例清单（typed API client） | `api/` |
+| 本地缓存原语（idb / boundedCache） | `lib/storage/` |
+| 零依赖字节工具（base64url / UTF-8，仅 E2EE 使用） | `optional/e2ee/` |
 | 第三方密码学库（noble 曲线）、Web Crypto 加解密 | `optional/e2ee/` |
 | 浏览器专有 API（`window.ai` / `LanguageModel`） | `optional/agent/` |
 
@@ -154,7 +155,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - `optional/` 可以静态依赖 `core/`（方向只能由外向内）；除登记例外外，其他目录不得静态 import `optional/`。
 - 闸门：`node scripts/check-layers.mjs`（已接入 CI 前端 job）按白名单 `LAYER_RULES` 校验上述分层；
   `core/` 与 `api/` 无豁免通道，`stores/` 里的例外登记在脚本 `ALLOW` 表并注明原因（当前仅 `stores/e2ee.ts`
-  ——会话密钥环需要同步调用 AES-GCM 信封，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
+  ——会话密钥环需要同步调用 AES-GCM 信封与字节工具，把 message 也动态化会迫使 e2ee store 全部读写变异步）。
 - 现状收益：noble 曲线独立分包（`ed25519-*.js`），端侧 Agent 实现独立分包（`agent-*.js`），
   两者都不在主入口 chunk 的引用列表里。
 
@@ -166,9 +167,10 @@ components/declarative    插件声明式 UI 渲染器（内核）
   WS 传输（连接/心跳/退避重连/握手统计）在 `core/network/ws` 的 `WsChannel`，不含业务。
   业务侧的 WS 状态机（在线集合、断线横幅、kicked 下线、会话探测）在 `stores/ws.ts`，
   通过回调驱动通道——传输不 import 业务 store，依赖方向恒为 `业务 → core`。
-- **本地缓存内核**：`core/storage/idb.ts`（IndexedDB 打开器）与 `core/storage/boundedCache.ts`
+- **本地缓存原语**：`lib/storage/idb.ts`（IndexedDB 打开器）与 `lib/storage/boundedCache.ts`
   （带上限 localStorage 缓存，语音时长 / 波形共用）只做存储原语，不含业务键名；
-  业务侧不得各自再写 open / 降级或淘汰逻辑。
+  业务侧不得各自再写 open / 降级或淘汰逻辑。它们属于应用层共享基础设施（不在 `core/` 与 `api/` 白名单内），
+  `core/` 与 `api/` 不得引用。
 - **业务模块互不侵入**：`features/{chat,contacts,settings}` 各含 README（归属清单 + 边界规则）。
   规则：模块间只允许经由共享层（stores / core/ / api/ / components/ui）调用对方能力；
   模块间跳转用 router 与事件，不直接操作对方组件内部状态。新文件直接落 `features/<模块>/`，
@@ -294,7 +296,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 会话侧栏 | `lastMessageAt` / 置顶变化在 store 写入点单条重排（移除 + 二分插入），不再由侧栏 computed 全量 `sort`；每行拆成 `ConversationRow`，草稿、presence、预览与未读只在对应行更新 | 500 行更新基准 **5.17 → 0.083 ms**；500 会话、5000 次增量重排 **226.5 → 76.8 ms** |
 | 断线补拉 | 仍按游标串行取最多 10 页，但先收集、最后只 `mergeServerPage` 一次，避免每页排序、索引重建和 Vue 更新 | 10 页 / 1000 条、300 轮合并基准 **1207.6 → 184.3 ms（-84.7%）**；顺序、去重、`hasMore`、裁剪语义不变 |
 | 图片 | 头像加 `loading="lazy" + decoding="async"`（100 个会话原本同时发 100 个请求）；消息图片**不能** lazy（与 DynamicScroller 测量冲突，见 §8.2） | 已处理 |
-| 本地缓存 | 语音时长 / 波形等派生小数据共用 `core/storage/boundedCache`：按 `storageKey` 缓存已解析 map，读取只比对 localStorage 原始串（其它标签页写入自动失效），写入在浅拷贝上修改；`idb.ts` 打开失败不缓存失败结果 | 同一条语音重复读不再 parse 整张最多 200 条的 JSON；`setItem` 失败不污染内存镜像 |
+| 本地缓存 | 语音时长 / 波形等派生小数据共用 `lib/storage/boundedCache`：按 `storageKey` 缓存已解析 map，读取只比对 localStorage 原始串（其它标签页写入自动失效），写入在浅拷贝上修改；`idb.ts` 打开失败不缓存失败结果 | 同一条语音重复读不再 parse 整张最多 200 条的 JSON；`setItem` 失败不污染内存镜像 |
 | 上传进度 | 进度事件按整数百分比去重：同一百分比内不重复写 reactive 的 `loaded` / `percent`（首次 `loaded=0` 例外），非上传态迟到事件忽略 | 上传卡片重渲降到最多每 1% 一次，不再每个进度事件各重渲一次 |
 | E2EE 解密 | 密文信封经 `parseEnvelope` 只 base64url 解码一次（keyId 读取与候选密钥轮试复用同一份 nonce / 密文视图，`envelopeKeyId` 仅解码首 8 字符）；候选密钥列表按 `(convId, keyId)` 缓存并在密钥变更时失效；取钥在 16 路解密并发槽位外完成，旧 CK 回退已挂载时不重复 ECDH | 长密文不再为 4 字节 keyId 解码整条正文；首次打开大量密文会话时取钥不占满槽位阻塞实时消息 |
 | 全局监听 | `UiPopup` / `ContextMenu` 的 `scroll` / `resize` **只在打开期间挂载**，`scroll` 带 `passive`；`WsChannel` 的 `visibilitychange` 随连接挂载 / 摘除 | 已处理 |
@@ -471,7 +473,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
 - 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
 - 网络层（含调用方取消语义）/ 重连退避 / 安全跳转（`core/network/*.test.ts`）、上传超时与重试（`api/upload/index.test.ts`）、接口路径拼装（`api/paths.test.ts`）
-- 本地缓存（`core/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库
+- 本地缓存（`lib/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库
 - 格式化 / 下载 / 浮层与反馈控件 / 通话逻辑 / 视频与语音逻辑 / 深链解析 / i18n 键一致性
 
 **浏览器级冒烟（Playwright）**：`npm run test:e2e`，配置见 `web/playwright.config.ts`，用例在 `web/e2e/`。
@@ -574,7 +576,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **分层加载**：图片/表情先显示容器骨架底色，解码完成后只改 `opacity` 淡入（不触发重排）。视频固定 16:9 占位、语音气泡宽度用缓存时长预先确定，避免虚拟列表高度跳变。
 
-**稳定渲染补充**：语音时长与波形峰值都按 URL 缓存到 localStorage（各最多 200 条），共用 `core/storage/boundedCache.ts` 的带上限缓存（写入即刷新顺序、超上限淘汰最早写入、JSON 损坏 / 隐私模式 / 配额不足一律静默降级），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
+**稳定渲染补充**：语音时长与波形峰值都按 URL 缓存到 localStorage（各最多 200 条），共用 `lib/storage/boundedCache.ts` 的带上限缓存（写入即刷新顺序、超上限淘汰最早写入、JSON 损坏 / 隐私模式 / 配额不足一律静默降级），webm `Infinity` 时长仍用 seek hack 逼出真实值；全局播放权用 `mc-playing-voice` 键 + `timeupdate` 抢占，暂停范围扩到所有 `<audio>`（含合并转发），卸载时清理自己持有的键。
 
 **未做（收益/风险不划算）**：服务端视频转码/多码率、图片缩略图分层（历史上主动移除了 `_t.jpg` 派生）、内容 hash 秒传——均需改存储结构与消息协议，列为独立分项。
 

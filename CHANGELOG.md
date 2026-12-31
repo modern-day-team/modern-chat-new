@@ -41,6 +41,11 @@
 - **引用点 3 处**：`api/chat.ts`（`uploadForm`，上一批遗留的跨层引用归零）、`components/chat/UploadProgressStack.vue`、`main.ts`（`configureUploadDeps` 改 `./api/upload`）
 - **闸门无需改动**：`api/upload` 只依赖 `api/` / `core/` / `types/` 与 `vue`，落回既有白名单；`npm test` 48 文件 476 用例、type-check、oxlint / eslint、build（gzip 387.8 KB）、contracts 全绿
 
+**内核瘦身（第三批）：缓存原语与字节工具下沉**：`core/storage/` 迁到 `lib/storage/`，`core/codec/bytes.ts` 迁到 `optional/e2ee/bytes.ts`；内核只剩 6 个文件（`network/{http,ws,uuid,safeRedirect}` + `message/{envelope,agentEnvelope}`，约 648 行）
+- **缓存原语**：`idb.ts` / `boundedCache.ts` 及两个测试 `git mv` 到 `web/src/lib/storage/`；5 个引用点（`VoiceMessage.vue`、`voiceWaveform.ts`、`uploadCache.ts`、`videoPosterCache.ts`、`messageCache.ts`）改 `@/lib/storage/*`；`lib/` 不在 `core/` / `api/` 白名单内，闸门无需改代码
+- **字节工具**：`bytes.ts` 迁入 `optional/e2ee/`（E2EE 是唯一消费方）；`optional/e2ee/{conversation,identity,message,crypto.test}.ts` 改 `./bytes`，`stores/e2ee.ts` 与测试改 `@/optional/e2ee/bytes`（沿用既有 `ALLOW` 豁免）
+- **验证**：`npm test` 48 文件 476 用例、type-check、oxlint / eslint、build（gzip 387.8 KB）、contracts、`check-layers` 全绿
+
 ### 文档
 
 **更新日志精简与历史归档**：`CHANGELOG.md` 只保留 `[未发布]` 完整条目与各已发布版本摘要，完整原文按版本移入 `docs/changelog/`（英文镜像放 `docs/changelog/en/`）

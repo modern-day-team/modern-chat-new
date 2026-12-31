@@ -41,6 +41,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 - **Three call sites**: `api/chat.ts` (`uploadForm`, clearing the cross-layer import left by phase 1), `components/chat/UploadProgressStack.vue`, and `main.ts` (`configureUploadDeps` now from `./api/upload`)
 - **Gate unchanged**: `api/upload` only depends on `api/` / `core/` / `types/` plus `vue`, matching the existing allowlist; `npm test` 48 files / 476 tests, type-check, oxlint / eslint, build (gzip 387.8 KB) and contracts all green
 
+**Kernel slimming (phase 3): cache primitives and byte helpers demoted** — `core/storage/` moved to `lib/storage/`, `core/codec/bytes.ts` moved to `optional/e2ee/bytes.ts`; the kernel is now 6 files (`network/{http,ws,uuid,safeRedirect}` + `message/{envelope,agentEnvelope}`, ~648 lines)
+- **Cache primitives**: `idb.ts` / `boundedCache.ts` and their two test files moved with `git mv` to `web/src/lib/storage/`; 5 call sites (`VoiceMessage.vue`, `voiceWaveform.ts`, `uploadCache.ts`, `videoPosterCache.ts`, `messageCache.ts`) now import `@/lib/storage/*`; `lib/` is outside the `core/` / `api/` allowlist, so the gate needs no code change
+- **Byte helpers**: `bytes.ts` moved into `optional/e2ee/` (E2EE is the only consumer); `optional/e2ee/{conversation,identity,message,crypto.test}.ts` use `./bytes`, and `stores/e2ee.ts` plus its test use `@/optional/e2ee/bytes` (reusing the existing `ALLOW` exemption)
+- **Verification**: `npm test` 48 files / 476 tests, type-check, oxlint / eslint, build (gzip 387.8 KB), contracts and `check-layers` all green
+
 ### Docs
 
 **Changelog slimmed with per-version archives** — `CHANGELOG.md` now keeps the full `[Unreleased]` entries and summaries for released versions; full per-version records moved to `docs/changelog/` (English mirror records in `docs/changelog/en/`)

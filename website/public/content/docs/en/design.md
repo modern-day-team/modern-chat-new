@@ -1495,3 +1495,24 @@ No behavior or contract change — a pure directory move.
 
 - `web`: `npm test` 48 files / 476 cases (same count; upload specs now live in `api/upload/index.test.ts`), `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 387.8 KB, unchanged), `node scripts/check-layers.mjs` all green.
 - `docs/frontend/前端技术方案.md` (directory tree / injection point path / spec list), `CHANGELOG.md` and the website mirrors are updated in the same commit. Next phase: `core/storage` → `lib/storage`, `core/codec/bytes.ts` → `optional/e2ee`.
+
+### 14.18 Frontend layering cleanup: cache primitives and byte helpers demoted (2026-12-31)
+
+No behavior or contract change — a pure directory move.
+
+**Background**: the last two pieces of `core/` that are not part of the minimal chat loop — local cache primitives (`storage/`, 209 lines) and zero-dependency byte helpers (`codec/bytes.ts`, 125 lines). The former is used only by app layers (voice waveform/duration caches, upload cache, video poster cache, message index cache) and ended up in `core/` out of inertia; the latter is used only by E2EE and belongs there.
+
+**1. `core/storage/` → `web/src/lib/storage/`**
+
+- 4 files (`idb.ts` / `boundedCache.ts` plus their two tests) moved with `git mv` into the new `web/src/lib/storage/`; 5 call sites (`components/chat/VoiceMessage.vue`, `voiceWaveform.ts`, `composables/uploadCache.ts`, `videoPosterCache.ts`, `stores/messageCache.ts`) now import `@/lib/storage/*`.
+- `lib/` is positioned as app-layer shared infrastructure, outside the `core/` / `api/` allowlist, so `check-layers.mjs` blocks core / api from importing it without any script change.
+
+**2. `core/codec/bytes.ts` → `web/src/optional/e2ee/bytes.ts`**
+
+- After `git mv`, `optional/e2ee/{conversation,identity,message,crypto.test}.ts` import `./bytes`; `stores/e2ee.ts` and `stores/e2ee.test.ts` import `@/optional/e2ee/bytes` (`stores/e2ee.ts` is already in the `ALLOW` table; only its comment was extended to mention the byte helpers).
+- `core/` now holds only `network/{http,ws,uuid,safeRedirect}` and `message/{envelope,agentEnvelope}`: 6 non-test files, ~648 lines.
+
+**Verification and regression guards**
+
+- `web`: `npm test` 48 files / 476 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 387.8 KB, unchanged), `node scripts/check-layers.mjs` all green.
+- `docs/frontend/前端技术方案.md` (directory tree / layering table / cache and spec paths), `CHANGELOG.md` and the website mirrors are updated in the same commit.

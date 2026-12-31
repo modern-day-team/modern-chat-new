@@ -4,7 +4,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
-import { bytesToBase64Url, base64UrlToBytes } from '@/core/codec/bytes'
+import { bytesToBase64Url, base64UrlToBytes } from '@/optional/e2ee/bytes'
 import {
   clearCryptoKeyCache,
   decryptParsed,

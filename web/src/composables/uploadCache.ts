@@ -1,4 +1,4 @@
-import { createIdbOpener } from '@/core/storage/idb'
+import { createIdbOpener } from '@/lib/storage/idb'
 
 /**
  * 发送端本地文件缓存（IndexedDB）。

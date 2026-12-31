@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { bytesToBase64Url, base64UrlToBytes, utf8Encode, utf8Decode, concatBytes } from '@/core/codec/bytes'
+import { bytesToBase64Url, base64UrlToBytes, utf8Encode, utf8Decode, concatBytes } from './bytes'
 import { generateIdentityKey, publicKeyOf, backupIdentity, restoreIdentity } from './identity'
 import { generateConversationKey, wrapConversationKey, unwrapConversationKey } from './conversation'
 import {
