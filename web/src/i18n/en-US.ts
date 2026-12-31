@@ -451,6 +451,7 @@ export default {
     routeLan: 'LAN direct',
     routeP2p: 'P2P',
     routeRelay: 'Server relay',
+    sfuFailed: 'Failed to connect the video relay server, please try again later',
   },
   join: {
     title: 'Join group',
@@ -982,6 +983,9 @@ export default {
   callTurnUrlPlaceholder: 'turn:host:3478?transport=udp',
   callTurnUser: 'Static TURN username',
   callTurnPass: 'Static TURN password',
+  callSfuUrl: 'Video call SFU URL',
+  callSfuUrlPlaceholder: 'wss://video.example.com/websocket',
+  callSfuUrlHint: 'When set, video calls are relayed through the SFU (wss://); leave empty to keep P2P video.',
   callQuotaMinutes: 'Monthly talk minutes for regular users',
     siteE2EEEnabled: 'End-to-end encryption (E2EE)',
     e2eeEnabledOn: 'End-to-end encryption is on for all conversations',

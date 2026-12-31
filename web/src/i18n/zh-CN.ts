@@ -443,6 +443,7 @@ export default {
     routeLan: '内网直连',
     routeP2p: 'P2P',
     routeRelay: '服务器中转',
+    sfuFailed: '视频中转服务器连接失败，请稍后重试',
   },
   join: {
     title: '加入群聊',
@@ -957,6 +958,9 @@ export default {
   callTurnUrlPlaceholder: 'turn:host:3478?transport=udp',
   callTurnUser: '静态 TURN 账号',
   callTurnPass: '静态 TURN 密码',
+  callSfuUrl: '视频通话 SFU 地址',
+  callSfuUrlPlaceholder: 'wss://video.example.com/websocket',
+  callSfuUrlHint: '填写后视频通话改走 SFU 转发（wss://）；留空则视频仍走点对点。',
   callQuotaMinutes: '普通用户每月通话时长（分钟）',
     siteE2EEEnabled: '端到端加密（E2EE）',
     e2eeEnabledOn: '全部会话默认启用端到端加密',

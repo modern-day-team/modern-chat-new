@@ -40,7 +40,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   },
   redis: { addr: '', db: '0', pass: '' },
   storage: { provider: 'custom', endpoint: '', region: '', bucket: '', accessKey: '', secretKey: '', publicBase: '' },
-  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, e2eeEnabled: true },
+  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, callSfuUrl: '', e2eeEnabled: true },
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },
@@ -400,6 +400,11 @@ onBeforeUnmount(() => {})
             :placeholder="settingsForm.site.hasCallTurnPass ? t('admin.secretPlaceholder') : ''"
           />
           <span v-if="settingsForm.site.hasCallTurnPass" class="mc-settings__hint">{{ t('admin.secretSaved') }}</span>
+        </label>
+        <label class="mc-settings__field mc-settings__field--wide">
+          <span>{{ t('admin.callSfuUrl') }}</span>
+          <UiInput v-model="settingsForm.site.callSfuUrl" :placeholder="t('admin.callSfuUrlPlaceholder')" />
+          <span class="mc-settings__note">{{ t('admin.callSfuUrlHint') }}</span>
         </label>
       </template>
       <label class="mc-settings__field">

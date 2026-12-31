@@ -20,6 +20,7 @@ import {
   routeLabelKey, safeParseJson, shouldHandleFrame,
   type CallRoute, type CallState, type IceServer, type MediaType,
 } from './logic'
+import { connectSfu, type SfuSession } from './sfu'
 
 const props = defineProps<{
   /** 上行出口：返回 false 表示 WS 未连接 */
@@ -48,6 +49,9 @@ const camOn = ref(true)
 const elapsed = ref(0)
 const iceServers = ref<IceServer[]>([])
 const forceRelay = ref(false)
+// sfuUrl 非空且为视频通话时走 SFU 转发（SDP 由 SFU 统一协商，不再点对点交换）。
+const sfuUrl = ref('')
+let sfuSession: SfuSession | null = null
 // 当前连接路线（内网直连 / P2P / 服务器中转）：由 pc.getStats() 的 selected candidate pair 推导
 const route = ref<CallRoute | null>(null)
 let routeTimer: ReturnType<typeof setInterval> | null = null
@@ -163,6 +167,7 @@ async function loadIceConfig() {
       iceServers?: IceServer[]
       forceRelay?: boolean
       forceRelayUnavailable?: boolean
+      sfuUrl?: string
     }>('/call/config')
     iceServers.value = data.iceServers ?? []
     // 多台 STUN 时先测速，只保留最快的一台；仅一台则跳过测速。
@@ -178,6 +183,8 @@ async function loadIceConfig() {
     // TURN 配不通，此时若仍按 relay 建连会永远拿不到 candidate。
     forceRelay.value = data.forceRelay === true
     if (data.forceRelayUnavailable) emit('error', t('call.relayUnavailable'))
+    // SFU 地址：视频通话走 SFU 转发；语音通话仍点对点。
+    sfuUrl.value = typeof data.sfuUrl === 'string' ? data.sfuUrl.trim() : ''
   } catch {
     // 失败时退回空配置：只有 host candidates，同网可用；跨网需部署 TURN，不阻断通话
   }
@@ -230,22 +237,70 @@ function createPC(): boolean {
       return
     }
     if (st === 'connected' && state.value === 'connecting') {
-      if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
-      if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
-      state.value = 'active'
-      elapsed.value = 0
-      elapsedTimer = setInterval(() => {
-        elapsed.value += 1
-        checkCallQuota()
-      }, 1000)
-      void loadCallQuota()
-      startRoutePolling()
+      enterActive()
     } else if (st === 'connected') {
       // 通话中从 disconnected 恢复：撤销宽限
       if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
     }
   }
   return true
+}
+
+/** 连接已建立：切到 active、启动计时与配额检查（P2P 与 SFU 共用）。 */
+function enterActive() {
+  if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
+  if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
+  state.value = 'active'
+  elapsed.value = 0
+  elapsedTimer = setInterval(() => {
+    elapsed.value += 1
+    checkCallQuota()
+  }, 1000)
+  void loadCallQuota()
+  // SFU 走服务器转发，路线固定显示「服务器中转」；P2P 才需要从 stats 取候选对。
+  if (isSfuMode()) route.value = 'relay'
+  else startRoutePolling()
+}
+
+/** 是否走 SFU：仅视频通话且站长配置了 SFU 地址时启用。 */
+function isSfuMode(): boolean {
+  return mediaType.value === 'video' && sfuUrl.value !== ''
+}
+
+/**
+ * 建立 SFU 会话（视频通话）。
+ *
+ * 与 P2P 的区别：SDP 由 SFU 主动下发 offer，本端只回答 answer；
+ * 媒体轨按需挂到本地 <video>/<audio> 上，不再走 call.offer/answer 信令。
+ */
+/** SFU 连接失败的统一收尾：只提示一次「视频中转服务器连接失败」，不再叠加通用报错。 */
+function failSfu() {
+  if (state.value === 'ended' || state.value === 'idle') return
+  emit('error', t('call.sfuFailed'))
+  finish('error', true)
+}
+
+async function startSfu(): Promise<boolean> {
+  if (!localStream.value || !sfuUrl.value) return false
+  try {
+    sfuSession = await connectSfu(
+      sfuUrl.value,
+      localStream.value,
+      (remote) => {
+        // SFU 把其他成员的音视频轨回传给我们：视频进 remoteVideo，声音由同一个元素播放。
+        if (remoteVideo.value) remoteVideo.value.srcObject = remote
+        if (remoteAudio.value) remoteAudio.value.srcObject = remote
+      },
+      (st) => {
+        if (st === 'connected') enterActive()
+        else if (st === 'failed') failSfu()
+      },
+      { iceServers: iceServers.value, forceRelay: forceRelay.value },
+    )
+    return true
+  } catch {
+    return false
+  }
 }
 
 async function loadCallQuota() {
@@ -375,6 +430,8 @@ function cleanup() {
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
   stopRoutePolling()
   route.value = null
+  sfuSession?.close()
+  sfuSession = null
   localStream.value?.getTracks().forEach((track) => track.stop())
   localStream.value = null
   if (localVideo.value) localVideo.value.srcObject = null
@@ -454,7 +511,9 @@ async function accept() {
       cleanup()
       return
     }
-    if (!createPC()) {
+    // 视频 + SFU：被叫不建点对点 PC，直接由 SFU 统一收流。
+    const sfuMode = isSfuMode()
+    if (!sfuMode && !createPC()) {
       cleanup()
       state.value = 'idle'
       callId.value = ''
@@ -466,6 +525,10 @@ async function accept() {
       cleanup()
       state.value = 'idle'
       callId.value = ''
+      return
+    }
+    if (sfuMode) {
+      if (!(await startSfu())) failSfu()
     }
   } finally {
     accepting = false
@@ -524,9 +587,15 @@ async function handleFrame(frame: ServerFrame) {
       break
     case 'call.accepted': {
       if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
-      if (!createPC() || !(await getMedia())) break
+      if (!(await getMedia())) break
       state.value = 'connecting'
       armConnectingTimer()
+      // 视频通话且站长配置了 SFU：由 SFU 统一收流（SDP 由 SFU 下发 offer）。
+      if (isSfuMode()) {
+        if (!(await startSfu())) failSfu()
+        break
+      }
+      if (!createPC()) break
       const offer = await pc!.createOffer()
       await pc!.setLocalDescription(offer)
       // 目标设备由服务端按 callId 推导，不再传 toSid

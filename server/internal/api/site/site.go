@@ -280,12 +280,21 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 	// false，并在响应里说明原因，让前端能给出提示。
 	forceRelay, relayUnavailable := resolveForceRelay(ops.CallForceRelay, turnIssued)
 
+	// 视频通话的 SFU 地址：后台配置优先，其次环境变量 SFU_URL。
+	// 留空表示不接入 SFU（视频仍走点对点）。这里只下发地址，不含任何凭据。
+	sfuURL := ops.CallSfuURL
+	if sfuURL == "" {
+		sfuURL = h.call.SFUURL
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"enabled":    true,
 		"iceServers": servers,
 		"forceRelay": forceRelay,
 		// 站长开了强制中继但拿不到 TURN 凭据：前端据此提示并已回退到直连/P2P。
 		"forceRelayUnavailable": relayUnavailable,
+		// sfuUrl 非空时，视频通话改走 SFU 转发而非点对点。
+		"sfuUrl": sfuURL,
 	})
 }
 

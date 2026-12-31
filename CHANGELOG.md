@@ -12,6 +12,11 @@
 
 ### 新增
 
+**视频通话接入 SFU（可选）**：站长配置 `wss://` 的 SFU 地址后，视频通话改由 SFU 统一收流与转发，语音通话仍走 P2P / TURN
+- **配置入口**：新增站点设置 `site.callSfuUrl`（环境变量 `SFU_URL` 兜底），后台「视频通话 SFU 地址」一栏可填 `wss://video.example.com/websocket`，留空则视频仍走点对点
+- **下发与校验**：`/api/call/config` 新增 `sfuUrl` 字段（只下发地址，不含凭据）；后台保存校验必须为 `ws://` 或 `wss://` 绝对地址
+- **前端**：新增 `web/src/components/call/sfu.ts`——连 SFU 的 WebSocket，接收 SFU 下发的 offer 并回 answer、双向转发 ICE candidate；`CallOverlay` 在「视频 + 已配置 SFU」时走 SFU（SDP 不再点对点交换），失败提示「视频中转服务器连接失败，请稍后重试」；通话路线固定显示「服务器中转」
+
 **通话记录消息与通话路线显示**：语音/视频通话结束后在会话里留一条通话记录，通话中显示当前连接路线
 - **通话记录**：通话结束（已接听且时长 ≥1 秒）时，服务端在会话里写入 `msgType=call` 的消息，content 为 JSON 快照（`peerId/mediaType/seconds/callerId`），发送者取发起方——记录归属发起方一侧，双方都在会话里可见
 - **再次发起**：记录卡片显示「呼出/呼入 + 对方昵称 + 时长」，只有发起方一侧可点击（按原媒体类型再次发起）；「谁发起谁留痕」的归属由 `callerId` 决定

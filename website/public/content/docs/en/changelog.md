@@ -12,6 +12,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Added
 
+**Video calls via SFU (optional)** — when the site owner configures a `wss://` SFU URL, video calls are relayed through the SFU; voice calls keep using P2P / TURN
+- **Configuration**: new site setting `site.callSfuUrl` (env `SFU_URL` as fallback); the admin "video call SFU URL" field takes `wss://video.example.com/websocket`, and leaving it empty keeps video on P2P
+- **API and validation**: `/api/call/config` now returns `sfuUrl` (address only, no credentials); saving validates that it is an absolute `ws://` or `wss://` URL
+- **Front end**: new `web/src/components/call/sfu.ts` connects the SFU WebSocket, answers the SFU-offered SDP and exchanges ICE candidates; `CallOverlay` uses SFU when the call is video and an SFU URL is configured (SDP no longer exchanged peer-to-peer), showing "Failed to connect the video relay server" on failure; the route label shows "Server relay"
+
 **Call record messages and connection route display** — a finished voice/video call leaves a call record in the conversation, and the current connection route is shown during the call
 - **Call record**: when a call ends (answered for at least 1 second), the server writes a `msgType=call` message into the conversation. Its content is a JSON snapshot (`peerId/mediaType/seconds/callerId`), with the sender set to the caller — the record belongs to the caller's side and is visible to both parties
 - **Call again**: the record card shows direction (outgoing/incoming), peer nickname and duration; only the caller's side can click it (redials with the original media type). Ownership is determined by `callerId`

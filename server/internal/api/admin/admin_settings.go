@@ -161,6 +161,9 @@ type siteSetting struct {
 	CallTurnPass string `json:"callTurnPass,omitempty"`
 	// HasCallTurnPass 已配置静态 TURN 密码（只写不读）。
 	HasCallTurnPass bool `json:"hasCallTurnPass"`
+	// CallSfuUrl 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；
+	// 留空则用环境变量 SFU_URL，都为空时视频通话仍走 P2P。
+	CallSfuUrl string `json:"callSfuUrl"`
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文收发）。
 	// 同样用指针：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 	E2EEEnabled *bool `json:"e2eeEnabled"`
@@ -293,6 +296,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		CallTurnUrl:          ops.CallTurnURL,
 		CallTurnUser:         ops.CallTurnUser,
 		HasCallTurnPass:      ops.CallTurnPass != "",
+		CallSfuUrl:           ops.CallSfuURL,
 		E2EEEnabled:          &ops.E2EEEnabled,
 	}
 	view.Security = securitySetting{
@@ -466,6 +470,16 @@ func (h *AdminHandler) SaveSettings(c *gin.Context) {
 			httpx.Fail(c, http.StatusBadRequest, "语音网关地址需以 http:// 或 https:// 开头，例如 http://host:8099")
 			return
 		}
+		// 视频 SFU 地址必须是 ws:// 或 wss:// 的 WebSocket 地址（浏览器 new WebSocket 只接受这两种协议）。
+		sfuURL := strings.TrimSpace(req.Site.CallSfuUrl)
+		sfuStored := ""
+		if h.settings != nil {
+			sfuStored = strings.TrimSpace(h.settings.Ops().CallSfuURL)
+		}
+		if sfuURL != "" && sfuURL != sfuStored && !validWSURL(sfuURL) {
+			httpx.Fail(c, http.StatusBadRequest, "视频 SFU 地址需以 ws:// 或 wss:// 开头，例如 wss://video.example.com/websocket")
+			return
+		}
 	}
 
 	updates := collectSettingsUpdates(req)
@@ -627,6 +641,8 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		if v := strings.TrimSpace(s.CallTurnPass); v != "" {
 			updates[store.KeySiteCallTurnPass] = v
 		}
+		// 视频 SFU 地址：留空表示清空（回落到环境变量 SFU_URL）。
+		updates[store.KeySiteCallSfuURL] = strings.TrimSpace(s.CallSfuUrl)
 		// e2eeEnabled 同理：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 		if s.E2EEEnabled != nil {
 			updates[store.KeyE2EEEnabled] = strconv.FormatBool(*s.E2EEEnabled)
@@ -818,4 +834,14 @@ func validHTTPURL(raw string) bool {
 		return false
 	}
 	return (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// validWSURL 判断是否为浏览器 new WebSocket 可用的地址：只接受 ws:// 与 wss://。
+// http(s):// 会被浏览器直接抛异常（"URL scheme must be 'ws' or 'wss'"）。
+func validWSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return (u.Scheme == "ws" || u.Scheme == "wss") && u.Host != ""
 }
