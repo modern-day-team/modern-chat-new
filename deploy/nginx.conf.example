@@ -83,7 +83,12 @@ server {
     add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "no-referrer" always;
-    add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
+    # Permissions-Policy：camera/microphone 只允许本站（self）使用。
+    # 这里绝不能写成 camera=() / microphone=()：空列表表示「彻底禁用」，
+    # 浏览器会在弹出授权框之前就拒绝 getUserMedia，表现为
+    # 「无法访问麦克风或摄像头权限」，用户点允许也没用。
+    # geolocation 用不上，保持禁用。
+    add_header Permissions-Policy "geolocation=(), camera=(self), microphone=(self)" always;
     # 强制后续访问走 HTTPS：后端只有在看到 X-Forwarded-Proto=https 时才会给
     # 会话 cookie 加 Secure，浏览器先被 HSTS 拽回 HTTPS 才能避免 cookie 明文外泄。
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
@@ -112,7 +117,12 @@ server {
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "no-referrer" always;
-        add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
+        # Permissions-Policy：camera/microphone 只允许本站（self）使用。
+        # 这里绝不能写成 camera=() / microphone=()：空列表表示「彻底禁用」，
+        # 浏览器会在弹出授权框之前就拒绝 getUserMedia，表现为
+        # 「无法访问麦克风或摄像头权限」，用户点允许也没用。
+        # geolocation 用不上，保持禁用。
+        add_header Permissions-Policy "geolocation=(), camera=(self), microphone=(self)" always;
         # 同上：location 内声明了 add_header 就不再继承 server 级头部
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header Alt-Svc 'h3=":443"; ma=86400' always;
@@ -127,7 +137,12 @@ server {
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "no-referrer" always;
-        add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
+        # Permissions-Policy：camera/microphone 只允许本站（self）使用。
+        # 这里绝不能写成 camera=() / microphone=()：空列表表示「彻底禁用」，
+        # 浏览器会在弹出授权框之前就拒绝 getUserMedia，表现为
+        # 「无法访问麦克风或摄像头权限」，用户点允许也没用。
+        # geolocation 用不上，保持禁用。
+        add_header Permissions-Policy "geolocation=(), camera=(self), microphone=(self)" always;
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header Alt-Svc 'h3=":443"; ma=86400' always;
     }

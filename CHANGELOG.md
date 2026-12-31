@@ -12,6 +12,11 @@
 
 ### 修复
 
+**修复语音/视频通话无法获取麦克风与摄像头权限**：nginx 响应头 `Permissions-Policy` 把 `camera=()` / `microphone=()` 写成了空列表（空列表表示对任何来源彻底禁用），浏览器在弹出授权框前就拒绝 `getUserMedia`
+- `deploy/nginx.conf.example` 与 `deploy/nginx.compose.conf` 的三处 `Permissions-Policy` 改为 `geolocation=(), camera=(self), microphone=(self)`，并加注释说明不能写成空列表
+- **移动端手势内先采集**：`CallOverlay.startCall/accept` 与 `GroupCallOverlay.startGroupCall` 改为在用户点击的手势内先调 `getUserMedia`，再 `await` ICE 配置；iOS Safari 与部分安卓浏览器在网络等待后手势会失效，之前的顺序会被直接拒绝（NotAllowedError）
+- **错误提示按原因区分**：新增 `classifyMediaError()`（`web/src/components/call/logic.ts`），按 `DOMException.name` 区分拒绝授权 / 无设备 / 设备被占用 / 非 HTTPS 安全上下文 / 浏览器不支持 / 未知，通话与语音录制统一使用细分提示，不再都笼统提示「请检查浏览器权限」
+
 **上传链路超时与取消加固**：连接半挂不再永远停在「上传中」，取消能真正中断直传签发与确认
 - **XHR 上传超时**：`uploadWithProgress` 现在设置 `xhr.timeout`（默认 300s，可按次覆盖），此前 `ontimeout` 永不触发；超时按网络层失败进入直传重试，耗尽后给出可读提示（新增 `upload.timeout` / `upload.networkFailed` 词条）
 - **PUT 直传超时**：`putToPresigned` 的 fetch 自带超时中止（默认同 300s），超时转成可重试的网络错误，不再永久 pending

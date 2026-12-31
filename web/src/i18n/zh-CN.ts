@@ -417,6 +417,12 @@ export default {
     micDenied: '无法访问麦克风与摄像头，请检查浏览器权限',
     unsupported: '当前浏览器不支持视频通话',
     duration: '通话时长',
+    mediaErrDenied: '你拒绝了麦克风/摄像头权限，请在浏览器地址栏的站点权限里重新允许后重试',
+    mediaErrNotFound: '没有找到可用的麦克风或摄像头设备',
+    mediaErrBusy: '麦克风或摄像头被其他程序占用，请关闭占用设备后重试',
+    mediaErrInsecure: '当前页面不是 HTTPS 安全环境，浏览器不允许使用麦克风与摄像头',
+    mediaErrUnsupported: '当前浏览器不支持调用麦克风与摄像头',
+    mediaErrUnknown: '无法访问麦克风与摄像头，请检查浏览器权限后重试',
     // 群聊语音通话（mesh）
     groupStart: '发起群语音通话',
     groupJoin: '加入群语音通话',

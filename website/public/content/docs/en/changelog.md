@@ -12,6 +12,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Voice/video calls could not access microphone and camera** — the nginx `Permissions-Policy` response header used empty lists `camera=()` / `microphone=()`, which disables the feature for every origin (including this site), so browsers rejected `getUserMedia` before even showing the permission prompt
+- Changed the three `Permissions-Policy` lines in `deploy/nginx.conf.example` and `deploy/nginx.compose.conf` to `geolocation=(), camera=(self), microphone=(self)`, with a comment explaining that empty lists must not be used
+- **Capture inside the user gesture on mobile**: `CallOverlay.startCall/accept` and `GroupCallOverlay.startGroupCall` now call `getUserMedia` inside the click gesture before awaiting the ICE config; iOS Safari and some Android browsers drop the gesture after a network await, so the previous order was rejected with `NotAllowedError`
+- **Specific error messages**: added `classifyMediaError()` (`web/src/components/call/logic.ts`) which maps `DOMException.name` to denied permission / no device / device busy / insecure context / unsupported / unknown; calls and voice recording share these messages instead of the generic "check browser permissions"
+
 **Upload timeout and cancellation hardening** — half-open connections no longer leave the upload card stuck in "uploading", and cancelling now aborts presign / confirm requests too
 - **XHR upload timeout**: `uploadWithProgress` now sets `xhr.timeout` (300s default, overridable per call) so `ontimeout` actually fires; timeouts are treated as retryable network failures and surface a readable message after retries (`upload.timeout` / `upload.networkFailed` keys added)
 - **PUT direct-upload timeout**: `putToPresigned`'s fetch now aborts on timeout (same 300s default) and maps to a retryable network error instead of hanging forever

@@ -22,7 +22,7 @@ import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
-import type { IceServer } from './logic'
+import { classifyMediaError, type IceServer } from './logic'
 
 interface GroupMember {
   userId: number
@@ -283,6 +283,17 @@ async function startGroupCall(targetConvId: number) {
   if (active.value || starting) return
   starting = true
   try {
+    // 必须在用户手势内先申请麦克风：iOS Safari 与部分安卓浏览器在 await 网络请求后
+    // 手势失效，再调 getUserMedia 会被直接拒绝（NotAllowedError）。
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new DOMException('unsupported', 'NotSupportedError')
+      }
+      localStream.value = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+    } catch (err) {
+      emit('error', t(`call.${classifyMediaError(err)}` as 'call.micDenied'))
+      return
+    }
     await loadIceConfig()
     callId.value = uuid()
     convId.value = targetConvId
@@ -292,14 +303,6 @@ async function startGroupCall(targetConvId: number) {
       cleanup()
       active.value = false
       callId.value = ''
-      return
-    }
-    // 本地麦克风：加入后立刻采集，第一条 state 到了就能与既有成员建连
-    try {
-      localStream.value = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-    } catch {
-      emit('error', t('call.micDenied'))
-      leave()
       return
     }
     elapsedTimer = setInterval(() => { elapsed.value += 1 }, 1000)

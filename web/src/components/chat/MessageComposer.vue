@@ -23,6 +23,7 @@ import { useE2EEStore } from '@/stores/e2ee'
 import { useSiteStore } from '@/stores/site'
 import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import type { AgentBrief, ConversationMember } from '@/types/proto'
+import { classifyMediaError } from '@/components/call/logic'
 import UploadProgressStack from './UploadProgressStack.vue'
 
 /** Agent 管理与审批都是低频弹窗：只在真正打开时加载，不占聊天首屏 */
@@ -546,9 +547,9 @@ async function toggleRecord() {
   let stream: MediaStream
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-  } catch {
+  } catch (err) {
     recordStarting = false
-    void MessagePlugin.error(t('message.micDenied'))
+    void MessagePlugin.error(t(`call.${classifyMediaError(err)}` as 'message.micDenied'))
     return
   } finally {
     recordStarting = false

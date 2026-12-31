@@ -100,3 +100,54 @@ export { formatDuration } from '@/composables/format'
 export function normalizeMediaType(value: string | undefined): MediaType {
   return value === 'video' ? 'video' : 'audio'
 }
+
+/**
+ * 把 getUserMedia / enumerateDevices 的失败归类为 i18n key。
+ *
+ * 以前所有失败都笼统提示「无法访问麦克风与摄像头，请检查浏览器权限」，用户分不清
+ * 是点了拒绝、设备不存在、被别的程序占用，还是站点被权限策略（Permissions-Policy）
+ * 整体禁掉了。按 DOMException.name 区分后，提示才指向真正该做的操作。
+ */
+export type MediaErrorKey =
+  | 'mediaErrDenied'
+  | 'mediaErrNotFound'
+  | 'mediaErrBusy'
+  | 'mediaErrInsecure'
+  | 'mediaErrUnsupported'
+  | 'mediaErrUnknown'
+
+export function classifyMediaError(err: unknown): MediaErrorKey {
+  // 先按错误自身的 name 分类：拿到 DOMException 说明浏览器确实尝试过采集，
+  // 失败原因就写在 name 里（与运行环境是否支持无关）。
+  const name = (err as { name?: string } | null | undefined)?.name ?? ''
+  if (name) {
+    switch (name) {
+      case 'NotAllowedError':
+      case 'PermissionDeniedError':
+      case 'SecurityError':
+        return 'mediaErrDenied'
+      case 'NotFoundError':
+      case 'DevicesNotFoundError':
+        return 'mediaErrNotFound'
+      case 'NotReadableError':
+      case 'TrackStartError':
+      case 'AbortError':
+        return 'mediaErrBusy'
+      case 'OverconstrainedError':
+      case 'TypeError':
+        return 'mediaErrNotFound'
+      case 'NotSupportedError':
+        return 'mediaErrUnsupported'
+      default:
+        return 'mediaErrUnknown'
+    }
+  }
+  // 拿不到具体错误时才看运行环境：
+  // 非安全上下文（http:// 且非 localhost）下 navigator.mediaDevices 直接是 undefined。
+  if (typeof navigator !== 'undefined' && !navigator.mediaDevices?.getUserMedia) {
+    return typeof window !== 'undefined' && window.isSecureContext === false
+      ? 'mediaErrInsecure'
+      : 'mediaErrUnsupported'
+  }
+  return 'mediaErrUnknown'
+}
