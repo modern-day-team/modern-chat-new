@@ -46,6 +46,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 - **Byte helpers**: `bytes.ts` moved into `optional/e2ee/` (E2EE is the only consumer); `optional/e2ee/{conversation,identity,message,crypto.test}.ts` use `./bytes`, and `stores/e2ee.ts` plus its test use `@/optional/e2ee/bytes` (reusing the existing `ALLOW` exemption)
 - **Verification**: `npm test` 48 files / 476 tests, type-check, oxlint / eslint, build (gzip 387.8 KB), contracts and `check-layers` all green
 
+**Kernel slimming (phase 4): http transport layer de-businessified** — UA parsing, device ID and version were moved out of `core/network/http.ts` into `lib/clientIdentity.ts` and injected as request headers by `main.ts` via `configureHttpDeps()`
+- **Extraction**: `detectClientType` / `getDeviceId` / `CLIENT_IDENTITY` / `clientRequestHeaders` moved to `web/src/lib/clientIdentity.ts` (`appVersion` read from `package.json`); `http.ts` no longer touches `navigator`, `localStorage` or `package.json` and keeps only transport logic
+- **Injection**: `configureHttpDeps({ clientHeaders })` stores a copy of the headers shared by `request()` and `rawFetch()`; without injection (e.g. unit tests) no `X-Client-*` headers are sent; `main.ts` wires it before `app.use(pinia)`; `stores/ws.ts` imports `CLIENT_IDENTITY` from `@/lib/clientIdentity`
+- **Tests**: new `lib/clientIdentity.test.ts` (7 cases: UA parsing, device ID persistence and fallback, header generation); `http.test.ts` adds 3 injection cases (no headers without injection, shared by `request()` / `rawFetch()`, copied on injection); the presign case in `api/upload/index.test.ts` injects headers explicitly before asserting; `npm test` 49 files / 486 tests, type-check, oxlint / eslint, build (gzip 388.6 KB), contracts and `check-layers` all green
+
 ### Docs
 
 **Changelog slimmed with per-version archives** — `CHANGELOG.md` now keeps the full `[Unreleased]` entries and summaries for released versions; full per-version records moved to `docs/changelog/` (English mirror records in `docs/changelog/en/`)

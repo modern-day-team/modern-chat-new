@@ -31,7 +31,7 @@
 
 ```
 web/src/
-├── main.ts                 # 应用装配：pinia / i18n / router；不注册任何组件库插件（见 §7）
+├── main.ts                 # 应用装配：pinia / i18n / router、依赖注入（upload deps / http 客户端标识）；不注册任何组件库插件（见 §7）
 ├── App.vue                 # 根组件：RouterView + 全局样式
 ├── core/                   # 【内核】传输原语；同步可用、不含业务与密码学库/浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
@@ -51,6 +51,7 @@ web/src/
 │   ├── paths.ts            # 路径拼装（encodeURIComponent 口径）
 │   └── index.ts            # barrel：业务代码统一从 '@/api' 导入（上传从 '@/api/upload' 导入）
 ├── lib/                    # 【客户端基础设施】共享原语（core/ 与 api/ 不得引用）
+│   ├── clientIdentity.ts   # 客户端标识：UA 解析 / 设备 ID / 版本号（main.ts 注入 http 请求头；WS 握手共用）
 │   └── storage/            # 本地缓存原语（原 core/storage）
 │       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
 │       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
@@ -139,6 +140,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | 传输原语（http / rawFetch / ws）、错误归一化 | `core/` |
 | REST 用例清单（typed API client） | `api/` |
 | 本地缓存原语（idb / boundedCache） | `lib/storage/` |
+| 客户端标识（UA 解析 / 设备 ID / 版本号） | `lib/clientIdentity.ts`（`main.ts` 经 `configureHttpDeps` 注入 http） |
 | 零依赖字节工具（base64url / UTF-8，仅 E2EE 使用） | `optional/e2ee/` |
 | 第三方密码学库（noble 曲线）、Web Crypto 加解密 | `optional/e2ee/` |
 | 浏览器专有 API（`window.ai` / `LanguageModel`） | `optional/agent/` |
@@ -163,6 +165,9 @@ components/declarative    插件声明式 UI 渲染器（内核）
   非 JSON 响应走同文件的 `rawFetch()`（同一套鉴权 / 超时 / 401 / 取消语义）。调用方传入的
   `AbortSignal` 透传到底层请求：预取消不发请求、进行中取消原样抛 `AbortError`（不归一成超时 `ApiError`）。
   并发 401 走单飞：同一失效会话只清理一次登录态、只回调一次 auth store、只跳转一次，写入新 token 时复位。
+  客户端标识请求头（`X-Client-Platform` / `Type` / `Version` / `Device-ID`）不再由内核解析：
+  `lib/clientIdentity.ts` 负责 UA 解析 / 设备 ID / 版本号，`main.ts` 启动时经 `configureHttpDeps()` 注入
+  （未注入时不带这些头）；`CLIENT_IDENTITY` 同时供 `stores/ws.ts` 拼 WS 握手 query 参数。
   端点一律登记在 `api/` 接口层用例清单里（`@/api` barrel；类型 `api/types.ts`，路径拼装 `api/paths.ts`）；
   WS 传输（连接/心跳/退避重连/握手统计）在 `core/network/ws` 的 `WsChannel`，不含业务。
   业务侧的 WS 状态机（在线集合、断线横幅、kicked 下线、会话探测）在 `stores/ws.ts`，
@@ -466,7 +471,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 ## 10. 测试现状与建议
 
-**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 48 个 spec 文件 / 476 用例（2026-12-31），覆盖：
+**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 49 个 spec 文件 / 486 用例（2026-12-31），覆盖：
 
 - E2EE 密码学与端侧 Agent 信封（`optional/e2ee/crypto.test.ts`、`core/message/agentEnvelope.test.ts`、`optional/agent/preset.test.ts`）
 - 会话排序 / 断线补拉 / 消息合并 / 本地搜索 / 站点配置浅比较（`stores/*.test.ts`）
@@ -474,6 +479,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
 - 网络层（含调用方取消语义）/ 重连退避 / 安全跳转（`core/network/*.test.ts`）、上传超时与重试（`api/upload/index.test.ts`）、接口路径拼装（`api/paths.test.ts`）
 - 本地缓存（`lib/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库
+- 客户端标识（`lib/clientIdentity.test.ts`）：UA 解析、设备 ID 持久化与降级、请求头生成；HTTP 客户端标识注入（`core/network/http.test.ts`）
 - 格式化 / 下载 / 浮层与反馈控件 / 通话逻辑 / 视频与语音逻辑 / 深链解析 / i18n 键一致性
 
 **浏览器级冒烟（Playwright）**：`npm run test:e2e`，配置见 `web/playwright.config.ts`，用例在 `web/e2e/`。
@@ -494,7 +500,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - **类型**：`web/src/types/proto.ts` 与 `server/internal/model/view.go` 一一对应（字段名、类型、枚举值），改一侧必须改另一侧
 - **WS 帧**：`proto.ts` 的 `ClientFrame` / `ServerFrame` 对应后端 `ws/dispatch.go` 的上下行处理；`contracts/ws-frames.json` 是两端共享的金样本，`contracts/ws-frames.schema.json` 用 JSON Schema 约束它的结构，CI 里 `npm run check:contracts` 逐帧校验（字段类型/必填/枚举/多余字段/时间格式）。注意 `read` / `typing` / `recall` / `reaction` 在两个方向形状不同，schema 用 `C_` / `S_` 前缀分开定义
 - **错误**：后端返回 `{ error, code? }`，前端 `core/network/http.ts` 归一化成 `ApiError`；中文错误在 `i18n/errors.ts` 中映射为英文。`fetch` 的网络层异常统一包装成「网络连接失败」，非 401 的失败**不会**清登录态（只有 401 才清 token 并跳登录，且带 `?redirect=` 回到原页面）。调用方主动取消（`AbortSignal`）原样抛 `AbortError`，不归一成 `ApiError`，调用方据此区分「放弃请求」与「失败重试」
-- **客户端标识**：`core/network/http.ts` 统一在 REST 请求头与 WS 握手 query 里带 `X-Client-Platform` / `X-Client-Type` / `X-Client-Version`（Web 固定 `web` / `browser` / 包版本）；服务端据此在会话列表里区分设备。桌面 / 移动构建改为自己的标识即可，无需改后端
+- **客户端标识**：由 `lib/clientIdentity.ts` 解析（UA → 浏览器 | 系统、`mc_device_id` 持久设备 ID、包版本），`main.ts` 通过 `configureHttpDeps()` 注入给 `core/network/http.ts` 作为 REST 请求头 `X-Client-Platform` / `Type` / `Version` / `Device-ID`，`stores/ws.ts` 用同一份 `CLIENT_IDENTITY` 拼 WS 握手 query；Web 固定 `platform=web`。服务端据此在会话列表里区分设备，桌面 / 移动构建改为自己的标识即可，无需改后端
 - **会话管理**：`authApi.sessions()` / `authApi.revokeSession(id)` 对应 `GET` / `DELETE /api/me/sessions`；撤销当前设备时前端自行清 token 并断 WS
 - **网络出口**：所有业务请求走 `core/network/http.ts`；页面卸载时仍需发出的请求（退出登录下发过期 cookie）用 `keepalivePost()`，带 Bearer 但不设超时。插件 SDK 代理请求（`credentials:'omit'`）与消息图片 blob 下载是有意保留的裸 fetch，各自已有注释；除此之外禁止 core 外直接 `fetch`
 - **改接口的流程**：先改 [后端需求规格.md](后端需求规格.md) → 再改后端与 `proto.ts` → 最后改前端

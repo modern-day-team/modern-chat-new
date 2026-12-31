@@ -1516,3 +1516,27 @@ No behavior or contract change — a pure directory move.
 
 - `web`: `npm test` 48 files / 476 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 387.8 KB, unchanged), `node scripts/check-layers.mjs` all green.
 - `docs/frontend/前端技术方案.md` (directory tree / layering table / cache and spec paths), `CHANGELOG.md` and the website mirrors are updated in the same commit.
+
+### 14.19 Frontend layering cleanup: http transport layer de-businessified (2026-12-31)
+
+No behavior change; `core/network/http.ts` only does transport now.
+
+**Background**: the top of `http.ts` mixed three pieces of client-environment logic — UA parsing (`detectClientType`), the `localStorage` device ID (`getDeviceId`) and reading the version from `package.json`. They have nothing to do with sending requests / auth / timeouts / error normalization, and they made the kernel depend on the browser environment and build config. Following the upload layer's `deps.ts` injection pattern, they now live in the app layer.
+
+**1. New file `web/src/lib/clientIdentity.ts`**
+
+- Migrated `detectClientType(ua?)`, `getDeviceId()` (`mc_device_id` read/write with a private-mode fallback to an empty string), `CLIENT_IDENTITY` (`platform: 'web'` / `clientType` / `appVersion`) and `clientRequestHeaders(identity?)` (builds the four `X-Client-*` headers).
+- `detectClientType` accepts an explicit UA string for testing; it defaults to `navigator.userAgent`.
+
+**2. `http.ts` header injection**
+
+- Removed the UA parsing / device ID / version imports; added `configureHttpDeps({ clientHeaders })`, which shallow-copies the headers into a module variable that `request()` and `rawFetch()` spread as `...clientHeaders`. Without injection it is an empty object (unit tests / old callers send no such headers). `keepalivePost` is unchanged (Bearer only).
+- `main.ts` calls `configureHttpDeps({ clientHeaders: clientRequestHeaders() })` before `app.use(pinia)`, so the first requests triggered by router guards already carry the identity headers.
+- `stores/ws.ts` imports `CLIENT_IDENTITY` from `@/lib/clientIdentity`; the WS handshake query params are unchanged.
+
+**Verification and regression guards**
+
+- New `lib/clientIdentity.test.ts` (7 cases): `detectClientType` for mainstream browsers × OS plus empty UA / unknown browser; `getDeviceId` persistence and localStorage fallback; `CLIENT_IDENTITY` version from `package.json`, the four header fields, and custom identity override.
+- `http.test.ts` adds 3 injection cases (no `X-Client-*` without injection, `request()` and `rawFetch()` share injected headers, copied on injection); the "presign carries device headers" case in `api/upload/index.test.ts` now injects headers explicitly before asserting.
+- `web`: `npm test` 49 files / 486 cases, `npm run type-check`, `oxlint` / `eslint`, `npm run check:contracts`, `npm run build` (gzip 388.6 KB), `node scripts/check-layers.mjs` all green; `check-layers` needs no change (`lib/` was already outside the kernel allowlist).
+- `docs/frontend/前端技术方案.md`, `CHANGELOG.md` and the website mirrors are updated in the same commit.
