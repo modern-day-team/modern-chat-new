@@ -36,8 +36,6 @@ web/src/
 ├── core/                   # kernel: transport primitives; sync-importable, no business logic, no third-party crypto or browser-only APIs
 │   ├── network/            # single outbound network layer (business only goes through it)
 │   │   ├── http.ts         # fetch wrapper: Bearer injection, error normalization, 401 clears token; honors caller AbortSignal
-│   │   ├── upload/         # upload layer: task (card/slot gate) / xhr / retry / presign / env / deps (dependency injection)
-│   │   │                   #   / tracked (main flow + uploadForm entry); timeouts / cancellation / unified rawFetch
 │   │   ├── ws.ts           # WebSocket transport kernel: connect/heartbeat/full-jitter backoff/connect timeout/online fast recovery/handshake stats
 │   │   ├── uuid.ts         # UUID v4 (falls back to getRandomValues / Math.random outside secure contexts)
 │   │   └── safeRedirect.ts # in-site redirect whitelist
@@ -48,9 +46,11 @@ web/src/
 │       └── boundedCache.ts # bounded localStorage JSON cache (voice duration/waveform; parsed mirror)
 ├── api/                    # API layer: backend use cases, may only depend on core/ and types/ (app abilities go through injection)
 │   ├── {auth,user,chat,agent,plugin,admin,site}.ts  # REST use cases split by domain
+│   ├── upload/             # upload orchestration: task (card/slot gate) / xhr / retry / presign / env / deps
+│   │                       #   / tracked (main flow + uploadForm entry); timeouts / cancellation / unified rawFetch
 │   ├── types.ts            # shared API types
 │   ├── paths.ts            # path building (encodeURIComponent semantics)
-│   └── index.ts            # barrel: business code imports everything from '@/api'
+│   └── index.ts            # barrel: business code imports from '@/api' (upload from '@/api/upload')
 ├── optional/               # optional layer: dynamic import() only, never in the main bundle
 │   ├── e2ee/               # X25519 identity, conversation key wrapping, AES-GCM envelope (noble split out)
 │   └── agent/              # ondevice/ (built-in browser model adapter) + preset.ts (market deep link)
@@ -116,7 +116,7 @@ The kernel must stay thin — the dividing line is "is this a transport primitiv
 Rules and gate:
 
 - **`core/` may only statically depend on `core/`, `types/` and third-party packages**: it must not statically import `optional/`, `api/` or any app layer (`stores/` / `composables/` / `i18n/` / `components/` / `views/` / `features/` / `router/` / `lib/`). `import type` and dynamic `import()` are allowed; test files are exempt.
-- **`api/` may only statically depend on `api/`, `core/`, `types/` and third-party packages**: it must not statically import `optional/` or app layers; app capabilities go through injection — the upload layer injects the site relay-fallback switch, messages and `cacheUploadedBlob` through `configureUploadDeps()` in `core/network/upload/deps.ts` (wired in `main.ts`, with conservative defaults when not injected) and no longer imports `@/stores/site` / `@/i18n`.
+- **`api/` may only statically depend on `api/`, `core/`, `types/` and third-party packages**: it must not statically import `optional/` or app layers; app capabilities go through injection — the upload layer injects the site relay-fallback switch, messages and `cacheUploadedBlob` through `configureUploadDeps()` in `api/upload/deps.ts` (wired in `main.ts`, with conservative defaults when not injected) and no longer imports `@/stores/site` / `@/i18n`.
 - `optional/` may statically depend on `core/` (the direction only ever points inward); apart from registered exceptions, other directories must not statically import `optional/`.
 - Gate: `node scripts/check-layers.mjs`, wired into the frontend CI job, enforces the layering above through the allowlist `LAYER_RULES`. `core/` and `api/` have no exemption path; `stores/` exceptions are registered in the script's `ALLOW` table with a reason (currently only `stores/e2ee.ts` — the conversation keyring needs the synchronous AES-GCM envelope helpers, and making those dynamic would force every e2ee store read/write to become async).
 - Result today: the noble curves ship as their own chunk (`ed25519-*.js`) and the on-device Agent implementation as another (`agent-*.js`); neither appears in the main entry's chunk list.
@@ -402,7 +402,7 @@ A set of rules that regress easily on phones; follow them whenever the chat page
 
 ## 10. Testing Status & Suggestions
 
-**Status**: the frontend now has Vitest automated tests (`npm test` runs `vitest run --pool=forks`; under Node 26 the default threads pool hangs, so forks is required). There are 48 spec files / 476 cases (2026-12-31), covering E2EE crypto & on-device Agent envelopes (`optional/e2ee/crypto.test.ts`, `core/message/agentEnvelope.test.ts`, `optional/agent/preset.test.ts`), conversation ordering/backfill/message merge/local search/site config shallow compare (`stores/*.test.ts`), message rules/virtual-list item reuse/merge-forward snapshots/plugin market (`components/chat/*.test.ts`, `declarative/markdown.test.ts`), plugin sandbox/permissions/UI description validation (`composables/plugin/*.test.ts`), network layer incl. caller cancellation/upload retry/reconnect backoff/safe redirect (`core/network/*.test.ts`) and API path building (`api/paths.test.ts`), local caches (`core/storage/boundedCache.test.ts`, `idb.test.ts`: external-change detection, failure isolation, late IDB success close), formatting/download/overlay controls/call logic/video & voice logic/deep-link parsing/i18n key parity.
+**Status**: the frontend now has Vitest automated tests (`npm test` runs `vitest run --pool=forks`; under Node 26 the default threads pool hangs, so forks is required). There are 48 spec files / 476 cases (2026-12-31), covering E2EE crypto & on-device Agent envelopes (`optional/e2ee/crypto.test.ts`, `core/message/agentEnvelope.test.ts`, `optional/agent/preset.test.ts`), conversation ordering/backfill/message merge/local search/site config shallow compare (`stores/*.test.ts`), message rules/virtual-list item reuse/merge-forward snapshots/plugin market (`components/chat/*.test.ts`, `declarative/markdown.test.ts`), plugin sandbox/permissions/UI description validation (`composables/plugin/*.test.ts`), network layer incl. caller cancellation/reconnect backoff/safe redirect (`core/network/*.test.ts`), upload timeouts & retry (`api/upload/index.test.ts`) and API path building (`api/paths.test.ts`), local caches (`core/storage/boundedCache.test.ts`, `idb.test.ts`: external-change detection, failure isolation, late IDB success close), formatting/download/overlay controls/call logic/video & voice logic/deep-link parsing/i18n key parity.
 
 **Browser-level smoke (Playwright)**: `npm run test:e2e`, configured in `web/playwright.config.ts`, cases in `web/e2e/`.
 

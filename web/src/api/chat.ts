@@ -1,5 +1,5 @@
 import { http } from '@/core/network/http'
-import { uploadForm } from '@/core/network/upload'
+import { uploadForm } from '@/api/upload'
 import { pathOf } from './paths'
 import type { ConversationFile, InviteInfo, MessagesPage, Sticker } from './types'
 import type { Conversation, ConversationMember, FavoriteItem, SearchHit } from '@/types/proto'

@@ -36,9 +36,6 @@ web/src/
 ├── core/                   # 【内核】传输原语；同步可用、不含业务与密码学库/浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
 │   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token；透传调用方 AbortSignal
-│   │   ├── upload/         # 上传层：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
-│   │   │                   #   / presign（直传签发→直传→confirm）/ env（信封解包）/ deps（依赖注入）
-│   │   │                   #   / tracked（主流程 + uploadForm 入口）；超时 / 取消 / 统一 rawFetch
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手超时/online 快速恢复/握手统计
 │   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
 │   │   └── safeRedirect.ts # 站内跳转白名单
@@ -51,9 +48,12 @@ web/src/
 │       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
 ├── api/                    # 【接口层】后端交互用例：只依赖 core/ 与 types/，应用能力走注入
 │   ├── {auth,user,chat,agent,plugin,admin,site}.ts  # 按域拆分的 REST 用例
+│   ├── upload/             # 上传编排：task（卡片/并发闸门）/ xhr（进度传输）/ retry（退避重试）
+│   │                       #   / presign（直传签发→直传→confirm）/ env（信封解包）/ deps（依赖注入）
+│   │                       #   / tracked（主流程 + uploadForm 入口）；超时 / 取消 / 统一 rawFetch
 │   ├── types.ts            # 接口类型集中定义
 │   ├── paths.ts            # 路径拼装（encodeURIComponent 口径）
-│   └── index.ts            # barrel：业务代码统一从 '@/api' 导入
+│   └── index.ts            # barrel：业务代码统一从 '@/api' 导入（上传从 '@/api/upload' 导入）
 ├── optional/               # 【可选层】只能被动态 import，不进主包
 │   ├── e2ee/               # X25519 身份、会话密钥包装、AES-GCM 信封（noble 曲线独立分包）
 │   └── agent/              # 端侧 Agent：ondevice/（浏览器内置模型适配）+ preset.ts（市场深链）
@@ -148,7 +148,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
   （`stores/` / `composables/` / `i18n/` / `components/` / `views/` / `features/` / `router/` / `lib/`）。
   `import type` 与动态 `import()` 放行，测试文件不参与校验。
 - **`api/` 只允许静态依赖 `api/`、`core/`、`types/` 与第三方包**：不得静态 import `optional/` 与应用层；
-  需要应用能力时走注入点——上传层通过 `core/network/upload/deps.ts` 的 `configureUploadDeps()` 注入
+  需要应用能力时走注入点——上传层通过 `api/upload/deps.ts` 的 `configureUploadDeps()` 注入
   站点中转开关、文案与 `cacheUploadedBlob`（`main.ts` 装配，未注入时用保守默认值），不再直接
   import `@/stores/site` / `@/i18n`。
 - `optional/` 可以静态依赖 `core/`（方向只能由外向内）；除登记例外外，其他目录不得静态 import `optional/`。
@@ -470,7 +470,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - 会话排序 / 断线补拉 / 消息合并 / 本地搜索 / 站点配置浅比较（`stores/*.test.ts`）
 - 消息规则 / 虚拟列表 item 复用 / 合并转发快照 / 插件依赖与市场（`components/chat/*.test.ts`、`declarative/markdown.test.ts`）
 - 插件沙箱、权限表与 UI 描述校验（`composables/plugin/*.test.ts`）
-- 网络层（含调用方取消语义）/ 上传重试 / 重连退避 / 安全跳转（`core/network/*.test.ts`）、接口路径拼装（`api/paths.test.ts`）
+- 网络层（含调用方取消语义）/ 重连退避 / 安全跳转（`core/network/*.test.ts`）、上传超时与重试（`api/upload/index.test.ts`）、接口路径拼装（`api/paths.test.ts`）
 - 本地缓存（`core/storage/boundedCache.test.ts`、`idb.test.ts`）：解析镜像外部变更感知、失败不污染、IDB 迟到成功关库
 - 格式化 / 下载 / 浮层与反馈控件 / 通话逻辑 / 视频与语音逻辑 / 深链解析 / i18n 键一致性
 
