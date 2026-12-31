@@ -148,6 +148,9 @@ type CallConfig struct {
 	VoiceGWURL string
 	// VoiceGWSecret 调用凭证网关的共享密钥（HMAC-SHA256）。
 	VoiceGWSecret string
+	// SFUURL 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）。
+	// 配置后视频通话走 SFU 转发（不再点对点），留空则视频仍走 P2P。
+	SFUURL string
 }
 
 // TurnEnabled TURN 凭据完整（credential 仅经 /api/site 下发给登录用户，不写日志）。
@@ -360,6 +363,7 @@ func Load() (Config, error) {
 			TURNPass:      os.Getenv("TURN_PASS"),
 			VoiceGWURL:    os.Getenv("VOICE_GW_URL"),
 			VoiceGWSecret: os.Getenv("VOICE_GW_SECRET"),
+			SFUURL:        os.Getenv("SFU_URL"),
 		},
 		Redis: RedisConfig{
 			Addr:     os.Getenv("REDIS_ADDR"),

@@ -139,3 +139,20 @@ func TestValidHTTPURL(t *testing.T) {
 		}
 	}
 }
+
+// TestValidWSURL 视频 SFU 地址必须是 ws:// 或 wss://（浏览器 new WebSocket 只认这两种协议）：
+// 填成 https:// 或裸主机名时连接会直接抛错。
+func TestValidWSURL(t *testing.T) {
+	ok := []string{"wss://video.modern-chat.top/websocket", "ws://127.0.0.1:8080/websocket", "wss://host"}
+	for _, s := range ok {
+		if !validWSURL(s) {
+			t.Errorf("validWSURL(%q) = false, want true", s)
+		}
+	}
+	bad := []string{"", "  ", "video.modern-chat.top", "https://video.modern-chat.top/websocket", "http://host", "wss://", "/ws"}
+	for _, s := range bad {
+		if validWSURL(s) {
+			t.Errorf("validWSURL(%q) = true, want false", s)
+		}
+	}
+}

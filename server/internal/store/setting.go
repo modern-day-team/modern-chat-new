@@ -88,6 +88,8 @@ const (
 	KeySiteCallTurnURL  = "site.callTurnUrl"
 	KeySiteCallTurnUser = "site.callTurnUser"
 	KeySiteCallTurnPass = "site.callTurnPass"
+	// 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；留空则视频仍走 P2P。
+	KeySiteCallSfuURL = "site.callSfuUrl"
 	// 端到端加密全局开关：默认开启；关闭后所有会话按明文收发，
 	// 用户侧不再暴露开关，只有管理员/站长可在系统设置里控制。
 	KeyE2EEEnabled = "e2ee.enabled"
@@ -130,7 +132,7 @@ var knownKeys = map[string]bool{
 	KeySiteRequireEmailVerify: true, KeySiteCallEnabled: true,
 	KeySiteCallQuotaMinutes: true, KeySiteCallForceRelay: true, KeySiteCallStunServers: true,
 	KeySiteCallVoiceGWURL: true, KeySiteCallVoiceGWSecret: true,
-	KeySiteCallTurnURL: true, KeySiteCallTurnUser: true, KeySiteCallTurnPass: true,
+	KeySiteCallTurnURL: true, KeySiteCallTurnUser: true, KeySiteCallTurnPass: true, KeySiteCallSfuURL: true,
 	KeyE2EEEnabled:       true,
 	KeyChatMaxMessageLen: true, KeyChatRecallMinutes: true, KeyChatMaxGroupMembers: true,
 	KeyChatBlockedWords: true,
@@ -332,6 +334,8 @@ type Ops struct {
 	CallTurnURL  string
 	CallTurnUser string
 	CallTurnPass string
+	// CallSfuURL 视频通话 SFU 的 WebSocket 地址；空则用环境变量 SFU_URL。
+	CallSfuURL string
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文处理）
 	E2EEEnabled      bool
 	MaxMessageLength int
@@ -516,6 +520,7 @@ func OpsFrom(all map[string]string) Ops {
 	out.CallTurnURL = strings.TrimSpace(all[KeySiteCallTurnURL])
 	out.CallTurnUser = strings.TrimSpace(all[KeySiteCallTurnUser])
 	out.CallTurnPass = strings.TrimSpace(all[KeySiteCallTurnPass])
+	out.CallSfuURL = strings.TrimSpace(all[KeySiteCallSfuURL])
 	// 默认开：只有显式写 "false" 才关闭端到端加密
 	if strings.TrimSpace(all[KeyE2EEEnabled]) == "false" {
 		out.E2EEEnabled = false
