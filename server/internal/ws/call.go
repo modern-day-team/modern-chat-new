@@ -2,12 +2,14 @@ package ws
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
+	"github.com/modern-day-team/modern-chat-new/server/internal/sfutoken"
 	"github.com/modern-day-team/modern-chat-new/server/internal/store"
 )
 
@@ -428,11 +430,28 @@ func (h *Hub) handleCallAccept(c *Client, f *clientFrame) {
 	h.ToSid(info.fromUID, info.fromSID, ginH{
 		"type": "call.accepted", "callId": f.CallID, "fromSid": c.sid,
 	})
+	// 视频通话走 SFU 时，双方各自需要一枚绑定本次 callId 的短期房间令牌（按房间隔离媒体）。
+	// 只签给本次通话的接听设备（被叫）与主叫设备，其它连接拿不到。
+	if info.mediaType == "video" {
+		if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
+			h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
+			c.trySend(mustJSON(ginH{"type": "call.sfu", "callId": f.CallID, "token": token}))
+		}
+	}
 	// 多端响铃联动：通话已归属本设备，其余响铃设备立即停止（通话并未结束，
 	// 用独立原因与挂断区分，前端据 i18n 提示「已在其他设备接听」）。
 	h.ToUserExcept(c.UserID, c.sid, ginH{
 		"type": "call.ended", "callId": f.CallID, "reason": "accepted-elsewhere",
 	})
+}
+
+// sfuToken 为一次视频通话签发短期 SFU 房间令牌（绑定 callId 与用户）。
+// 未配置 SFU 密钥时不签发（前端拿不到令牌会回落到 P2P）。
+func (h *Hub) sfuToken(callID string, uid uint) (string, error) {
+	if h.deps == nil || h.deps.SFUSecret == "" {
+		return "", errNoSFUSecret
+	}
+	return sfutoken.Sign(h.deps.SFUSecret, callID, uid, sfutoken.DefaultTTL)
 }
 
 // handleCallReject 被叫拒绝：清理并回主叫 rejected。
@@ -494,6 +513,9 @@ const defaultCallQuotaMinutes = 300
 
 // maxCallQuotaMinutes 上限，避免配置异常导致 uint32 溢出。
 const maxCallQuotaMinutes = 100000
+
+// errNoSFUSecret 表示未配置 SFU 令牌密钥，此时不签发房间令牌。
+var errNoSFUSecret = errors.New("ws: sfu secret not configured")
 
 // quotaExemptUser 判断用户是否免受通话时长限制（管理员、站长）。
 func (h *Hub) quotaExemptUser(userID uint64) bool {

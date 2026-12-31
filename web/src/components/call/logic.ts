@@ -47,8 +47,11 @@ export function shouldHandleFrame(frame: ServerFrame, ctx: FrameFilterContext): 
     case 'call.ended':
       return true
     case 'call.accepted':
-      // accepted 只发给主叫
+      // accepted 只发给主叫；主叫收到后在 SFU 模式下建立到 SFU 的连接
       return ctx.isCaller
+    case 'call.sfu':
+      // SFU 房间令牌：只要属于当前通话即可（主叫/被叫都会各收一枚）
+      return true
     case 'call.offer':
       // offer 只发给被叫，且必须在 connecting（已接听）
       return !ctx.isCaller && ctx.state === 'connecting' && ctx.hasPeerConnection

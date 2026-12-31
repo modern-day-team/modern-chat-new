@@ -37,7 +37,7 @@ export async function connectSfu(
   stream: MediaStream,
   onTrack: (stream: MediaStream) => void,
   onState: (state: 'connecting' | 'connected' | 'failed', detail?: string) => void,
-  options: { iceServers?: IceServer[]; forceRelay?: boolean } = {},
+  options: { iceServers?: IceServer[]; forceRelay?: boolean; signal?: AbortSignal } = {},
 ): Promise<SfuSession> {
   if (typeof WebSocket === 'undefined') {
     throw new Error('当前浏览器不支持 WebSocket')
@@ -46,6 +46,8 @@ export async function connectSfu(
   if (typeof RTCPeerConnection === 'undefined') {
     throw new Error('当前浏览器不支持 WebRTC')
   }
+  // 已取消（例如通话在建立期间被挂断）：直接退出，避免留下半开的连接。
+  if (options.signal?.aborted) throw new DOMException('已取消', 'AbortError')
   const ws = new WebSocket(url)
   const pc = new RTCPeerConnection({
     iceServers: options.iceServers ?? [],
@@ -59,6 +61,11 @@ export async function connectSfu(
     try { ws.close() } catch { /* 忽略关闭异常 */ }
     try { pc.close() } catch { /* 忽略关闭异常 */ }
   }
+  // 建立期间被取消：立即关掉 WebSocket 与 PeerConnection，并让等待方感知取消。
+  const onAbort = () => {
+    close()
+  }
+  options.signal?.addEventListener('abort', onAbort, { once: true })
 
   ws.onerror = () => {
     if (closed) return
@@ -75,12 +82,22 @@ export async function connectSfu(
   await new Promise<void>((resolve, reject) => {
     const onOpen = () => { cleanup(); resolve() }
     const onError = () => { cleanup(); reject(new Error('SFU 连接失败')) }
+    const onAbort = () => { cleanup(); reject(new DOMException('已取消', 'AbortError')) }
+    // WebSocket 握手超时：防火墙丢包时 open/error 都不会触发，超时后放弃等待并关闭连接。
+    const timer = setTimeout(() => {
+      cleanup()
+      close()
+      reject(new Error('SFU 连接超时'))
+    }, 15_000)
     const cleanup = () => {
+      clearTimeout(timer)
       ws.removeEventListener('open', onOpen)
       ws.removeEventListener('error', onError)
+      options.signal?.removeEventListener('abort', onAbort)
     }
     ws.addEventListener('open', onOpen)
     ws.addEventListener('error', onError)
+    options.signal?.addEventListener('abort', onAbort, { once: true })
   })
 
   for (const track of stream.getTracks()) {
@@ -134,4 +151,16 @@ export async function connectSfu(
   }
 
   return { close }
+}
+
+/**
+ * 把房间令牌拼到 SFU 地址上（保留原有查询参数）。
+ *
+ * 令牌由主服务器为本次通话签发并绑定 callId，SFU 服务端据此校验并按房间隔离媒体；
+ * 没有令牌或令牌无效的连接会被 SFU 拒绝。
+ */
+export function sfuRoomUrl(baseUrl: string, token: string): string {
+  const base = baseUrl.trim()
+  if (!base || !token) return base
+  return `${base}${base.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
 }

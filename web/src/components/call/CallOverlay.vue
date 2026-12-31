@@ -20,7 +20,7 @@ import {
   routeLabelKey, safeParseJson, shouldHandleFrame,
   type CallRoute, type CallState, type IceServer, type MediaType,
 } from './logic'
-import { connectSfu, type SfuSession } from './sfu'
+import { connectSfu, sfuRoomUrl, type SfuSession } from './sfu'
 
 const props = defineProps<{
   /** 上行出口：返回 false 表示 WS 未连接 */
@@ -51,7 +51,13 @@ const iceServers = ref<IceServer[]>([])
 const forceRelay = ref(false)
 // sfuUrl 非空且为视频通话时走 SFU 转发（SDP 由 SFU 统一协商，不再点对点交换）。
 const sfuUrl = ref('')
+// 服务端为本次通话签发的短期房间令牌（按 callId 隔离媒体）；收到 call.sfu 帧后填充。
+const sfuToken = ref('')
 let sfuSession: SfuSession | null = null
+// 是否已发起 SFU 连接（call.sfu 与 call.accepted 可能先后到达，只连一次）。
+let sfuStarted = false
+// 握手中会话的取消句柄：cleanup() 时 abort，确保 pending 的 WebSocket/PC 也会被关闭。
+let sfuAbort: AbortController | null = null
 // 当前连接路线（内网直连 / P2P / 服务器中转）：由 pc.getStats() 的 selected candidate pair 推导
 const route = ref<CallRoute | null>(null)
 let routeTimer: ReturnType<typeof setInterval> | null = null
@@ -248,8 +254,12 @@ function createPC(): boolean {
 
 /** 连接已建立：切到 active、启动计时与配额检查（P2P 与 SFU 共用）。 */
 function enterActive() {
+  // 幂等：connected 可能在 disconnected 抖动后重复触发，只管从 connecting 迁入一次，
+  // 否则会重置计时并叠加多个 setInterval；已 ended/idle 时迟到的 connected 也不能复活通话。
+  if (state.value !== 'connecting') return
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
   if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
+  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   state.value = 'active'
   elapsed.value = 0
   elapsedTimer = setInterval(() => {
@@ -268,7 +278,7 @@ function isSfuMode(): boolean {
 }
 
 /**
- * 建立 SFU 会话（视频通话）。
+ * 在收到服务端签发的房间令牌后建立 SFU 会话（视频通话）。
  *
  * 与 P2P 的区别：SDP 由 SFU 主动下发 offer，本端只回答 answer；
  * 媒体轨按需挂到本地 <video>/<audio> 上，不再走 call.offer/answer 信令。
@@ -280,26 +290,53 @@ function failSfu() {
   finish('error', true)
 }
 
+/** 尝试启动 SFU：需要令牌已到、当前仍在 connecting 且尚未发起。 */
+function maybeStartSfu() {
+  if (sfuStarted || state.value !== 'connecting' || !isSfuMode()) return
+  if (!sfuToken.value) return
+  sfuStarted = true
+  void startSfu().then((ok) => {
+    if (!ok && state.value === 'connecting') failSfu()
+  })
+}
+
 async function startSfu(): Promise<boolean> {
   if (!localStream.value || !sfuUrl.value) return false
+  // 令牌绑定 callId：没有令牌不连 SFU（SFU 服务端也会拒绝无令牌连接）。
+  if (!sfuToken.value) return false
+  // 每次建立前创建一个可取消的句柄：通话挂断/超时时 cleanup() 会 abort，
+  // 让仍在握手中的 WebSocket/PeerConnection 立刻关闭，避免泄漏与持续推流。
+  if (sfuAbort) sfuAbort.abort()
+  const abort = new AbortController()
+  sfuAbort = abort
   try {
-    sfuSession = await connectSfu(
-      sfuUrl.value,
+    const session = await connectSfu(
+      sfuRoomUrl(sfuUrl.value, sfuToken.value),
       localStream.value,
       (remote) => {
-        // SFU 把其他成员的音视频轨回传给我们：视频进 remoteVideo，声音由同一个元素播放。
+        // 视频通话的 SFU 回传流由 <video> 元素播放（其自带音轨），只挂 remoteVideo，
+        // 不能再同时挂 remoteAudio，否则同一音轨会被播两次。
         if (remoteVideo.value) remoteVideo.value.srcObject = remote
-        if (remoteAudio.value) remoteAudio.value.srcObject = remote
       },
       (st) => {
+        // 已结束/已挂断后迟到的 connected 不处理（enterActive 自身也做状态守卫）。
+        if (state.value === 'ended' || state.value === 'idle') return
         if (st === 'connected') enterActive()
         else if (st === 'failed') failSfu()
       },
-      { iceServers: iceServers.value, forceRelay: forceRelay.value },
+      { iceServers: iceServers.value, forceRelay: forceRelay.value, signal: abort.signal },
     )
+    // 握手期间通话已被挂断/超时：立刻关掉这条刚建立的会话，不能留着继续推流。
+    if (abort.signal.aborted || state.value === 'ended' || state.value === 'idle') {
+      session.close()
+      return false
+    }
+    sfuSession = session
     return true
   } catch {
     return false
+  } finally {
+    if (sfuAbort === abort) sfuAbort = null
   }
 }
 
@@ -430,8 +467,11 @@ function cleanup() {
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
   stopRoutePolling()
   route.value = null
+  if (sfuAbort) { sfuAbort.abort(); sfuAbort = null }
   sfuSession?.close()
   sfuSession = null
+  sfuToken.value = ''
+  sfuStarted = false
   localStream.value?.getTracks().forEach((track) => track.stop())
   localStream.value = null
   if (localVideo.value) localVideo.value.srcObject = null
@@ -527,9 +567,7 @@ async function accept() {
       callId.value = ''
       return
     }
-    if (sfuMode) {
-      if (!(await startSfu())) failSfu()
-    }
+    // SFU 模式：令牌由服务端随 call.accept 回执下发（call.sfu 帧），到达后 maybeStartSfu() 连接。
   } finally {
     accepting = false
   }
@@ -585,16 +623,21 @@ async function handleFrame(frame: ServerFrame) {
     case 'call.rejected':
       cleanup(); state.value = 'idle'; emit('error', t('call.rejected'))
       break
+    case 'call.sfu': {
+      // 服务端签发的 SFU 房间令牌（绑定 callId）；视频通话在 connecting 阶段据此连接 SFU。
+      if (typeof frame.token !== 'string' || !frame.token) break
+      sfuToken.value = frame.token
+      maybeStartSfu()
+      break
+    }
     case 'call.accepted': {
       if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
       if (!(await getMedia())) break
       state.value = 'connecting'
       armConnectingTimer()
       // 视频通话且站长配置了 SFU：由 SFU 统一收流（SDP 由 SFU 下发 offer）。
-      if (isSfuMode()) {
-        if (!(await startSfu())) failSfu()
-        break
-      }
+      // 令牌由服务端随后下发（call.sfu 帧），到达后 maybeStartSfu() 建立连接。
+      if (isSfuMode()) break
       if (!createPC()) break
       const offer = await pc!.createOffer()
       await pc!.setLocalDescription(offer)

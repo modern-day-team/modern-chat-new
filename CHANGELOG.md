@@ -43,6 +43,11 @@
 
 ### 修复
 
+**SFU 通话审查修复与房间隔离**：修复视频 SFU 模式的双份声音、计时器泄漏与挂断后连接泄漏，并为 SFU 增加按通话的房间令牌鉴权
+- `CallOverlay`：SFU 远端流只挂到 `<video>`（不再同时挂 `<audio>` 双份出声）；`enterActive` 增加幂等守卫并清理已有计时器，已结束通话不因迟到 `connected` 复活；`cleanup` 通过 `AbortController` 取消握手中的 SFU 连接，WebSocket 握手 15 秒超时
+- `sfutoken`：主服务器为每次视频通话签发绑定 `callId` 的 HMAC 短期令牌，`call.sfu` 帧只下发给本次通话的主叫与接听设备；前端把令牌拼到 SFU 地址（`?token=`）；HK-2 上的 SFU 服务端校验令牌并按 `room` 隔离音视频轨，无令牌/坏令牌/过期一律 401 拒绝
+- 管理端 `callSfuUrl` 改为指针字段：旧前端整体 PUT 未带该字段时保持原值，不误清空
+
 **浮层层级与提示定位修复**：嵌套浮层按 Esc 会连下层一起关闭、模态框里的下拉被遮罩压住、右上角 tooltip 被视口裁切
 - `useOverlay.ts` 新增浮层层级栈（`registerOverlay` / `unregisterOverlay` / `isTopOverlay` / `isTopModal`）：`UiDialog`、`UiDrawer`、`UiPopup`、`UiDialogHost` 统一登记；Esc 只关最上层，Tab 焦点环只由最上层模态浮层接管
 - `UiDialogHost`（全局确认框）补齐 body 滚动锁、焦点环与关闭后焦点归还，避免确认框盖在抽屉上时 Esc 同时关掉抽屉

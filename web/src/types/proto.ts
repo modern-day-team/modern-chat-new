@@ -495,6 +495,8 @@ export type ServerFrame =
   | { type: 'kicked'; reason: string }
   | { type: 'call.incoming'; callId: string; fromUserId: number; fromSid: string; nickname?: string; avatar?: string; mediaType: 'audio' | 'video' }
   | { type: 'call.accepted'; callId: string; fromSid: string }
+  /** 视频通话走 SFU 时，服务端下发的短期房间令牌（按 callId 隔离媒体） */
+  | { type: 'call.sfu'; callId: string; token: string }
   | { type: 'call.rejected' | 'call.busy' | 'call.ended'; callId: string; reason?: string }
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }
