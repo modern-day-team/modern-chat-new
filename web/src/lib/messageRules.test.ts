@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Message } from '@/types/proto'
 import {
+  callRecordCounterpartId,
   canRecallMessage,
   detectMentionIds,
   formatCallDuration,
@@ -128,6 +129,18 @@ describe('通话记录消息', () => {
     const rec = parseCallRecord('{"peerId":7,"mediaType":"weird","seconds":12.9,"callerName":"张三"}')
     expect(rec?.mediaType).toBe('audio')
     expect(rec?.seconds).toBe(12)
+  })
+
+  it('呼入记录要展示的对方是发起方（senderId），绝不回落成 peerId（那是自己）', () => {
+    const legacy = parseCallRecord('{"peerId":2,"mediaType":"video","seconds":24,"callerId":3}')!
+    // 呼入：当前用户是 peerId=2，发起方是 senderId=3
+    expect(callRecordCounterpartId(legacy, 3, false)).toBe(3)
+    expect(callRecordCounterpartId(legacy, 3, false)).not.toBe(2)
+    // senderId 缺失（脏数据）时返回 null 由调用方走占位文案，而不是误显示自己
+    expect(callRecordCounterpartId(legacy, undefined, false)).toBe(null)
+    expect(callRecordCounterpartId(legacy, 0, false)).toBe(null)
+    // 呼出：对方就是记录里的 peerId
+    expect(callRecordCounterpartId(legacy, 2, true)).toBe(2)
   })
 
   it('时长格式化：mm:ss，超过 1 小时用 h:mm:ss', () => {

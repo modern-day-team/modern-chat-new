@@ -152,6 +152,22 @@ export function formatCallDuration(seconds: number): string {
 }
 
 /**
+ * 通话记录里「对方」的用户 id：
+ *   - 呼出记录：对方就是记录里的 peerId（被叫）；
+ *   - 呼入记录：对方是发起方（服务端把记录消息的 senderId 写成发起方），
+ *     不能用 peerId —— 呼入记录的 peerId 是接收方、也就是当前用户自己。
+ *     senderId 缺失（极端脏数据）时返回 null，由调用方回落到占位文案。
+ */
+export function callRecordCounterpartId(
+  rec: CallRecord,
+  senderId: number | undefined,
+  outgoing: boolean,
+): number | null {
+  if (outgoing) return rec.peerId > 0 ? rec.peerId : null
+  return typeof senderId === 'number' && senderId > 0 ? senderId : null
+}
+
+/**
  * 通话记录是否属于自己发起的：服务端把通话记录消息的 senderId 写成发起方，
  * 因此直接用「消息发送者是否是自己」判断（记录内容里已不再写 callerId）。
  * 只有发起方一侧才展示可点击「再次通话」的卡片流，接收方一侧同样能看到记录，

@@ -26,7 +26,7 @@ import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import { useConversationsStore } from '@/stores/conversations'
 import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
-import { callRecordTitleKey, canRecallMessage, formatCallDuration, isOutgoingCallRecord, parseCallRecord } from '@/lib/messageRules'
+import { callRecordCounterpartId, callRecordTitleKey, canRecallMessage, formatCallDuration, isOutgoingCallRecord, parseCallRecord } from '@/lib/messageRules'
 import { CameraIcon } from '@/components/ui/icons'
 import { useCallLauncherStore } from '@/stores/callLauncher'
 import { messageRowKey } from './messageRowContext'
@@ -132,16 +132,24 @@ const callRecord = computed(() =>
 const callRecordOutgoing = computed(() =>
   !!callRecord.value && isOutgoingCallRecord(props.msg.senderId, auth.user?.id),
 )
-/** 对方昵称：单聊优先取会话对端，群聊查成员表，未加载时回退到用户编号。 */
+/**
+ * 对方昵称：单聊优先取会话对端，群聊查成员表，未加载时回退到用户编号。
+ *
+ * 呼入记录的对方是「发起方」（消息 senderId），不是记录里的 peerId —— 呼入时 peerId 是
+ * 接收方（当前用户自己），拿它查成员名会在群聊里显示成自己的名字。呼入时名称优先用
+ * 服务端写入的 callerName，缺失（旧记录 / 服务端查不到用户）则按发起方 id 反查。
+ */
 const callRecordPeerName = computed(() => {
   const rec = callRecord.value
   if (!rec) return ''
-  const peerId = rec.peerId
+  const outgoing = callRecordOutgoing.value
+  const incoming = !outgoing
+  if (incoming && rec.callerName) return rec.callerName
+  const counterpartId = callRecordCounterpartId(rec, props.msg.senderId, outgoing)
+  if (counterpartId === null) return ''
   const peer = convStore.currentConv?.peer
-  if (peer && peer.id === peerId) return peer.nickname
-  // 呼入记录：发起方就是对方，服务端写入的 callerName 正是对方名称，可直接展示
-  if (!callRecordOutgoing.value && rec.callerName) return rec.callerName
-  return ctx!.memberName(peerId)
+  if (peer && peer.id === counterpartId) return peer.nickname
+  return ctx!.memberName(counterpartId)
 })
 const callRecordDuration = computed(() =>
   callRecord.value ? formatCallDuration(callRecord.value.seconds) : '',
@@ -618,7 +626,9 @@ onBeforeUnmount(clearPressTimer)
           </svg>
         </span>
         <span class="mc-msg__call-body">
-          <span class="mc-msg__call-title">{{ callRecordTitle }} · {{ callRecordPeerName }}</span>
+          <span class="mc-msg__call-title">
+            {{ callRecordTitle }}<template v-if="callRecordPeerName"> · {{ callRecordPeerName }}</template>
+          </span>
           <span class="mc-msg__call-meta">
             {{ callRecordDirection }} · {{ callRecordDuration }}
           </span>
