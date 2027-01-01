@@ -367,8 +367,11 @@ func (h *Hub) handleCallSwitch(c *Client, f *clientFrame) {
 		"type": "call.switched", "callId": f.CallID, "mediaType": target, "by": c.UserID,
 	})
 	if target == "video" {
+		// 分别为两位参与者各签发一枚绑定其自身 uid 的房间令牌（同一枚令牌不能复用给双方）。
 		if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
 			h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
+		}
+		if token, err := h.sfuToken(f.CallID, info.toUID); err == nil {
 			h.ToSid(info.toUID, info.toSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
 		}
 	}

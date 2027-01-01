@@ -567,6 +567,10 @@ function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   if (quotaReportTimer) { clearInterval(quotaReportTimer); quotaReportTimer = null }
   if (screenTrackTimer) { clearInterval(screenTrackTimer); screenTrackTimer = null }
+  if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
+  peerVideo.value = null
+  localVideoActive.value = false
+  switching = false
   screenSharing.value = false
   screenStream?.getTracks().forEach((tr) => tr.stop())
   screenStream = null
@@ -703,9 +707,10 @@ function failSwitch() {
 }
 
 // 自动切换：双方摄像头/屏幕共享都关闭超过 1 分钟 → 自动语音；一方开启 → 自动视频
-const peerVideo = ref(true)        // 对端摄像头/屏幕共享是否开启
-const localVideoActive = ref(true) // 本地摄像头/屏幕共享是否开启
-let autoSwitchTimer: ReturnType<typeof setTimeout> | null = null
+// peerVideo 用 null 表示「尚未收到对端状态」：语音通话刚接通时不能凭默认值误判对端在出视频。
+const peerVideo = ref<boolean | null>(null)
+const localVideoActive = ref(false) // 本地摄像头/屏幕共享是否开启
+let autoSwitchTimer: ReturnType<typeof setInterval> | null = null
 let autoSwitchCountdown = 0
 
 function notifyVideoState() {
@@ -713,37 +718,40 @@ function notifyVideoState() {
   post({ type: 'call.video-state', callId: callId.value, video: localVideoActive.value })
 }
 
+function clearAutoSwitchTimer() {
+  if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
+}
+
 function evaluateAutoSwitch() {
   if (state.value !== 'active') return
-  // 语音中：任一方开启摄像头/屏幕共享 → 自动转视频
+  // 语音中：任一方明确开启摄像头/屏幕共享 → 自动转视频（对端未知时不触发）
   if (mediaType.value === 'audio') {
-    if (localVideoActive.value || peerVideo.value) {
+    if (localVideoActive.value || peerVideo.value === true) {
       if (autoSwitchTimer) return
       emit('error', t('call.autoSwitchToVideo'))
       switchTo('video')
     }
     return
   }
-  // 视频中：双方都关闭摄像头/屏幕共享 → 60 秒后自动转语音
-  if (!localVideoActive.value && !peerVideo.value) {
+  // 视频中：双方都明确关闭摄像头/屏幕共享 → 60 秒后自动转语音（对端未知时不开始倒计时）
+  if (localVideoActive.value === false && peerVideo.value === false) {
     if (autoSwitchTimer) return
     autoSwitchCountdown = 60
     emit('error', t('call.autoSwitchToVoiceSoon'))
     autoSwitchTimer = setInterval(() => {
-      if (state.value !== 'active' || mediaType.value !== 'video' || localVideoActive.value || peerVideo.value) {
-        if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
+      if (state.value !== 'active' || mediaType.value !== 'video' || localVideoActive.value || peerVideo.value !== false) {
+        clearAutoSwitchTimer()
         return
       }
       autoSwitchCountdown -= 1
       if (autoSwitchCountdown <= 0) {
-        if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
+        clearAutoSwitchTimer()
         emit('error', t('call.autoSwitchToVoice'))
         switchTo('audio')
       }
-    }, 1000) as unknown as ReturnType<typeof setTimeout>
-  } else if (autoSwitchTimer) {
-    clearInterval(autoSwitchTimer)
-    autoSwitchTimer = null
+    }, 1000)
+  } else {
+    clearAutoSwitchTimer()
   }
 }
 
@@ -964,6 +972,9 @@ async function handleFrame(frame: ServerFrame) {
       // 服务端广播：通话已切换媒体类型（语音 <-> 视频），双方各自重建连接。
       switching = false
       if (frame.mediaType === mediaType.value) break
+      // 切换后对端状态需重新上报（避免用旧媒体类型的筹码误判自动切换）
+      peerVideo.value = null
+      clearAutoSwitchTimer()
       void applySwitch(normalizeMediaType(frame.mediaType)).then(() => {
         if (state.value === 'active') {
           // 切换完成后提示「切换完毕！线路：{具体线路}」

@@ -62,10 +62,15 @@ func (h *Hub) DropCalls(scope, message string) CallStats {
 		if !match(info.mediaType) {
 			continue
 		}
+		// 统计口径与 CallStats 一致：未接听（toSID 为空）只有主叫在通话中。
+		n := 1
+		if info.toSID != "" {
+			n = 2
+		}
 		if info.mediaType == "video" {
-			dropped.Video += 2
+			dropped.Video += n
 		} else {
-			dropped.Voice += 2
+			dropped.Voice += n
 		}
 		h.finishCall(info.callID, info, "admin")
 		users := []uint{info.fromUID}
