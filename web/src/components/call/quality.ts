@@ -231,7 +231,8 @@ export function capacityOf(sample: QualitySample): number | null {
     return sample.availableOutgoingBitrate
   }
   if (sample.downlinkMbps !== null && sample.downlinkMbps > 0) {
-    return sample.downlinkMbps * 1000 * 0.6
+    // downlink 单位是 Mbps → bps；按 60% 折算成保守的可用上行估计
+    return sample.downlinkMbps * 1_000_000 * 0.6
   }
   return null
 }
