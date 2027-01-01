@@ -8,9 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -38,6 +41,11 @@ const issueRetryDelay = 200 * time.Millisecond
 const issueBudget = 4 * time.Second
 
 // New 创建客户端。baseURL 与 secret 均来自配置，为空时返回 nil（调用方需判空）。
+//
+// 连接策略：每次签发都新建短连接（DisableKeepAlives）并禁用 HTTP/2。
+// 线上出现过复用的空闲连接被对端/中间设备静默断开后，Go 客户端把请求写进死连接一直等到
+// 超时（表现为 /api/call/config 每次都 4 秒超时、而网关侧日志里根本没有这次请求）。
+// 签发频率很低（每次通话一次），新建连接的开销可忽略。
 func New(baseURL, secret string) *Client {
 	baseURL = strings.TrimSpace(baseURL)
 	if baseURL == "" || strings.TrimSpace(secret) == "" {
@@ -46,8 +54,81 @@ func New(baseURL, secret string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		secret:  secret,
-		http:    &http.Client{Timeout: issueTimeout},
+		http: &http.Client{
+			Timeout: issueTimeout,
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				DialContext:           (&net.Dialer{Timeout: issueTimeout}).DialContext,
+				TLSHandshakeTimeout:   issueTimeout,
+				DisableKeepAlives:     true,
+				ForceAttemptHTTP2:     false,
+				MaxIdleConns:          0,
+				IdleConnTimeout:       0,
+				ExpectContinueTimeout: 0,
+			},
+		},
 	}
+}
+
+// 签发失败的原因码：经 /api/call/config 下发给前端，用来说明「具体无法中转的原因」。
+const (
+	// ReasonTimeout 语音网关响应超时（网络慢、被墙或网关阻塞）。
+	ReasonTimeout = "voicegw_timeout"
+	// ReasonRejected 网关返回 4xx：共享密钥/签名不对或请求参数问题。
+	ReasonRejected = "voicegw_rejected"
+	// ReasonServer 网关返回 5xx。
+	ReasonServer = "voicegw_server_error"
+	// ReasonUnreachable 连不上语音网关（DNS 失败 / 连接被拒 / 网络不可达 / TLS 失败）。
+	ReasonUnreachable = "voicegw_unreachable"
+	// ReasonBadResponse 网关响应不是预期的 JSON（或没返回 TURN 地址）。
+	ReasonBadResponse = "voicegw_bad_response"
+	// ReasonFailed 其它未知失败。
+	ReasonFailed = "voicegw_failed"
+)
+
+// errBadResponse 网关返回了无法解析的响应体。
+var errBadResponse = errors.New("voicegw: bad response")
+
+// StatusError 网关返回了非 200 状态码。
+type StatusError struct {
+	Code int
+	Body string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("voicegw: status %d: %s", e.Code, e.Body)
+}
+
+// Reason 把 Issue 返回的错误归纳成稳定的原因码（供前端展示具体原因）。
+func Reason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, errBadResponse) {
+		return ReasonBadResponse
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		if se.Code >= 400 && se.Code < 500 {
+			return ReasonRejected
+		}
+		if se.Code >= 500 {
+			return ReasonServer
+		}
+		return ReasonFailed
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return ReasonTimeout
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return ReasonTimeout
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ReasonUnreachable
+	}
+	return ReasonFailed
 }
 
 // Credential 是网关签发的 TURN 临时凭据。
@@ -113,12 +194,14 @@ func (c *Client) issueOnce(ctx context.Context, body []byte, sig string) (*Crede
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, resp.StatusCode >= http.StatusInternalServerError,
-			fmt.Errorf("voicegw: status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, resp.StatusCode >= http.StatusInternalServerError, &StatusError{
+			Code: resp.StatusCode,
+			Body: strings.TrimSpace(string(msg)),
+		}
 	}
 	var out Credential
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("%w: %v", errBadResponse, err)
 	}
 	return &out, false, nil
 }

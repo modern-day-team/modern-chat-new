@@ -29,7 +29,7 @@ import { usePrefsStore } from '@/stores/prefs'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import { UsergroupIcon } from '@/components/ui/icons'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
-import { classifyMediaError, classifyRoute, classifyTransport, routeLabelKey, type IceServer } from './logic'
+import { classifyMediaError, classifyRoute, classifyTransport, relayBlockedMessage, routeLabelKey, type IceServer } from './logic'
 
 interface GroupMember {
   userId: number
@@ -285,15 +285,30 @@ async function pickFastestStun(urls: string[]): Promise<string[]> {
   return results[0] ? [results[0].url] : urls
 }
 
-async function loadIceConfig() {
-  if (iceServers.value.length) return
+/**
+ * 加载 ICE / TURN 配置。返回 false 表示强制中继开启但拿不到 TURN：
+ * 此时不回退直连/P2P，直接按具体原因提示并取消本次群通话（调用方负责收尾）。
+ */
+async function loadIceConfig(): Promise<boolean> {
+  if (iceServers.value.length) return true
   try {
     const data = await http.get<{
       iceServers?: IceServer[]
       forceRelay?: boolean
       forceRelayUnavailable?: boolean
+      forceRelayReason?: string
     }>('/call/config')
     iceServers.value = data.iceServers ?? []
+    // 后端只在 TURN 凭据可用时才下发 forceRelay；被降级说明开了强制中继但 TURN 配不通。
+    forceRelay.value = data.forceRelay === true
+    if (data.forceRelayUnavailable) {
+      // 清掉缓存的 ICE 配置，避免下次因 iceServers 非空跳过检查而走直连
+      iceServers.value = []
+      forceRelay.value = false
+      const msg = relayBlockedMessage(data.forceRelayReason)
+      emit('error', t(msg.template, { reason: t(msg.reasonKey as 'call.relayBlockReason_unknown') }))
+      return false
+    }
     const stunUrls = (data.iceServers ?? [])
       .flatMap((s) => toUrls(s.urls))
       .filter((u) => u.startsWith('stun:'))
@@ -304,11 +319,10 @@ async function loadIceConfig() {
         return { ...s, urls: [...keep, ...fastest] }
       })
     }
-    // 后端只在 TURN 凭据可用时才下发 forceRelay；被降级说明开了强制中继但 TURN 配不通。
-    forceRelay.value = data.forceRelay === true
-    if (data.forceRelayUnavailable) emit('error', t('call.relayUnavailable'))
+    return true
   } catch {
     // 失败时退回空配置：只有 host candidates，同网可用
+    return true
   }
 }
 
@@ -455,7 +469,11 @@ async function startGroupCall(targetConvId: number) {
       emit('error', t(`call.${classifyMediaError(err)}` as 'call.micDenied'))
       return
     }
-    await loadIceConfig()
+    // 强制中继不可用：已提示具体原因并取消本次群通话（不回退直连/P2P）
+    if (!(await loadIceConfig())) {
+      cleanup()
+      return
+    }
     callId.value = uuid()
     convId.value = targetConvId
     members.value = [{ userId: props.selfId, nickname: '', avatar: '' }]

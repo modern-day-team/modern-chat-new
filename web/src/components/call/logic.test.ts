@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, isCallFrame,
-  normalizeMediaType, relayReasonKey, resolveRelayFailure,
+  normalizeMediaType, relayBlockReasonKey, relayReasonKey, resolveRelayFailure,
   safeParseJson, shouldHandleFrame,
   type FrameFilterContext,
 } from './logic'
@@ -231,5 +231,20 @@ describe('中转连接失败重试：责任判定（两端用同一规则必须�
   it('call.diag 帧属于通话信令并被放行（不受 callId 校验之外的规则拦截）', () => {
     const f = frame('call.diag', { callId: 'c1', fromUserId: 3, phase: 'retry', attempt: 2, reason: 'ice' })
     expect(shouldHandleFrame(f as ServerFrame, ctx({ state: 'active', isCaller: true }))).toBe(true)
+  })
+})
+
+describe('强制中继不可用原因码 → 文案键', () => {
+  it('已知原因码映射到各自的文案，便于显示具体无法中转原因', () => {
+    expect(relayBlockReasonKey('voicegw_timeout')).toBe('call.relayBlockReason_voicegw_timeout')
+    expect(relayBlockReasonKey('voicegw_rejected')).toBe('call.relayBlockReason_voicegw_rejected')
+    expect(relayBlockReasonKey('turn_not_configured')).toBe('call.relayBlockReason_turn_not_configured')
+    expect(relayBlockReasonKey(' turn_config_incomplete ')).toBe('call.relayBlockReason_turn_config_incomplete')
+  })
+
+  it('未知 / 缺失原因回落到通用类目，不返回非法 key', () => {
+    expect(relayBlockReasonKey('weird')).toBe('call.relayBlockReason_unknown')
+    expect(relayBlockReasonKey('')).toBe('call.relayBlockReason_unknown')
+    expect(relayBlockReasonKey(undefined)).toBe('call.relayBlockReason_unknown')
   })
 })

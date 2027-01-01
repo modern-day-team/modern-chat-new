@@ -21,7 +21,8 @@ import { useAuthStore } from '@/stores/auth'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, normalizeMediaType,
-  normalizeRelayReason, relayReasonKey, resolveRelayFailure, routeLabelKey, safeParseJson, shouldHandleFrame,
+  normalizeRelayReason, relayBlockedMessage, relayReasonKey, resolveRelayFailure, routeLabelKey,
+  safeParseJson, shouldHandleFrame,
   type CallRoute, type CallState, type IceServer, type MediaType, type RelayDiag, type RelayFailReason,
 } from './logic'
 import { applyLowLatencyReceiver, connectSfu, sfuRoomUrl, type SfuSession } from './sfu'
@@ -258,8 +259,13 @@ async function pickFastestStun(urls: string[]): Promise<string[]> {
   return [best.url]
 }
 
-async function loadIceConfig() {
-  if (iceServers.value.length) return
+/**
+ * 加载 ICE / TURN 配置。
+ * 返回 false 表示「本次通话不能继续」：站长开启了强制中继但拿不到 TURN 凭据时，
+ * 不再悄悄回退直连/P2P —— 直接提示具体的无法中转原因并结束本次通话（调用方负责收尾）。
+ */
+async function loadIceConfig(): Promise<boolean> {
+  if (iceServers.value.length) return true
   try {
     // 必须走统一 REST 客户端（带 Bearer）：/api/call/config 在鉴权组，
     // 裸 fetch 不带 Authorization 会恒 401，STUN/TURN 从未下发（跨 NAT 打不通）
@@ -267,9 +273,21 @@ async function loadIceConfig() {
       iceServers?: IceServer[]
       forceRelay?: boolean
       forceRelayUnavailable?: boolean
+      forceRelayReason?: string
       sfuUrl?: string
     }>('/call/config')
     iceServers.value = data.iceServers ?? []
+    // 后端只在 TURN 凭据可用时才接受 forceRelay；被降级说明站长开了强制中继但
+    // TURN 配不通。强制中继下不允许回退 P2P：按服务端给的原因直接提示并结束通话。
+    forceRelay.value = data.forceRelay === true
+    if (data.forceRelayUnavailable) {
+      // 清空已缓存的 ICE 配置：否则下次通话会因为 iceServers 非空直接跳过本检查而放行 P2P
+      iceServers.value = []
+      forceRelay.value = false
+      const msg = relayBlockedMessage(data.forceRelayReason)
+      emit('error', t(msg.template, { reason: t(msg.reasonKey as 'call.relayBlockReason_unknown') }))
+      return false
+    }
     // 多台 STUN 时先测速，只保留最快的一台；仅一台则跳过测速。
     const stunUrls = (data.iceServers ?? []).flatMap((s) => toUrls(s.urls)).filter((u) => u.startsWith("stun:"))
     const fastest = await pickFastestStun(stunUrls)
@@ -279,14 +297,12 @@ async function loadIceConfig() {
         return { ...s, urls: [...urls, ...fastest] }
       })
     }
-    // 后端只在 TURN 凭据可用时才接受 forceRelay；被降级说明站长开了强制中继但
-    // TURN 配不通，此时若仍按 relay 建连会永远拿不到 candidate。
-    forceRelay.value = data.forceRelay === true
-    if (data.forceRelayUnavailable) emit('error', t('call.relayUnavailable'))
     // SFU 地址：视频通话走 SFU 转发；语音通话仍点对点。
     sfuUrl.value = typeof data.sfuUrl === 'string' ? data.sfuUrl.trim() : ''
+    return true
   } catch {
     // 失败时退回空配置：只有 host candidates，同网可用；跨网需部署 TURN，不阻断通话
+    return true
   }
 }
 
@@ -1000,10 +1016,13 @@ async function applySwitch(target: MediaType) {
     /* 取摄像头失败时保留原状：下面连接会失败，走统一错误提示 */
   }
   if (localVideo.value) localVideo.value.srcObject = mediaType.value === 'video' ? localStream.value : null
-  // 语音切换需要最新的 ICE 配置（TURN 凭据），重新拉一次
+  // 语音切换需要最新的 ICE 配置（TURN 凭据），重新拉一次；强制中继不可用时提示原因并结束通话
   if (target === 'audio') {
     iceServers.value = []
-    await loadIceConfig()
+    if (!(await loadIceConfig())) {
+      finish('error', true)
+      return
+    }
   }
   // 本地视频状态随媒体类型变化：同步并通知对端（自动切换判断依据）
   localVideoActive.value = screenSharing.value || (mediaType.value === 'video' && camOn.value)
@@ -1098,7 +1117,12 @@ async function startCall(toUserId: number, type: MediaType = 'video', convId = 0
     // 手势会失效，此时再调 getUserMedia 会被直接拒绝（NotAllowedError），
     // 表现就是「无法访问麦克风或摄像头权限」。
     if (!(await getMedia())) return
-    await loadIceConfig()
+    // 强制中继不可用：loadIceConfig 已提示具体原因，这里直接收尾退出（不再发起邀请走 P2P）
+    if (!(await loadIceConfig())) {
+      cleanup()
+      state.value = 'idle'
+      return
+    }
     callId.value = uuid()
     peerId.value = toUserId
     peerName.value = ''
@@ -1131,10 +1155,18 @@ async function accept() {
       if (state.value !== 'incoming' || callId.value !== targetCallId) cleanup()
       return
     }
-    await loadIceConfig()
+    const configOk = await loadIceConfig()
     // 等待 ICE 配置 / 权限弹窗期间对方可能已挂断或自己点了拒绝
     if (state.value !== 'incoming' || callId.value !== targetCallId) {
       cleanup()
+      return
+    }
+    if (!configOk) {
+      // 强制中继不可用：loadIceConfig 已提示具体原因并取消本次通话；拒接让主叫侧也立刻结束
+      post({ type: 'call.reject', callId: targetCallId })
+      cleanup()
+      state.value = 'idle'
+      callId.value = ''
       return
     }
     // 视频 + SFU：被叫不建点对点 PC，直接由 SFU 统一收流。

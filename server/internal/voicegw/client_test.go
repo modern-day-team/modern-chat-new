@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 )
@@ -137,5 +140,57 @@ func TestIssueDoesNotRetryOnClientError(t *testing.T) {
 	}
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("4xx 不应重试，期望请求 1 次，实际 %d", got)
+	}
+}
+
+// 签发失败原因码：前端要按它展示「具体无法中转的原因」，不能让所有错误都变成一句笼统提示。
+func TestReasonMapping(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, ""},
+		{"deadline", context.DeadlineExceeded, ReasonTimeout},
+		{"wrapped-deadline", fmt.Errorf("Post \"x\": %w", context.DeadlineExceeded), ReasonTimeout},
+		{"4xx", &StatusError{Code: 401, Body: "bad_signature"}, ReasonRejected},
+		{"5xx", &StatusError{Code: 503, Body: "boom"}, ReasonServer},
+		{"bad-json", fmt.Errorf("%w: unexpected EOF", errBadResponse), ReasonBadResponse},
+		{"unreachable", &url.Error{Op: "Post", URL: "https://voice.invalid/issue", Err: errors.New("dial tcp: connection refused")}, ReasonUnreachable},
+		{"other", errors.New("some weird failure"), ReasonFailed},
+	}
+	for _, c := range cases {
+		if got := Reason(c.err); got != c.want {
+			t.Fatalf("%s: Reason(%v) = %q, want %q", c.name, c.err, got, c.want)
+		}
+	}
+}
+
+// 网关返回非 JSON 时应归类为 bad_response（且重试一次）。
+func TestIssueBadResponseReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("not-json"))
+	}))
+	defer srv.Close()
+	_, err := New(srv.URL, "secret").Issue(context.Background(), "bob", "user", 60)
+	if err == nil {
+		t.Fatal("非 JSON 响应应返回错误")
+	}
+	if got := Reason(err); got != ReasonBadResponse {
+		t.Fatalf("Reason = %q, want %q (err=%v)", got, ReasonBadResponse, err)
+	}
+}
+
+// 网关拒绝（401）应归类为 rejected。
+func TestIssueRejectedReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("bad_signature"))
+	}))
+	defer srv.Close()
+	_, err := New(srv.URL, "secret").Issue(context.Background(), "bob", "user", 60)
+	if got := Reason(err); got != ReasonRejected {
+		t.Fatalf("Reason = %q, want %q (err=%v)", got, ReasonRejected, err)
 	}
 }
