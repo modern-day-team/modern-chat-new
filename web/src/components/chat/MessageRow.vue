@@ -128,9 +128,9 @@ const callLauncher = useCallLauncherStore()
 const callRecord = computed(() =>
   props.msg.msgType === 'call' ? parseCallRecord(props.msg.content) : null,
 )
-/** 这条记录是不是「我发起的那通」：只有发起方一侧才展示可点击的「再次通话」。 */
+/** 这条记录是不是「我发起的那通」：消息 senderId 就是发起方，只有该侧展示「再次通话」。 */
 const callRecordOutgoing = computed(() =>
-  !!callRecord.value && isOutgoingCallRecord(callRecord.value, auth.user?.id),
+  !!callRecord.value && isOutgoingCallRecord(props.msg.senderId, auth.user?.id),
 )
 /** 对方昵称：单聊优先取会话对端，群聊查成员表，未加载时回退到用户编号。 */
 const callRecordPeerName = computed(() => {
@@ -139,6 +139,8 @@ const callRecordPeerName = computed(() => {
   const peerId = rec.peerId
   const peer = convStore.currentConv?.peer
   if (peer && peer.id === peerId) return peer.nickname
+  // 呼入记录：发起方就是对方，服务端写入的 callerName 正是对方名称，可直接展示
+  if (!callRecordOutgoing.value && rec.callerName) return rec.callerName
   return ctx!.memberName(peerId)
 })
 const callRecordDuration = computed(() =>

@@ -105,22 +105,27 @@ describe('recallNoticeDeadline', () => {
 })
 
 describe('通话记录消息', () => {
-  it('解析合法的 content JSON', () => {
+  it('解析合法的 content JSON（发起方写 callerName 而不是 callerId）', () => {
+    const rec = parseCallRecord('{"peerId":2,"mediaType":"video","seconds":24,"callerName":"张三"}')
+    expect(rec).toEqual({ peerId: 2, mediaType: 'video', seconds: 24, callerName: '张三' })
+  })
+
+  it('旧记录（只有 callerId 没有 callerName）仍能解析，callerName 为空串', () => {
     const rec = parseCallRecord('{"peerId":7,"mediaType":"audio","seconds":93,"callerId":3}')
-    expect(rec).toEqual({ peerId: 7, mediaType: 'audio', seconds: 93, callerId: 3 })
+    expect(rec).toEqual({ peerId: 7, mediaType: 'audio', seconds: 93, callerName: '' })
   })
 
   it('缺字段 / 非法值 / 非 JSON 返回 null（回退通用渲染）', () => {
     expect(parseCallRecord('')).toBe(null)
     expect(parseCallRecord(null)).toBe(null)
     expect(parseCallRecord('not-json')).toBe(null)
-    expect(parseCallRecord('{"peerId":0,"seconds":1,"callerId":1}')).toBe(null)
-    expect(parseCallRecord('{"peerId":7,"seconds":-1,"callerId":1}')).toBe(null)
-    expect(parseCallRecord('{"peerId":7,"seconds":1,"callerId":0}')).toBe(null)
+    expect(parseCallRecord('{"peerId":0,"seconds":1,"callerName":"张三"}')).toBe(null)
+    expect(parseCallRecord('{"peerId":7,"seconds":-1,"callerName":"张三"}')).toBe(null)
+    expect(parseCallRecord('{"peerId":7,"seconds":1}')).not.toBe(null)
   })
 
   it('mediaType 未知值归一为 audio；seconds 向下取整', () => {
-    const rec = parseCallRecord('{"peerId":7,"mediaType":"weird","seconds":12.9,"callerId":1}')
+    const rec = parseCallRecord('{"peerId":7,"mediaType":"weird","seconds":12.9,"callerName":"张三"}')
     expect(rec?.mediaType).toBe('audio')
     expect(rec?.seconds).toBe(12)
   })
@@ -132,11 +137,11 @@ describe('通话记录消息', () => {
     expect(formatCallDuration(-5)).toBe('00:00')
   })
 
-  it('只有发起方一侧算「我发起的」', () => {
-    const rec = parseCallRecord('{"peerId":7,"mediaType":"audio","seconds":10,"callerId":3}')!
-    expect(isOutgoingCallRecord(rec, 3)).toBe(true)
-    expect(isOutgoingCallRecord(rec, 7)).toBe(false)
-    expect(isOutgoingCallRecord(rec, undefined)).toBe(false)
+  it('只有发起方一侧算「我发起的」（以消息 senderId 判定，不再依赖记录内容里的 id）', () => {
+    expect(isOutgoingCallRecord(3, 3)).toBe(true)
+    expect(isOutgoingCallRecord(3, 7)).toBe(false)
+    expect(isOutgoingCallRecord(3, undefined)).toBe(false)
+    expect(isOutgoingCallRecord(undefined, 3)).toBe(false)
   })
 })
 

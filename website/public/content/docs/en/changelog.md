@@ -72,6 +72,10 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Call records now store the caller's name (`callerName`)** — voice and video call records no longer store the caller's user id (`callerId`)
+- **Server** (`server/internal/ws/call_record.go`): the call-record JSON snapshot drops `callerId` (caller uid) in favour of `callerName` (caller display name — nickname first, username as fallback) for both voice and video calls; the name is resolved via `UserStore.ByIDBasic` (empty when the user cannot be found). Unit tests updated, including an assertion that the payload no longer contains `callerId`
+- **Web**: `parseCallRecord()` reads `callerName` (legacy records that only carry `callerId` still parse, with an empty `callerName`, so no record is dropped); which side the record belongs to is now derived from the message `senderId` (the server has always written the caller there), with `isOutgoingCallRecord()` updated accordingly; incoming records can fall back to `callerName` for the peer name. No migration needed — existing records keep rendering
+
 **Choppy/laggy video calls, invisible hang-up button on phones, logout on refresh and AI review fixes**
 - **Video call stutter / latency (server SFU)**: `sfu-ws` on HK-2 never read RTCP, so Pion's default interceptors were inert — subscriber NACKs were never answered (no retransmission) and PLI/FIR from decoders never reached the publisher (only the every-3-seconds room-wide keyframe request), so one lost packet froze the picture until the next keyframe. Each sender now continuously runs `ReadRTCP()` (enabling NACK retransmission and forwarding PLI/FIR per track back to the publisher with 500 ms coalescing), and receiver RTCP is drained too; the client sets `jitterBufferTarget = 0` / `playoutDelayHint = 0` on remote receivers to shrink playout buffering
 - **P2P remote stream parity with SFU**: non-SFU `pc.ontrack` now accumulates every remote track into one `MediaStream` too (no more tracks overwriting each other when the SDP lacks msid), with the same low-latency receiver settings
