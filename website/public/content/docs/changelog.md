@@ -66,6 +66,13 @@
 
 ### 修复
 
+**通话时长显示、视频画面全黑与语音服务器连接修复**
+- **管理员 / 站长通话时长显示「无限制」**：后台用户管理「查看语音/视频通话时长」弹窗对管理员与站长仍按站点默认额度算出「剩余 6 小时」，与「管理员 / 站长不限时长」的规则自相矛盾；管理端配额接口现在与 `/api/call/quota`、WS 结算同口径按角色豁免（`IsOwner || Role == admin`），语音、视频与合计剩余一律标记 `unlimited`，弹窗显示「无限制」，已用时长仍如实回显
+- **视频通话对端画面全黑**：SFU 模式下远端音轨与视频轨分别触发 `ontrack`，此前每次都用 `e.streams[0]` 直接覆盖 `<video>.srcObject`，最后一次赋值只剩音轨（或 SDP 未带 msid 时音视频分属两个 `MediaStream` 互相覆盖），表现为双方都开了摄像头却只看到黑色画面；现在 SFU 会话把所有远端轨收进同一个 `MediaStream`（`ended` 时移除），`CallOverlay` 统一经 `attachRemoteStream()` 绑定到 `<video>` / `<audio>`，元素重建（切换媒体类型、转入 / 转出独立小窗）后自动重绑，赋值后主动 `play()` 兼容 iOS Safari 与自动播放策略，点击远端画面可再次恢复播放
+- **部分用户无法连接语音通话服务器**：HK-2 上的 TURN 凭据网关 `voice-gw` 是单线程 `HTTPServer` 且没有套接字超时，被扫描器或慢连接占住后整个网关阻塞（nginx 到 8099 的建连都卡在队列里），主站 `/api/call/config` 的签发请求 5 秒超时 → TURN 凭据下发失败、强制中继被降级为直连，对称 NAT / 运营商网络下的用户直接连不上；网关改为 `ThreadingHTTPServer` + 读写超时 + 请求体上限 + 仅处理 `/health`、`/issue` + 仅监听 `127.0.0.1`，主站 `voicegw` 客户端超时 5s→3s 且对传输错误 / 5xx 自动重试一次（4xx 不重试）
+- **通话记录写不进去**：通话记录消息的 `client_msg_id` 由 `call-` + 36 位 UUID 拼成 41 位，超过 `VARCHAR(36)` 报 `Data too long for column 'client_msg_id'`，通话结束后会话里始终没有通话记录；改为压缩到 36 位以内（UUID 去连字符，其余截断 + 短哈希）并保持同一 callId 幂等
+- **测试**：新增管理端配额豁免 / 普通用户口径、`voicegw` 5xx 重试与 4xx 不重试、通话记录幂等键列宽与唯一性等单测
+
 **SFU 通话审查修复与房间隔离**：修复视频 SFU 模式的双份声音、计时器泄漏与挂断后连接泄漏，并为 SFU 增加按通话的房间令牌鉴权
 - `CallOverlay`：SFU 远端流只挂到 `<video>`（不再同时挂 `<audio>` 双份出声）；`enterActive` 增加幂等守卫并清理已有计时器，已结束通话不因迟到 `connected` 复活；`cleanup` 通过 `AbortController` 取消握手中的 SFU 连接，WebSocket 握手 15 秒超时
 - `sfutoken`：主服务器为每次视频通话签发绑定 `callId` 的 HMAC 短期令牌，`call.sfu` 帧只下发给本次通话的主叫与接听设备；前端把令牌拼到 SFU 地址（`?token=`）；HK-2 上的 SFU 服务端校验令牌并按 `room` 隔离音视频轨，无令牌/坏令牌/过期一律 401 拒绝

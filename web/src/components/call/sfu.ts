@@ -105,9 +105,25 @@ export async function connectSfu(
   for (const track of stream.getTracks()) {
     pc.addTrack(track, stream)
   }
+  // 远端所有轨道统一收进同一个 MediaStream，并在所有 ontrack 回调里复用同一个对象。
+  //
+  // 不能每次 ontrack 都从 e.streams[0] 取流后直接赋给 <video>：
+  // - SFU 下发的 SDP 若没带 msid（或各轨 msid 不同），浏览器会给每条轨各生成一个
+  //   MediaStream，音轨/视频轨两次 ontrack 就会互相覆盖 srcObject，最后一次赋值只剩
+  //   音轨 → 对端画面全黑（而本地预览正常）；
+  // - 复用同一个 MediaStream 后，无论 SDP 怎么写，音视频都会同时挂在同一个 <video> 上。
+  const remoteStream = new MediaStream()
   pc.ontrack = (e) => {
-    const s = e.streams[0] ?? new MediaStream([e.track])
-    onTrack(s)
+    const track = e.track
+    if (track && !remoteStream.getTracks().some((t) => t.id === track.id)) {
+      remoteStream.addTrack(track)
+    }
+    if (track) {
+      track.addEventListener('ended', () => {
+        try { remoteStream.removeTrack(track) } catch { /* 已经移除 */ }
+      })
+    }
+    onTrack(remoteStream)
   }
   pc.onicecandidate = (e) => {
     if (e.candidate && ws.readyState === WebSocket.OPEN) {

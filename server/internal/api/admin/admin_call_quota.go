@@ -78,21 +78,34 @@ func mediaQuota(limitMinutes int, used uint32, unlimited bool) callMediaQuota {
 	return q
 }
 
-func (h *AdminHandler) quotaView(id uint, usedVoice, usedVideo uint32, userLimit int) callQuotaView {
+// quotaView 组装某个用户的额度视图。
+//
+// exempt 表示该用户是管理员 / 站长：按产品规则一律不限时长（与 /api/call/quota、
+// WS 侧结算口径一致），此时语音与视频都标记 unlimited，剩余秒数置 0，
+// 前端据此显示「无限制」而不是把站点默认额度当成剩余时长。
+func (h *AdminHandler) quotaView(id uint, exempt bool, usedVoice, usedVideo uint32, userLimit int) callQuotaView {
 	siteVoice := h.siteCallLimitMinutes()
 	siteVideo := h.siteCallVideoLimitMinutes()
 
 	voiceLimit := siteVoice
 	voiceUnlimited := siteVoice <= 0
-	if userLimit == model.CallQuotaUnlimited {
+	if exempt {
+		voiceLimit = 0
+		voiceUnlimited = true
+	} else if userLimit == model.CallQuotaUnlimited {
 		voiceUnlimited = true
 		voiceLimit = 0
 	} else if userLimit > 0 {
 		voiceLimit = userLimit
 		voiceUnlimited = false
 	}
+	videoLimit := siteVideo
+	videoUnlimited := exempt || siteVideo <= 0
+	if exempt {
+		videoLimit = 0
+	}
 	voice := mediaQuota(voiceLimit, usedVoice, voiceUnlimited)
-	video := mediaQuota(siteVideo, usedVideo, siteVideo <= 0)
+	video := mediaQuota(videoLimit, usedVideo, videoUnlimited)
 
 	view := callQuotaView{
 		UserID:           id,
@@ -132,7 +145,24 @@ func (h *AdminHandler) loadQuota(id uint) (callQuotaView, error) {
 	if err != nil {
 		return callQuotaView{}, err
 	}
-	return h.quotaView(id, usedVoice, usedVideo, userLimit), nil
+	return h.quotaView(id, h.quotaExempt(id), usedVoice, usedVideo, userLimit), nil
+}
+
+// quotaExempt 判断被查看的用户是否属于不限时长的管理员 / 站长。
+//
+// 通话时长对管理员与站长不限（/api/call/quota 与 WS 结算都按这个口径豁免），
+// 后台「查看语音/视频通话时长」弹窗必须同口径，否则会把站点默认额度
+// （语音 300 分钟 + 视频 60 分钟）显示成「剩余 6 小时」，与「无限制」自相矛盾。
+// 查不到用户（已注销或存储缺失）时按普通用户处理，不误标为无限制。
+func (h *AdminHandler) quotaExempt(id uint) bool {
+	if id == 0 || h.users == nil {
+		return false
+	}
+	u, err := h.users.ByID(id)
+	if err != nil || u == nil {
+		return false
+	}
+	return u.IsOwner || u.Role == "admin" || u.Role == "owner"
 }
 
 // CallQuota GET /api/admin/users/:id/call-quota

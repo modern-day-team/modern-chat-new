@@ -186,3 +186,42 @@ func TestSetCallQuotaWithoutStoreIsRejected(t *testing.T) {
 		t.Fatalf("期望 400，实际 %d", w.Code)
 	}
 }
+
+// 管理员 / 站长不限通话时长：后台弹窗必须显示「无限制」，而不是把站点默认额度
+// （语音 300 分钟 + 视频 60 分钟）算成「剩余 6 小时」。同时验证按用户配置的上限
+// 不会覆盖豁免身份。
+func TestQuotaViewExemptAdminIsUnlimited(t *testing.T) {
+	h := &AdminHandler{}
+	// 带一个按用户配置的上限 60：豁免用户仍应为不限
+	v := h.quotaView(1, true, 3600, 1800, 60)
+
+	if !v.TotalUnlimited || !v.Voice.Unlimited || !v.Video.Unlimited {
+		t.Fatalf("管理员/站长应为全部不限，实际 %+v", v)
+	}
+	if v.Voice.RemainingSeconds != 0 || v.Video.RemainingSeconds != 0 || v.RemainingTotalSeconds != 0 {
+		t.Fatalf("不限时剩余秒数应为 0，实际 %+v", v)
+	}
+	if !v.Unlimited {
+		t.Fatalf("兼容字段 unlimited 应为 true，实际 %+v", v)
+	}
+	// 已用时长仍如实回显（仅用于展示，不参与剩余计算）
+	if v.Voice.UsedSeconds != 3600 || v.Video.UsedSeconds != 1800 {
+		t.Fatalf("已用时长应保留，实际 %+v", v)
+	}
+}
+
+// 普通用户仍按站点默认额度计算剩余（防止豁免逻辑误伤普通用户）。
+func TestQuotaViewRegularUserKeepsSiteLimit(t *testing.T) {
+	h := &AdminHandler{}
+	v := h.quotaView(9, false, 60, 30, 0)
+
+	if v.TotalUnlimited || v.Voice.Unlimited || v.Video.Unlimited {
+		t.Fatalf("普通用户不应被标记为不限，实际 %+v", v)
+	}
+	if v.Voice.LimitMinutes != 300 || v.Video.LimitMinutes != 60 {
+		t.Fatalf("应按站点默认额度 300/60，实际 %+v", v)
+	}
+	if v.RemainingTotalSeconds != 300*60-60+60*60-30 {
+		t.Fatalf("剩余合计应为两维度之和，实际 %d", v.RemainingTotalSeconds)
+	}
+}
