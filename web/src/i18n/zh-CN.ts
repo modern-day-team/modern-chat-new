@@ -486,6 +486,13 @@ export default {
     relayFailSelfAfter: '，若为非NAT3或以上则证明语音通话服务器出现问题。',
     natTestLink: 'https://17nas.com/nat-test.php',
     closeNotice: '关闭提示',
+    // 视频画质：默认 360P，可切换 720P，管理员 / 站长可选 1080P；自动模式按网络环境升降档
+    qualityTitle: '视频画质',
+    qualityAuto: '自动',
+    qualityChanged: '视频画质已切换为 {quality}',
+    qualityUp: '网络良好，视频画质已自动提升为 {quality}',
+    qualityDown: '网络波动，视频画质已自动降至 {quality}',
+    qualityAdminOnly: '1080P 画质仅管理员和站长可用',
   },
   join: {
     title: '加入群聊',

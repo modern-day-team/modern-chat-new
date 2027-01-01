@@ -6,7 +6,7 @@
  * 把 startCall() 接到会话侧入口，并通过 send 事件上行。
  */
 import { uuid } from '@/core/network/uuid'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon, DesktopIcon,
 } from '@/components/ui/icons'
@@ -17,6 +17,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import { useFloatingWindow, type FloatingRect, type FloatingMinSize } from '@/composables/useFloatingWindow'
 import { useCallWindowTarget } from '@/composables/useCallWindowTarget'
 import { usePrefsStore } from '@/stores/prefs'
+import { useAuthStore } from '@/stores/auth'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, normalizeMediaType,
@@ -24,6 +25,11 @@ import {
   type CallRoute, type CallState, type IceServer, type MediaType, type RelayDiag, type RelayFailReason,
 } from './logic'
 import { connectSfu, sfuRoomUrl, type SfuSession } from './sfu'
+import {
+  AutoQualityController, DEFAULT_AUTO_TIER, VIDEO_TIER_SPECS, normalizeVideoQuality, qualityOptionsFor,
+  readStoredVideoQuality, sampleQuality, tierForChoice, videoConstraintsFor, videoTierLabel,
+  writeStoredVideoQuality, type VideoQualityChoice, type VideoTier,
+} from './quality'
 
 const props = defineProps<{
   /** 上行出口：返回 false 表示 WS 未连接 */
@@ -333,8 +339,9 @@ function createPC(): boolean {
     if (st === 'connected' && state.value === 'connecting') {
       enterActive()
     } else if (st === 'connected') {
-      // 通话中从 disconnected 恢复：撤销宽限
+      // 通话中从 disconnected 恢复 / 切换媒体后重连：撤销宽限，并按当前画质档位补设发送码率上限
       if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
+      void applySenderQuality()
     }
   }
   return true
@@ -362,6 +369,8 @@ function enterActive() {
   if (quotaReportTimer) clearInterval(quotaReportTimer)
   quotaReportTimer = setInterval(reportCallUsageTick, 15_000)
   void loadCallQuota()
+  // 视频通话：按当前画质档位设置采集分辨率与发送码率，并启动自动画质监测
+  startQualityMonitor()
   // SFU 走服务器转发，路线固定显示「服务器中转」；P2P 才需要从 stats 取候选对。
   if (isSfuMode()) {
     route.value = 'relay'
@@ -393,8 +402,6 @@ function isSfuMode(): boolean {
 const MAX_RELAY_RETRIES = 10
 /** 单次尝试内等待媒体通道连上的超时（毫秒），超时视为本次失败并进入下一次重试。 */
 const SFU_ATTEMPT_TIMEOUT = 10_000
-/** SFU 视频发送码率上限（bps）：中转带宽有限时避免视频把链路塞满导致延迟飙升/画面卡住。 */
-const SFU_VIDEO_MAX_BITRATE = 800_000
 let relayAttempt = 0
 /** 正在等待下一次重试（防止失败回调重入叠加多次重连）。 */
 let retryingSfu = false
@@ -460,21 +467,6 @@ function closeSfuSession(): void {
   sfuSession = null
   sfuStarted = false
   if (sfuAttemptTimer) { clearTimeout(sfuAttemptTimer); sfuAttemptTimer = null }
-}
-
-/** 把 SFU 视频发送码率限制在保守值并优先保帧率：中转带宽紧张时避免延迟堆积/一方卡成马赛克。 */
-async function tuneSfuVideoSender(rtc: RTCPeerConnection | undefined): Promise<void> {
-  const sender = rtc?.getSenders().find((sender) => sender.track?.kind === 'video')
-  if (!sender) return
-  try {
-    const params = sender.getParameters()
-    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}]
-    params.encodings[0]!.maxBitrate = SFU_VIDEO_MAX_BITRATE
-    params.degradationPreference = 'maintain-framerate'
-    await sender.setParameters(params)
-  } catch {
-    /* 个别移动端浏览器不支持 setParameters：沿用默认码率 */
-  }
 }
 
 /** 探测本机能否从 TURN 拿到中继候选：拿不到说明本端到中转/语音服务器不通（用于责任判定）。 */
@@ -629,14 +621,15 @@ async function startSfu(): Promise<boolean | RelayFailReason> {
       return false
     }
     sfuSession = session
-    // 限制视频发送码率，避免中转链路上视频把带宽打满导致延迟堆积/对端画面卡死
-    void tuneSfuVideoSender(session.rtc)
+    // 应用当前画质档位（采集分辨率 + 发送码率上限）：中转链路带宽有限时避免视频把链路塞满
+    void applyActiveQuality()
     // 通话中重连成功（state 已是 active）不会走 enterActive：这里把中转信息上报续上
     if (state.value === 'active' && isSfuMode()) {
       route.value = 'relay'
       stopTransportPolling()
       reportSfuTransport()
       transportTimer = setInterval(reportSfuTransport, 5000)
+      if (!qualityTimer) startQualityMonitor()
     }
     // 单次尝试超时兜底：SFU 没下发 offer / ICE 一直连不上时 10 秒后记为本次失败
     if (sfuAttemptTimer) clearTimeout(sfuAttemptTimer)
@@ -838,7 +831,8 @@ async function getMedia(): Promise<boolean> {
       }
       localStream.value = await navigator.mediaDevices.getUserMedia({
         audio: true,
-        video: mediaType.value === 'video',
+        // 视频按当前画质档位采集（默认 360P；720P / 管理员 1080P），音频不受影响
+        video: mediaType.value === 'video' ? videoConstraintsFor(activeTier.value) : false,
       })
     }
     if (localVideo.value) localVideo.value.srcObject = localStream.value
@@ -867,6 +861,8 @@ async function flushPendingIce() {
 function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   if (quotaReportTimer) { clearInterval(quotaReportTimer); quotaReportTimer = null }
+  // 停掉自动画质采样并把自动档位复位为默认 360P（用户手动选择的偏好保留在本地）
+  resetQualityForCall()
   // 清掉中转重试的计时与诊断状态（最终失败提示 relayFailNotice 不清，留给用户手动关闭）
   clearRelayTimers()
   relayAttempt = 0
@@ -969,7 +965,7 @@ async function applySwitch(target: MediaType) {
   try {
     if (target === 'video') {
       if (!localStream.value?.getVideoTracks().length) {
-        const cam = await navigator.mediaDevices.getUserMedia({ video: true })
+        const cam = await navigator.mediaDevices.getUserMedia({ video: videoConstraintsFor(activeTier.value) })
         const vt = cam.getVideoTracks()[0]
         if (vt && localStream.value) localStream.value.addTrack(vt)
       }
@@ -996,6 +992,14 @@ async function applySwitch(target: MediaType) {
   // 本地视频状态随媒体类型变化：同步并通知对端（自动切换判断依据）
   localVideoActive.value = screenSharing.value || (mediaType.value === 'video' && camOn.value)
   notifyVideoState()
+  // 切到视频：按当前画质档位应用采集 / 码率并启动自动画质监测；切到语音：停监测、自动档位复位
+  if (target === 'video') {
+    startQualityMonitor()
+  } else {
+    stopQualityMonitor()
+    autoQuality.reset()
+    autoTier.value = DEFAULT_AUTO_TIER
+  }
   // 走 SFU 的视频通话：等待服务端下发新的 call.sfu 令牌（call.switched 后紧跟）
   if (isSfuMode()) return
   // P2P（或语音）：主叫重新发起 offer，被叫等 offer 后应答（与初次接通一致）
@@ -1073,6 +1077,7 @@ async function startCall(toUserId: number, type: MediaType = 'video', convId = 0
   try {
     mediaType.value = type
     resetRelayRound(true)
+    resetQualityForCall()
     // 必须在用户手势内申请媒体：iOS Safari 与部分安卓浏览器在 await 网络请求之后
     // 手势会失效，此时再调 getUserMedia 会被直接拒绝（NotAllowedError），
     // 表现就是「无法访问麦克风或摄像头权限」。
@@ -1099,6 +1104,7 @@ async function accept() {
   const targetCallId = callId.value
   accepting = true
   resetRelayRound(true)
+  resetQualityForCall()
   try {
     // 先申请媒体（仍在用户手势内），再拉 ICE 配置：顺序反过来会让
     // iOS Safari / 部分安卓浏览器因手势过期而拒绝授权。
@@ -1185,6 +1191,170 @@ async function replaceVideoTrack(next: MediaStreamTrack | null) {
   }
 }
 
+// ===== 视频画质（默认 360P / 可切 720P / 管理员 1080P / 自动按网络环境升降档）=====
+const auth = useAuthStore()
+/** 管理员与站长（/api/me 把站长归一为 role=admin + owner=true）可选 1080P */
+const isAdminUser = computed(() => auth.user?.role === 'admin' || auth.user?.owner === true)
+/** 本地保存的原始偏好（可能含管理员专属的 1080P）：实际可选值按角色归一，见 qualityChoice */
+const savedQuality = ref<string | null>(readStoredVideoQuality())
+const qualityChoice = computed<VideoQualityChoice>(() => normalizeVideoQuality(savedQuality.value, isAdminUser.value))
+/** 自动模式当前生效的档位：默认 360P 起步，按网络采样升降 */
+const autoTier = ref<VideoTier>(DEFAULT_AUTO_TIER)
+const activeTier = computed<VideoTier>(() => tierForChoice(qualityChoice.value, autoTier.value, isAdminUser.value))
+const qualityMenuOpen = ref(false)
+const qualityLabel = computed(() =>
+  qualityChoice.value === 'auto'
+    ? `${t('call.qualityAuto')} ${videoTierLabel(activeTier.value)}`
+    : videoTierLabel(activeTier.value),
+)
+const qualityOptions = computed(() =>
+  qualityOptionsFor(isAdminUser.value).map((value) => ({
+    value,
+    label: value === 'auto' ? t('call.qualityAuto') : videoTierLabel(value),
+  })),
+)
+// 点画质菜单以外的地方（含通话浮窗里的视频区域）收起菜单
+const qualityBox = ref<HTMLElement | null>(null)
+function onDocPointerDown(e: PointerEvent): void {
+  if (!qualityMenuOpen.value) return
+  const box = qualityBox.value
+  if (box && e.target instanceof Node && box.contains(e.target)) return
+  qualityMenuOpen.value = false
+}
+onMounted(() => document.addEventListener('pointerdown', onDocPointerDown, true))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDown, true))
+const autoQuality = new AutoQualityController()
+let qualityTimer: ReturnType<typeof setInterval> | null = null
+/** 自动画质的采样周期（毫秒）：太短会被瞬时抖动带偏，太长跟随网络变化又太慢 */
+const QUALITY_SAMPLE_INTERVAL = 4000
+
+/** 把当前档位的采集约束应用到本地摄像头轨（分辨率 / 帧率实时切换，无需重新协商 SDP）。 */
+async function applyCaptureQuality(): Promise<void> {
+  if (mediaType.value !== 'video' || screenSharing.value) return
+  const track = localStream.value?.getVideoTracks()[0]
+  if (!track) return
+  const spec = VIDEO_TIER_SPECS[activeTier.value]
+  // 采集分辨率已在目标档位（且不是更高档）就不再重复 applyConstraints，避免接通时画面闪一下
+  const settings = track.getSettings?.()
+  if (
+    settings &&
+    typeof settings.width === 'number' &&
+    typeof settings.height === 'number' &&
+    settings.width <= spec.width &&
+    settings.height <= spec.height &&
+    settings.height >= spec.height * 0.75
+  ) {
+    return
+  }
+  const constraints = videoConstraintsFor(activeTier.value)
+  try {
+    await track.applyConstraints(constraints)
+  } catch {
+    // 个别浏览器 / 摄像头不支持运行时改约束：重新采集一路摄像头轨并替换
+    try {
+      const cam = await navigator.mediaDevices.getUserMedia({ video: constraints })
+      const next = cam.getVideoTracks()[0]
+      if (!next) return
+      if (localStream.value) {
+        for (const old of localStream.value.getVideoTracks()) {
+          localStream.value.removeTrack(old)
+          old.stop()
+        }
+        localStream.value.addTrack(next)
+      }
+      if (localVideo.value) localVideo.value.srcObject = localStream.value
+      await replaceVideoTrack(next)
+    } catch {
+      /* 取不到新轨道时保留原轨：只是画质档位没生效，不打断通话 */
+    }
+  }
+}
+
+/** 把当前档位的发送码率上限写进视频 sender（P2P 与 SFU 通用；受限时优先保帧率）。 */
+async function applySenderQuality(): Promise<void> {
+  const conn = activePeerConnection()
+  const sender = conn?.getSenders().find((s) => s.track?.kind === 'video')
+  if (!sender || !('setParameters' in sender)) return
+  const spec = VIDEO_TIER_SPECS[activeTier.value]
+  try {
+    const params = sender.getParameters()
+    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}]
+    params.encodings[0]!.maxBitrate = spec.maxBitrate
+    params.degradationPreference = 'maintain-framerate'
+    await sender.setParameters(params)
+  } catch {
+    /* 个别移动端浏览器不支持 setParameters：沿用默认码率 */
+  }
+}
+
+/** 应用当前生效档位：改采集分辨率 / 帧率 + 改发送码率上限。 */
+async function applyActiveQuality(): Promise<void> {
+  await applyCaptureQuality()
+  await applySenderQuality()
+}
+
+function stopQualityMonitor(): void {
+  if (qualityTimer) { clearInterval(qualityTimer); qualityTimer = null }
+}
+
+/** 自动模式周期采样网络状态并升降档；用户手动选定的固定档位不参与自动调整。 */
+async function runQualityTick(): Promise<void> {
+  if (state.value !== 'active' || mediaType.value !== 'video' || qualityChoice.value !== 'auto') return
+  const conn = activePeerConnection()
+  if (!conn) return
+  const sample = await sampleQuality(conn)
+  if (state.value !== 'active' || mediaType.value !== 'video' || qualityChoice.value !== 'auto') return
+  const result = autoQuality.update(activeTier.value, sample, Date.now(), isAdminUser.value)
+  if (result.tier === activeTier.value) return
+  autoTier.value = result.tier
+  await applyActiveQuality()
+  emit(
+    'error',
+    t(result.direction === 'up' ? 'call.qualityUp' : 'call.qualityDown', { quality: videoTierLabel(result.tier) }),
+  )
+}
+
+function startQualityMonitor(): void {
+  stopQualityMonitor()
+  if (mediaType.value !== 'video') return
+  // 接通 / 切换媒体后先把当前档位的码率与采集约束落到新的连接上
+  void applyActiveQuality()
+  qualityTimer = setInterval(() => { void runQualityTick() }, QUALITY_SAMPLE_INTERVAL)
+}
+
+/** 新的一通电话 / 切换媒体类型 / 挂断：停掉采样，自动档位回到默认 360P 并清空迟滞状态。 */
+function resetQualityForCall(): void {
+  stopQualityMonitor()
+  autoQuality.reset()
+  autoTier.value = DEFAULT_AUTO_TIER
+  qualityMenuOpen.value = false
+}
+
+/** 用户在下拉菜单里选择画质（1080P 仅管理员 / 站长可选，普通用户请求会被拒绝并提示）。 */
+async function chooseQuality(next: VideoQualityChoice): Promise<void> {
+  qualityMenuOpen.value = false
+  const normalized = normalizeVideoQuality(next, isAdminUser.value)
+  if (normalized !== next) {
+    emit('error', t('call.qualityAdminOnly'))
+    return
+  }
+  const changed = qualityChoice.value !== normalized
+  savedQuality.value = normalized
+  writeStoredVideoQuality(normalized)
+  autoQuality.reset()
+  autoTier.value = DEFAULT_AUTO_TIER
+  if (state.value === 'active' || state.value === 'connecting') {
+    await applyActiveQuality()
+    if (mediaType.value === 'video' && !qualityTimer) startQualityMonitor()
+  }
+  if (changed) {
+    const quality = normalized === 'auto'
+      ? `${t('call.qualityAuto')} ${videoTierLabel(activeTier.value)}`
+      : videoTierLabel(activeTier.value)
+    emit('error', t('call.qualityChanged', { quality }))
+  }
+}
+
 async function startScreenShare(): Promise<boolean> {
   try {
     if (!navigator.mediaDevices?.getDisplayMedia) throw new DOMException('unsupported', 'NotSupportedError')
@@ -1221,7 +1391,7 @@ async function stopScreenShare(restoreCamera = true) {
   }
   // 切回摄像头：重新取一路摄像头视频
   try {
-    const cam = await navigator.mediaDevices.getUserMedia({ video: true })
+    const cam = await navigator.mediaDevices.getUserMedia({ video: videoConstraintsFor(activeTier.value) })
     const camTrack = cam.getVideoTracks()[0]
     if (camTrack && localStream.value) {
       for (const old of localStream.value.getVideoTracks()) {
@@ -1471,6 +1641,38 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
         >
           {{ t('call.quotaRemaining') }} {{ quotaCountdown }}
         </span>
+        <!-- 视频画质：自动（默认 360P 按网络自适应）/ 360P / 720P / 1080P（仅管理员）-->
+        <div v-if="mediaType === 'video'" ref="qualityBox" class="call-float__quality">
+          <button
+            type="button"
+            class="call-float__quality-btn"
+            :title="t('call.qualityTitle')"
+            aria-haspopup="listbox"
+            :aria-expanded="qualityMenuOpen"
+            @click="qualityMenuOpen = !qualityMenuOpen"
+          >
+            {{ qualityLabel }}
+          </button>
+          <div
+            v-if="qualityMenuOpen"
+            class="call-float__quality-menu"
+            role="listbox"
+            :aria-label="t('call.qualityTitle')"
+          >
+            <button
+              v-for="opt in qualityOptions"
+              :key="opt.value"
+              type="button"
+              role="option"
+              class="call-float__quality-item"
+              :class="{ 'is-active': qualityChoice === opt.value }"
+              :aria-selected="qualityChoice === opt.value"
+              @click="chooseQuality(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
         <UiButton variant="text" shape="circle" size="small" :aria-label="micOn ? t('call.micOff') : t('call.micOn')" @click="toggleMic">
           <template #icon><MicrophoneIcon v-if="micOn" size="18px" /><SoundMuteIcon v-else size="18px" /></template>
         </UiButton>
@@ -1667,6 +1869,56 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
   color: var(--td-brand-color);
   background: var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
   white-space: nowrap;
+}
+/* 视频画质切换：小胶囊按钮 + 向上展开的档位列表 */
+.call-float__quality { position: relative; flex-shrink: 0; }
+.call-float__quality-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--mc-radius-pill);
+  border: 1px solid var(--mc-hairline);
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.call-float__quality-btn:hover {
+  color: var(--td-text-color-primary);
+  background: var(--td-bg-color-container-hover);
+}
+.call-float__quality-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 104px;
+  padding: 4px;
+  border-radius: var(--mc-radius-md);
+  border: 1px solid var(--mc-hairline);
+  background: var(--td-bg-color-container);
+  box-shadow: var(--mc-shadow-2);
+}
+.call-float__quality-item {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--mc-radius-sm);
+  background: transparent;
+  color: var(--td-text-color-primary);
+  font-size: var(--mc-fs-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.call-float__quality-item:hover { background: var(--td-bg-color-container-hover); }
+.call-float__quality-item.is-active {
+  color: var(--td-brand-color);
+  background: var(--td-brand-color-1, rgba(0, 82, 217, 0.1));
 }
 .call-float__countdown {
   font-size: var(--mc-fs-sm);
