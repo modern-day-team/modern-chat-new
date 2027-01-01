@@ -26,6 +26,18 @@ const APP_BG_COLOR_KEY = 'mc_app_bg_color'
 const APP_BG_PATTERN_KEY = 'mc_app_bg_pattern'
 const APP_BG_IMAGE_KEY = 'mc_app_bg_image'
 export const VIDEO_AUTOLOAD_KEY = 'mc_video_autoload'
+/** 语音 / 视频通话窗口偏好：overlay=页面上（浮层），window=独立窗口（新浏览器窗口） */
+export const CALL_WINDOW_KEY = 'mc_call_window_mode'
+export type CallWindowMode = 'overlay' | 'window'
+
+function detectCallWindowMode(): CallWindowMode {
+  try {
+    const v = localStorage.getItem(CALL_WINDOW_KEY)
+    return v === 'window' ? 'window' : 'overlay'
+  } catch {
+    return 'overlay'
+  }
+}
 
 export const DEFAULT_SCENE_COLOR = '#123a5c'
 
@@ -127,6 +139,16 @@ export const usePrefsStore = defineStore('prefs', () => {
   const appBgPattern = ref<AppBgPattern>(detectAppBgPattern())
   const appBgImage = ref<string>(detectAppBgImage())
   const videoAutoLoad = ref<VideoAutoLoadPreference>(readVideoAutoLoad())
+  const callWindowMode = ref<CallWindowMode>(detectCallWindowMode())
+
+  function setCallWindowMode(mode: CallWindowMode) {
+    callWindowMode.value = mode === 'window' ? 'window' : 'overlay'
+    try {
+      localStorage.setItem(CALL_WINDOW_KEY, callWindowMode.value)
+    } catch {
+      /* localStorage 不可用时仅保留本次会话 */
+    }
+  }
 
   function persistVideoAutoLoad(): boolean {
     const previous = readVideoAutoLoad()
@@ -377,6 +399,8 @@ export const usePrefsStore = defineStore('prefs', () => {
     videoAutoLoad,
     setVideoAutoLoad,
     resetVideoAutoLoad,
+    callWindowMode,
+    setCallWindowMode,
     init,
     setLang,
     toggleLang,

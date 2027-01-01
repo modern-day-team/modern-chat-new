@@ -52,6 +52,10 @@ export function shouldHandleFrame(frame: ServerFrame, ctx: FrameFilterContext): 
     case 'call.sfu':
       // SFU 房间令牌：只要属于当前通话即可（主叫/被叫都会各收一枚）
       return true
+    case 'call.switched':
+    case 'call.peer-state':
+      // 通话中切换媒体类型 / 对端摄像头状态：只要是当前通话即可（通话中处理）
+      return true
     case 'call.offer':
       // offer 只发给被叫，且必须在 connecting（已接听）
       return !ctx.isCaller && ctx.state === 'connecting' && ctx.hasPeerConnection
@@ -88,6 +92,9 @@ export function safeParseJson<T>(raw: string | undefined): T | null {
 export function endedPresentation(reason: string | undefined): { panel: boolean; toast: string | null } {
   if (reason === 'accepted-elsewhere') return { panel: false, toast: 'call.accepted-elsewhere' }
   if (reason === 'hangup' || reason === 'disconnect') return { panel: true, toast: null }
+  // 管理员批量断开：提示文案由服务端紧跟着下发的 notice 帧承载（含管理员留言），
+  // 这里用通用 key 兜底，避免显示原始 `call.admin`。
+  if (reason === 'admin') return { panel: false, toast: null }
   return { panel: true, toast: reason ? `call.${reason}` : null }
 }
 

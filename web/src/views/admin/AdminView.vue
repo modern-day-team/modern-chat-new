@@ -8,7 +8,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiSwitch from '@/components/ui/UiSwitch.vue'
 import UiTag from '@/components/ui/UiTag.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import UiTable from '@/components/ui/UiTable.vue'
@@ -52,9 +52,11 @@ import {
   type VersionInfo,
 } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useSiteStore } from '@/stores/site'
 
 const router = useRouter()
 const auth = useAuthStore()
+const site = useSiteStore()
 const { t, te } = useAppI18n()
 
 type AdminTab = 'users' | 'groups' | 'plugins' | 'serverPlugins' | 'audits' | 'invites' | 'settings' | 'updates'
@@ -738,6 +740,73 @@ const detailEditing = ref(false)
 const detailSaving = ref(false)
 const detailForm = reactive({ nickname: '', email: '' })
 
+// ---- 通话服务器连接统计 / 批量断开 ----
+const callStats = ref<{ voice: number; video: number } | null>(null)
+let callStatsTimer: ReturnType<typeof setInterval> | null = null
+
+async function fetchCallStats() {
+  try {
+    callStats.value = await adminApi.callStats()
+  } catch {
+    callStats.value = null
+  }
+}
+
+/** 断开类操作的弹窗状态：kind=allConn|allCall|audio|video，需输入留言后确认。 */
+const dropDialog = reactive<{
+  visible: boolean
+  kind: 'allConn' | 'allCall' | 'audio' | 'video'
+  reason: string
+  busy: boolean
+}>({ visible: false, kind: 'allConn', reason: '', busy: false })
+
+function openDrop(kind: 'allConn' | 'allCall' | 'audio' | 'video') {
+  dropDialog.kind = kind
+  dropDialog.reason = ''
+  dropDialog.visible = true
+}
+
+function dropTitle(kind: string): string {
+  if (kind === 'allConn') return t('admin.dropAllConn')
+  if (kind === 'audio') return t('admin.dropAudio')
+  if (kind === 'video') return t('admin.dropVideo')
+  return t('admin.dropAllCall')
+}
+
+async function confirmDrop() {
+  if (dropDialog.busy) return
+  dropDialog.busy = true
+  const message = dropDialog.reason.trim()
+  try {
+    if (dropDialog.kind === 'allConn') {
+      const r = await adminApi.disconnectAll(message)
+      void MessagePlugin.success(t('admin.dropDoneConn', { n: r.conns }))
+    } else {
+      const scope = dropDialog.kind === 'allCall' ? 'all' : dropDialog.kind
+      const r = await adminApi.dropCalls(scope, message)
+      void MessagePlugin.success(t('admin.dropDoneCall', { v: r.voice, d: r.video }))
+    }
+    dropDialog.visible = false
+    void fetchCallStats()
+  } catch (e) {
+    void MessagePlugin.error(te(e))
+  } finally {
+    dropDialog.busy = false
+  }
+}
+
+// 通话连接数定时刷新（后台开着页面时每 10 秒更新一次）
+function startCallStatsPolling() {
+  if (callStatsTimer) return
+  callStatsTimer = setInterval(() => { void fetchCallStats() }, 10_000)
+}
+
+function stopCallStatsPolling() {
+  if (callStatsTimer) { clearInterval(callStatsTimer); callStatsTimer = null }
+}
+
+onUnmounted(() => { stopCallStatsPolling() })
+
 // ---- 用户语音/视频通话时长 ----
 const callQuotaVisible = ref(false)
 const callQuotaLoading = ref(false)
@@ -812,6 +881,8 @@ onMounted(() => {
   buildColumns()
   void fetchUsers()
   void fetchStats()
+  void fetchCallStats()
+  startCallStatsPolling()
   systemApi
     .version()
     .then((v) => {
@@ -1149,6 +1220,16 @@ function isBanned(row: AdminUserRow): boolean {
       </div>
     </section>
 
+    <!-- 通话服务器连接统计：仅在已经配置语音/视频通话服务器时显示 -->
+    <section v-if="site.config.call.configured !== false && site.config.call.enabled" class="mc-admin__callstats">
+      <span class="mc-admin__callstat">
+        {{ t('admin.callServerVoice', { n: callStats?.voice ?? 0 }) }}
+      </span>
+      <span class="mc-admin__callstat">
+        {{ t('admin.callServerVideo', { n: callStats?.video ?? 0 }) }}
+      </span>
+    </section>
+
     <!-- 全站公告 -->
     <section class="mc-admin__announce">
       <div class="mc-admin__announce-icon" aria-hidden="true"><NotificationIcon /></div>
@@ -1238,6 +1319,12 @@ function isBanned(row: AdminUserRow): boolean {
             <template #icon><RefreshIcon /></template>
             {{ t('admin.resetFilter') }}
           </UiButton>
+          <div class="mc-admin__drops">
+            <UiButton size="small" variant="outline" @click="openDrop('allConn')">{{ t('admin.dropAllConn') }}</UiButton>
+            <UiButton size="small" variant="outline" @click="openDrop('allCall')">{{ t('admin.dropAllCall') }}</UiButton>
+            <UiButton size="small" variant="outline" @click="openDrop('audio')">{{ t('admin.dropAudio') }}</UiButton>
+            <UiButton size="small" variant="outline" @click="openDrop('video')">{{ t('admin.dropVideo') }}</UiButton>
+          </div>
         </div>
 
         <UiTable
@@ -1818,6 +1905,26 @@ function isBanned(row: AdminUserRow): boolean {
       </div>
     </UiDialog>
 
+    <!-- 批量断开（连接 / 通话）：先填断开原因，确认后执行 -->
+    <UiDialog
+      :visible="dropDialog.visible"
+      :header="dropTitle(dropDialog.kind)"
+      @update:visible="(v: boolean) => { if (!v) dropDialog.visible = false }"
+    >
+      <div class="mc-admin__drop">
+        <p class="mc-admin__drop-hint">{{ t('admin.dropReasonLabel') }}</p>
+        <UiInput v-model="dropDialog.reason" :placeholder="t('admin.dropReasonPlaceholder')" clearable />
+        <div class="mc-admin__drop-actions">
+          <UiButton variant="outline" size="small" @click="dropDialog.visible = false">
+            {{ t('admin.cancel') }}
+          </UiButton>
+          <UiButton theme="danger" size="small" :loading="dropDialog.busy" @click="confirmDrop">
+            {{ t('admin.dropConfirm') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
     <!-- 用户详情 -->
     <UiDialog
       v-model:visible="detailVisible"
@@ -2280,6 +2387,47 @@ function isBanned(row: AdminUserRow): boolean {
   border: 1px solid var(--mc-hairline);
   border-radius: var(--mc-radius-md);
   background: var(--td-bg-color-page);
+}
+
+/* 通话服务器连接统计（仅在配置了通话服务器时显示） */
+.mc-admin__callstats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--mc-hairline);
+  border-radius: var(--mc-radius-md);
+  background: var(--td-bg-color-page);
+  font-size: 13px;
+  color: var(--td-text-color-secondary);
+}
+
+/* 批量断开按钮组 */
+.mc-admin__drops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.mc-admin__drop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 280px;
+}
+
+.mc-admin__drop-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--td-text-color-secondary);
+}
+
+.mc-admin__drop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .mc-admin__search {

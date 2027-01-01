@@ -96,6 +96,7 @@ const settingsSections = [
   'cache',
   'extensions',
   'call-quota',
+  'call-window',
   'about',
   'danger',
 ] as const
@@ -189,6 +190,7 @@ const navGroups = computed<Array<{ title: string; items: SettingsNavItem[] }>>((
       { id: 'cache', label: t('settings.navCache') },
       { id: 'extensions', label: t('settings.navPlugins') },
       { id: 'call-quota', label: t('settings.navCallQuota') },
+      { id: 'call-window', label: t('settings.navCallWindow') },
     ],
   },
   {
@@ -739,6 +741,15 @@ function cancelVideoAutoLoadSize() {
 
 function onLangChange(v: string) {
   void prefs.setLang(v === 'zh-CN' ? 'zh-CN' : 'en-US')
+}
+
+// ===== 通话窗口偏好：页面上（浮层）还是独立窗口 =====
+const callWindowOptions = computed(() => [
+  { label: t('settings.callWindowOverlay'), value: 'overlay' },
+  { label: t('settings.callWindowStandalone'), value: 'window' },
+])
+function onCallWindowChange(v: string) {
+  prefs.setCallWindowMode(v === 'window' ? 'window' : 'overlay')
 }
 
 const backgroundPicker = ref<InstanceType<typeof AppBackgroundPicker> | null>(null)
@@ -1559,6 +1570,22 @@ function goBack() {
           @click="openAdmin"
         >
           <ChevronRightIcon class="settings-link-chevron" />
+        </SettingsRow>
+      </section>
+
+      <!-- 通话窗口：页面上（浮层，可拖动 / 调大小）还是独立窗口 -->
+      <section id="call-window" class="settings-card settings-section">
+        <h2 class="settings-card__title">
+          <CallIcon class="settings-card__icon" />
+          {{ t('settings.callWindowTitle') }}
+        </h2>
+        <SettingsRow :title="t('settings.callWindowMode')" :description="t('settings.callWindowHint')" last>
+          <SettingsSegmented
+            :model-value="prefs.callWindowMode"
+            :options="callWindowOptions"
+            :aria-label="t('settings.callWindowMode')"
+            @update:model-value="onCallWindowChange"
+          />
         </SettingsRow>
       </section>
 

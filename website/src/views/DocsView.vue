@@ -158,6 +158,13 @@ const DOCS: DocItem[] = [
     descEn: 'Env vars, deploy, backup & upgrade, troubleshooting',
   },
   {
+    file: 'call-servers.md',
+    zh: '语音 / 视频通话服务器配置',
+    en: 'Voice / video call servers',
+    descZh: 'TURN 与 SFU 服务器部署、需要放行的端口与排障',
+    descEn: 'Deploying TURN and SFU servers, ports to open and troubleshooting',
+  },
+  {
     file: 'prerelease.md',
     zh: '预发行版',
     en: 'Pre-releases',
@@ -313,6 +320,7 @@ const LINK_MAP: Record<string, string> = {
   'docs/backend/RESTful规范.md': 'restful.md',
   'docs/frontend/前端技术方案.md': 'frontend-guide.md',
   'docs/ops/运维手册.md': 'ops-guide.md',
+  'docs/ops/语音视频通话服务器配置.md': 'call-servers.md',
   'docs/ops/预发行版.md': 'prerelease.md',
   'docs/backend/安全与迁移指南.md': 'security-migration-guide.md',
   'docs/backend/storage-providers.md': 'storage-providers.md',

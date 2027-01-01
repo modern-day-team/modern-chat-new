@@ -8,12 +8,15 @@
 import { uuid } from '@/core/network/uuid'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
-  CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon,
+  CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon, DesktopIcon,
 } from '@/components/ui/icons'
 import UiButton from '@/components/ui/UiButton.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { useFloatingWindow, type FloatingRect, type FloatingMinSize } from '@/composables/useFloatingWindow'
+import { useCallWindowTarget } from '@/composables/useCallWindowTarget'
+import { usePrefsStore } from '@/stores/prefs'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, endedPresentation, formatDuration, normalizeMediaType,
@@ -30,6 +33,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ error: [message: string] }>()
 const { t } = useAppI18n()
+const prefs = usePrefsStore()
 
 const state = ref<CallState>('idle')
 const callId = ref('')
@@ -60,6 +64,38 @@ let sfuStarted = false
 let sfuAbort: AbortController | null = null
 // 当前连接路线（内网直连 / P2P / 服务器中转）：由 pc.getStats() 的 selected candidate pair 推导
 const route = ref<CallRoute | null>(null)
+
+// ===== 浮窗几何：可拖动 + 四角可调大小（最小：语音 340x150，视频 350x280）=====
+const CALL_RECT_KEY = 'mc_call_rect'
+function readCallRect(): FloatingRect | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CALL_RECT_KEY) ?? 'null') as Partial<FloatingRect> | null
+    if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number' || typeof raw.w !== 'number' || typeof raw.h !== 'number') return null
+    return { x: raw.x, y: raw.y, w: raw.w, h: raw.h }
+  } catch {
+    return null
+  }
+}
+const floatingMin = computed<FloatingMinSize>(() =>
+  mediaType.value === 'video' ? { w: 350, h: 280 } : { w: 340, h: 150 },
+)
+const floating = useFloatingWindow(floatingMin, ref(readCallRect()), (r) => {
+  try { localStorage.setItem(CALL_RECT_KEY, JSON.stringify(r)) } catch { /* ignore */ }
+})
+// 每次通话开始（进入 connecting/active 且是该次通话）时按当前媒体类型重新初始化几何
+let floatingInitFor = ''
+watch([state, mediaType], ([st, mt]) => {
+  if (st !== 'connecting' && st !== 'active') return
+  const key = `${callId.value}|${mt}`
+  if (floatingInitFor === key) return
+  floatingInitFor = key
+  floating.init()
+})
+
+// ===== 通话窗口：页面上（body）或独立窗口（Document PiP，按用户偏好）=====
+const callActive = computed(() => state.value === 'connecting' || state.value === 'active')
+const callWindow = useCallWindowTarget(computed(() => prefs.callWindowMode), { width: 380, height: 480 }, callActive)
+
 let routeTimer: ReturnType<typeof setInterval> | null = null
 const quotaRemaining = ref<number | null>(null)
 const quotaWarned30 = ref(false)
@@ -280,6 +316,10 @@ function enterActive() {
   // SFU 走服务器转发，路线固定显示「服务器中转」；P2P 才需要从 stats 取候选对。
   if (isSfuMode()) route.value = 'relay'
   else startRoutePolling()
+  // 初始化本地视频状态并通知对端（自动切换媒体类型依据）；随后评估一次自动切换。
+  localVideoActive.value = screenSharing.value || (mediaType.value === 'video' && camOn.value)
+  notifyVideoState()
+  evaluateAutoSwitch()
 }
 
 /** 是否走 SFU：仅视频通话且站长配置了 SFU 地址时启用。 */
@@ -302,11 +342,12 @@ function failSfu() {
 
 /** 尝试启动 SFU：需要令牌已到、当前仍在 connecting 且尚未发起。 */
 function maybeStartSfu() {
-  if (sfuStarted || state.value !== 'connecting' || !isSfuMode()) return
+  // connecting：初次接通；active：通话中切到视频后服务端重发令牌（applySwitch 已重建 SFU 状态）。
+  if (sfuStarted || (state.value !== 'connecting' && state.value !== 'active') || !isSfuMode()) return
   if (!sfuToken.value) return
   sfuStarted = true
   void startSfu().then((ok) => {
-    if (!ok && state.value === 'connecting') failSfu()
+    if (!ok && (state.value === 'connecting' || state.value === 'active')) failSfu()
   })
 }
 
@@ -525,6 +566,14 @@ async function flushPendingIce() {
 function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   if (quotaReportTimer) { clearInterval(quotaReportTimer); quotaReportTimer = null }
+  if (screenTrackTimer) { clearInterval(screenTrackTimer); screenTrackTimer = null }
+  if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
+  peerVideo.value = null
+  localVideoActive.value = false
+  switching = false
+  screenSharing.value = false
+  screenStream?.getTracks().forEach((tr) => tr.stop())
+  screenStream = null
   reportCallUsageTick()
   if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
   if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
@@ -569,6 +618,141 @@ function finish(reason: string, silent = false) {
   setTimeout(() => { if (state.value === 'ended') state.value = 'idle' }, 1800)
   // silent：调用方已经弹过更具体的提示（如按原因细分的媒体权限错误），不再叠加通用提示
   if (!silent && reason && reason !== 'hangup') emit('error', t(`call.${reason}` as 'call.rejected'))
+}
+
+// ===== 通话中媒体类型切换（语音 <-> 视频）及其自动切换 =====
+// 本地发起切换：发 call.switch，服务端广播 call.switched 后双方各自重建连接。
+let switching = false
+function switchTo(target: MediaType) {
+  if (state.value !== 'active' || switching) return
+  if (target === mediaType.value) return
+  switching = true
+  post({ type: 'call.switch', callId: callId.value, mediaType: target })
+  // 超时兜底：3 秒后若仍没切成功（没收到 switched），解除锁
+  setTimeout(() => { switching = false }, 3000)
+}
+
+/** 关闭当前媒体通道（P2P pc 与 SFU 会话），保留通话状态与计时，用于切换前重建。 */
+function teardownMediaChannel() {
+  if (routeTimer) { clearInterval(routeTimer); routeTimer = null }
+  route.value = null
+  if (sfuAbort) { sfuAbort.abort(); sfuAbort = null }
+  sfuSession?.close()
+  sfuSession = null
+  sfuToken.value = ''
+  sfuStarted = false
+  if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
+  pc?.close()
+  pc = null
+  pendingIce.length = 0
+  if (remoteVideo.value) remoteVideo.value.srcObject = null
+  if (remoteAudio.value) remoteAudio.value.srcObject = null
+}
+
+/** 按目标媒体类型重建本地媒体与连接（在 call.switched 后由双方执行）。 */
+async function applySwitch(target: MediaType) {
+  if (state.value !== 'active' && state.value !== 'connecting') return
+  teardownMediaChannel()
+  mediaType.value = target
+  // 切到视频：打开摄像头（若当前没有视频轨）；切到语音：停掉视频轨
+  try {
+    if (target === 'video') {
+      if (!localStream.value?.getVideoTracks().length) {
+        const cam = await navigator.mediaDevices.getUserMedia({ video: true })
+        const vt = cam.getVideoTracks()[0]
+        if (vt && localStream.value) localStream.value.addTrack(vt)
+      }
+      camOn.value = true
+    } else {
+      screenSharing.value = false
+      screenStream?.getTracks().forEach((tr) => tr.stop())
+      screenStream = null
+      for (const vt of localStream.value?.getVideoTracks() ?? []) {
+        vt.stop()
+        localStream.value?.removeTrack(vt)
+      }
+      camOn.value = false
+    }
+  } catch {
+    /* 取摄像头失败时保留原状：下面连接会失败，走统一错误提示 */
+  }
+  if (localVideo.value) localVideo.value.srcObject = mediaType.value === 'video' ? localStream.value : null
+  // 语音切换需要最新的 ICE 配置（TURN 凭据），重新拉一次
+  if (target === 'audio') {
+    iceServers.value = []
+    await loadIceConfig()
+  }
+  // 本地视频状态随媒体类型变化：同步并通知对端（自动切换判断依据）
+  localVideoActive.value = screenSharing.value || (mediaType.value === 'video' && camOn.value)
+  notifyVideoState()
+  // 走 SFU 的视频通话：等待服务端下发新的 call.sfu 令牌（call.switched 后紧跟）
+  if (isSfuMode()) return
+  // P2P（或语音）：主叫重新发起 offer，被叫等 offer 后应答（与初次接通一致）
+  if (isCaller.value) {
+    if (!createPC()) { failSwitch(); return }
+    try {
+      const offer = await pc!.createOffer()
+      await pc!.setLocalDescription(offer)
+      if (!post({ type: 'call.offer', callId: callId.value, sdp: JSON.stringify(offer) })) failSwitch()
+    } catch {
+      failSwitch()
+    }
+  }
+  // 被叫：准备收 offer（createPC 在收到 offer 时按需创建）
+  armConnectingTimer()
+}
+
+function failSwitch() {
+  emit('error', t('call.switchFailed'))
+}
+
+// 自动切换：双方摄像头/屏幕共享都关闭超过 1 分钟 → 自动语音；一方开启 → 自动视频
+// peerVideo 用 null 表示「尚未收到对端状态」：语音通话刚接通时不能凭默认值误判对端在出视频。
+const peerVideo = ref<boolean | null>(null)
+const localVideoActive = ref(false) // 本地摄像头/屏幕共享是否开启
+let autoSwitchTimer: ReturnType<typeof setInterval> | null = null
+let autoSwitchCountdown = 0
+
+function notifyVideoState() {
+  if (state.value !== 'active') return
+  post({ type: 'call.video-state', callId: callId.value, video: localVideoActive.value })
+}
+
+function clearAutoSwitchTimer() {
+  if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
+}
+
+function evaluateAutoSwitch() {
+  if (state.value !== 'active') return
+  // 语音中：任一方明确开启摄像头/屏幕共享 → 自动转视频（对端未知时不触发）
+  if (mediaType.value === 'audio') {
+    if (localVideoActive.value || peerVideo.value === true) {
+      if (autoSwitchTimer) return
+      emit('error', t('call.autoSwitchToVideo'))
+      switchTo('video')
+    }
+    return
+  }
+  // 视频中：双方都明确关闭摄像头/屏幕共享 → 60 秒后自动转语音（对端未知时不开始倒计时）
+  if (localVideoActive.value === false && peerVideo.value === false) {
+    if (autoSwitchTimer) return
+    autoSwitchCountdown = 60
+    emit('error', t('call.autoSwitchToVoiceSoon'))
+    autoSwitchTimer = setInterval(() => {
+      if (state.value !== 'active' || mediaType.value !== 'video' || localVideoActive.value || peerVideo.value !== false) {
+        clearAutoSwitchTimer()
+        return
+      }
+      autoSwitchCountdown -= 1
+      if (autoSwitchCountdown <= 0) {
+        clearAutoSwitchTimer()
+        emit('error', t('call.autoSwitchToVoice'))
+        switchTo('audio')
+      }
+    }, 1000)
+  } else {
+    clearAutoSwitchTimer()
+  }
 }
 
 /** 主叫发起通话（由会话侧「视频通话」按钮调用）。 */
@@ -653,6 +837,96 @@ function toggleMic() {
 function toggleCam() {
   camOn.value = !camOn.value
   localStream.value?.getVideoTracks().forEach((track) => { track.enabled = camOn.value })
+  syncLocalVideoActive()
+}
+
+/** 根据本地摄像头开关与屏幕共享状态同步「本地是否在出视频」，通知对端并评估自动切换。 */
+function syncLocalVideoActive() {
+  localVideoActive.value = screenSharing.value || (mediaType.value === 'video' && camOn.value)
+  notifyVideoState()
+  evaluateAutoSwitch()
+}
+
+// ===== 屏幕共享：用 getDisplayMedia 取屏幕流，替换视频轨（P2P 与 SFU 均可）=====
+const screenSharing = ref(false)
+let screenStream: MediaStream | null = null
+let screenTrackTimer: ReturnType<typeof setInterval> | null = null
+
+/** 当前活跃的 RTCPeerConnection（P2P 优先，其次 SFU 底层连接）。 */
+function activePeerConnection(): RTCPeerConnection | null {
+  return pc ?? sfuSession?.rtc ?? null
+}
+
+/** 把本地视频轨替换成新轨（replaceTrack：不需要重新协商 SDP）。 */
+async function replaceVideoTrack(next: MediaStreamTrack | null) {
+  const conn = activePeerConnection()
+  if (!conn) return
+  const sender = conn.getSenders().find((s) => s.track?.kind === 'video' || (s.track === null && next !== null))
+  if (sender && 'replaceTrack' in sender) {
+    try { await sender.replaceTrack(next) } catch { /* 失败忽略：继续用旧轨 */ }
+    return
+  }
+  // 没有现成的 video sender（语音转视频时）：加轨
+  if (next && localStream.value) {
+    try { conn.addTrack(next, localStream.value) } catch { /* ignore */ }
+  }
+}
+
+async function startScreenShare(): Promise<boolean> {
+  try {
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new DOMException('unsupported', 'NotSupportedError')
+    const ds = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+    const track = ds.getVideoTracks()[0]
+    if (!track) return false
+    screenStream = ds
+    screenSharing.value = true
+    syncLocalVideoActive()
+    // 本地预览切成屏幕流
+    if (localVideo.value) localVideo.value.srcObject = ds
+    // 把屏幕轨替换到对端连接
+    await replaceVideoTrack(track)
+    // 用户通过浏览器 UI 停止共享时（track ended）自动切回摄像头
+    track.addEventListener('ended', () => { void stopScreenShare(true) })
+    // 音轨保持原有麦克风：把麦克风轨放进 localStream，本地预览 srcObject 换回后仍能听到对方
+    return true
+  } catch {
+    emit('error', t('call.screenShareFailed'))
+    return false
+  }
+}
+
+async function stopScreenShare(restoreCamera = true) {
+  if (!screenSharing.value) return
+  screenSharing.value = false
+  syncLocalVideoActive()
+  if (screenTrackTimer) { clearInterval(screenTrackTimer); screenTrackTimer = null }
+  screenStream?.getTracks().forEach((tr) => tr.stop())
+  screenStream = null
+  if (!restoreCamera) {
+    await replaceVideoTrack(null)
+    return
+  }
+  // 切回摄像头：重新取一路摄像头视频
+  try {
+    const cam = await navigator.mediaDevices.getUserMedia({ video: true })
+    const camTrack = cam.getVideoTracks()[0]
+    if (camTrack && localStream.value) {
+      for (const old of localStream.value.getVideoTracks()) {
+        localStream.value.removeTrack(old)
+        old.stop()
+      }
+      localStream.value.addTrack(camTrack)
+    }
+    if (localVideo.value) localVideo.value.srcObject = localStream.value
+    await replaceVideoTrack(camTrack ?? null)
+  } catch {
+    await replaceVideoTrack(null)
+  }
+}
+
+function toggleScreenShare() {
+  if (screenSharing.value) void stopScreenShare(true)
+  else void startScreenShare()
 }
 
 /** 接收服务端下发的 call.* 帧（由 ChatLayout 的 ws.onFrame 旁路驱动）。 */
@@ -692,6 +966,31 @@ async function handleFrame(frame: ServerFrame) {
       if (typeof frame.token !== 'string' || !frame.token) break
       sfuToken.value = frame.token
       maybeStartSfu()
+      break
+    }
+    case 'call.switched': {
+      // 服务端广播：通话已切换媒体类型（语音 <-> 视频），双方各自重建连接。
+      switching = false
+      if (frame.mediaType === mediaType.value) break
+      // 切换后对端状态需重新上报（避免用旧媒体类型的筹码误判自动切换）
+      peerVideo.value = null
+      clearAutoSwitchTimer()
+      void applySwitch(normalizeMediaType(frame.mediaType)).then(() => {
+        if (state.value === 'active') {
+          // 切换完成后提示「切换完毕！线路：{具体线路}」
+          setTimeout(() => {
+            const key = routeLabelKey(route.value)
+            const line = key ? t(key as 'call.routeLan') : t('call.routeTitle')
+            emit('error', t('call.switchDone', { line }))
+          }, 1200)
+        }
+      })
+      break
+    }
+    case 'call.peer-state': {
+      // 对端上报的摄像头/屏幕共享状态变化（自动切换媒体类型用）
+      peerVideo.value = frame.video === true
+      evaluateAutoSwitch()
       break
     }
     case 'call.accepted': {
@@ -765,7 +1064,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport :to="callWindow.target.value">
     <!-- 来电弹窗 -->
     <div v-if="state === 'incoming'" class="call-overlay" role="dialog" aria-modal="true" :aria-label="t('call.incoming')">
       <div class="call-card mc-elev-3">
@@ -786,8 +1085,22 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       </div>
     </div>
 
-    <!-- 通话中悬浮窗 -->
-    <div v-else-if="state === 'connecting' || state === 'active'" class="call-float mc-elev-3">
+    <!-- 通话中悬浮窗：可拖动（顶部拖动条），四角可调大小 -->
+    <div
+      v-else-if="state === 'connecting' || state === 'active'"
+      class="call-float mc-elev-3"
+      :class="{ 'call-float--video': mediaType === 'video' }"
+      :style="floating.style()"
+    >
+      <!-- 拖动条：按住拖动整个浮窗 -->
+      <div class="call-float__drag" :title="t('call.dragWindow')" @pointerdown="floating.startDrag">
+        <span class="call-float__drag-grip" aria-hidden="true" />
+      </div>
+      <!-- 四角调整大小手柄 -->
+      <span class="call-float__resize call-float__resize--nw" @pointerdown="floating.startResize('nw', $event)" />
+      <span class="call-float__resize call-float__resize--ne" @pointerdown="floating.startResize('ne', $event)" />
+      <span class="call-float__resize call-float__resize--sw" @pointerdown="floating.startResize('sw', $event)" />
+      <span class="call-float__resize call-float__resize--se" @pointerdown="floating.startResize('se', $event)" />
       <!-- 视频通话：远端 + 本地预览 -->
       <div v-if="mediaType === 'video'" class="call-float__videos">
         <video ref="remoteVideo" class="call-float__remote" autoplay playsinline />
@@ -816,6 +1129,40 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
         </UiButton>
         <UiButton v-if="mediaType === 'video'" variant="text" shape="circle" size="small" :aria-label="camOn ? t('call.camOff') : t('call.camOn')" @click="toggleCam">
           <template #icon><CameraIcon v-if="camOn" size="18px" /><CameraOffIcon v-else size="18px" /></template>
+        </UiButton>
+        <UiButton
+          v-if="mediaType === 'video'"
+          variant="text"
+          shape="circle"
+          size="small"
+          :aria-label="screenSharing ? t('call.screenShareStop') : t('call.screenShare')"
+          :title="screenSharing ? t('call.screenShareStop') : t('call.screenShare')"
+          @click="toggleScreenShare"
+        >
+          <template #icon><DesktopIcon size="18px" /></template>
+        </UiButton>
+        <!-- 语音 <-> 视频 手动切换 -->
+        <UiButton
+          v-if="mediaType === 'audio'"
+          variant="text"
+          shape="circle"
+          size="small"
+          :aria-label="t('call.switchToVideo')"
+          :title="t('call.switchToVideo')"
+          @click="switchTo('video')"
+        >
+          <template #icon><CameraIcon size="18px" /></template>
+        </UiButton>
+        <UiButton
+          v-else
+          variant="text"
+          shape="circle"
+          size="small"
+          :aria-label="t('call.switchToAudio')"
+          :title="t('call.switchToAudio')"
+          @click="switchTo('audio')"
+        >
+          <template #icon><CallIcon size="18px" /></template>
         </UiButton>
         <UiButton theme="danger" shape="circle" size="small" :aria-label="t('call.hangup')" @click="finish('hangup')">
           <template #icon><CallOffIcon size="18px" /></template>
@@ -864,24 +1211,66 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
 .call-card__actions { display: flex; justify-content: center; gap: 24px; }
 .call-float {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
   z-index: 95;
   width: 320px;
+  display: flex;
+  flex-direction: column;
   border-radius: var(--mc-radius-lg);
   overflow: hidden;
   background: var(--td-bg-color-container);
   border: 1px solid var(--mc-hairline);
   animation: mc-fade-up var(--mc-dur-base) var(--mc-ease-out);
+  min-width: 340px;
+  min-height: 150px;
 }
-.call-float__videos { position: relative; width: 100%; aspect-ratio: 4 / 3; background: var(--mc-call-bg); }
+.call-float--video {
+  min-width: 350px;
+  min-height: 280px;
+}
+/* 顶部拖动条 */
+.call-float__drag {
+  height: 18px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: move;
+  background: var(--td-bg-color-container);
+  touch-action: none;
+}
+.call-float__drag-grip {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--td-component-border);
+}
+/* 四角调整大小手柄 */
+.call-float__resize {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  z-index: 2;
+}
+.call-float__resize--nw { left: 0; top: 0; cursor: nwse-resize; }
+.call-float__resize--ne { right: 0; top: 0; cursor: nesw-resize; }
+.call-float__resize--sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.call-float__resize--se { right: 0; bottom: 0; cursor: nwse-resize; }
+.call-float__videos {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  background: var(--mc-call-bg);
+}
 .call-float__voice {
   display: flex;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 26px 16px;
+  padding: 12px 16px;
   background: var(--td-bg-color-container);
 }
 .call-float__voice-label {
@@ -900,7 +1289,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
   object-fit: cover;
   border: 1px solid var(--mc-hairline-strong);
 }
-.call-float__bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.call-float__bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
 .call-float__status { flex: 1; font-size: var(--mc-fs-sm); color: var(--td-text-color-secondary); font-variant-numeric: tabular-nums; }
 /* 连接路线标签（内网直连 / P2P / 服务器中转）：小圆角胶囊，颜色与状态文字区分开 */
 .call-float__route {

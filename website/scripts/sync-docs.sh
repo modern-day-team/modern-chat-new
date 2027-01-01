@@ -27,6 +27,7 @@ declare -A MAP=(
   ["docs/frontend/前端技术方案.md"]="frontend-guide.md"
   ["docs/ops/运维手册.md"]="ops-guide.md"
   ["docs/ops/预发行版.md"]="prerelease.md"
+  ["docs/ops/语音视频通话服务器配置.md"]="call-servers.md"
   ["docs/backend/安全与迁移指南.md"]="security-migration-guide.md"
   ["docs/backend/storage-providers.md"]="storage-providers.md"
   ["docs/frontend/UI设计方案.md"]="ui-design.md"

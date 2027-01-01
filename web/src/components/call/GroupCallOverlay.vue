@@ -21,8 +21,11 @@ import UiButton from '@/components/ui/UiButton.vue'
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { http } from '@/core/network/http'
 import { useAppI18n } from '@/composables/useAppI18n'
+import { useFloatingWindow, type FloatingRect, type FloatingMinSize } from '@/composables/useFloatingWindow'
+import { useCallWindowTarget } from '@/composables/useCallWindowTarget'
 import { useConversationsStore } from '@/stores/conversations'
 import { useGroupCallStore } from '@/stores/groupCall'
+import { usePrefsStore } from '@/stores/prefs'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import { UsergroupIcon } from '@/components/ui/icons'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
@@ -41,11 +44,31 @@ const props = defineProps<{
 const emit = defineEmits<{ error: [message: string] }>()
 const { t } = useAppI18n()
 const groupCallStore = useGroupCallStore()
+const prefs = usePrefsStore()
+
+// ===== 群通话浮窗几何：可拖动 + 四角可调（语音最小 340x150）=====
+const GROUP_RECT_KEY = 'mc_group_call_rect'
+function readGroupRect(): FloatingRect | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GROUP_RECT_KEY) ?? 'null') as Partial<FloatingRect> | null
+    if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number' || typeof raw.w !== 'number' || typeof raw.h !== 'number') return null
+    return { x: raw.x, y: raw.y, w: raw.w, h: raw.h }
+  } catch {
+    return null
+  }
+}
+const groupFloatingMin = computed<FloatingMinSize>(() => ({ w: 340, h: 150 }))
+const groupFloating = useFloatingWindow(groupFloatingMin, ref(readGroupRect()), (r) => {
+  try { localStorage.setItem(GROUP_RECT_KEY, JSON.stringify(r)) } catch { /* ignore */ }
+})
 
 /** 通话状态：idle 未开始 / active 已加入 */
 const active = ref(false)
 const callId = ref('')
 const convId = ref(0)
+// 浮窗几何初始化（通话开始时）与通话窗口目标（页面上 / 独立窗口）
+watch(active, (on) => { if (on) groupFloating.init() })
+const groupWindow = useCallWindowTarget(computed(() => prefs.callWindowMode), { width: 360, height: 260 }, active)
 const members = ref<GroupMember[]>([])
 const elapsed = ref(0)
 const micOn = ref(true)
@@ -623,9 +646,23 @@ defineExpose({ handleFrame, startGroupCall, leave, onWsDisconnect })
 </script>
 
 <template>
-  <Teleport to="body">
-    <!-- 群通话悬浮窗 -->
-    <div v-if="active" class="call-float mc-elev-3" role="dialog" aria-modal="false" :aria-label="t('call.groupTitle')">
+  <Teleport :to="groupWindow.target.value">
+    <!-- 群通话悬浮窗：可拖动（顶部拖动条），四角可调大小 -->
+    <div
+      v-if="active"
+      class="call-float mc-elev-3"
+      role="dialog"
+      aria-modal="false"
+      :aria-label="t('call.groupTitle')"
+      :style="groupFloating.style()"
+    >
+      <div class="call-float__drag" :title="t('call.dragWindow')" @pointerdown="groupFloating.startDrag">
+        <span class="call-float__drag-grip" aria-hidden="true" />
+      </div>
+      <span class="call-float__resize call-float__resize--nw" @pointerdown="groupFloating.startResize('nw', $event)" />
+      <span class="call-float__resize call-float__resize--ne" @pointerdown="groupFloating.startResize('ne', $event)" />
+      <span class="call-float__resize call-float__resize--sw" @pointerdown="groupFloating.startResize('sw', $event)" />
+      <span class="call-float__resize call-float__resize--se" @pointerdown="groupFloating.startResize('se', $event)" />
       <div class="call-float__voice">
         <div class="call-float__members">
           <div v-for="m in members" :key="m.userId" class="call-float__member">
@@ -689,19 +726,52 @@ defineExpose({ handleFrame, startGroupCall, leave, onWsDisconnect })
 <style scoped>
 .call-float {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
   z-index: 900;
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 12px;
   border-radius: var(--mc-radius-lg);
   background: var(--td-bg-color-container);
   border: 1px solid var(--mc-hairline);
-  min-width: 260px;
+  min-width: 340px;
+  min-height: 150px;
+  overflow: hidden;
 }
+
+/* 顶部拖动条 */
+.call-float__drag {
+  height: 18px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: move;
+  touch-action: none;
+  margin: 0 -14px 4px;
+}
+.call-float__drag-grip {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--td-component-border);
+}
+/* 四角调整大小手柄 */
+.call-float__resize {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  z-index: 2;
+}
+.call-float__resize--nw { left: 0; top: 0; cursor: nwse-resize; }
+.call-float__resize--ne { right: 0; top: 0; cursor: nesw-resize; }
+.call-float__resize--sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.call-float__resize--se { right: 0; bottom: 0; cursor: nwse-resize; }
 
 .call-float__voice {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   gap: 10px;
 }
 

@@ -162,6 +162,30 @@ func (m *callManager) findByDevice(uid uint, sid string) []string {
 	return out
 }
 
+// setMediaType 通话中切换媒体类型（语音 <-> 视频）；通话不存在时返回 false。
+func (m *callManager) setMediaType(id, mediaType string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info := m.calls[id]
+	if info == nil {
+		return false
+	}
+	info.mediaType = mediaType
+	return true
+}
+
+// snapshotAll 返回全部单聊通话的状态副本（后台统计 / 管理端批量断开用）。
+func (m *callManager) snapshotAll() []callInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gcLocked()
+	out := make([]callInfo, 0, len(m.calls))
+	for _, info := range m.calls {
+		out = append(out, *info)
+	}
+	return out
+}
+
 // remove 删除通话并释放双方忙线。
 func (m *callManager) remove(id string) {
 	m.mu.Lock()
@@ -297,7 +321,79 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 		h.handleCallHangup(c, f)
 	case "call.usage":
 		h.handleCallUsage(c, f)
+	case "call.switch":
+		h.handleCallSwitch(c, f)
+	case "call.video-state":
+		h.handleCallVideoState(c, f)
 	}
+}
+
+// handleCallSwitch 通话中切换媒体类型（语音 <-> 视频）。
+//
+// 语音转视频：校验双方视频时长额度 → 更新通话媒体类型 → 广播 call.switched，
+// 并为双方各签发一枚新的 SFU 房间令牌（call.sfu）。
+// 视频转语音：校验双方语音额度 → 更新媒体类型 → 广播 call.switched；TURN 凭据由
+// 前端重新调用 /api/call/config 领取（旧凭据不再使用）。
+func (h *Hub) handleCallSwitch(c *Client, f *clientFrame) {
+	info, _, ok := h.callPeer(c, f.CallID)
+	if !ok || info.toSID == "" || info.acceptedAt.IsZero() {
+		return
+	}
+	target := f.MediaType
+	if target != "video" && target != "audio" {
+		return
+	}
+	if target == info.mediaType {
+		return
+	}
+	// 双方都需要有目标媒体类型的剩余额度
+	for _, uid := range []uint{info.fromUID, info.toUID} {
+		if _, ok := h.callQuotaRemaining(uint64(uid), target); !ok {
+			if uid == c.UserID {
+				h.sendError(c, "本月通话时长已用尽！")
+			} else {
+				h.sendError(c, "对方本月通话时长已用尽！")
+			}
+			return
+		}
+	}
+	if !h.calls.setMediaType(f.CallID, target) {
+		return
+	}
+	// 先把已发生的时长按旧媒体类型结算，再把计时起点重置为切换时刻（之后按新媒体类型计）。
+	h.recordCallUsage(info)
+	h.calls.markAccepted(f.CallID, time.Now())
+	h.ToUsers([]uint{info.fromUID, info.toUID}, ginH{
+		"type": "call.switched", "callId": f.CallID, "mediaType": target, "by": c.UserID,
+	})
+	if target == "video" {
+		// 分别为两位参与者各签发一枚绑定其自身 uid 的房间令牌（同一枚令牌不能复用给双方）。
+		if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
+			h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
+		}
+		if token, err := h.sfuToken(f.CallID, info.toUID); err == nil {
+			h.ToSid(info.toUID, info.toSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
+		}
+	}
+}
+
+// handleCallVideoState 通话中一方上报「自己的摄像头/屏幕共享是否开启」，
+// 只转发给对端用于自动切换媒体类型判断。
+func (h *Hub) handleCallVideoState(c *Client, f *clientFrame) {
+	info, peerUID, ok := h.callPeer(c, f.CallID)
+	if !ok || info.toSID == "" {
+		return
+	}
+	targetSID := ""
+	if c.UserID == info.fromUID {
+		targetSID = info.toSID
+	} else if c.sid == info.toSID {
+		targetSID = info.fromSID
+	}
+	if targetSID == "" {
+		return
+	}
+	h.ToSid(peerUID, targetSID, ginH{"type": "call.peer-state", "callId": f.CallID, "video": f.Video})
 }
 
 // handleCallUsage 记录通话进行中前端上报的已用秒数（去重表），配额由 HTTP /api/call/usage 累加。

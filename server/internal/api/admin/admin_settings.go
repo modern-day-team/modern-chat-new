@@ -170,6 +170,9 @@ type siteSetting struct {
 	// E2EEEnabled 端到端加密全局开关（默认开；关闭后全部会话按明文收发）。
 	// 同样用指针：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 	E2EEEnabled *bool `json:"e2eeEnabled"`
+	// MediaDomains 媒体域名白名单（换行/逗号分隔，支持 *.example.com）。
+	// 用指针：未传时保持原值，避免旧前端整体 PUT 时清空白名单。
+	MediaDomains *string `json:"mediaDomains"`
 }
 
 // securitySetting 登录安全策略。
@@ -283,6 +286,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 	// 所以表单永远显示当前真实生效的数值，而不是空。
 	ops := h.settings.Ops()
 	stunJoined := strings.Join(ops.CallStunServers, ",")
+	mediaDomainsJoined := strings.Join(ops.MediaDomains, "\n")
 	view.Site = siteSetting{
 		Name:                  ops.SiteName,
 		AllowRegister:         ops.AllowRegister,
@@ -302,6 +306,7 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		HasCallTurnPass:       ops.CallTurnPass != "",
 		CallSfuUrl:            &ops.CallSfuURL,
 		E2EEEnabled:           &ops.E2EEEnabled,
+		MediaDomains:          &mediaDomainsJoined,
 	}
 	view.Security = securitySetting{
 		LoginMaxAttempts: ops.LoginMaxAttempts,
@@ -667,6 +672,10 @@ func collectSettingsUpdates(req settingsPayload) map[string]string {
 		// e2eeEnabled 同理：未传时保持原值，避免旧前端整体 PUT 时误关加密。
 		if s.E2EEEnabled != nil {
 			updates[store.KeyE2EEEnabled] = strconv.FormatBool(*s.E2EEEnabled)
+		}
+		// mediaDomains 同理：未传保持原值；显式传空字符串表示清空白名单。
+		if s.MediaDomains != nil {
+			updates[store.KeySiteMediaDomains] = strings.TrimSpace(*s.MediaDomains)
 		}
 	}
 	if s := req.Security; s != nil {

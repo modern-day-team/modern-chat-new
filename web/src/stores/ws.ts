@@ -129,6 +129,23 @@ export const useWsStore = defineStore('ws', () => {
         // 服务端返回的业务错误（撤回/编辑/表情校验失败等）：直接提示用户
         if (frame.reason) void notice.error(frame.reason)
         break
+      case 'disconnected': {
+        // 管理员断开全部连接：提示后断线，通道会自动重连（不退出登录）。
+        void notice.info({
+          content: typeof frame.message === 'string' && frame.message
+            ? frame.message
+            : '服务器主动关闭了与你的连接，请重试！',
+          duration: 8000,
+        })
+        // 断开当前通道：closedByUser=true 不会排重连，所以这里用 close 触发自动重连而不是 disconnect
+        channel.reconnect()
+        break
+      }
+      case 'notice':
+        if (typeof frame.message === 'string' && frame.message) {
+          void notice.warning({ content: frame.message, duration: 8000 })
+        }
+        break
       case 'server_restart': {
         // 服务更新重启前的系统通知：连接随后会断开并自动重连。
         // toast 是本地 UI 状态，不受 WebSocket 断开影响。

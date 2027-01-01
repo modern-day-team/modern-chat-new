@@ -40,7 +40,7 @@ const settingsForm = ref<AdminSettingsPayload>({
   },
   redis: { addr: '', db: '0', pass: '' },
   storage: { provider: 'custom', endpoint: '', region: '', bucket: '', accessKey: '', secretKey: '', publicBase: '' },
-  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVideoQuotaMinutes: 60, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, callSfuUrl: '', e2eeEnabled: true },
+  site: { name: 'ModernChat', allowRegister: true, maintenanceMode: false, maintenanceMessage: '', requireInviteCode: false, requireEmailVerify: true, callEnabled: true, callForceRelay: false, callStunServers: '', callQuotaMinutes: 300, callVideoQuotaMinutes: 60, callVoiceGwUrl: '', callVoiceGwSecret: '', hasCallVoiceGwSecret: false, callTurnUrl: '', callTurnUser: '', callTurnPass: '', hasCallTurnPass: false, callSfuUrl: '', e2eeEnabled: true, mediaDomains: '' },
   chat: { maxMessageLength: 1000, recallMinutes: 2, maxGroupMembers: 200, blockedWords: '' },
   upload: { maxImageMB: 8, maxAudioMB: 5, maxFileMB: 20, maxVideoMB: 30, maxStorageMB: 0 },
   security: { loginMaxAttempts: 5, loginLockMinutes: 15 },
@@ -93,7 +93,8 @@ async function fetchSettings() {
         provider: s.storage.provider || 'custom', endpoint: s.storage.endpoint, region: s.storage.region,
         bucket: s.storage.bucket, accessKey: s.storage.accessKey, secretKey: '', publicBase: s.storage.publicBase,
       },
-      site: { ...s.site }, chat: { ...s.chat }, upload: { ...s.upload }, security: { ...s.security },
+      site: { ...s.site, mediaDomains: (s.site.mediaDomains ?? []).join('\n') },
+      chat: { ...s.chat }, upload: { ...s.upload }, security: { ...s.security },
       uploadRelayFallback: s.uploadRelayFallback ?? false,
     }
     void loadStorageStats()
@@ -348,6 +349,16 @@ onBeforeUnmount(() => {})
             {{ settingsForm.site.e2eeEnabled ? t('admin.e2eeEnabledOn') : t('admin.e2eeEnabledOff') }}
           </span>
         </div>
+      </label>
+      <label class="mc-settings__field mc-settings__field--wide">
+        <span>{{ t('admin.siteMediaDomains') }}</span>
+        <textarea
+          v-model="settingsForm.site.mediaDomains"
+          class="mc-settings__textarea"
+          rows="3"
+          :placeholder="t('admin.siteMediaDomainsPlaceholder')"
+        />
+        <span class="mc-settings__note">{{ t('admin.siteMediaDomainsHint') }}</span>
       </label>
       <label class="mc-settings__field">
         <span>{{ t('admin.maintenanceMode') }}</span>
@@ -637,6 +648,10 @@ onBeforeUnmount(() => {})
       <UiTag theme="success" variant="light">{{ t('admin.cfgLive') }}</UiTag>
     </div>
     <p class="mc-settings__desc text-placeholder">{{ t('admin.callDesc') }}</p>
+    <p class="mc-settings__warn">
+      {{ t('admin.callPortWarning') }}
+      <a class="mc-settings__doclink" href="https://modern-chat.top/docs/call-servers.md" target="_blank" rel="noopener">{{ t('admin.callPortDocLink') }}</a>
+    </p>
     <div class="mc-settings__grid">
     <label class="mc-settings__field">
       <span>{{ t('admin.siteCallEnabled') }}</span>
@@ -763,6 +778,12 @@ onBeforeUnmount(() => {})
   font-size: 12px;
   line-height: 1.5;
   color: var(--td-text-color-placeholder);
+}
+
+.mc-settings__doclink {
+  color: var(--td-brand-color);
+  text-decoration: underline;
+  white-space: nowrap;
 }
 
 .mc-settings__loading {

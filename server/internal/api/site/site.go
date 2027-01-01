@@ -167,6 +167,9 @@ func (h *SiteHandler) build() ([]byte, string, error) {
 		"call": gin.H{"enabled": ops.CallEnabled, "configured": callServerConfigured(ops, h.call)},
 		// 端到端加密全局开关：前端轮询据此同步在线会话的收发加密态
 		"e2eeEnabled": ops.E2EEEnabled,
+		// 媒体域名白名单：允许客户端把消息里这些域名（精确或 *.example.com）的 URL
+		// 解析成图片/视频/语音/音频；空数组表示不信任任何外部域名。
+		"mediaDomains": ops.MediaDomains,
 	})
 	if err != nil {
 		return nil, "", err
