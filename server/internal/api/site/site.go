@@ -55,9 +55,9 @@ type SiteHandler struct {
 
 // cachedTurn 缓存的 TURN 凭据（附带签发它的网关地址，后台改网关后旧凭据作废）。
 type cachedTurn struct {
-	cred     voicegw.Credential
-	gateway  string
-	expires  time.Time
+	cred    voicegw.Credential
+	gateway string
+	expires time.Time
 }
 
 // turnCacheMinRemaining 缓存凭据至少还要有这么久有效期才复用：太接近过期就重新签发。
