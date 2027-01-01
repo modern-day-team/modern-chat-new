@@ -493,6 +493,13 @@ export default {
     relayFailSelfAfter: '. If your NAT type is not NAT3 or better (NAT1/NAT2), the voice call server has a problem.',
     natTestLink: 'https://17nas.com/nat-test.php',
     closeNotice: 'Close notice',
+    // Video quality: 360P by default, switchable to 720P, 1080P for admins/owner; auto mode adapts to the network
+    qualityTitle: 'Video quality',
+    qualityAuto: 'Auto',
+    qualityChanged: 'Video quality switched to {quality}',
+    qualityUp: 'Good network — video quality upgraded to {quality}',
+    qualityDown: 'Network degraded — video quality lowered to {quality}',
+    qualityAdminOnly: '1080P is only available to admins and the owner',
   },
   join: {
     title: 'Join group',
