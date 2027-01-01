@@ -20,8 +20,8 @@ import { usePrefsStore } from '@/stores/prefs'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, normalizeMediaType,
-  routeLabelKey, safeParseJson, shouldHandleFrame,
-  type CallRoute, type CallState, type IceServer, type MediaType,
+  normalizeRelayReason, relayReasonKey, resolveRelayFailure, routeLabelKey, safeParseJson, shouldHandleFrame,
+  type CallRoute, type CallState, type IceServer, type MediaType, type RelayDiag, type RelayFailReason,
 } from './logic'
 import { connectSfu, sfuRoomUrl, type SfuSession } from './sfu'
 
@@ -348,6 +348,10 @@ function enterActive() {
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null }
   if (connectingTimer) { clearTimeout(connectingTimer); connectingTimer = null }
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
+  // 本次尝试已接通：清掉单次尝试超时计时，并把中转重试计数归零（之后若掉线重新从第 1 次开始）
+  if (sfuAttemptTimer) { clearTimeout(sfuAttemptTimer); sfuAttemptTimer = null }
+  relayAttempt = 0
+  retryingSfu = false
   state.value = 'active'
   elapsed.value = 0
   quotaReported = 0
@@ -385,25 +389,203 @@ function isSfuMode(): boolean {
  * 与 P2P 的区别：SDP 由 SFU 主动下发 offer，本端只回答 answer；
  * 媒体轨按需挂到本地 <video>/<audio> 上，不再走 call.offer/answer 信令。
  */
-/** SFU 连接失败的统一收尾：只提示一次「视频中转服务器连接失败」，不再叠加通用报错。 */
-function failSfu() {
-  if (state.value === 'ended' || state.value === 'idle') return
-  emit('error', t('call.sfuFailed'))
-  finish('error', true)
+// ===== 服务器中转（SFU）连接失败：自动重试最多 10 次，10 次都失败才给出最终责任提示 =====
+const MAX_RELAY_RETRIES = 10
+/** 单次尝试内等待媒体通道连上的超时（毫秒），超时视为本次失败并进入下一次重试。 */
+const SFU_ATTEMPT_TIMEOUT = 10_000
+/** SFU 视频发送码率上限（bps）：中转带宽有限时避免视频把链路塞满导致延迟飙升/画面卡住。 */
+const SFU_VIDEO_MAX_BITRATE = 800_000
+let relayAttempt = 0
+/** 正在等待下一次重试（防止失败回调重入叠加多次重连）。 */
+let retryingSfu = false
+let sfuAttemptTimer: ReturnType<typeof setTimeout> | null = null
+let relayRetryTimer: ReturnType<typeof setTimeout> | null = null
+let finalDiagTimer: ReturnType<typeof setTimeout> | null = null
+let finalDiagPhase = false
+let ownFinalDiag: RelayDiag | null = null
+let peerFinalDiag: RelayDiag | null = null
+/** 中转重试 10 次仍失败的最终提示（挂断后仍保留，由用户手动关闭）。 */
+const relayFailNotice = ref<{
+  before: string
+  linkText?: string
+  linkUrl?: string
+  after?: string
+} | null>(null)
+
+function clearRelayTimers(): void {
+  if (sfuAttemptTimer) { clearTimeout(sfuAttemptTimer); sfuAttemptTimer = null }
+  if (relayRetryTimer) { clearTimeout(relayRetryTimer); relayRetryTimer = null }
+  if (finalDiagTimer) { clearTimeout(finalDiagTimer); finalDiagTimer = null }
 }
 
-/** 尝试启动 SFU：需要令牌已到、当前仍在 connecting 且尚未发起。 */
+/** 新的一通电话 / 切换媒体通道：清掉上一轮的诊断与重试状态（保留最终提示由用户手动关）。 */
+function resetRelayRound(clearNotice = false): void {
+  clearRelayTimers()
+  relayAttempt = 0
+  retryingSfu = false
+  finalDiagPhase = false
+  ownFinalDiag = null
+  peerFinalDiag = null
+  if (clearNotice) relayFailNotice.value = null
+}
+
+function postCallDiag(frame: {
+  phase: 'retry' | 'final'
+  attempt: number
+  reason: string
+  hasRelay?: boolean
+  relayMs?: number
+  score?: number
+}): void {
+  if (!callId.value) return
+  const out: Extract<ClientFrame, { type: 'call.diag' }> = {
+    type: 'call.diag',
+    callId: callId.value,
+    phase: frame.phase,
+    attempt: frame.attempt,
+    reason: frame.reason,
+  }
+  if (frame.hasRelay !== undefined) out.hasRelay = frame.hasRelay
+  if (frame.relayMs !== undefined) out.relayMs = frame.relayMs
+  if (frame.score !== undefined) out.score = frame.score
+  post(out)
+}
+
+/** 关掉当前这次 SFU 媒体会话（保留通话状态与计时），重试前复位。 */
+function closeSfuSession(): void {
+  stopRoutePolling()
+  stopTransportPolling()
+  if (sfuAbort) { sfuAbort.abort(); sfuAbort = null }
+  sfuSession?.close()
+  sfuSession = null
+  sfuStarted = false
+  if (sfuAttemptTimer) { clearTimeout(sfuAttemptTimer); sfuAttemptTimer = null }
+}
+
+/** 把 SFU 视频发送码率限制在保守值并优先保帧率：中转带宽紧张时避免延迟堆积/一方卡成马赛克。 */
+async function tuneSfuVideoSender(rtc: RTCPeerConnection | undefined): Promise<void> {
+  const sender = rtc?.getSenders().find((sender) => sender.track?.kind === 'video')
+  if (!sender) return
+  try {
+    const params = sender.getParameters()
+    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}]
+    params.encodings[0]!.maxBitrate = SFU_VIDEO_MAX_BITRATE
+    params.degradationPreference = 'maintain-framerate'
+    await sender.setParameters(params)
+  } catch {
+    /* 个别移动端浏览器不支持 setParameters：沿用默认码率 */
+  }
+}
+
+/** 探测本机能否从 TURN 拿到中继候选：拿不到说明本端到中转/语音服务器不通（用于责任判定）。 */
+function probeRelaySupport(): Promise<{ hasRelay: boolean; relayMs: number }> {
+  const hasTurn = iceServers.value.some((s) => toUrls(s.urls).some((u) => u.startsWith('turn:')))
+  if (!hasTurn || typeof RTCPeerConnection === 'undefined') return Promise.resolve({ hasRelay: false, relayMs: 0 })
+  return new Promise((resolve) => {
+    let done = false
+    const started = Date.now()
+    const probe = new RTCPeerConnection({ iceServers: iceServers.value, iceTransportPolicy: 'relay' })
+    const finish = (ok: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try { probe.close() } catch { /* 忽略关闭异常 */ }
+      resolve({ hasRelay: ok, relayMs: ok ? Math.round(Date.now() - started) : 8000 })
+    }
+    const timer = setTimeout(() => finish(false), 2500)
+    probe.onicecandidate = (e) => {
+      if ((e.candidate?.candidate ?? '').includes(' typ relay')) finish(true)
+    }
+    try {
+      probe.createDataChannel('mc-relay-probe')
+      void probe.createOffer().then((o) => probe.setLocalDescription(o)).catch(() => finish(false))
+    } catch {
+      finish(false)
+    }
+  })
+}
+
+function showRelayFailureNotice(verdict: { culprit: 'self' | 'peer'; reason: string }): void {
+  const reason = t(relayReasonKey(verdict.reason) as 'call.relayReasonUnknown')
+  if (verdict.culprit === 'peer') {
+    relayFailNotice.value = {
+      before: t('call.relayFailPeer', { reason, name: peerName.value || t('message.userFallback', { n: peerId.value }) }),
+    }
+    return
+  }
+  relayFailNotice.value = {
+    before: t('call.relayFailSelfBefore', { reason }),
+    linkText: t('call.natTestLink'),
+    linkUrl: t('call.natTestLink'),
+    after: t('call.relayFailSelfAfter'),
+  }
+}
+
+/** 两端诊断齐了（或对端超时未答复）后结算最终提示：只在这里弹一次责任划分文案。 */
+function finalizeRelayFailure(): void {
+  if (relayFailNotice.value) return
+  if (finalDiagTimer) { clearTimeout(finalDiagTimer); finalDiagTimer = null }
+  const verdict = resolveRelayFailure(ownFinalDiag ?? {}, peerFinalDiag, props.selfId, peerId.value)
+  showRelayFailureNotice(verdict)
+  // 结束通话：双方最终都会挂断；提示卡片独立于通话浮窗，挂断后仍在页面上
+  if (state.value === 'connecting' || state.value === 'active') finish('error', true)
+}
+
+/** 第 10 次也失败：采集本端诊断（能否拿到 TURN 中继），发给对端并等它的诊断后结算。 */
+async function beginFinalRelayDiag(reason: RelayFailReason): Promise<void> {
+  if (finalDiagPhase) return
+  finalDiagPhase = true
+  const probe = await probeRelaySupport()
+  const score = probe.hasRelay ? Math.max(1, 1000 - Math.min(probe.relayMs, 10000)) : 0
+  ownFinalDiag = { hasRelay: probe.hasRelay, relayMs: probe.relayMs, reason, score }
+  postCallDiag({ phase: 'final', attempt: MAX_RELAY_RETRIES, reason, hasRelay: probe.hasRelay, relayMs: probe.relayMs, score })
+  if (peerFinalDiag) { finalizeRelayFailure(); return }
+  finalDiagTimer = setTimeout(() => { finalDiagTimer = null; finalizeRelayFailure() }, 4000)
+}
+
+/**
+ * SFU（服务器中转）连接失败回调：先收掉坏掉的会话，前 9 次只提示「正在重试 n/10」
+ * （本端 toast + call.diag 通知对端一起看到进度），第 10 次仍失败才进入最终责任提示。
+ */
+function onSfuFailure(reason: string): void {
+  if (state.value === 'ended' || state.value === 'idle') return
+  if (finalDiagPhase || retryingSfu) return
+  closeSfuSession()
+  const code = normalizeRelayReason(reason)
+  if (relayAttempt >= MAX_RELAY_RETRIES) {
+    void beginFinalRelayDiag(code)
+    return
+  }
+  relayAttempt += 1
+  const attempt = relayAttempt
+  emit('error', t('call.sfuRetrying', { n: attempt, max: MAX_RELAY_RETRIES }))
+  postCallDiag({ phase: 'retry', attempt, reason: code })
+  retryingSfu = true
+  // connecting 阶段每次重试都重新计时：否则 10 次重试还没跑完就被 30 秒兜底结束通话
+  if (state.value === 'connecting') armConnectingTimer()
+  relayRetryTimer = setTimeout(() => {
+    relayRetryTimer = null
+    retryingSfu = false
+    if (state.value !== 'connecting' && state.value !== 'active') return
+    if (!isSfuMode() || !sfuToken.value) return
+    sfuStarted = false
+    maybeStartSfu()
+  }, Math.min(300 * attempt, 1500))
+}
+
+/** 尝试启动 SFU：需要令牌已到、当前仍在 connecting / active 且尚未发起。 */
 function maybeStartSfu() {
   // connecting：初次接通；active：通话中切到视频后服务端重发令牌（applySwitch 已重建 SFU 状态）。
   if (sfuStarted || (state.value !== 'connecting' && state.value !== 'active') || !isSfuMode()) return
   if (!sfuToken.value) return
   sfuStarted = true
-  void startSfu().then((ok) => {
-    if (!ok && (state.value === 'connecting' || state.value === 'active')) failSfu()
+  void startSfu().then((result) => {
+    // true=已建立；false=被取消（挂断/超时）；字符串=失败原因码
+    if (typeof result === 'string') onSfuFailure(result)
   })
 }
 
-async function startSfu(): Promise<boolean> {
+async function startSfu(): Promise<boolean | RelayFailReason> {
   if (!localStream.value || !sfuUrl.value) return false
   // 令牌绑定 callId：没有令牌不连 SFU（SFU 服务端也会拒绝无令牌连接）。
   if (!sfuToken.value) return false
@@ -423,13 +605,23 @@ async function startSfu(): Promise<boolean> {
         remoteStream.value = remote
         attachRemoteStream(remoteVideo.value, remote)
       },
-      (st) => {
+      (st, detail) => {
         // 已结束/已挂断后迟到的 connected 不处理（enterActive 自身也做状态守卫）。
         if (state.value === 'ended' || state.value === 'idle') return
-        if (st === 'connected') enterActive()
-        else if (st === 'failed') failSfu()
+        if (st === 'connected') {
+          if (sfuAttemptTimer) { clearTimeout(sfuAttemptTimer); sfuAttemptTimer = null }
+          // 接通即把重试计数归零：通话中再次掉线时重新从第 1 次开始重试
+          relayAttempt = 0
+          retryingSfu = false
+          enterActive()
+        } else if (st === 'failed') {
+          onSfuFailure(detail ?? 'unknown')
+        }
       },
-      { iceServers: iceServers.value, forceRelay: forceRelay.value, signal: abort.signal },
+      // 关键：SFU 媒体通道不再强制走 TURN 中继（forceRelay=false）。SFU 有公网 host 候选，
+      // 直连优先、TURN 只作为兜底候选；强制中转会让音视频多绕一跳同机 coturn（带宽翻倍、
+      // 排队延迟升高），是之前「声音正常但视频延迟很高 / 一方画面糊住」的主因之一。
+      { iceServers: iceServers.value, forceRelay: false, signal: abort.signal },
     )
     // 握手期间通话已被挂断/超时：立刻关掉这条刚建立的会话，不能留着继续推流。
     if (abort.signal.aborted || state.value === 'ended' || state.value === 'idle') {
@@ -437,9 +629,27 @@ async function startSfu(): Promise<boolean> {
       return false
     }
     sfuSession = session
+    // 限制视频发送码率，避免中转链路上视频把带宽打满导致延迟堆积/对端画面卡死
+    void tuneSfuVideoSender(session.rtc)
+    // 通话中重连成功（state 已是 active）不会走 enterActive：这里把中转信息上报续上
+    if (state.value === 'active' && isSfuMode()) {
+      route.value = 'relay'
+      stopTransportPolling()
+      reportSfuTransport()
+      transportTimer = setInterval(reportSfuTransport, 5000)
+    }
+    // 单次尝试超时兜底：SFU 没下发 offer / ICE 一直连不上时 10 秒后记为本次失败
+    if (sfuAttemptTimer) clearTimeout(sfuAttemptTimer)
+    sfuAttemptTimer = setTimeout(() => {
+      sfuAttemptTimer = null
+      if (session.rtc?.connectionState === 'connected') return
+      onSfuFailure('timeout')
+    }, SFU_ATTEMPT_TIMEOUT)
     return true
-  } catch {
-    return false
+  } catch (e) {
+    if (abort.signal.aborted) return false
+    const message = e instanceof Error ? e.message : ''
+    return message.includes('超时') ? 'timeout' : 'ws'
   } finally {
     if (sfuAbort === abort) sfuAbort = null
   }
@@ -657,6 +867,13 @@ async function flushPendingIce() {
 function cleanup() {
   if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
   if (quotaReportTimer) { clearInterval(quotaReportTimer); quotaReportTimer = null }
+  // 清掉中转重试的计时与诊断状态（最终失败提示 relayFailNotice 不清，留给用户手动关闭）
+  clearRelayTimers()
+  relayAttempt = 0
+  retryingSfu = false
+  finalDiagPhase = false
+  ownFinalDiag = null
+  peerFinalDiag = null
   if (screenTrackTimer) { clearInterval(screenTrackTimer); screenTrackTimer = null }
   if (autoSwitchTimer) { clearInterval(autoSwitchTimer); autoSwitchTimer = null }
   peerVideo.value = null
@@ -726,6 +943,7 @@ function switchTo(target: MediaType) {
 
 /** 关闭当前媒体通道（P2P pc 与 SFU 会话），保留通话状态与计时，用于切换前重建。 */
 function teardownMediaChannel() {
+  resetRelayRound()
   stopRoutePolling()
   route.value = null
   if (sfuAbort) { sfuAbort.abort(); sfuAbort = null }
@@ -854,6 +1072,7 @@ async function startCall(toUserId: number, type: MediaType = 'video', convId = 0
   starting = true
   try {
     mediaType.value = type
+    resetRelayRound(true)
     // 必须在用户手势内申请媒体：iOS Safari 与部分安卓浏览器在 await 网络请求之后
     // 手势会失效，此时再调 getUserMedia 会被直接拒绝（NotAllowedError），
     // 表现就是「无法访问麦克风或摄像头权限」。
@@ -879,6 +1098,7 @@ async function accept() {
   if (state.value !== 'incoming' || accepting) return
   const targetCallId = callId.value
   accepting = true
+  resetRelayRound(true)
   try {
     // 先申请媒体（仍在用户手势内），再拉 ICE 配置：顺序反过来会让
     // iOS Safari / 部分安卓浏览器因手势过期而拒绝授权。
@@ -1086,6 +1306,40 @@ async function handleFrame(frame: ServerFrame) {
       evaluateAutoSwitch()
       break
     }
+    case 'call.diag': {
+      // 对端服务器中转（SFU）连接失败的进度 / 最终诊断（服务端定向转发）
+      if (frame.fromUserId === props.selfId) break
+      if (frame.phase === 'retry') {
+        if (state.value === 'connecting' || state.value === 'active') {
+          emit('error', t('call.peerSfuRetrying', { n: frame.attempt, max: MAX_RELAY_RETRIES }))
+        }
+        break
+      }
+      peerFinalDiag = {
+        hasRelay: frame.hasRelay,
+        relayMs: frame.relayMs,
+        score: frame.score,
+        reason: frame.reason,
+      }
+      if (!finalDiagPhase) {
+        // 对端 10 次都失败了、本端还在重试或已接通：补一份本端诊断再统一结算责任提示
+        finalDiagPhase = true
+        void (async () => {
+          const connected = state.value === 'active'
+          const probe = connected ? { hasRelay: true, relayMs: 100 } : await probeRelaySupport()
+          ownFinalDiag = {
+            hasRelay: probe.hasRelay,
+            relayMs: probe.relayMs,
+            reason: connected ? 'timeout' : normalizeRelayReason(frame.reason),
+            score: connected ? 100000 : probe.hasRelay ? Math.max(1, 1000 - Math.min(probe.relayMs, 10000)) : 0,
+          }
+          finalizeRelayFailure()
+        })()
+      } else if (ownFinalDiag) {
+        finalizeRelayFailure()
+      }
+      break
+    }
     case 'call.accepted': {
       if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
       if (!(await getMedia())) break
@@ -1265,6 +1519,26 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
 
     <!-- 结束提示 -->
     <div v-else-if="state === 'ended'" class="call-toast" role="status">{{ t('call.ended') }}</div>
+
+    <!-- 服务器中转连接失败（重试 10 次仍失败）的最终提示：挂断后仍保留，需用户手动关闭 -->
+    <div v-if="relayFailNotice" class="call-fail" role="alert">
+      <p class="call-fail__text">
+        {{ relayFailNotice.before
+        }}<a
+          v-if="relayFailNotice.linkUrl"
+          class="call-fail__link"
+          :href="relayFailNotice.linkUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+        >{{ relayFailNotice.linkText }}</a>{{ relayFailNotice.after ?? '' }}
+      </p>
+      <button
+        type="button"
+        class="call-fail__close"
+        :aria-label="t('call.closeNotice')"
+        @click="relayFailNotice = null"
+      >×</button>
+    </div>
   </Teleport>
 </template>
 
@@ -1414,4 +1688,40 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
   font-size: var(--mc-fs-body);
   animation: mc-fade-up var(--mc-dur-base) var(--mc-ease-out);
 }
+
+/* 服务器中转重试 10 次仍失败的最终提示（挂断后保留，可关闭） */
+.call-fail {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 99;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(560px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 12px 14px;
+  border-radius: var(--mc-radius-lg);
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-error-color, #d54941);
+  box-shadow: var(--mc-shadow-2);
+  color: var(--td-text-color-primary);
+  font-size: var(--mc-fs-sm);
+  line-height: 1.6;
+}
+.call-fail__text { margin: 0; flex: 1; word-break: break-word; white-space: pre-wrap; }
+.call-fail__link { color: var(--td-brand-color); text-decoration: underline; word-break: break-all; }
+.call-fail__close {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--td-text-color-secondary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.call-fail__close:hover { background: var(--td-bg-color-container-hover, rgba(255, 255, 255, 0.08)); }
 </style>

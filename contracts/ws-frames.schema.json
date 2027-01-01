@@ -151,6 +151,9 @@
         },
         {
           "$ref": "#/$defs/C_call_transport"
+        },
+        {
+          "$ref": "#/$defs/C_call_diag"
         }
       ]
     },
@@ -269,6 +272,9 @@
         },
         {
           "$ref": "#/$defs/S_call_peer_state"
+        },
+        {
+          "$ref": "#/$defs/S_call_diag"
         }
       ]
     },
@@ -2022,6 +2028,102 @@
       },
       "required": [
         "callId"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_diag": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.diag"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "enum": [
+            "retry",
+            "final"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "hasRelay": {
+          "type": "boolean"
+        },
+        "relayMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "callId",
+        "phase",
+        "attempt"
+      ],
+      "additionalProperties": false
+    },
+    "S_call_diag": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.diag"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fromUserId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "phase": {
+          "enum": [
+            "retry",
+            "final"
+          ]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "reason": {
+          "type": "string"
+        },
+        "hasRelay": {
+          "type": "boolean"
+        },
+        "relayMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "callId",
+        "fromUserId",
+        "phase",
+        "attempt"
       ],
       "additionalProperties": false
     }

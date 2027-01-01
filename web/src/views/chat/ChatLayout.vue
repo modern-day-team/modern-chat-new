@@ -307,6 +307,31 @@ function bindGlobalListeners() {
   window.addEventListener('keydown', onKeydown)
 }
 
+/**
+ * 刷新后的首屏鉴权补拉：网络抖动 / CDN 偶发超时（ApiError status=0 或 5xx/429）时
+ * 短暂重试几次，避免一次抖动就停在「加载会话失败」的半死页面（此前用户会误以为掉登录）。
+ * 401 已由 http 层统一登出，4xx（429 除外）重试无意义，直接抛出。
+ */
+async function fetchMeWithRetry(): Promise<void> {
+  const statusOf = (e: unknown): number =>
+    typeof e === 'object' && e !== null && typeof (e as { status?: unknown }).status === 'number'
+      ? (e as { status: number }).status
+      : 0
+  let lastError: unknown
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await auth.fetchMe()
+      return
+    } catch (e) {
+      lastError = e
+      const status = statusOf(e)
+      if (status >= 400 && status < 500 && status !== 429) break
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 400))
+    }
+  }
+  throw lastError
+}
+
 async function bootstrap() {
   if (!auth.token) {
     await router.push('/login')
@@ -317,7 +342,7 @@ async function bootstrap() {
     // 登录/注册/2FA 的响应已经带回完整 user，SPA 内从设置页切回聊天页也有内存态；
     // 只有刷新后 user 为空才需要补拉 /api/me。省掉登录后进聊天页的一次额外 RTT
     //（移动网络下通常 100–300ms），令牌失效仍由后续请求的 401 统一处理。
-    if (!auth.user) await auth.fetchMe()
+    if (!auth.user) await fetchMeWithRetry()
   } catch (e) {
     // 非 401 失败（断网 / 502 / 超时）：fetchMe 会直接 throw。若放在 onMounted 里，
     // 后面的会话列表、通知监听、插件宿主都不会初始化，页面会停在半死状态且只能刷新

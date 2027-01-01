@@ -348,6 +348,8 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 		h.handleCallVideoState(c, f)
 	case "call.transport":
 		h.handleCallTransport(c, f)
+	case "call.diag":
+		h.handleCallDiag(c, f)
 	}
 }
 
@@ -460,6 +462,66 @@ func (h *Hub) handleCallSwitch(c *Client, f *clientFrame) {
 			h.ToSid(info.toUID, info.toSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
 		}
 	}
+}
+
+// handleCallDiag 转发一端的连接失败重试 / 诊断信息给对端设备。
+//
+// 服务器中转（SFU）连接失败时两端各自重试最多 10 次：每次失败发 phase=retry（对端据此
+// 同步提示「对方第 n/10 次重连」），10 次都失败后发 phase=final（带本端是否拿到 TURN 中继
+// 候选、耗时与健康分），双方拿到彼此诊断后按同一规则判定问题出在哪一方。
+// 服务端只做字段校验与定向转发（只发给本次通话的另一方设备），不落库、不参与判定。
+func (h *Hub) handleCallDiag(c *Client, f *clientFrame) {
+	info, peerUID, ok := h.callPeer(c, f.CallID)
+	if !ok || info.toSID == "" {
+		return
+	}
+	targetSID := ""
+	if c.UserID == info.fromUID {
+		targetSID = info.toSID
+	} else if c.sid == info.toSID {
+		targetSID = info.fromSID
+	}
+	if targetSID == "" {
+		return
+	}
+	phase := f.Phase
+	if phase != "retry" && phase != "final" {
+		return
+	}
+	attempt := f.Attempt
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt > 100 {
+		attempt = 100
+	}
+	reason := []rune(strings.TrimSpace(f.Reason))
+	if len(reason) > 120 {
+		reason = reason[:120]
+	}
+	relayMs := f.RelayMs
+	if relayMs < 0 {
+		relayMs = 0
+	}
+	if relayMs > 60000 {
+		relayMs = 60000
+	}
+	score := f.Score
+	if score < 0 {
+		score = 0
+	}
+	if score > 100000 {
+		score = 100000
+	}
+	frame := ginH{
+		"type": "call.diag", "callId": f.CallID, "fromUserId": c.UserID,
+		"phase": phase, "attempt": attempt, "reason": string(reason),
+		"relayMs": relayMs, "score": score,
+	}
+	if f.HasRelay != nil {
+		frame["hasRelay"] = *f.HasRelay
+	}
+	h.ToSid(peerUID, targetSID, frame)
 }
 
 // handleCallVideoState 通话中一方上报「自己的摄像头/屏幕共享是否开启」，

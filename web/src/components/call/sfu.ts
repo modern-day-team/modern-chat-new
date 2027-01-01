@@ -32,7 +32,7 @@ export interface SfuSession {
  * @param url        SFU 的 WebSocket 地址（wss://host/websocket）
  * @param stream     本地媒体流（音轨会被加入 PeerConnection）
  * @param onTrack    收到远端媒体时的回调
- * @param onState    连接状态变化（connecting / connected / failed），用于界面提示
+ * @param onState    连接状态变化（connecting / connected / failed），detail 为失败原因码（ws / ice / sdp / timeout）
  */
 export async function connectSfu(
   url: string,
@@ -71,13 +71,13 @@ export async function connectSfu(
 
   ws.onerror = () => {
     if (closed) return
-    onState('failed', 'websocket 错误')
+    onState('failed', 'ws')
     close()
   }
   ws.onclose = () => {
     if (closed) return
     closed = true
-    onState('failed', 'websocket 已断开')
+    onState('failed', 'ws')
     try { pc.close() } catch { /* 忽略关闭异常 */ }
   }
 
@@ -134,7 +134,7 @@ export async function connectSfu(
     const st = pc.connectionState
     if (st === 'connected') onState('connected')
     else if (st === 'failed') {
-      onState('failed', '媒体连接失败')
+      onState('failed', 'ice')
       close()
     }
   }
@@ -155,7 +155,7 @@ export async function connectSfu(
         await pc.setLocalDescription(answer)
         ws.send(JSON.stringify({ event: 'answer', data: JSON.stringify(answer) }))
       } catch {
-        onState('failed', 'SDP 协商失败')
+        onState('failed', 'sdp')
         close()
       }
     } else if (msg.event === 'candidate') {

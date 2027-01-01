@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, isCallFrame,
-  normalizeMediaType,
+  normalizeMediaType, relayReasonKey, resolveRelayFailure,
   safeParseJson, shouldHandleFrame,
   type FrameFilterContext,
 } from './logic'
@@ -185,5 +185,51 @@ describe('classifyTransport', () => {
     expect(classifyTransport([])).toBe(null)
     expect(classifyTransport([{ id: 'T1', type: 'transport' }])).toBe(null)
     expect(classifyTransport([null, 'x', 42])).toBe(null)
+  })
+})
+
+describe('中转连接失败重试：责任判定（两端用同一规则必须得出互补结论）', () => {
+  it('一方拿不到 TURN 中继候选：该方被判定为问题方', () => {
+    const self = { hasRelay: true, relayMs: 120, reason: 'timeout' }
+    const peer = { hasRelay: false, relayMs: 8000, reason: 'ice' }
+    expect(resolveRelayFailure(self, peer, 2, 3)).toEqual({ culprit: 'peer', reason: 'ice' })
+    expect(resolveRelayFailure(peer, self, 3, 2)).toEqual({ culprit: 'self', reason: 'ice' })
+  })
+
+  it('双方都拿到中继：中继探测耗时更久的一方被判定为问题方', () => {
+    const fast = { hasRelay: true, relayMs: 100, reason: 'ws' }
+    const slow = { hasRelay: true, relayMs: 1800, reason: 'timeout' }
+    expect(resolveRelayFailure(fast, slow, 2, 3).culprit).toBe('peer')
+    expect(resolveRelayFailure(slow, fast, 3, 2).culprit).toBe('self')
+  })
+
+  it('诊断完全相同（或缺少对端诊断）时按用户 id 稳定兜底且两端互补', () => {
+    const same = { hasRelay: true, relayMs: 200, reason: 'ice' }
+    const a = resolveRelayFailure(same, same, 2, 3)
+    const b = resolveRelayFailure(same, same, 3, 2)
+    expect(a.culprit).toBe('self')
+    expect(b.culprit).toBe('peer')
+    // 对端诊断缺失：本端能拿到中继则判对端有问题，拿不到则判自己
+    expect(resolveRelayFailure({ hasRelay: true, relayMs: 50, reason: 'timeout' }, null, 2, 3).culprit).toBe('peer')
+    expect(resolveRelayFailure({ hasRelay: false, relayMs: 0, reason: 'ice' }, null, 2, 3).culprit).toBe('self')
+  })
+
+  it('显式健康分优先：已接通的一侧（score=100000）不会被判成问题方', () => {
+    const healthy = { hasRelay: true, relayMs: 8000, score: 100000, reason: 'timeout' }
+    const failing = { hasRelay: true, relayMs: 50, score: 950, reason: 'ice' }
+    expect(resolveRelayFailure(healthy, failing, 9, 2).culprit).toBe('peer')
+    expect(resolveRelayFailure(failing, healthy, 2, 9).culprit).toBe('self')
+  })
+
+  it('原因码映射到 i18n key，未知值回退', () => {
+    expect(relayReasonKey('ice')).toBe('call.relayReason_ice')
+    expect(relayReasonKey('ws')).toBe('call.relayReason_ws')
+    expect(relayReasonKey('weird')).toBe('call.relayReasonUnknown')
+    expect(relayReasonKey(undefined)).toBe('call.relayReasonUnknown')
+  })
+
+  it('call.diag 帧属于通话信令并被放行（不受 callId 校验之外的规则拦截）', () => {
+    const f = frame('call.diag', { callId: 'c1', fromUserId: 3, phase: 'retry', attempt: 2, reason: 'ice' })
+    expect(shouldHandleFrame(f as ServerFrame, ctx({ state: 'active', isCaller: true }))).toBe(true)
   })
 })

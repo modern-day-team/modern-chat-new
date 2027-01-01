@@ -53,6 +53,7 @@ export function shouldHandleFrame(frame: ServerFrame, ctx: FrameFilterContext): 
       // SFU 房间令牌：只要属于当前通话即可（主叫/被叫都会各收一枚）
       return true
     case 'call.switched':
+    case 'call.diag':
     case 'call.peer-state':
       // 通话中切换媒体类型 / 对端摄像头状态：只要是当前通话即可（通话中处理）
       return true
@@ -273,4 +274,68 @@ export function classifyTransport(stats: Iterable<unknown>): CallTransportInfo |
     candidateType,
     relayKind: isRelay ? 'turn' : 'none',
   }
+}
+
+// ===== 服务器中转（SFU）连接失败重试与责任判定 =====
+
+/** 中转连接失败的原因码（随 call.diag 在两端之间传递，显示时再按各自语言翻译）。 */
+export type RelayFailReason = 'ws' | 'ice' | 'sdp' | 'timeout' | 'unknown'
+
+export function normalizeRelayReason(code: string | undefined | null): RelayFailReason {
+  return code === 'ws' || code === 'ice' || code === 'sdp' || code === 'timeout' ? code : 'unknown'
+}
+
+/** 原因码 → i18n key。 */
+export function relayReasonKey(code: string | undefined | null): string {
+  const c = normalizeRelayReason(code)
+  if (c === 'unknown') return 'call.relayReasonUnknown'
+  return `call.relayReason_${c}`
+}
+
+/** 一端在中转连接 10 次失败后的诊断信息（双方互换后用于判定问题出在哪一方）。 */
+export interface RelayDiag {
+  hasRelay?: boolean
+  relayMs?: number
+  score?: number
+  reason?: string
+}
+
+export interface RelayFailureVerdict {
+  /** 判定有问题的一方：self = 本端，peer = 对端。 */
+  culprit: 'self' | 'peer'
+  /** 问题一方的失败原因码（两端据此翻译成各自语言的「具体原因」）。 */
+  reason: string
+}
+
+/**
+ * 双方用同一规则判定「问题出在哪一方」，保证两端结论一致：
+ * 1. 拿不到 TURN 中继候选的一方明显有问题（hasRelay=false 得分最低）；
+ * 2. 都拿到中继时，中继候选探测耗时更久的一方更可疑（得分更低）；
+ * 3. 分数相同或缺少对端诊断时用用户 id 做稳定兜底（id 小的一方被认为有问题），
+ *    两端算出的 culprit 必然互补一致。
+ */
+export function resolveRelayFailure(
+  self: RelayDiag,
+  peer: RelayDiag | null | undefined,
+  selfId: number,
+  peerId: number,
+): RelayFailureVerdict {
+  const scoreOf = (d: RelayDiag | null | undefined): number | null => {
+    if (!d) return null
+    // 显式健康分优先（已成功接通的一侧直接上报最高分，确保不会被判成问题方）
+    if (typeof d.score === 'number' && d.score > 0) return d.score
+    const base = d.hasRelay === false ? -1000 : 1000
+    const ms = typeof d.relayMs === 'number' && d.relayMs > 0 ? Math.min(d.relayMs, 10000) : 0
+    return base - ms
+  }
+  const selfScore = scoreOf(self)
+  const peerScore = scoreOf(peer)
+  let culprit: 'self' | 'peer'
+  if (selfScore === null) culprit = 'self'
+  else if (peerScore === null) culprit = self.hasRelay === false ? 'self' : 'peer'
+  else if (selfScore !== peerScore) culprit = selfScore < peerScore ? 'self' : 'peer'
+  else culprit = selfId > 0 && peerId > 0 ? (selfId <= peerId ? 'self' : 'peer') : 'self'
+  const culpritDiag = culprit === 'self' ? self : peer
+  const reason = normalizeRelayReason(culpritDiag?.reason || self.reason || peer?.reason)
+  return { culprit, reason }
 }

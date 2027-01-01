@@ -6,6 +6,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { AddIcon, ChatIcon, SearchIcon, UserCircleIcon } from '@/components/ui/icons'
+import { callRecordTitleKey, parseCallRecord } from '@/lib/messageRules'
 import { RecycleScroller } from 'vue-virtual-scroller'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 
@@ -95,7 +96,7 @@ function searchPreview(hit: SearchHit): string {
   if (hit.msgType === 'sticker') return t('message.quoteSticker')
   if (hit.msgType === 'video') return t('message.quoteVideo')
   if (hit.msgType === 'chatcard') return t('message.quoteCard')
-  if (hit.msgType === 'call') return t('call.recordTitle')
+  if (hit.msgType === 'call') return t(callRecordTitleKey(parseCallRecord(hit.content)?.mediaType))
   if (hit.msgType !== 'text') return t('message.unknownType', { type: hit.msgType })
   return hit.content
 }

@@ -97,7 +97,11 @@ function redirectToLogin() {
  * 只清一次 token、只回调一次 auth store、只跳转一次，避免重复重置状态与反复写 location.href。
  * 清空 token 不复位标记（清完仍可能有在途 401）；重新登录写入新 token 时由 setToken 复位。
  */
-function handleUnauthorized() {
+function handleUnauthorized(usedToken = '') {
+  // 只认「用当前令牌发起的请求」的 401：多标签页 / 网页与 PC 客户端并用时，旧会话的
+  // 令牌被撤销后，它在途请求迟到的 401 不能清掉别处刚写入的新令牌（否则新登录态会被
+  // 旧请求误杀，表现为「登录后一刷新就掉登录」）。
+  if (usedToken && usedToken !== getToken()) return
   if (unauthorizedHandled) return
   unauthorizedHandled = true
   setToken('')
@@ -171,7 +175,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     // token 失效/被封禁：清登录态回登录页（skipAuth 的公开接口除外）
     if (res.status === 401 && !opts.skipAuth) {
       if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      handleUnauthorized()
+      handleUnauthorized(token)
       throw new ApiError(401, '登录已失效，请重新登录')
     }
 
@@ -243,7 +247,7 @@ export async function rawFetch(
     }
     if (res.status === 401) {
       if (callerSignal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      handleUnauthorized()
+      handleUnauthorized(token)
       throw new ApiError(401, '登录已失效，请重新登录')
     }
     return res
@@ -260,8 +264,9 @@ export async function rawFetch(
  * keepalive 请求不能走 request() 的 AbortController 超时，单独封装为统一出口，
  * 避免各 store 裸调 fetch 绕过鉴权头与错误归一。失败静默（本地登出照常完成）。
  */
-export function keepalivePost(path: string): void {
-  const token = getToken()
+export function keepalivePost(path: string, tokenOverride?: string): void {
+  // tokenOverride：登出时优先用「本次要退出的那枚令牌」，避免多标签页下误撤销别处刚登录的新会话
+  const token = tokenOverride ?? getToken()
   void fetch(`/api${path}`, {
     method: 'POST',
     keepalive: true,

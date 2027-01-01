@@ -404,6 +404,21 @@ export type ClientFrame =
       candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | ''
       relayKind: 'turn' | 'sfu' | 'none' | ''
     }
+  /**
+   * 服务器中转（SFU）连接失败时的重试进度 / 诊断信息：服务端原样转发给对端设备。
+   * retry = 第 attempt 次失败正在重连；final = 10 次都失败，附带本端诊断（是否拿到
+   * TURN 中继候选、探测耗时与健康分），双方据此判定问题出在哪一方并给出对应提示。
+   */
+  | {
+      type: 'call.diag'
+      callId: string
+      phase: 'retry' | 'final'
+      attempt: number
+      reason: string
+      hasRelay?: boolean
+      relayMs?: number
+      score?: number
+    }
   /** 群聊语音通话（mesh）：加入/离开/离开后的成员快照由服务端广播 call.group.state */
   | { type: 'call.group.join'; callId: string; convId: number; mediaType: 'audio' }
   | { type: 'call.group.leave'; callId: string }
@@ -518,6 +533,18 @@ export type ServerFrame =
   | { type: 'call.switched'; callId: string; mediaType: 'audio' | 'video'; by: number }
   /** 对端上报的摄像头/屏幕共享状态（用于自动切换媒体类型） */
   | { type: 'call.peer-state'; callId: string; video: boolean }
+  /** 对端的服务器中转连接失败重试 / 诊断信息（fromUserId 为发送方） */
+  | {
+      type: 'call.diag'
+      callId: string
+      fromUserId: number
+      phase: 'retry' | 'final'
+      attempt: number
+      reason: string
+      hasRelay?: boolean
+      relayMs?: number
+      score?: number
+    }
   | { type: 'call.rejected' | 'call.busy' | 'call.ended'; callId: string; reason?: string }
   | { type: 'call.offer' | 'call.answer'; callId: string; sdp: string }
   | { type: 'call.ice'; callId: string; candidate: string }

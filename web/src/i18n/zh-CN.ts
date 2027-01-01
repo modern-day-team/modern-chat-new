@@ -463,6 +463,7 @@ export default {
     relayUnavailable: '已开启强制中继，但 TURN 语音服务器未配置成功，本次通话已回退为直连/P2P',
     // 通话记录消息（msgType=call）
     recordTitle: '语音通话',
+    recordTitleVideo: '视频通话',
     recordOutgoing: '呼出',
     recordIncoming: '呼入',
     recordAgain: '点击再次发起通话',
@@ -472,6 +473,19 @@ export default {
     routeP2p: 'P2P',
     routeRelay: '服务器中转',
     sfuFailed: '视频中转服务器连接失败，请稍后重试',
+    // 服务器中转（SFU）连接失败：自动重试最多 10 次，10 次都失败才给出最终提示
+    sfuRetrying: '服务器中转连接失败，正在重试（第 {n}/{max} 次）…',
+    peerSfuRetrying: '对方服务器中转连接失败，正在重试（第 {n}/{max} 次）…',
+    relayReason_ws: '中转信令通道连接失败',
+    relayReason_ice: '媒体通道连接失败（ICE 握手未通过）',
+    relayReason_sdp: '媒体协商失败',
+    relayReason_timeout: '连接超时',
+    relayReasonUnknown: '未知错误',
+    relayFailPeer: '连接失败，原因：{reason}，问题在于：{name}，这和你没关系，请将这段信息发送给你通话的用户。',
+    relayFailSelfBefore: '连接失败，原因：{reason}，问题在你，这和对方没关系，请将这段信息发送给管理员或站长以便于排查，同时自查访问第三方NAT检测网页：',
+    relayFailSelfAfter: '，若为非NAT3或以上则证明语音通话服务器出现问题。',
+    natTestLink: 'https://17nas.com/nat-test.php',
+    closeNotice: '关闭提示',
   },
   join: {
     title: '加入群聊',
