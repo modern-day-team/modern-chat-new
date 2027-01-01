@@ -113,16 +113,20 @@ export async function connectSfu(
   //   音轨 → 对端画面全黑（而本地预览正常）；
   // - 复用同一个 MediaStream 后，无论 SDP 怎么写，音视频都会同时挂在同一个 <video> 上。
   const remoteStream = new MediaStream()
+  // 用 Set 记录已加入的轨：重协商期间同一轨可能重复触发 ontrack，
+  // ended 监听器必须只在首次加入时注册一次，否则会无界累积。
+  const seenTracks = new Set<string>()
   pc.ontrack = (e) => {
     const track = e.track
-    if (track && !remoteStream.getTracks().some((t) => t.id === track.id)) {
+    if (track && !seenTracks.has(track.id)) {
+      seenTracks.add(track.id)
       remoteStream.addTrack(track)
-    }
-    if (track) {
       track.addEventListener('ended', () => {
+        seenTracks.delete(track.id)
         try { remoteStream.removeTrack(track) } catch { /* 已经移除 */ }
       })
     }
+    applyLowLatencyReceiver(e.receiver)
     onTrack(remoteStream)
   }
   pc.onicecandidate = (e) => {
@@ -169,6 +173,27 @@ export async function connectSfu(
   }
 
   return { close, rtc: pc }
+}
+
+/**
+ * 降低远端媒体的播放缓冲：Chromium 的 jitterBufferTarget / playoutDelayHint 默认会给
+ * 视频留几十到几百毫秒抖动缓冲，弱网重传时还会继续增大，表现为「画面慢半拍 / 卡一阵才更新」。
+ * 实时通话里把目标延迟压到最小，丢包交给 NACK 重传补，不再靠加大缓冲掩盖。
+ */
+export function applyLowLatencyReceiver(receiver: RTCRtpReceiver | null | undefined): void {
+  if (!receiver) return
+  // 两个属性在部分浏览器 / TS lib.dom 版本里不存在或是只读，用 Reflect.set 写入并忽略失败，
+  // 不做类型断言（避免 as unknown as 这类绕过类型检查的写法）。
+  try {
+    Reflect.set(receiver, 'jitterBufferTarget', 0)
+  } catch {
+    /* 浏览器不支持/只读：忽略 */
+  }
+  try {
+    Reflect.set(receiver, 'playoutDelayHint', 0)
+  } catch {
+    /* 已废弃的 Chromium 属性：忽略 */
+  }
 }
 
 /**

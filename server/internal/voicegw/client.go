@@ -33,6 +33,10 @@ const issueAttempts = 2
 // issueRetryDelay 两次尝试之间的间隔。
 const issueRetryDelay = 200 * time.Millisecond
 
+// issueBudget 单次 Issue 的总时间预算：重试一次也不能比改动前单次 5 秒更慢
+// （单次 3s + 间隔 0.2s + 再 3s = 6.2s 会把 /api/call/config 拖慢），到点统一放弃。
+const issueBudget = 4 * time.Second
+
 // New 创建客户端。baseURL 与 secret 均来自配置，为空时返回 nil（调用方需判空）。
 func New(baseURL, secret string) *Client {
 	baseURL = strings.TrimSpace(baseURL)
@@ -62,6 +66,10 @@ func (c *Client) Issue(ctx context.Context, user, role string, ttl int) (*Creden
 	if c == nil {
 		return nil, fmt.Errorf("voicegw: not configured")
 	}
+	// 整体预算：包含重试在内的总耗时不超过 issueBudget；调用方 ctx 更短时以调用方为准。
+	ctx, cancel := context.WithTimeout(ctx, issueBudget)
+	defer cancel()
+
 	body, err := json.Marshal(map[string]any{"user": user, "role": role, "ttl": ttl})
 	if err != nil {
 		return nil, err

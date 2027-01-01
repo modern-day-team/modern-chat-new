@@ -318,7 +318,9 @@ async function fetchMeWithRetry(): Promise<void> {
       ? (e as { status: number }).status
       : 0
   let lastError: unknown
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  // 最多 5 次（总等待 ~4.2s）：刷新时 CDN/网络偶发抖动经常只持续一两秒，多给几次机会，
+  // 避免一次抖动就停在「加载会话失败」的半死页面（用户会误以为掉登录）。
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
     try {
       await auth.fetchMe()
       return
@@ -326,13 +328,17 @@ async function fetchMeWithRetry(): Promise<void> {
       lastError = e
       const status = statusOf(e)
       if (status >= 400 && status < 500 && status !== 429) break
-      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 400))
+      if (attempt < 5) await new Promise((resolve) => setTimeout(resolve, attempt * 400))
     }
   }
   throw lastError
 }
 
+let bootRetryTimer: ReturnType<typeof setTimeout> | null = null
+let bootRetryCount = 0
+
 async function bootstrap() {
+  if (bootRetryTimer) { clearTimeout(bootRetryTimer); bootRetryTimer = null }
   if (!auth.token) {
     await router.push('/login')
     return
@@ -345,11 +351,21 @@ async function bootstrap() {
     if (!auth.user) await fetchMeWithRetry()
   } catch (e) {
     // 非 401 失败（断网 / 502 / 超时）：fetchMe 会直接 throw。若放在 onMounted 里，
-    // 后面的会话列表、通知监听、插件宿主都不会初始化，页面会停在半死状态且只能刷新
+    // 后面的会话列表、通知监听、插件宿主都不会初始化，页面会停在半死状态且只能刷新。
     console.warn('[chat] bootstrap failed:', e)
     bootError.value = true
+    // 后台自动退避重试（最多 10 次，间隔 1s→5s）：CDN / 网络瞬时故障恢复后自动回到正常页面，
+    // 不再一直停在「加载会话失败」的半死状态等用户手动点重新加载
+    if (bootRetryCount < 10 && bootRetryTimer === null) {
+      bootRetryCount += 1
+      bootRetryTimer = setTimeout(() => {
+        bootRetryTimer = null
+        void bootstrap()
+      }, Math.min(1000 * bootRetryCount, 5000))
+    }
     return
   }
+  bootRetryCount = 0
   if (!auth.user) {
     await router.push('/login')
     return
@@ -393,6 +409,7 @@ function retryBoot() {
 
 // 离开聊天页（登出 / 切到设置或后台 / 被踢）：停掉插件宿主并卸载 iframe 与监听器
 onUnmounted(() => {
+  if (bootRetryTimer) { clearTimeout(bootRetryTimer); bootRetryTimer = null }
   offAnnouncement?.()
   offAnnouncement = null
   offNotify?.()

@@ -1223,8 +1223,9 @@ export const useConversationsStore = defineStore('conversations', () => {
     for (const sink of sinks) {
       try {
         sink.apply(pick(sink))
-      } catch {
-        /* 单条消息回填失败忽略：其余消息照常显示 */
+      } catch (err) {
+        // 单条消息回填失败不能连累同批其它消息，但要留下日志便于定位是哪条、什么异常
+        console.warn('[conv] apply decrypted content failed:', err)
       }
     }
   }
@@ -1295,17 +1296,21 @@ export const useConversationsStore = defineStore('conversations', () => {
     priority: 'realtime' | 'history' = 'history',
   ): void {
     if (!brief || brief.isRecalled) return
+    // 统一走响应式代理再回填：brief 可能来自缓存 / 分页的普通对象，直接改它不会触发视图更新
+    const target = reactive(brief) as ReplyBrief
     const applyPlain = (plain: string | null | undefined): void => {
       if (plain === DECRYPT_PENDING_TEXT) {
-        brief.content = DECRYPT_PENDING_TEXT
+        target.content = DECRYPT_PENDING_TEXT
         return
       }
-      brief.content = plain && !isCipher(plain) ? quotePreviewText(plain) : ''
+      target.content = plain && !isCipher(plain) ? quotePreviewText(plain) : ''
     }
-    const quoted = msgById(convId, brief.id)
+    const quoted = msgById(convId, target.id)
     if (quoted && !quoted.isRecalled) {
       if (!isCipher(quoted.content)) {
-        if (quoted.content) brief.content = quotePreviewText(quoted.content)
+        // 本地已解密：直接用明文生成摘要；本地正文为空（例如非文本空内容）则清掉旧快照，
+        // 不能把可能残留的密文 / 旧占位留在引用块里
+        target.content = quoted.content ? quotePreviewText(quoted.content) : ''
         return
       }
       decryptIncoming(
@@ -1317,19 +1322,19 @@ export const useConversationsStore = defineStore('conversations', () => {
       )
       return
     }
-    if (!isCipher(brief.content)) return
+    if (!isCipher(target.content)) return
     decryptIncoming(
       convId,
-      brief.content,
+      target.content,
       (plain) => {
         if (plain === DECRYPT_PENDING_TEXT) {
-          brief.content = DECRYPT_PENDING_TEXT
+          target.content = DECRYPT_PENDING_TEXT
           return
         }
         applyPlain(plain)
       },
       '',
-      { priority, dedupeKey: `reply:${brief.id}` },
+      { priority, dedupeKey: `reply:${target.id}` },
     )
   }
 
@@ -1976,7 +1981,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       // 本端刚发的乐观消息本就是明文，confirmed.content 是密文时也会在这里解开。
       const ownCipher = isCipher(confirmed.content)
       // 回填写入必须走响应式代理：confirmed 是普通对象，改它不会触发视图更新
-      const ownTarget = msgById(convId, confirmed.id) ?? confirmed
+      const ownTarget = msgById(convId, confirmed.id) ?? reactiveTarget(confirmed)
       decryptReplyBrief(convId, ownTarget.replyTo, 'realtime')
       if (!pending && ownCipher) {
         decryptIncoming(

@@ -333,7 +333,7 @@ func (h *SiteHandler) CallQuota(c *gin.Context) {
 	if u == nil {
 		u = &model.User{}
 	}
-	exempt := u.Role == "admin" || u.Role == "owner"
+	exempt := u.CallQuotaExempt()
 
 	voiceLimitMinutes := ops.CallQuotaMinutes
 	videoLimitMinutes := ops.CallVideoQuotaMinutes

@@ -309,12 +309,16 @@ export function shouldDowngrade(tier: VideoTier, sample: QualitySample): boolean
 
 /**
  * 升到这个档位是否稳妥：可用带宽至少是目标码率上限的 1.25 倍，且丢包 / RTT / 编码器都健康。
+ * `current` 为调用方当前档位（可选）；传入时要求 `tier` 严格高于 `current`，否则直接返回 false。
  *
  * 拿不到任何带宽估计（部分移动端浏览器、或 SFU 不回传带宽反馈）时退化为「当前档位已跑满」判据：
  * 当前档位实际发送码率已达到上限的 75% 且编码器没有报受限，说明链路吃得下当前档位，可以试探升一档；
  * 升上去后若真的吃不消，下一次采样会出现 bandwidth 受限 / 丢包升高并立即降档（带 20 秒冷却）。
  */
 export function canUpgradeTo(tier: VideoTier, sample: QualitySample, current?: VideoTier): boolean {
+  // 防御：tier 必须严格高于 current（升档只允许往上一档，同档/降档直接拒绝），
+  // 避免后续调用方误传把「当前档位已跑满」的兜底判据用到同档或更低档上。
+  if (current && tierRank(tier) <= tierRank(current)) return false
   if (sample.qualityLimit === 'bandwidth' || sample.qualityLimit === 'cpu' || sample.qualityLimit === 'other') return false
   if (sample.lossRate !== null && sample.lossRate > 0.03) return false
   if (sample.rttMs !== null && sample.rttMs > 450) return false

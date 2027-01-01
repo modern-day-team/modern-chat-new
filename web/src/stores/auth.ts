@@ -69,14 +69,25 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function fetchMe() {
-    if (!token.value) return
+    const usedToken = token.value
+    if (!usedToken) return
     try {
       user.value = await authApi.me()
     } catch (e) {
-      // 只有鉴权真的失效（401）才清登录态：超时、离线、502 时保留 token，
-      // 否则一次网络抖动就把用户踢下线（表现为「打开设置页突然显示未登录」）
-      if (e instanceof ApiError && e.status === 401) logout()
-      else throw e
+      if (e instanceof ApiError && e.status === 401) {
+        // 本次请求用的令牌可能已被别处的新登录替换（多标签页 / 网页与 PC 客户端并用）：
+        // http 层会忽略旧令牌迟到的 401，这里也不能把新登录态清掉，改为采用最新令牌重试。
+        const latest = getToken()
+        if (latest && latest !== usedToken) {
+          token.value = latest
+          return fetchMe()
+        }
+        logout()
+        return
+      }
+      // 超时、离线、502 等网络类错误保留 token：否则一次网络抖动就把用户踢下线
+      // （表现为「刷新后掉登录 / 打开设置页突然显示未登录」）
+      throw e
     }
   }
 

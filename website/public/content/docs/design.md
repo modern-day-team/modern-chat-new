@@ -528,6 +528,13 @@ type ClientFrame =
   | { type:"call.offer"|"call.answer"; callId:string; sdp:string }
   | { type:"call.ice"; callId:string; candidate:string }
   | { type:"call.hangup"; callId:string }
+  | { type:"call.usage"; callId:string; seconds:number } /* 通话中每 15s 上报已用秒数，挂断结算时去重 */
+  | { type:"call.switch"; callId:string; mediaType:"audio"|"video" } /* 通话中语音 <-> 视频切换 */
+  | { type:"call.video-state"; callId:string; video:boolean } /* 本端摄像头/屏幕共享是否开启 */
+  | { type:"call.transport"; callId:string; protocol:"udp"|"tcp"|""; port:number;
+      candidateType:"host"|"srflx"|"prflx"|"relay"|""; relayKind:"turn"|"sfu"|"none"|"" } /* 后台「通话管理」连接明细 */
+  | { type:"call.diag"; callId:string; phase:"retry"|"final"; attempt:number; reason:string;
+      hasRelay?:boolean; relayMs?:number; score?:number } /* SFU 连接失败重试进度 / 最终诊断（服务端仅转发给通话对端，不落库） */
   | { type:"ping" };
 ```
 
@@ -551,6 +558,11 @@ type ServerFrame =
   | { type:"kicked"; reason:string }
   | { type:"call.incoming"; callId:string; fromUserId:number; nickname:string; avatar?:string; mediaType:"audio"|"video" }
   | { type:"call.accepted"; callId:string; fromSid:string }
+  | { type:"call.sfu"; callId:string; token:string } /* 视频通话的短期 SFU 房间令牌（绑定 callId，HMAC 签发） */
+  | { type:"call.switched"; callId:string; mediaType:"audio"|"video"; by:number }
+  | { type:"call.peer-state"; callId:string; video:boolean }
+  | { type:"call.diag"; callId:string; fromUserId:number; phase:"retry"|"final"; attempt:number; reason:string;
+      hasRelay?:boolean; relayMs?:number; score?:number } /* 对端 SFU 连接失败重试 / 诊断，最多重试 10 次（单次 10s 超时）后双方互换诊断判定责任方 */
   | { type:"call.rejected"|"call.busy"|"call.ended"; callId:string; reason?:string }
   | { type:"call.offer"|"call.answer"; callId:string; sdp:string }
   | { type:"call.ice"; callId:string; candidate:string }

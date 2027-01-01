@@ -161,6 +161,17 @@ describe('自动画质判定', () => {
     expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 450_000, lossRate: 0.05 }, '360p')).toBe(false)
   })
 
+  it('防御：目标档位必须严格高于当前档位（同档 / 降档直接拒绝）', () => {
+    const s = healthy()
+    expect(canUpgradeTo('720p', s, '720p')).toBe(false)
+    expect(canUpgradeTo('360p', s, '720p')).toBe(false)
+    expect(canUpgradeTo('1080p', s, '1080p')).toBe(false)
+    expect(canUpgradeTo('1080p', s, '720p')).toBe(true)
+    // 无带宽估计时同样受该防御约束
+    const noCap = healthy({ availableOutgoingBitrate: null, downlinkMbps: null, outboundVideoBitrate: 450_000 })
+    expect(canUpgradeTo('720p', noCap, '720p')).toBe(false)
+  })
+
   it('下一档受角色上限约束：普通用户 720P 封顶，管理员可到 1080P', () => {
     expect(nextHigherTier('360p', false)).toBe('720p')
     expect(nextHigherTier('720p', false)).toBeNull()
