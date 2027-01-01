@@ -10,6 +10,12 @@
 
 ## [未发布]
 
+### 性能
+
+- **首屏减重**：全局视频预览弹窗的 `VideoPlayer` 改为按需异步加载，上传后本地 IndexedDB 缓存（`uploadCache`）改为写入时动态加载，不再进入首屏静态预加载清单
+- **聊天区渲染与通话浮窗**：「正在输入」到期使用独立 `typingTick`，不再触发整份 `displayItems` 重建与虚拟列表 diff；通话浮窗拖动/缩放按 `requestAnimationFrame` 合帧提交位置与尺寸，松手同步落定并持久化
+- **Web Push 与后台任务**：多订阅推送载荷只 `json.Marshal` 一次后复用（WS 主链路与服务端插件推送一致）；`PushPreview` 截断不再把整段正文转成 `[]rune`；附件引用收集改为按消息主键游标每批 500 条分页读取，避免全量正文一次性驻留内存；`LimiterStore` 支持幂等 `Stop` 回收后台清扫 goroutine，插件宿主仅在未注入共享限流器时才创建兜底实例
+
 ### 新增
 
 **Docker 镜像发布到 GitHub Container Registry**：正式版与预发行版自动构建双架构后端镜像（`ghcr.io/modern-day-team/modern-chat-new`）
@@ -28,6 +34,14 @@
 **官网更新日志等文档加载失败、刷新 404**：宝塔「禁止访问敏感文件」正则误伤文档镜像
 - **原因**：站点配置里的 `location ~* (…|LICENSE|README\.md|CHANGELOG\.md|…)$` 大小写不敏感，把官网文档镜像（`/content/docs/` 下的 `changelog.md`、`*-readme.md` 等）以及文档站路由（`/docs/` 下同名的 `changelog.md` 等）一起拦成 404；文档正文由前端 `fetch('content/docs/*.md')` 读取，于是更新日志页显示「文档加载失败，请刷新重试。」，直接刷新路由也是 404
 - **修复**：nginx 增加 `location ^~ /content/docs/`（按静态文件返回，`text/plain; charset=utf-8`）与 `location ^~ /docs`（SPA 回退），`^~` 前缀优先于正则；`website/README.md` 部署段、`docs/ops/运维手册.md` §1.1 与 `deploy/nginx.conf.example` 同步补充这两个块与原因说明；站点根目录的 `CHANGELOG.md` / `README.md` / `LICENSE` / `.env` 仍按原规则 404
+
+**视频自动加载探测排队中被取消产生未捕获 Promise 拒绝**：`VideoPlayer` 在大小探测并发队列（上限 2）中排队时，若组件卸载、页面隐藏或切换地址取消排队，`queued.ready` 的 `AbortError` 经 `prepareAutomatically` 仅含 `finally` 的 `try` 块向外抛出形成浏览器 `unhandledrejection`；现补 `catch` 静默收尾与 `signal.aborted` 复查（防止已取消实例在请求恰好 resolve 后误自动激活），并修复 `VideoPlayer.test.ts` 多实例共用同一容器互相清 DOM 的问题（原写法掩盖了该问题且误期望超过并发上限的请求数）
+
+**强制中继不可用时直接给出具体原因并结束通话（不再回退 P2P）**，并修复语音网关签发偶发超时
+- **不再回退直连/P2P**：站长开启「强制全部走中继」但拿不到 TURN 凭据时，此前只弹一句提示然后把 `forceRelay` 降级、按直连/P2P 继续通话；现在一对一的发起 / 接听、通话中切回语音、以及群聊语音的发起 / 加入在检测到 `forceRelayUnavailable` 时都会**直接取消本次通话**（发起侧不再发 `call.invite`，接听侧回 `call.reject` 让主叫立刻结束，群聊侧清理本地麦克风），并把已缓存的 ICE 配置清空，避免下一次因缓存跳过检查而误走直连
+- **具体原因**：`GET /api/call/config` 在强制中继不可用时新增 `forceRelayReason` 原因码与 `forceRelayDetail` 原始错误（同时记 WARN 日志）：`turn_not_configured`（未配置任何 TURN）、`voicegw_config_incomplete`（网关地址/密钥缺一项）、`voicegw_unreachable`（连不上网关）、`voicegw_timeout`（网关超时）、`voicegw_rejected`（网关 4xx，密钥或签名错误）、`voicegw_server_error`（网关 5xx）、`voicegw_bad_response`（返回内容异常或无 TURN 地址）、`voicegw_failed`（其它失败）、`turn_config_incomplete`（静态 TURN 缺用户名/密码）；前端按原因码翻译成具体文案「无法建立服务器中转：{原因}，已取消本次通话」（中英文各一套）
+- **语音网关客户端健壮性**：`voicegw.Client` 改为每次签发新建短连接并禁用 HTTP/2（线上出现过复用的空闲连接被静默断开后请求一直挂到 4 秒超时、网关侧却查不到请求记录，导致 `forceRelayUnavailable`）；新增 `voicegw.Reason(err)` 把错误归类为上述原因码并补单测（超时 / 4xx / 5xx / 非 JSON / 不可达 / 其它）
+- **测试与文档**：前端新增原因码 → 文案键单测；`docs/backend/API文档.md` 与官网 `api-reference` 补充 `/api/call/config` 新字段与取值说明
 
 **手机端视频通话里对方画面卡住不动、点一下页面才更新一帧**：全局「单视频播放」互斥把通话视频也管了进去
 - **原因**：`installSingleVideoPlayback()` 监听任意 `<video>` 的 `play` 事件并暂停页面上其它所有正在播放的视频；通话浮窗里同时有本地预览与远端画面两个 `<video>`，本地预览每次起播（包括每秒的播放自愈）都会把远端画面暂停，画面停在最后一帧；点一下画面触发远端重新 `play()` 后又被本地预览的 `play` 暂停，于是「点一次更新一帧又停住」

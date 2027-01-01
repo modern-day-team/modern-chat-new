@@ -163,14 +163,6 @@ func gcOrphans(root string, ref map[string]bool, minAge time.Duration, now time.
 // 之前只认 image/audio/sticker，前端已支持发送视频（content 就是上传地址），
 // 结果每次 GC 都会把仍在使用的视频当孤儿删掉。
 func (h *OpsHandler) referencedUploads() (map[string]bool, []string, error) {
-	var msgURLs []string
-	if err := h.db.Model(&model.Message{}).
-		// 合并转发卡片是 JSON，媒体地址在 items[].c 里，内容不以 /uploads/ 开头。
-		// 只按前缀匹配会在 24 小时后把仍被卡片引用的图片当孤儿删掉（卡片破图）。
-		Where("content LIKE ?", "%/uploads/%").
-		Pluck("content", &msgURLs).Error; err != nil {
-		return nil, nil, err
-	}
 	var stickerURLs []string
 	if err := h.db.Model(&model.Sticker{}).Pluck("url", &stickerURLs).Error; err != nil {
 		return nil, nil, err
@@ -195,15 +187,22 @@ func (h *OpsHandler) referencedUploads() (map[string]bool, []string, error) {
 		return nil, nil, err
 	}
 
-	out := make(map[string]bool, len(msgURLs)+len(stickerURLs)+len(fileURLs)+len(convAvatars)+len(userAvatars)+len(userAvatarThumbs))
-	for _, list := range [][]string{msgURLs, stickerURLs, fileURLs, convAvatars, userAvatars, userAvatarThumbs} {
+	out := make(map[string]bool, len(stickerURLs)+len(fileURLs)+len(convAvatars)+len(userAvatars)+len(userAvatarThumbs)+256)
+	for _, list := range [][]string{stickerURLs, fileURLs, convAvatars, userAvatars, userAvatarThumbs} {
 		addUploadRefs(out, list)
 	}
-	// 纯文本消息 content 就是 URL；卡片/富文本则把 URL 包在 JSON 里，需逐条抽取。
-	for _, content := range msgURLs {
-		for _, ref := range extractUploadRefs(content) {
-			out[ref] = true
-		}
+	// 合并转发卡片是 JSON，媒体地址在 items[].c 里，内容不以 /uploads/ 开头，
+	// 所以仍按 "%/uploads/%" 匹配。但不再一次性 Pluck 全部正文到内存，
+	// 改为按主键游标分批读取并逐批提取引用，处理完即丢弃正文。
+	if err := collectMessageUploadRefs(out, func(lastID uint, limit int) ([]model.Message, error) {
+		var rows []model.Message
+		err := h.db.Model(&model.Message{}).
+			Select("id, content").
+			Where("id > ? AND content LIKE ?", lastID, "%/uploads/%").
+			Order("id ASC").Limit(limit).Find(&rows).Error
+		return rows, err
+	}); err != nil {
+		return nil, nil, err
 	}
 	// E2EE 加密会话的媒体 URL 藏在密文里，服务端抽不到；客户端已上报到保护集，
 	// GC 一并保留，避免加密会话的图片/文件在孤儿清理时被误删。
@@ -234,6 +233,40 @@ func (h *OpsHandler) referencedUploads() (map[string]bool, []string, error) {
 		}
 	}
 	return out, stale, nil
+}
+
+const messageRefBatchSize = 500
+
+// collectMessageUploadRefs 按主键游标分批扫描含 /uploads/ 的消息正文并写入 out。
+// fetch 必须返回 id > lastID 且按 id 升序的行（不超过 limit 条）。
+// 与「先 Pluck 全部 content 再逐条 addUploadRefs + extractUploadRefs」结果完全等价，
+// 但内存峰值只与单批大小相关，且任一批出错立即返回错误、不交付部分结果给 GC。
+func collectMessageUploadRefs(
+	out map[string]bool,
+	fetch func(lastID uint, limit int) ([]model.Message, error),
+) error {
+	var lastID uint
+	for {
+		rows, err := fetch(lastID, messageRefBatchSize)
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			content := rows[i].Content
+			// 纯文本消息 content 就是 URL（保持原 addUploadRefs 语义）；
+			// 卡片/富文本则把 URL 包在 JSON 里，需逐条抽取。
+			if content != "" {
+				out[content] = true
+			}
+			for _, ref := range extractUploadRefs(content) {
+				out[ref] = true
+			}
+		}
+		if len(rows) < messageRefBatchSize {
+			return nil
+		}
+		lastID = rows[len(rows)-1].ID
+	}
 }
 
 // uploadsRootUsable 上传根目录存在且确实是目录（对象存储部署下本地目录可能为空/不存在）。

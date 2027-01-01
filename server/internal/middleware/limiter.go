@@ -48,6 +48,10 @@ type LimiterStore struct {
 	count atomic.Int64
 	// insertMu 只保护「上限判定 + 插入」与淘汰；读路径不取。
 	insertMu sync.Mutex
+	// stopCh / doneCh 用于 Stop 终止后台清扫 goroutine，避免被替换或测试用实例永久驻留。
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	doneCh   chan struct{}
 }
 
 const (
@@ -65,15 +69,33 @@ func NewLimiterStore(perMin, burst int) *LimiterStore {
 		perMin:     rate.Limit(float64(perMin) / 60.0),
 		burst:      burst,
 		maxEntries: limiterMaxEntries,
+		stopCh:     make(chan struct{}),
+		doneCh:     make(chan struct{}),
 	}
 	go func() {
+		defer close(l.doneCh)
 		ticker := time.NewTicker(limiterSweepInterval)
 		defer ticker.Stop()
-		for range ticker.C {
-			l.sweep(time.Now().UnixNano())
+		for {
+			select {
+			case <-ticker.C:
+				l.sweep(time.Now().UnixNano())
+			case <-l.stopCh:
+				return
+			}
 		}
 	}()
 	return l
+}
+
+// Stop 停止后台周期清扫 goroutine（幂等，并发安全）。
+// 停止后 Allow 仍可正常使用，只是不再自动回收空闲桶；
+// 用于测试回收与构造后被共享限流器替换的兜底实例。
+func (l *LimiterStore) Stop() {
+	l.stopOnce.Do(func() {
+		close(l.stopCh)
+		<-l.doneCh
+	})
 }
 
 // Allow 是否放行。

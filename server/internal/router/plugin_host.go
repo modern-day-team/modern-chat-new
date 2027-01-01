@@ -46,9 +46,12 @@ func WireServerPluginHost(
 	}
 	// 插件发消息与 WS 主链路共用同一限流后端（20 条/分/用户），多实例下走
 	// Redis 共享配额，避免插件成为绕过限流的群发通道。未注入时内存兜底。
-	hostLimit := middleware.Limiter(middleware.NewLimiterStore(20, 20))
+	// 先判断再构造，避免已注入共享限流器时白建一个带常驻清扫 goroutine 的实例。
+	var hostLimit middleware.Limiter
 	if len(msgLimiter) > 0 && msgLimiter[0] != nil {
 		hostLimit = msgLimiter[0]
+	} else {
+		hostLimit = middleware.NewLimiterStore(20, 20)
 	}
 	host := serverplugin.HostServices{}
 
@@ -63,9 +66,16 @@ func WireServerPluginHost(
 			if err != nil {
 				return err
 			}
+			if len(subs) == 0 {
+				return nil
+			}
 			payload := map[string]any{"title": title, "body": body, "url": "/chat"}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
 			for i := range subs {
-				if err := push.Send(&subs[i], payload); err != nil {
+				if err := push.SendBody(&subs[i], raw); err != nil {
 					if errors.Is(err, service.ErrPushGone) {
 						_ = pushSubs.Remove(subs[i].Endpoint)
 						continue

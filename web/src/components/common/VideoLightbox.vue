@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted } from 'vue'
 
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useVideoPreview } from '@/composables/videoPreview'
-import VideoPlayer from '../chat/VideoPlayer.vue'
+
+// 视频播放器只在真正点开预览时按需加载，避免随 App.vue 静态进入首屏预加载。
+const VideoPlayer = defineAsyncComponent(() => import('../chat/VideoPlayer.vue'))
 
 const { t } = useAppI18n()
 const { request, closeVideoPreview } = useVideoPreview()

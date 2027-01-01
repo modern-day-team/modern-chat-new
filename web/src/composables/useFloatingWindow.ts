@@ -45,19 +45,60 @@ export function useFloatingWindow(
 ) {
   const rect = ref<FloatingRect>(defaultRect(min.value))
 
+  // 拖动/缩放的 pointermove 频率可达 120Hz：用 rAF 合帧提交响应式 rect，
+  // 每帧最多触发一次浮层重渲染；松手时同步 flush 保证持久化的是最终坐标。
+  let rafId: number | undefined
+  let pendingRect: FloatingRect | null = null
+
+  function cancelPendingFrame() {
+    if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId)
+    }
+    rafId = undefined
+    pendingRect = null
+  }
+
+  function flushRect() {
+    if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId)
+    }
+    rafId = undefined
+    if (pendingRect) {
+      rect.value = pendingRect
+      pendingRect = null
+    }
+  }
+
+  function queueRect(next: FloatingRect) {
+    pendingRect = next
+    if (typeof requestAnimationFrame !== 'function') {
+      flushRect()
+      return
+    }
+    if (rafId === undefined) {
+      rafId = requestAnimationFrame(() => {
+        rafId = undefined
+        flushRect()
+      })
+    }
+  }
+
   watch(
     () => min.value.w + 'x' + min.value.h,
     () => {
+      cancelPendingFrame()
       rect.value = clampRect(rect.value, min.value)
     },
   )
 
   /** 初始化：使用已保存几何（或默认右下角），并夹在视口内。 */
   function init() {
+    cancelPendingFrame()
     rect.value = persisted.value ? clampRect(persisted.value, min.value) : defaultRect(min.value)
   }
 
   function onViewportResize() {
+    cancelPendingFrame()
     rect.value = clampRect(rect.value, min.value)
   }
 
@@ -66,6 +107,7 @@ export function useFloatingWindow(
   function startDrag(e: PointerEvent) {
     if (e.button !== undefined && e.button !== 0) return
     e.preventDefault()
+    flushRect()
     drag = { startX: e.clientX, startY: e.clientY, orig: { ...rect.value } }
     try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* ignore */ }
     window.addEventListener('pointermove', onDragMove)
@@ -75,12 +117,14 @@ export function useFloatingWindow(
     if (!drag) return
     const dx = e.clientX - drag.startX
     const dy = e.clientY - drag.startY
-    rect.value = clampRect({ ...drag.orig, x: drag.orig.x + dx, y: drag.orig.y + dy }, min.value)
+    queueRect(clampRect({ ...drag.orig, x: drag.orig.x + dx, y: drag.orig.y + dy }, min.value))
   }
   function onDragUp() {
+    if (!drag) return
     drag = null
     window.removeEventListener('pointermove', onDragMove)
     window.removeEventListener('pointerup', onDragUp)
+    flushRect()
     onPersist({ ...rect.value })
   }
 
@@ -90,6 +134,7 @@ export function useFloatingWindow(
   function startResize(corner: Corner, e: PointerEvent) {
     e.preventDefault()
     e.stopPropagation()
+    flushRect()
     resize = { corner, startX: e.clientX, startY: e.clientY, orig: { ...rect.value } }
     try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* ignore */ }
     window.addEventListener('pointermove', onResizeMove)
@@ -108,16 +153,19 @@ export function useFloatingWindow(
     // 最小尺寸钳制：从左边/上边拖时，保证右下角不动
     if (w < min.value.w) { if (resize.corner === 'sw' || resize.corner === 'nw') x = o.x + o.w - min.value.w; w = min.value.w }
     if (h < min.value.h) { if (resize.corner === 'ne' || resize.corner === 'nw') y = o.y + o.h - min.value.h; h = min.value.h }
-    rect.value = clampRect({ x, y, w, h }, min.value)
+    queueRect(clampRect({ x, y, w, h }, min.value))
   }
   function onResizeUp() {
+    if (!resize) return
     resize = null
     window.removeEventListener('pointermove', onResizeMove)
     window.removeEventListener('pointerup', onResizeUp)
+    flushRect()
     onPersist({ ...rect.value })
   }
 
   onBeforeUnmount(() => {
+    cancelPendingFrame()
     window.removeEventListener('pointermove', onDragMove)
     window.removeEventListener('pointerup', onDragUp)
     window.removeEventListener('pointermove', onResizeMove)
