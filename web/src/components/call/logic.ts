@@ -237,7 +237,8 @@ export function classifyTransport(stats: Iterable<unknown>): CallTransportInfo |
   const pairs: Record<string, StatRecord> = {}
   const cands: Record<string, StatRecord> = {}
   for (const raw of stats) {
-    const report = toStatRecord(raw)
+    // RTCStatsReport 是 maplike：for...of 产出 [id, report] 元组；直接传报告数组时是报告本身。
+    const report = toStatRecord(Array.isArray(raw) ? raw[1] : raw)
     if (!report || typeof report.type !== 'string') continue
     const id = typeof report.id === 'string' ? report.id : ''
     if (report.type === 'transport') {

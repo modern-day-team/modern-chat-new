@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ServerFrame } from '@/types/proto'
 import {
-  classifyMediaError, classifyRoute, endedPresentation, formatDuration, isCallFrame, normalizeMediaType,
+  classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, isCallFrame,
+  normalizeMediaType,
   safeParseJson, shouldHandleFrame,
   type FrameFilterContext,
 } from './logic'
@@ -145,5 +146,44 @@ describe('classifyRoute', () => {
     expect(classifyRoute(null, 'host')).toBe(null)
     expect(classifyRoute('host', undefined)).toBe(null)
     expect(classifyRoute('', 'host')).toBe(null)
+  })
+})
+
+describe('classifyTransport', () => {
+  const reports = [
+    { id: 'T1', type: 'transport', selectedCandidatePairId: 'CP1' },
+    { id: 'CP1', type: 'candidate-pair', localId: 'L1', remoteId: 'R1', nominated: true },
+    { id: 'L1', type: 'local-candidate', candidateType: 'srflx', protocol: 'udp', port: 51234 },
+    { id: 'R1', type: 'remote-candidate', candidateType: 'srflx' },
+  ]
+
+  it('直接传报告数组：推导出协议、端口与候选类型', () => {
+    expect(classifyTransport(reports)).toEqual({
+      protocol: 'udp', port: 51234, candidateType: 'srflx', relayKind: 'none',
+    })
+  })
+
+  it('maplike 元组（浏览器 RTCStatsReport 的迭代形态）：同样能推导', () => {
+    const maplike = reports.map((r) => [r.id, r] as [string, unknown])
+    expect(classifyTransport(maplike)).toEqual({
+      protocol: 'udp', port: 51234, candidateType: 'srflx', relayKind: 'none',
+    })
+  })
+
+  it('relay 候选判为 TURN 中转', () => {
+    const relayed = [
+      { id: 'CP1', type: 'candidate-pair', localId: 'L1', remoteId: 'R1', state: 'succeeded' },
+      { id: 'L1', type: 'local-candidate', candidateType: 'relay', protocol: 'tcp', port: 443 },
+      { id: 'R1', type: 'remote-candidate', candidateType: 'host' },
+    ]
+    expect(classifyTransport(relayed)).toEqual({
+      protocol: 'tcp', port: 443, candidateType: 'relay', relayKind: 'turn',
+    })
+  })
+
+  it('没有选中候选对时返回 null（调用方不上报）', () => {
+    expect(classifyTransport([])).toBe(null)
+    expect(classifyTransport([{ id: 'T1', type: 'transport' }])).toBe(null)
+    expect(classifyTransport([null, 'x', 42])).toBe(null)
   })
 })

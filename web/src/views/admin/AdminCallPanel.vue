@@ -25,6 +25,7 @@ const stats = ref<{ voice: number; video: number } | null>(null)
 const connections = ref<AdminCallConnection[]>([])
 const loading = ref(false)
 let timer: ReturnType<typeof setInterval> | null = null
+let errorNotified = false
 
 async function fetchStats() {
   try {
@@ -34,14 +35,20 @@ async function fetchStats() {
   }
 }
 
-async function fetchConnections() {
+async function fetchConnections(silent = false) {
   loading.value = true
   try {
     const res = await adminApi.callConnections()
     connections.value = Array.isArray(res.connections) ? res.connections : []
     emit('count', connections.value.length)
+    errorNotified = false
   } catch (e) {
-    void MessagePlugin.error(te(e))
+    if (!silent || !errorNotified) {
+      errorNotified = true
+      void MessagePlugin.error(te(e))
+    }
+    connections.value = []
+    emit('count', 0)
   } finally {
     loading.value = false
   }
@@ -56,7 +63,7 @@ onMounted(() => {
   refresh()
   timer = setInterval(() => {
     void fetchStats()
-    void fetchConnections()
+    void fetchConnections(true)
   }, 5000)
 })
 onUnmounted(() => {
