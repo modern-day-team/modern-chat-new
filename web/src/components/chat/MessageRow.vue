@@ -11,7 +11,7 @@
  * messageRowContext.ts，依赖跟踪发生在本组件作用域）。
  */
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ENC_PREFIX } from '@/core/message/envelope'
+import { ENC2_PREFIX, ENC_PREFIX, isEncrypted } from '@/core/message/envelope'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import { MessagePlugin } from '@/components/ui/feedback'
@@ -253,9 +253,10 @@ function quoteText(r: ReplyBrief): string {
   if (r.msgType === 'video') return t('message.quoteVideo')
   if (r.msgType === 'chatcard') return t('message.quoteCard')
   if (r.msgType === 'file') return t('message.quoteFile')
-
-
-  return r.content
+  // 引用块里绝不能把 enc1./enc2. 密文直接显示出来：解密中（content 为占位文案）
+  // 走下一行原样展示，尚未解开（密文或解密失败置空）统一回退到占位文案。
+  if (isEncrypted(r.content)) return t('message.decrypting')
+  return r.content || t('message.decrypting')
 }
 
 /** 撤回提示文案：自己显示「你」，别人显示其昵称 */
@@ -274,7 +275,9 @@ function escapeRe(s: string): string {
  * 只在消息确实带 mentions 时才做，普通文本走原样渲染，不额外开销。
  */
 function textParts(m: Message): { t: string; at: boolean }[] {
-  if (m.content.startsWith(ENC_PREFIX)) return [{ t: t('message.decrypting'), at: false }]
+  // 用前缀判断而不是 isEncrypted 类型守卫：后者会把 string 的 false 分支收窄成 never
+  if (m.content.startsWith(ENC_PREFIX) || m.content.startsWith(ENC2_PREFIX))
+    return [{ t: t('message.decrypting'), at: false }]
   if (m.msgType !== 'text' || !m.mentions?.length) return [{ t: m.content, at: false }]
   const names = m.mentions.map((id) => ctx!.memberName(id)).filter(Boolean)
   if (!names.length) return [{ t: m.content, at: false }]

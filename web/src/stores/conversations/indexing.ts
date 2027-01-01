@@ -7,7 +7,7 @@
  *
  * 状态由主 store 创建后注入（响应式对象只能有一个来源），这里只提供维护函数。
  */
-import { ref, type Ref, type ShallowRef } from 'vue'
+import { reactive, ref, type Ref, type ShallowRef } from 'vue'
 
 import type { Conversation, Message } from '@/types/proto'
 
@@ -79,14 +79,18 @@ export function createIndexing(ctx: IndexingContext) {
 
   function indexMsg(convId: number, m: Message | undefined) {
     if (!m) return
+    // 索引里只存响应式代理：服务端分页 / 本地缓存合并进来的消息对象是普通对象，
+    // 异步解密回填时若直接改普通对象（msg.content = 明文），Vue 收不到 set 触发，
+    // 消息气泡会永远停在「正在解密…」——必须让索引与列表共享同一个 proxy。
+    const rm = reactive(m) as Message
     let idx = msgIdx.get(convId)
     if (!idx) {
       idx = new Map<number, Message>()
       msgIdx.set(convId, idx)
     }
-    idx.set(m.id, m)
-    if (m.clientMsgId) msgByClient.set(m.clientMsgId, m)
-    if (m.id > (maxIdByConv.get(convId) ?? 0)) maxIdByConv.set(convId, m.id)
+    idx.set(rm.id, rm)
+    if (rm.clientMsgId) msgByClient.set(rm.clientMsgId, rm)
+    if (rm.id > (maxIdByConv.get(convId) ?? 0)) maxIdByConv.set(convId, rm.id)
     schedulePersistMessages(convId)
   }
 
