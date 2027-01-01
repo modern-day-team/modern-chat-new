@@ -420,9 +420,26 @@ export const useConversationsStore = defineStore('conversations', () => {
       const page = await convApi.messages(convId, oldest.id)
       historyPagesByConv[convId] = (historyPagesByConv[convId] ?? 0) + 1
       hasMoreByConv[convId] = page.hasMore && historyPagesByConv[convId] < HISTORY_PAGE_CAP
-      if ((page.messages ?? []).length) {
-        messagesByConv[convId] = [...(page.messages ?? []).slice().reverse(), ...list]
+      const older = (page.messages ?? []).slice().reverse()
+      if (older.length) {
+        messagesByConv[convId] = [...older, ...list]
         rebuildMsgIndex(convId)
+        // 上翻加载的旧消息同样可能是 E2EE 密文：此前只合并列表、不解密回填，
+        // 旧消息会一直停在密文占位。这里与首屏一致逐个异步解密（历史优先级）。
+        for (const raw of older) {
+          const target = msgById(convId, raw.id) ?? reactiveTarget(raw)
+          decryptReplyBrief(convId, target.replyTo, 'history')
+          if (!isCipher(target.content)) continue
+          decryptIncoming(
+            convId,
+            target.content,
+            (plain) => {
+              applyPlainToMessage(target, plain)
+            },
+            target.content,
+            { priority: 'history', dedupeKey: String(target.id) },
+          )
+        }
       }
     } catch (e) {
       // 分页失败不影响已有消息，下次滚动会重试
@@ -676,7 +693,8 @@ export const useConversationsStore = defineStore('conversations', () => {
       m.senderId === auth.user?.id
         ? (auth.user?.nickname ?? '')
         : memberNickname(convId, m.senderId)
-    const text = m.isRecalled ? '' : [...m.content].slice(0, 60).join('')
+    // 被引用的消息仍在解密（或解不开）时不要把密文/占位文案抄进引用条
+    const text = m.isRecalled || isCipher(m.content) ? '' : [...m.content].slice(0, 60).join('')
     return {
       id: m.id,
       senderId: m.senderId,
@@ -1007,10 +1025,14 @@ export const useConversationsStore = defineStore('conversations', () => {
     )
 
     for (const { incoming: m, existing: local } of outcome.resolved) {
-      // 新落库的消息增量入索引；命中本地 pending 时已在 applyIncoming 里换好键
-      if (!local) indexMsg(convId, m)
       // E2EE 历史消息：异步解密回填；解密前渲染层按密文占位。
-      const target = local ?? m
+      // target 必须是响应式代理：分页/缓存里的 incoming 是普通对象，直接改它
+      // 不会触发视图更新，气泡会一直停在「正在解密…」（见 reactiveTarget 注释）。
+      const target = local ?? reactiveTarget(m)
+      // 新落库的消息增量入索引；命中本地 pending 时已在 applyIncoming 里换好键
+      if (!local) indexMsg(convId, target)
+      // 引用块里的被引用正文同样可能是密文，随消息一起解密回填
+      decryptReplyBrief(convId, target.replyTo, 'history')
       if (isCipher(target.content)) {
         decryptIncoming(
           convId,
@@ -1191,7 +1213,18 @@ export const useConversationsStore = defineStore('conversations', () => {
       if (prefix !== undefined && !key.startsWith(prefix)) continue
       pendingDecrypts.delete(key)
       task.controller.abort()
-      for (const sink of task.sinks) sink.apply(sink.fallback)
+      applyToSinks(task.sinks, (sink) => sink.fallback)
+    }
+  }
+
+  /** 逐个 sink 应用结果：单条消息回填抛错不能连累同批其它消息（也不留「正在解密…」）。 */
+  function applyToSinks(sinks: PendingDecrypt['sinks'], pick: (sink: PendingDecrypt['sinks'][number]) => string): void {
+    for (const sink of sinks) {
+      try {
+        sink.apply(pick(sink))
+      } catch {
+        /* 单条消息回填失败忽略：其余消息照常显示 */
+      }
     }
   }
 
@@ -1227,13 +1260,48 @@ export const useConversationsStore = defineStore('conversations', () => {
       .then((plain) => {
         if (pendingDecrypts.get(key) !== request) return
         pendingDecrypts.delete(key)
-        for (const sink of request.sinks) sink.apply(plain ?? sink.fallback)
+        applyToSinks(request.sinks, (sink) => plain ?? sink.fallback)
       })
       .catch(() => {
         if (pendingDecrypts.get(key) !== request) return
         pendingDecrypts.delete(key)
-        for (const sink of request.sinks) sink.apply(sink.fallback)
+        applyToSinks(request.sinks, (sink) => sink.fallback)
       })
+  }
+
+  /**
+   * 把普通对象（服务端分页 / 本地缓存 / 事件帧里的消息）转成响应式代理。
+   * 解密回填必须写代理：直接改普通对象的属性不会触发 Vue 更新，界面会一直停在
+   * 「正在解密…」。reactive() 对已是代理的对象原样返回，不会重复包装。
+   */
+  function reactiveTarget(m: Message): Message {
+    return reactive(m) as Message
+  }
+
+  /**
+   * 引用摘要里的被引用正文也是密文（服务端 AttachReply 取的是目标消息当前内容），
+   * 必须与消息正文一样异步解密回填，否则引用块会把 enc1./enc2. 密文直接显示出来。
+   * 解密完成前显示「正在解密…」占位，解不开时置空由渲染层兜底成占位文案。
+   */
+  function decryptReplyBrief(
+    convId: number,
+    brief: ReplyBrief | null | undefined,
+    priority: 'realtime' | 'history' = 'history',
+  ): void {
+    if (!brief || brief.isRecalled || !isCipher(brief.content)) return
+    decryptIncoming(
+      convId,
+      brief.content,
+      (plain) => {
+        if (plain === DECRYPT_PENDING_TEXT) {
+          brief.content = DECRYPT_PENDING_TEXT
+          return
+        }
+        brief.content = isCipher(plain) ? '' : plain
+      },
+      '',
+      { priority, dedupeKey: `reply:${brief.id}` },
+    )
   }
 
   /** 解密后的明文可能是端侧 Agent 信封：渲染为 Agent 气泡；否则按普通文本回填。 */
@@ -1495,6 +1563,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     else list.push(confirmed)
     indexMsg(convId, confirmed)
     for (const m of trimMessages(list)) unindexMsg(m)
+    decryptReplyBrief(convId, msgById(convId, confirmed.id)?.replyTo, 'realtime')
     const runId = streamed.agentRunId
     if (runId) {
       delete agentStreams[runId]
@@ -1877,12 +1946,15 @@ export const useConversationsStore = defineStore('conversations', () => {
       // E2EE：多端场景本端未发过、别的端发的消息回显为密文，异步解密回填；
       // 本端刚发的乐观消息本就是明文，confirmed.content 是密文时也会在这里解开。
       const ownCipher = isCipher(confirmed.content)
+      // 回填写入必须走响应式代理：confirmed 是普通对象，改它不会触发视图更新
+      const ownTarget = msgById(convId, confirmed.id) ?? confirmed
+      decryptReplyBrief(convId, ownTarget.replyTo, 'realtime')
       if (!pending && ownCipher) {
         decryptIncoming(
           convId,
           confirmed.content,
           (plain) => {
-            applyPlainToMessage(confirmed, plain, true)
+            applyPlainToMessage(ownTarget, plain, true)
             if (plain === DECRYPT_PENDING_TEXT) return
             const cc = convById(convId)
             if (cc && cc.lastMessageId === frame.id) {
@@ -1947,6 +2019,8 @@ export const useConversationsStore = defineStore('conversations', () => {
     for (const m of trimMessages(list)) unindexMsg(m)
     const newMsg = list[list.length - 1]!
     const incomingCipher = isCipher(newMsg.content)
+    // 引用块里的被引用正文是密文时同样异步解密（不能把 enc2. 直接显示给用户）
+    decryptReplyBrief(convId, newMsg.replyTo, 'realtime')
     if (incomingCipher) {
       // 解密失败时保留原始密文（fallback = 原文），不能把消息正文覆盖成空串；
       // 否则密钥恢复后也无法重新解密，消息永久空白。
