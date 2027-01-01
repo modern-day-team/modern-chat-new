@@ -1103,6 +1103,9 @@ async function accept() {
   if (state.value !== 'incoming' || accepting) return
   const targetCallId = callId.value
   accepting = true
+  // 接听即撤销响铃超时：否则邀请后第 60 秒旧定时器会把已接通的通话当成「无人接听」挂断
+  // （画面正常、通话中，却突然弹「无人接听」并结束，通话记录时长停在 60 秒内）
+  if (incomingTimer) { clearTimeout(incomingTimer); incomingTimer = null }
   resetRelayRound(true)
   resetQualityForCall()
   try {
@@ -1307,11 +1310,12 @@ async function runQualityTick(): Promise<void> {
   const result = autoQuality.update(activeTier.value, sample, Date.now(), isAdminUser.value)
   if (result.tier === activeTier.value) return
   autoTier.value = result.tier
-  await applyActiveQuality()
+  // 先提示再落档：applyConstraints 在个别设备上耗时较久，提示不能拖到之后
   emit(
     'error',
     t(result.direction === 'up' ? 'call.qualityUp' : 'call.qualityDown', { quality: videoTierLabel(result.tier) }),
   )
+  void applyActiveQuality()
 }
 
 function startQualityMonitor(): void {
@@ -1343,15 +1347,16 @@ async function chooseQuality(next: VideoQualityChoice): Promise<void> {
   writeStoredVideoQuality(normalized)
   autoQuality.reset()
   autoTier.value = DEFAULT_AUTO_TIER
+  if (changed) {
+    const tier = tierForChoice(normalized, DEFAULT_AUTO_TIER, isAdminUser.value)
+    const quality = normalized === 'auto'
+      ? `${t('call.qualityAuto')} ${videoTierLabel(tier)}`
+      : videoTierLabel(tier)
+    emit('error', t('call.qualityChanged', { quality }))
+  }
   if (state.value === 'active' || state.value === 'connecting') {
     await applyActiveQuality()
     if (mediaType.value === 'video' && !qualityTimer) startQualityMonitor()
-  }
-  if (changed) {
-    const quality = normalized === 'auto'
-      ? `${t('call.qualityAuto')} ${videoTierLabel(activeTier.value)}`
-      : videoTierLabel(activeTier.value)
-    emit('error', t('call.qualityChanged', { quality }))
   }
 }
 
@@ -1435,7 +1440,11 @@ async function handleFrame(frame: ServerFrame) {
       mediaType.value = normalizeMediaType(frame.mediaType)
       isCaller.value = false
       state.value = 'incoming'
-      incomingTimer = setTimeout(() => finish('timeout'), 60_000)
+      // 响铃 60 秒无人接听自动结束；回调里再判一次状态，避免接听后旧定时器误把通话结束
+      incomingTimer = setTimeout(() => {
+        incomingTimer = null
+        if (state.value === 'incoming') finish('timeout')
+      }, 60_000)
       break
     }
     case 'call.busy':
