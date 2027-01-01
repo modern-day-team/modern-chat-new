@@ -21,6 +21,10 @@ type Notifier interface {
 	DropCalls(scope, message string) CallStatsView
 	// DisconnectAll 管理员断开全部在线连接（WS + 通话），客户端提示后自动重连。
 	DisconnectAll(message string) int
+	// CallConnections 当前全部通话连接（后台「通话管理」列表：用户、对端、协议端口、类型）。
+	CallConnections() []CallConnectionView
+	// DropCallConnection 断开单条连接（单聊整路 / 群聊移除该成员），返回是否命中。
+	DropCallConnection(callID string, userID uint, message string) bool
 	// Online 该用户是否在线。
 	Online(userID uint) bool
 	// InvalidateMembers 会话成员增减后失效 Hub 侧成员列表缓存（WS 控制帧
@@ -35,6 +39,27 @@ type Notifier interface {
 type CallStatsView struct {
 	Voice int `json:"voice"`
 	Video int `json:"video"`
+}
+
+// CallConnectionView 后台「通话管理」中的一条连接（每个参与用户一行）。
+type CallConnectionView struct {
+	CallID        string `json:"callId"`
+	MediaType     string `json:"mediaType"`
+	Group         bool   `json:"group"`
+	ConvID        uint   `json:"convId"`
+	UserID        uint   `json:"userId"`
+	UserName      string `json:"userName"`
+	PeerID        uint   `json:"peerId"`
+	PeerName      string `json:"peerName"`
+	FromUserID    uint   `json:"fromUserId"`
+	FromUserName  string `json:"fromUserName"`
+	ToUserID      uint   `json:"toUserId"`
+	ToUserName    string `json:"toUserName"`
+	Protocol      string `json:"protocol"`
+	Port          int    `json:"port"`
+	CandidateType string `json:"candidateType"`
+	RelayKind     string `json:"relayKind"`
+	ConnectedAt   string `json:"connectedAt"`
 }
 
 // NoopNotifier 空实现（测试 / Hub 未就绪）。
@@ -55,6 +80,10 @@ func (NoopNotifier) CallStats() CallStatsView { return CallStatsView{} }
 func (NoopNotifier) DropCalls(string, string) CallStatsView { return CallStatsView{} }
 
 func (NoopNotifier) DisconnectAll(string) int { return 0 }
+
+func (NoopNotifier) CallConnections() []CallConnectionView { return nil }
+
+func (NoopNotifier) DropCallConnection(string, uint, string) bool { return false }
 
 func (NoopNotifier) Online(uint) bool { return false }
 

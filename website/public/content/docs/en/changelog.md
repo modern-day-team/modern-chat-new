@@ -12,6 +12,12 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Added
 
+**Admin "Call management" tab** — when voice/video calls are configured, a new admin tab lists live call connections (who → whom, voice or video, protocol and port, TURN/SFU relay or direct) with bulk and per-connection disconnect
+- **Connection reporting**: while in a call the client reads the selected candidate pair from `RTCPeerConnection.getStats()` every 3 s and reports protocol (UDP/TCP), port, candidate type and relay kind (TURN / SFU / direct / LAN) via the `call.transport` frame (SFU mode reports wss tcp/443); the server stores it per participant (1:1 both sides, group call per member)
+- **Admin APIs**: `GET /api/admin/call/connections` lists all connections; `POST /api/admin/call/drop-conn` disconnects a single one (1:1 ends the call, group removes that member and settles quota); affected users get `call.ended` (reason=admin) and a `notice` with the admin message
+- **Bulk actions moved**: "Disconnect all voice/video calls", "Disconnect voice calls" and "Disconnect video calls" moved from user management into the call management tab (still with a message dialog); user management keeps "Disconnect all connections" (WS + calls)
+- **Settings fix**: admin site settings now use a dedicated `AdminSettingsSite` type (`mediaDomains` is a newline-separated string), fixing `mediaDomains.join is not a function` when loading system settings
+
 **Call server docs, media domain whitelist, call window and voice/video switching** — added a call server setup guide and an admin port warning; `/api/site` now exposes a media domain whitelist; the call window is draggable/resizable, supports a separate window and screen sharing; voice and video calls can switch between each other
 - **Docs & notice**: new `docs/ops/语音视频通话服务器配置.md` (TURN/SFU deployment, ports to open, troubleshooting; mirrored to `call-servers.md` on the website); the admin "Voice / Video call configuration" section shows "Please open the required ports on the voice/video call servers…" with a "View the docs" link
 - **Media domain whitelist**: new site setting `site.mediaDomains` (newline/comma separated, `*.example.com` supported) returned by `/api/site` as `mediaDomains`; editable in admin site settings; empty means no external domain is trusted

@@ -1,6 +1,6 @@
 import { ApiError, http, rawFetch } from '@/core/network/http'
 import { pathOf } from './paths'
-import type { AdminAuditsPage, AdminBootState, AdminCallQuota, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
+import type { AdminAuditsPage, AdminBootState, AdminCallConnection, AdminCallQuota, AdminGitHubState, AdminPluginsPage, AdminSettings, AdminSettingsPayload, AdminStats, AdminUpdateCheck, AdminUpdateJob, AdminUpdateLogWindow, AdminUpdateStatus, AdminUserDetail, AdminUserFilter, AdminUserRow, AdminUsersPage, BackupFile, InviteCode, MailTemplateItem, MailTemplateSyncItem, OwnerPending, OwnerStaff, OwnerTransfer, S3ProviderView, ServerPluginRow, StorageStats } from './types'
 import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } from '@/types/proto'
 
 export const adminApi = {
@@ -14,6 +14,12 @@ export const adminApi = {
   /** 断开所有在线连接（WS + 语音 + 视频），客户端提示后自动重连 */
   disconnectAll: (message: string) =>
     http.post<{ ok: true; conns: number }>('/admin/disconnect-all', { message }),
+  /** 当前全部通话连接（后台「通话管理」列表：对端、协议端口、候选与中转类型） */
+  callConnections: () =>
+    http.get<{ connections: AdminCallConnection[] }>('/admin/call/connections'),
+  /** 断开单条通话连接（单聊整路 / 群聊移除该成员） */
+  dropCallConnection: (callId: string, userId: number, message: string) =>
+    http.post<{ ok: true }>('/admin/call/drop-conn', { callId, userId, message }),
   users: (page = 1, pageSize = 20, filter?: AdminUserFilter) =>
     http.get<AdminUsersPage>('/admin/users', { page, pageSize, ...filter }),
   userDetail: (id: number) => http.get<AdminUserDetail>(`/admin/users/${id}`),

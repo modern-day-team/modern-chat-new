@@ -123,6 +123,27 @@ export interface AdminCallQuota {
   totalUnlimited: boolean
 }
 
+/** 后台「通话管理」里的一条连接（每个参与用户一行）。 */
+export interface AdminCallConnection {
+  callId: string
+  mediaType: 'audio' | 'video' | string
+  group: boolean
+  convId: number
+  userId: number
+  userName: string
+  peerId: number
+  peerName: string
+  fromUserId: number
+  fromUserName: string
+  toUserId: number
+  toUserName: string
+  protocol: 'udp' | 'tcp' | '' | string
+  port: number
+  candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | '' | string
+  relayKind: 'turn' | 'sfu' | 'none' | '' | string
+  connectedAt: string
+}
+
 /** 后台用户列表筛选条件（空值表示不限） */
 export interface AdminUserFilter {
   kw?: string
@@ -316,8 +337,8 @@ export interface AdminSettings {
     /** 对外访问前缀（CDN），留空按 endpoint/bucket 拼 */
     publicBase: string
   }
-  /** 站点信息（改了即时生效） */
-  site: SiteConfig
+  /** 站点信息（改了即时生效；mediaDomains 为换行分隔字符串） */
+  site: AdminSettingsSite
   /** 聊天规则（即时生效） */
   chat: ChatRules
   /** 上传体积上限（MB，即时生效） */
@@ -399,37 +420,8 @@ export interface BackupFile {
 }
 
 /** 系统设置（写）：敏感字段留空表示不修改 */
-export interface AdminSettingsPayload {
-  smtp: {
-    provider: string
-    apiUrl: string
-    apiKey?: string
-    /** 腾讯云 SES：SecretKey 留空表示不修改 */
-    sesSecretId: string
-    sesSecretKey?: string
-    sesRegion: string
-    sesTemplateId: string
-    sesResetTemplateId: string
-    sesLoginTemplateId: string
-    sesNoticeTemplateId: string
-    sesAnnounceTemplateId: string
-    host: string; port: string; user: string; from: string; pass?: string
-    noticeDedupMinutes: number
-    dailyLimit: number
-    intervalSeconds: number
-  }
-  redis: { addr: string; db: string; pass?: string }
-  storage: {
-    provider: string
-    endpoint: string
-    region: string
-    bucket: string
-    accessKey: string
-    hasAccessKey?: boolean
-    secretKey?: string
-    publicBase?: string
-  }
-  site: {
+/** 管理端读取/保存的站点设置：mediaDomains 是换行分隔的字符串（与公开接口 SiteConfig 的字符串数组不同）。 */
+export interface AdminSettingsSite {
     name: string
     allowRegister: boolean
     maintenanceMode: boolean
@@ -460,11 +452,43 @@ export interface AdminSettingsPayload {
   hasCallTurnPass?: boolean
   /** 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；留空则视频仍走 P2P */
   callSfuUrl?: string
-    /** 端到端加密全局开关（仅管理端可改，默认开启） */
-    e2eeEnabled?: boolean
-    /** 媒体域名白名单（换行/逗号分隔，支持 *.example.com） */
-    mediaDomains?: string
+  /** 端到端加密全局开关（仅管理端可改，默认开启） */
+  e2eeEnabled?: boolean
+  /** 媒体域名白名单（换行/逗号分隔，支持 *.example.com）；读取/保存都是字符串，公开接口才是字符串数组 */
+  mediaDomains?: string
+}
+
+export interface AdminSettingsPayload {
+  smtp: {
+    provider: string
+    apiUrl: string
+    apiKey?: string
+    /** 腾讯云 SES：SecretKey 留空表示不修改 */
+    sesSecretId: string
+    sesSecretKey?: string
+    sesRegion: string
+    sesTemplateId: string
+    sesResetTemplateId: string
+    sesLoginTemplateId: string
+    sesNoticeTemplateId: string
+    sesAnnounceTemplateId: string
+    host: string; port: string; user: string; from: string; pass?: string
+    noticeDedupMinutes: number
+    dailyLimit: number
+    intervalSeconds: number
   }
+  redis: { addr: string; db: string; pass?: string }
+  storage: {
+    provider: string
+    endpoint: string
+    region: string
+    bucket: string
+    accessKey: string
+    hasAccessKey?: boolean
+    secretKey?: string
+    publicBase?: string
+  }
+  site: AdminSettingsSite
   chat: ChatRules
   upload: UploadLimits
   security: SecurityRules

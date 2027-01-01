@@ -81,6 +81,11 @@ type clientFrame struct {
 	Seconds uint32 `json:"seconds"`
 	// Video 通话中一方上报自己的摄像头/屏幕共享是否开启（call.video-state）。
 	Video bool `json:"video"`
+	// Protocol / Port / CandidateType / RelayKind：call.transport 上报的当前媒体连接信息。
+	Protocol      string `json:"protocol"`
+	Port          int    `json:"port"`
+	CandidateType string `json:"candidateType"`
+	RelayKind     string `json:"relayKind"`
 	// Agent 运行时：agent.invoke 带 agentId；agent.cancel/agent.approve 带 runId/approvalId。
 	AgentID    uint64 `json:"agentId"`
 	RunID      uint64 `json:"runId"`
@@ -128,7 +133,7 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchControl(c, &f)
-	case "call.invite", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.hangup", "call.usage", "call.switch", "call.video-state":
+	case "call.invite", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.hangup", "call.usage", "call.switch", "call.video-state", "call.transport":
 		// 通话信令同走控制帧令牌桶（20/s + burst 40，trickle ICE 足够）：
 		// 被限流时静默丢弃，下一帧 candidate 会补上，避免刷 toast。
 		if !c.allowCtrlFrame() {

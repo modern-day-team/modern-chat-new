@@ -29,7 +29,7 @@ import { usePrefsStore } from '@/stores/prefs'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import { UsergroupIcon } from '@/components/ui/icons'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
-import { classifyMediaError, classifyRoute, routeLabelKey, type IceServer } from './logic'
+import { classifyMediaError, classifyRoute, classifyTransport, routeLabelKey, type IceServer } from './logic'
 
 interface GroupMember {
   userId: number
@@ -176,6 +176,10 @@ function formatDuration(sec: number): string {
  */
 async function refreshGroupRoutes() {
   const next: Record<number, 'lan' | 'p2p' | 'relay'> = {}
+  // 群聊是 mesh：本人对每个成员各有一条连接。后台「通话管理」按用户一行展示，
+  // 这里把本人的多条连接聚合成一条上报（优先取最差路线的那条：relay > p2p > lan）。
+  let transportPick: { protocol: 'udp' | 'tcp' | ''; port: number; candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | ''; relayKind: 'turn' | 'none' } | null = null
+  let transportWorst = -1
   for (const [uid, pc] of peers) {
     try {
       const stats = await pc.getStats()
@@ -199,11 +203,22 @@ async function refreshGroupRoutes() {
       const remote = pair?.remoteId ? cands[pair.remoteId] : undefined
       const r = classifyRoute(local?.candidateType, remote?.candidateType)
       if (r) next[uid] = r
+      const t = classifyTransport(stats as unknown as Iterable<{ id?: string; type?: string; [k: string]: unknown }>)
+      if (t) {
+        const rank = r === 'relay' ? 2 : r === 'p2p' ? 1 : 0
+        if (rank > transportWorst) {
+          transportWorst = rank
+          transportPick = { protocol: t.protocol, port: t.port, candidateType: t.candidateType, relayKind: t.relayKind === 'turn' ? 'turn' : 'none' }
+        }
+      }
     } catch {
       // 单个连接取 stats 失败不影响其它成员
     }
   }
   routeByPeer.value = next
+  if (transportPick && active.value && callId.value) {
+    post({ type: 'call.transport', callId: callId.value, ...transportPick })
+  }
 }
 
 function startGroupRoutePolling() {

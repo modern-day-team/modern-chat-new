@@ -14,6 +14,7 @@ import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import UiTable from '@/components/ui/UiTable.vue'
 import {
   ArrowLeftIcon,
+  CallIcon,
   ChatIcon,
   DashboardIcon,
   DesktopIcon,
@@ -31,6 +32,7 @@ import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import AdminGroupsPanel from '@/views/admin/AdminGroupsPanel.vue'
 import AdminAuditsPanel from './AdminAuditsPanel.vue'
 import AdminInvitesPanel from './AdminInvitesPanel.vue'
+import AdminCallPanel from './AdminCallPanel.vue'
 import AdminPluginsPanel from './AdminPluginsPanel.vue'
 import AdminServerPluginsPanel from './AdminServerPluginsPanel.vue'
 import { confirmDialog } from './confirmDialog'
@@ -59,11 +61,12 @@ const auth = useAuthStore()
 const site = useSiteStore()
 const { t, te } = useAppI18n()
 
-type AdminTab = 'users' | 'groups' | 'plugins' | 'serverPlugins' | 'audits' | 'invites' | 'settings' | 'updates'
+type AdminTab = 'users' | 'calls' | 'groups' | 'plugins' | 'serverPlugins' | 'audits' | 'invites' | 'settings' | 'updates'
 const tab = ref<AdminTab>('users')
 
 const tabIcons: Record<AdminTab, Component> = {
   users: UserIcon,
+  calls: CallIcon,
   groups: ChatIcon,
   plugins: ExtensionIcon,
   serverPlugins: ServerIcon,
@@ -86,6 +89,7 @@ const auditsPanelRef = ref<InstanceType<typeof AdminAuditsPanel> | null>(null)
 /** 各面板自报的条数（面板标题的「共 N 项」标签用；面板自己拉数据自己报数） */
 const panelCounts = reactive({
   users: 0,
+  calls: 0,
   plugins: 0,
   serverPlugins: 0,
   audits: 0,
@@ -122,6 +126,9 @@ function switchTab(next: AdminTab) {
 
 const tabItems = computed<Array<{ value: AdminTab; label: string; icon: Component }>>(() => [
   { value: 'users', label: t('admin.tabUsers'), icon: tabIcons.users },
+  ...(site.config.call.configured !== false && site.config.call.enabled
+    ? [{ value: 'calls' as AdminTab, label: t('admin.tabCalls'), icon: tabIcons.calls }]
+    : []),
   { value: 'groups', label: t('admin.tabGroups'), icon: tabIcons.groups },
   { value: 'plugins', label: t('admin.tabPlugins'), icon: tabIcons.plugins },
   { value: 'serverPlugins', label: t('admin.tabServerPlugins'), icon: tabIcons.serverPlugins },
@@ -134,6 +141,7 @@ const tabItems = computed<Array<{ value: AdminTab; label: string; icon: Componen
 const panelMeta = computed(() => {
   const meta: Record<AdminTab, { title: string; hint: string }> = {
     users: { title: t('admin.tabUsers'), hint: t('admin.usersDesc') },
+    calls: { title: t('admin.tabCalls'), hint: t('admin.callsDesc') },
     groups: { title: t('admin.tabGroups'), hint: '' },
     plugins: { title: t('admin.tabPlugins'), hint: t('admin.pluginsDesc') },
     serverPlugins: { title: t('admin.tabServerPlugins'), hint: t('admin.serverPluginsDesc') },
@@ -149,6 +157,8 @@ const panelCount = computed<number | null>(() => {
   switch (tab.value) {
     case 'users':
       return panelCounts.users
+    case 'calls':
+      return panelCounts.calls
     case 'plugins':
       return panelCounts.plugins
     case 'serverPlugins':
@@ -1319,11 +1329,11 @@ function isBanned(row: AdminUserRow): boolean {
             <template #icon><RefreshIcon /></template>
             {{ t('admin.resetFilter') }}
           </UiButton>
+          <!-- 断开全部连接（WS + 语音 + 视频）：通话相关的批量断开已移到「通话管理」页签 -->
           <div class="mc-admin__drops">
-            <UiButton size="small" variant="outline" @click="openDrop('allConn')">{{ t('admin.dropAllConn') }}</UiButton>
-            <UiButton size="small" variant="outline" @click="openDrop('allCall')">{{ t('admin.dropAllCall') }}</UiButton>
-            <UiButton size="small" variant="outline" @click="openDrop('audio')">{{ t('admin.dropAudio') }}</UiButton>
-            <UiButton size="small" variant="outline" @click="openDrop('video')">{{ t('admin.dropVideo') }}</UiButton>
+            <UiButton size="small" variant="outline" theme="danger" @click="openDrop('allConn')">
+              {{ t('admin.dropAllConn') }}
+            </UiButton>
           </div>
         </div>
 
@@ -1432,6 +1442,9 @@ function isBanned(row: AdminUserRow): boolean {
       />
 
       <AdminInvitesPanel v-if="tab === 'invites'" @count="(n) => (panelCounts.invites = n)" />
+
+      <!-- 语音 / 视频通话管理：仅在配置了通话时出现（页签本身也按配置显示） -->
+      <AdminCallPanel v-if="tab === 'calls'" @count="(n) => (panelCounts.calls = n)" />
 
       <div v-if="tab === 'settings'" class="mc-admin__panel" role="tabpanel">
         <AdminSettingsPanel ref="settingsPanelRef" />
