@@ -72,6 +72,12 @@
 
 ### 修复
 
+**强制中继不可用时直接给出具体原因并结束通话（不再回退 P2P）**，并修复语音网关签发偶发超时
+- **不再回退直连/P2P**：站长开启「强制全部走中继」但拿不到 TURN 凭据时，此前只弹一句提示然后把 `forceRelay` 降级、按直连/P2P 继续通话；现在一对一的发起 / 接听、通话中切回语音、以及群聊语音的发起 / 加入在检测到 `forceRelayUnavailable` 时都会**直接取消本次通话**（发起侧不再发 `call.invite`，接听侧回 `call.reject` 让主叫立刻结束，群聊侧清理本地麦克风），并把已缓存的 ICE 配置清空，避免下一次因缓存跳过检查而误走直连
+- **具体原因**：`GET /api/call/config` 在强制中继不可用时新增 `forceRelayReason` 原因码与 `forceRelayDetail` 原始错误（同时记 WARN 日志）：`turn_not_configured`（未配置任何 TURN）、`voicegw_config_incomplete`（网关地址/密钥缺一项）、`voicegw_unreachable`（连不上网关）、`voicegw_timeout`（网关超时）、`voicegw_rejected`（网关 4xx，密钥或签名错误）、`voicegw_server_error`（网关 5xx）、`voicegw_bad_response`（返回内容异常或无 TURN 地址）、`voicegw_failed`（其它失败）、`turn_config_incomplete`（静态 TURN 缺用户名/密码）；前端按原因码翻译成具体文案「无法建立服务器中转：{原因}，已取消本次通话」（中英文各一套）
+- **语音网关客户端健壮性**：`voicegw.Client` 改为每次签发新建短连接并禁用 HTTP/2（线上出现过复用的空闲连接被静默断开后请求一直挂到 4 秒超时、网关侧却查不到请求记录，导致 `forceRelayUnavailable`）；新增 `voicegw.Reason(err)` 把错误归类为上述原因码并补单测（超时 / 4xx / 5xx / 非 JSON / 不可达 / 其它）
+- **测试与文档**：前端新增原因码 → 文案键单测；`docs/backend/API文档.md` 与官网 `api-reference` 补充 `/api/call/config` 新字段与取值说明
+
 **呼入通话记录在 callerName 缺失时可能显示成自己的名字**：旧记录 / 服务端查不到用户名时回落逻辑取错用户
 - **前端**（`MessageRow.vue` / `messageRules.ts`）：呼入记录的「对方」是发起方（消息 `senderId`），此前 `callerName` 为空时会回落到按 `peerId` 查成员名——而呼入记录里的 `peerId` 是接收方（当前用户自己），群聊场景会把自己的名字当成对方。新增 `callRecordCounterpartId()`：呼出取 `peerId`，呼入取消息 `senderId`（缺失时返回 `null`，模板只显示「视频通话」等标题不再硬拼名字）；呼入名称优先用 `callerName`，缺失时按发起方 id 反查会话成员名，模板中「· 对方名」在名称为空时不再输出分隔符。补充对应单测
 

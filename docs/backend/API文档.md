@@ -90,7 +90,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/me/2fa/disable` | `{password}` | `{ok:true}`；关闭（需密码再认证），密钥与恢复码一并清除 |
 | GET `/api/me/sessions` | — | `{sessions: SessionView[]}`；列出本人各端登录设备（平台 / 客户端类型 / 版本 / IP / 当前设备标记） |
 | DELETE `/api/me/sessions/:id` | 路径参数=会话 ID | `{ok:true}`；撤销指定会话并踢该设备 WS（含 `kicked` 帧） |
-| GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}]}`；WebRTC ICE 配置，含可选 TURN（凭据只经此接口下发，不写日志、不放公开接口） |
+| GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}], forceRelay, forceRelayUnavailable, forceRelayReason?, forceRelayDetail?, sfuUrl}`；WebRTC ICE 配置，含可选 TURN（凭据只经此接口下发，不写日志、不放公开接口）。开启强制中继但拿不到 TURN 时 `forceRelay=false`、`forceRelayUnavailable=true` 并给出原因码 `forceRelayReason`（`turn_not_configured` / `voicegw_config_incomplete` / `voicegw_unreachable` / `voicegw_timeout` / `voicegw_rejected` / `voicegw_server_error` / `voicegw_bad_response` / `voicegw_failed` / `turn_config_incomplete`）与原始错误 `forceRelayDetail`，前端据此展示具体原因并直接结束本次通话（不回退直连/P2P） |
 | GET `/api/version` | — | `{version, commit, buildTime}`；**免鉴权** |
 | GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{version, minVersion, upgradeRequired, message?}`；**免鉴权**。非 Web 端（桌面 / 移动）启动时探测，配合 `MIN_CLIENT_VERSION` 只提示不阻断；分页比较按点分数字逐段进行 |
 

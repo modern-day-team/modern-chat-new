@@ -276,6 +276,36 @@ export function classifyTransport(stats: Iterable<unknown>): CallTransportInfo |
   }
 }
 
+// ===== 强制中继不可用（拿不到 TURN 凭据）的原因码 =====
+
+/** 服务端 /api/call/config 在开启强制中继但拿不到 TURN 时下发的 forceRelayReason 取值。 */
+export const RELAY_BLOCK_REASONS = [
+  'turn_not_configured',
+  'voicegw_config_incomplete',
+  'voicegw_unreachable',
+  'voicegw_timeout',
+  'voicegw_rejected',
+  'voicegw_server_error',
+  'voicegw_bad_response',
+  'voicegw_failed',
+  'turn_config_incomplete',
+] as const
+
+/**
+ * 原因码 → i18n key（call.relayBlockReason_<code>）；未知/缺失回落到 relayBlockReason_unknown，
+ * 保证界面永远能给出具体原因而不是笼统提示。
+ */
+export function relayBlockReasonKey(code: string | undefined | null): string {
+  const c = typeof code === 'string' ? code.trim() : ''
+  if ((RELAY_BLOCK_REASONS as readonly string[]).includes(c)) return `call.relayBlockReason_${c}`
+  return 'call.relayBlockReason_unknown'
+}
+
+/** 拼出「强制中继不可用」的完整 i18n key 对（文案模板 + 原因），供两个通话浮窗复用。 */
+export function relayBlockedMessage(code: string | undefined | null): { template: 'call.relayBlocked'; reasonKey: string } {
+  return { template: 'call.relayBlocked', reasonKey: relayBlockReasonKey(code) }
+}
+
 // ===== 服务器中转（SFU）连接失败重试与责任判定 =====
 
 /** 中转连接失败的原因码（随 call.diag 在两端之间传递，显示时再按各自语言翻译）。 */

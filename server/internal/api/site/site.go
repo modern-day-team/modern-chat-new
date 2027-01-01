@@ -225,13 +225,27 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		username   string
 		credential string
 	)
+	// failReason / failDetail 记录「为什么拿不到 TURN」：强制中继开启时会一并下发给前端，
+	// 前端据此展示具体原因并直接结束本次通话（不再悄悄回退 P2P）。
+	var failReason, failDetail string
+	setFail := func(code, detail string) {
+		if code == "" || failReason != "" {
+			return
+		}
+		failReason, failDetail = code, detail
+	}
 
-	// 语音网关优先用后台配置的地址与密钥（站长在后台改完即生效，不必改 .env 重启）；
-	// 后台没配时回落到环境变量 VOICE_GW_URL / VOICE_GW_SECRET。
-	gwURL, gwSecret := ops.CallVoiceGWURL, ops.CallVoiceGWSecret
-	if gwURL == "" || gwSecret == "" {
+	// 语音网关优先用后台配置的地址与密钥（两项都齐全才可用，站长改完即生效不必重启）；
+	// 后台没配齐时回落到环境变量 VOICE_GW_URL / VOICE_GW_SECRET（同样要两项齐全）。
+	gwURL, gwSecret := "", ""
+	switch {
+	case ops.CallVoiceGWURL != "" && ops.CallVoiceGWSecret != "":
+		gwURL, gwSecret = ops.CallVoiceGWURL, ops.CallVoiceGWSecret
+	case h.call.VoiceGWURL != "" && h.call.VoiceGWSecret != "":
 		gwURL, gwSecret = h.call.VoiceGWURL, h.call.VoiceGWSecret
 	}
+	opsGWPartial := (ops.CallVoiceGWURL != "") != (ops.CallVoiceGWSecret != "")
+	envGWPartial := (h.call.VoiceGWURL != "") != (h.call.VoiceGWSecret != "")
 	if gwURL != "" && gwSecret != "" {
 		voice := voicegw.New(gwURL, gwSecret)
 		var u *model.User
@@ -247,14 +261,22 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		if name == "" {
 			name = fmt.Sprintf("u%d", u.ID)
 		}
-		if cred, err := voice.Issue(c.Request.Context(), name, u.Role, 3600); err == nil {
+		cred, err := voice.Issue(c.Request.Context(), name, u.Role, 3600)
+		switch {
+		case err != nil:
+			slog.Warn("voicegw issue failed", "err", err.Error(), "reason", voicegw.Reason(err))
+			setFail(voicegw.Reason(err), err.Error())
+		case cred == nil || len(cred.URLs) == 0:
+			slog.Warn("voicegw returned no turn urls")
+			setFail(voicegw.ReasonBadResponse, "gateway returned no turn urls")
+		default:
 			turnIssued = true
 			turnURLs = cred.URLs
 			username = cred.Username
 			credential = cred.Credential
-		} else {
-			slog.Warn("voicegw issue failed", "err", err.Error())
 		}
+	} else if opsGWPartial || envGWPartial {
+		setFail("voicegw_config_incomplete", "voice gateway url/secret incomplete")
 	}
 	// 网关不可用时的兜底：后台配置的静态 TURN，其次环境变量里的静态 TURN。
 	if !turnIssued && ops.CallTurnURL != "" && ops.CallTurnUser != "" && ops.CallTurnPass != "" {
@@ -269,6 +291,18 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		username = h.call.TURNUser
 		credential = h.call.TURNPass
 	}
+	if !turnIssued {
+		// 静态 TURN 配置了地址却缺用户名/密码：记为配置不完整，便于站长一眼定位。
+		if ops.CallTurnURL != "" && (ops.CallTurnUser == "" || ops.CallTurnPass == "") {
+			setFail("turn_config_incomplete", "callTurnUrl set without user/pass")
+		}
+		if h.call.TURNServer != "" && (h.call.TURNUser == "" || h.call.TURNPass == "") {
+			setFail("turn_config_incomplete", "TURN_SERVER set without TURN_USER/TURN_PASS")
+		}
+		if failReason == "" {
+			setFail("turn_not_configured", "no voice gateway or static turn configured")
+		}
+	}
 	if turnIssued {
 		servers = append(servers, gin.H{
 			"urls":       turnURLs,
@@ -280,7 +314,7 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 	// 强制中继必须有 TURN 才成立：iceTransportPolicy=relay 时浏览器只收集 relay
 	// candidate，如果没有下发任何 TURN 凭据，连接永远建立不起来（用户看到的就是
 	// 「开了强制中继之后完全连不上」）。所以 TURN 不可用时必须把 forceRelay 降级为
-	// false，并在响应里说明原因，让前端能给出提示。
+	// false，并在响应里说明原因；开启强制中继时前端会按原因直接结束通话、不回退 P2P。
 	forceRelay, relayUnavailable := resolveForceRelay(ops.CallForceRelay, turnIssued)
 
 	// 视频通话的 SFU 地址：后台配置优先，其次环境变量 SFU_URL。
@@ -290,15 +324,28 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		sfuURL = h.call.SFUURL
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"enabled":    true,
 		"iceServers": servers,
 		"forceRelay": forceRelay,
-		// 站长开了强制中继但拿不到 TURN 凭据：前端据此提示并已回退到直连/P2P。
+		// 站长开了强制中继但拿不到 TURN 凭据：附带原因码与原始错误，前端据此展示具体原因并退出
 		"forceRelayUnavailable": relayUnavailable,
 		// sfuUrl 非空时，视频通话改走 SFU 转发而非点对点。
 		"sfuUrl": sfuURL,
-	})
+	}
+	if relayUnavailable {
+		reason := failReason
+		if reason == "" {
+			reason = "turn_not_configured"
+		}
+		if rs := []rune(failDetail); len(rs) > 240 {
+			failDetail = string(rs[:240])
+		}
+		resp["forceRelayReason"] = reason
+		resp["forceRelayDetail"] = failDetail
+		slog.Warn("force relay unavailable", "reason", reason, "detail", failDetail)
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // resolveForceRelay 决定是否下发强制中继：开了强制中继但没有 TURN 凭据时降级为
