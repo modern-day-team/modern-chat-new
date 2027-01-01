@@ -72,6 +72,9 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Incoming call records could display your own name when `callerName` was missing** — the fallback looked up the wrong user
+- **Web** (`MessageRow.vue` / `messageRules.ts`): for an incoming record the counterpart is the caller (the message `senderId`), but when `callerName` was empty it fell back to looking up `peerId` by member name — and in an incoming record `peerId` is the receiver (yourself), so group chats showed your own name as the counterpart. Added `callRecordCounterpartId()`: outgoing uses `peerId`, incoming uses the message `senderId` (returns `null` when absent, in which case the template shows only the title); the incoming name prefers `callerName` and otherwise resolves the member name by the caller id, and the "· name" suffix is now omitted when the name is empty. Unit tests added
+
 **Call records now store the caller's name (`callerName`)** — voice and video call records no longer store the caller's user id (`callerId`)
 - **Server** (`server/internal/ws/call_record.go`): the call-record JSON snapshot drops `callerId` (caller uid) in favour of `callerName` (caller display name — nickname first, username as fallback) for both voice and video calls; the name is resolved via `UserStore.ByIDBasic` (empty when the user cannot be found). Unit tests updated, including an assertion that the payload no longer contains `callerId`
 - **Web**: `parseCallRecord()` reads `callerName` (legacy records that only carry `callerId` still parse, with an empty `callerName`, so no record is dropped); which side the record belongs to is now derived from the message `senderId` (the server has always written the caller there), with `isOutgoingCallRecord()` updated accordingly; incoming records can fall back to `callerName` for the peer name. No migration needed — existing records keep rendering

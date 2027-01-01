@@ -72,6 +72,9 @@
 
 ### 修复
 
+**呼入通话记录在 callerName 缺失时可能显示成自己的名字**：旧记录 / 服务端查不到用户名时回落逻辑取错用户
+- **前端**（`MessageRow.vue` / `messageRules.ts`）：呼入记录的「对方」是发起方（消息 `senderId`），此前 `callerName` 为空时会回落到按 `peerId` 查成员名——而呼入记录里的 `peerId` 是接收方（当前用户自己），群聊场景会把自己的名字当成对方。新增 `callRecordCounterpartId()`：呼出取 `peerId`，呼入取消息 `senderId`（缺失时返回 `null`，模板只显示「视频通话」等标题不再硬拼名字）；呼入名称优先用 `callerName`，缺失时按发起方 id 反查会话成员名，模板中「· 对方名」在名称为空时不再输出分隔符。补充对应单测
+
 **通话记录内容改用发起方名称（callerName）**：语音与视频通话记录不再写入发起方用户 id（callerId）
 - **服务端**（`server/internal/ws/call_record.go`）：通话记录消息的 JSON 快照字段由 `callerId`（发起方 uid）改为 `callerName`（发起方显示名称，昵称优先、缺省退回用户名），语音与视频通话一视同仁；写入前经 `UserStore.ByIDBasic` 取名称，查不到时留空。单测更新并锁住「载荷里不再出现 callerId」
 - **前端**：`parseCallRecord()` 改为读取 `callerName`（缺失/旧记录含 `callerId` 时仍可解析，`callerName` 为空串，不会丢弃整条记录）；记录归属哪一侧改由消息 `senderId`（服务端一直写成发起方 uid）判断，`isOutgoingCallRecord()` 签名相应调整；呼入记录的对方名称可直接回退到 `callerName` 展示。历史记录无需迁移，旧数据照常显示
