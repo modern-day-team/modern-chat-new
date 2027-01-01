@@ -131,6 +131,15 @@ export function callRecordTitleKey(mediaType: CallRecord['mediaType'] | undefine
   return mediaType === 'video' ? 'call.recordTitleVideo' : 'call.recordTitle'
 }
 
+/**
+ * 引用摘要的展示文本：与服务端 AttachReply 同一口径 —— 超过 60 个字符截断并加省略号。
+ * 客户端解出引用正文的密文后用它生成摘要；旧数据里被截断过的密文解不开时改用本地明文。
+ */
+export function quotePreviewText(text: string): string {
+  const chars = [...text]
+  return chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : text
+}
+
 /** 通话时长展示：mm:ss（超过 1 小时用 h:mm:ss）。 */
 export function formatCallDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds))
