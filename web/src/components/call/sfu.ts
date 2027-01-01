@@ -182,14 +182,15 @@ export async function connectSfu(
  */
 export function applyLowLatencyReceiver(receiver: RTCRtpReceiver | null | undefined): void {
   if (!receiver) return
-  const r = receiver as RTCRtpReceiver & { playoutDelayHint?: number; jitterBufferTarget?: number }
+  // 两个属性在部分浏览器 / TS lib.dom 版本里不存在或是只读，用 Reflect.set 写入并忽略失败，
+  // 不做类型断言（避免 as unknown as 这类绕过类型检查的写法）。
   try {
-    r.jitterBufferTarget = 0
+    Reflect.set(receiver, 'jitterBufferTarget', 0)
   } catch {
     /* 浏览器不支持/只读：忽略 */
   }
   try {
-    r.playoutDelayHint = 0
+    Reflect.set(receiver, 'playoutDelayHint', 0)
   } catch {
     /* 已废弃的 Chromium 属性：忽略 */
   }
