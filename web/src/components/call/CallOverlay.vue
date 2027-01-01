@@ -438,7 +438,7 @@ function postCallDiag(frame: {
   score?: number
 }): void {
   if (!callId.value) return
-  const out: ClientFrame = {
+  const out: Extract<ClientFrame, { type: 'call.diag' }> = {
     type: 'call.diag',
     callId: callId.value,
     phase: frame.phase,
@@ -1704,7 +1704,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
   border-radius: var(--mc-radius-lg);
   background: var(--td-bg-color-container);
   border: 1px solid var(--td-error-color, #d54941);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--mc-shadow-2);
   color: var(--td-text-color-primary);
   font-size: var(--mc-fs-sm);
   line-height: 1.6;
