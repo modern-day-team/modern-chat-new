@@ -393,3 +393,30 @@ describe('客户端标识注入', () => {
     expect(headers['X-Client-Type']).toBe('Firefox | Linux')
   })
 })
+
+// ---- 401 竞态：旧会话的在途 401 不能清掉新登录令牌（多标签页 / 网页 + PC 客户端并用）----
+
+describe('401 竞态保护', () => {
+  it('用旧令牌发出的请求迟到返回 401：不清新令牌、不触发登出回调', async () => {
+    stubLocation()
+    setToken('old-token')
+    let resolveFetch!: (res: Response) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve })))
+    const pending = http.get('/me')
+    // 请求在途期间，另一标签页 / 客户端重新登录写入了新令牌
+    setToken('new-token')
+    resolveFetch(new Response(JSON.stringify({ error: '该设备已退出登录' }), { status: 401 }))
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(getToken()).toBe('new-token')
+    expect(unauthorizedSpy).not.toHaveBeenCalled()
+  })
+
+  it('用当前令牌发出的请求返回 401：照旧清登录态并回调', async () => {
+    stubLocation()
+    setToken('cur-token')
+    mockFetch(() => new Response(JSON.stringify({ error: '登录已失效' }), { status: 401 }))
+    await expect(http.get('/me')).rejects.toMatchObject({ status: 401 })
+    expect(getToken()).toBe('')
+    expect(unauthorizedSpy).toHaveBeenCalledTimes(1)
+  })
+})

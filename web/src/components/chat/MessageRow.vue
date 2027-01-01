@@ -26,7 +26,8 @@ import { useVideoAutoLoadStore } from '@/stores/videoAutoLoad'
 import { useConversationsStore } from '@/stores/conversations'
 import type { Message, ReplyBrief } from '@/types/proto'
 import { isRenderedOk, renderedNodes } from './pluginRenders'
-import { canRecallMessage, formatCallDuration, isOutgoingCallRecord, parseCallRecord } from '@/lib/messageRules'
+import { callRecordTitleKey, canRecallMessage, formatCallDuration, isOutgoingCallRecord, parseCallRecord } from '@/lib/messageRules'
+import { CameraIcon } from '@/components/ui/icons'
 import { useCallLauncherStore } from '@/stores/callLauncher'
 import { messageRowKey } from './messageRowContext'
 import { useUploadCacheUrl } from '@/composables/useUploadCacheUrl'
@@ -143,6 +144,11 @@ const callRecordPeerName = computed(() => {
 const callRecordDuration = computed(() =>
   callRecord.value ? formatCallDuration(callRecord.value.seconds) : '',
 )
+/** 记录标题按记录里的 mediaType 显示「语音通话 / 视频通话」（此前一律「语音通话」）。 */
+const callRecordTitle = computed(() =>
+  t(callRecordTitleKey(callRecord.value?.mediaType)),
+)
+const callRecordIsVideo = computed(() => callRecord.value?.mediaType === 'video')
 /** 通话方向图标文案：呼出 / 呼入。 */
 const callRecordDirection = computed(() => {
   if (!callRecord.value) return ''
@@ -599,7 +605,8 @@ onBeforeUnmount(clearPressTimer)
         @keydown.enter.stop="redialFromRecord"
       >
         <span class="mc-msg__call-icon" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+          <CameraIcon v-if="callRecordIsVideo" size="18px" />
+          <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none">
             <path
               d="M6.5 3.5h3l1.5 4-2 1.5a12 12 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4.5 5.7 2 2 0 0 1 6.5 3.5Z"
               stroke="currentColor"
@@ -609,7 +616,7 @@ onBeforeUnmount(clearPressTimer)
           </svg>
         </span>
         <span class="mc-msg__call-body">
-          <span class="mc-msg__call-title">{{ t('call.recordTitle') }} · {{ callRecordPeerName }}</span>
+          <span class="mc-msg__call-title">{{ callRecordTitle }} · {{ callRecordPeerName }}</span>
           <span class="mc-msg__call-meta">
             {{ callRecordDirection }} · {{ callRecordDuration }}
           </span>

@@ -86,6 +86,14 @@ type clientFrame struct {
 	Port          int    `json:"port"`
 	CandidateType string `json:"candidateType"`
 	RelayKind     string `json:"relayKind"`
+	// call.diag：服务器中转（SFU）连接失败时的重试进度与诊断信息（原样转发给对端，
+	// 用于双方同步「正在重试 n/10」提示与最终失败时的责任划分）。
+	Phase    string `json:"phase"`
+	Attempt  int    `json:"attempt"`
+	Reason   string `json:"reason"`
+	HasRelay *bool  `json:"hasRelay"`
+	RelayMs  int    `json:"relayMs"`
+	Score    int    `json:"score"`
 	// Agent 运行时：agent.invoke 带 agentId；agent.cancel/agent.approve 带 runId/approvalId。
 	AgentID    uint64 `json:"agentId"`
 	RunID      uint64 `json:"runId"`
@@ -133,7 +141,7 @@ func (h *Hub) Dispatch(c *Client, data []byte) {
 			return
 		}
 		h.dispatchControl(c, &f)
-	case "call.invite", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.hangup", "call.usage", "call.switch", "call.video-state", "call.transport":
+	case "call.invite", "call.accept", "call.reject", "call.offer", "call.answer", "call.ice", "call.hangup", "call.usage", "call.switch", "call.video-state", "call.transport", "call.diag":
 		// 通话信令同走控制帧令牌桶（20/s + burst 40，trickle ICE 足够）：
 		// 被限流时静默丢弃，下一帧 candidate 会补上，避免刷 toast。
 		if !c.allowCtrlFrame() {

@@ -7,6 +7,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from '@/components/ui/feedback'
 import { SearchIcon } from '@/components/ui/icons'
+import { callRecordTitleKey, parseCallRecord } from '@/lib/messageRules'
 
 import AvatarBadge from '@/components/common/AvatarBadge.vue'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
@@ -124,7 +125,7 @@ function searchPreview(hit: SearchHit): string {
   if (hit.msgType === 'audio') return t('message.quoteAudio')
   if (hit.msgType === 'sticker') return t('message.quoteSticker')
   if (hit.msgType === 'video') return t('message.quoteVideo')
-  if (hit.msgType === 'call') return t('call.recordTitle')
+  if (hit.msgType === 'call') return t(callRecordTitleKey(parseCallRecord(hit.content)?.mediaType))
   if (hit.msgType !== 'text') return t('message.unknownType', { type: hit.msgType })
   return hit.content
 }

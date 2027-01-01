@@ -126,6 +126,11 @@ export function parseCallRecord(content: string | undefined | null): CallRecord 
   }
 }
 
+/** 通话记录卡片的标题文案键：按记录里的 mediaType 区分语音 / 视频（此前一律显示「语音通话」）。 */
+export function callRecordTitleKey(mediaType: CallRecord['mediaType'] | undefined | null): 'call.recordTitle' | 'call.recordTitleVideo' {
+  return mediaType === 'video' ? 'call.recordTitleVideo' : 'call.recordTitle'
+}
+
 /** 通话时长展示：mm:ss（超过 1 小时用 h:mm:ss）。 */
 export function formatCallDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds))

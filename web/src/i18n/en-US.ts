@@ -470,6 +470,7 @@ export default {
     relayUnavailable: 'Forced relay is on but the TURN server is not configured properly; this call fell back to direct/P2P',
     // Call record message (msgType=call)
     recordTitle: 'Voice call',
+    recordTitleVideo: 'Video call',
     recordOutgoing: 'Outgoing',
     recordIncoming: 'Incoming',
     recordAgain: 'Click to call again',
@@ -479,6 +480,19 @@ export default {
     routeP2p: 'P2P',
     routeRelay: 'Server relay',
     sfuFailed: 'Failed to connect the video relay server, please try again later',
+    // Server-relayed (SFU) connection failure: retry up to 10 times, only notify finally after all 10 fail
+    sfuRetrying: 'Relay connection failed, retrying ({n}/{max})…',
+    peerSfuRetrying: 'The other side failed to connect to the relay, retrying ({n}/{max})…',
+    relayReason_ws: 'relay signaling channel failed',
+    relayReason_ice: 'media channel failed (ICE negotiation failed)',
+    relayReason_sdp: 'media negotiation failed',
+    relayReason_timeout: 'connection timed out',
+    relayReasonUnknown: 'unknown error',
+    relayFailPeer: 'Connection failed. Reason: {reason}. The problem is on {name}\'s side — it is not your fault. Please send this message to the person you were calling.',
+    relayFailSelfBefore: 'Connection failed. Reason: {reason}. The problem is on your side and is unrelated to the other party. Please send this message to the administrator or owner for troubleshooting, and also check your NAT type at: ',
+    relayFailSelfAfter: '. If your NAT type is not NAT3 or better (NAT1/NAT2), the voice call server has a problem.',
+    natTestLink: 'https://17nas.com/nat-test.php',
+    closeNotice: 'Close notice',
   },
   join: {
     title: 'Join group',

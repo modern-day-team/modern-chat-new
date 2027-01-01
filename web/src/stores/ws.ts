@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { notice } from '@/lib/notice'
 
 import { authApi } from '@/api'
-import { ApiError } from '@/core/network/http'
+import { ApiError, getToken } from '@/core/network/http'
 import { CLIENT_IDENTITY } from '@/lib/clientIdentity'
 import { WsChannel } from '@/core/network/ws'
 import type { ServerFrame } from '@/types/proto'
@@ -108,6 +108,14 @@ export const useWsStore = defineStore('ws', () => {
         break
       }
       case 'kicked': {
+        // 本标签页的会话被其它地方的新登录替代（旧令牌被撤销后服务端踢线）：
+        // 此时 localStorage 已是新令牌，不能按「退出登录」清掉它，直接刷新沿用新会话。
+        const latest = getToken()
+        if (latest && auth.token && latest !== auth.token) {
+          channel.disconnect()
+          location.reload()
+          break
+        }
         // 封禁/失效强制下线：主动断开（通道不再重连）并清空业务态
         channel.disconnect()
         auth.logout()

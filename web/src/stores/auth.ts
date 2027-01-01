@@ -85,13 +85,18 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    const endedToken = token.value || getToken()
+    const stored = getToken()
     // mc_auth 是 HttpOnly cookie，JS 无法删除；请后端下发过期 Set-Cookie。
     // 不这样做的话，退出登录后同一浏览器在 cookie 有效期内仍能直接访问 /uploads。
     // keepalive 保证页面跳转 / 刷新过程中请求也能发出，失败不影响本地登出。
-    keepalivePost('/auth/logout')
+    // 用本次要退出的令牌调登出接口：多标签页里旧标签退出时，不会把别处新登录的会话撤销。
+    keepalivePost('/auth/logout', endedToken)
     token.value = ''
     user.value = null
-    setToken('')
+    // 只在本地存储仍是「本次要退出的令牌」或已为空时清理：多标签页 / 旧客户端退出时，
+    // 别处刚登录写入的新令牌不能被一起删掉（否则新页面一刷新就掉登录）。
+    if (!stored || stored === endedToken) setToken('')
     // 让 WS、插件宿主等订阅方随登录态一起收尾，避免「已登出但连接还在收消息」
     for (const fn of sessionEndHandlers) fn()
   }
