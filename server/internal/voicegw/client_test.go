@@ -152,6 +152,7 @@ func TestReasonMapping(t *testing.T) {
 	}{
 		{"nil", nil, ""},
 		{"deadline", context.DeadlineExceeded, ReasonTimeout},
+		{"canceled", fmt.Errorf("Post \"x\": %w", context.Canceled), ReasonFailed},
 		{"wrapped-deadline", fmt.Errorf("Post \"x\": %w", context.DeadlineExceeded), ReasonTimeout},
 		{"4xx", &StatusError{Code: 401, Body: "bad_signature"}, ReasonRejected},
 		{"5xx", &StatusError{Code: 503, Body: "boom"}, ReasonServer},

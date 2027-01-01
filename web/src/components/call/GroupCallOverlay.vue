@@ -289,26 +289,50 @@ async function pickFastestStun(urls: string[]): Promise<string[]> {
  * 加载 ICE / TURN 配置。返回 false 表示强制中继开启但拿不到 TURN：
  * 此时不回退直连/P2P，直接按具体原因提示并取消本次群通话（调用方负责收尾）。
  */
+/**
+ * 加载 ICE / TURN 配置（群聊为 mesh P2P，没有 SFU 回落）。
+ * - 网络/网关瞬时故障时静默重试几次，重试期间不提示；
+ * - 重试后仍不可用（强制中继拿不到 TURN，或接口彻底不可达）：按具体原因提示并返回 false
+ *   取消本次群通话，不再静默回退直连/P2P（fail-closed）。
+ */
 async function loadIceConfig(): Promise<boolean> {
   if (iceServers.value.length) return true
-  try {
-    const data = await http.get<{
+  const CONFIG_MAX_ATTEMPTS = 4
+  const CONFIG_RETRY_BASE_MS = 300
+  const CONFIG_RETRY_BUDGET_MS = 5000
+  const started = Date.now()
+  let lastKind: 'net' | 'relay' | '' = ''
+  let relayReason = ''
+  for (let attempt = 1; attempt <= CONFIG_MAX_ATTEMPTS; attempt += 1) {
+    let data: {
       iceServers?: IceServer[]
       forceRelay?: boolean
       forceRelayUnavailable?: boolean
       forceRelayReason?: string
-    }>('/call/config')
+    }
+    try {
+      data = await http.get('/call/config')
+    } catch {
+      lastKind = 'net'
+      if (attempt < CONFIG_MAX_ATTEMPTS && Date.now() - started < CONFIG_RETRY_BUDGET_MS) {
+        await new Promise((resolve) => setTimeout(resolve, CONFIG_RETRY_BASE_MS * attempt))
+        continue
+      }
+      break
+    }
+    lastKind = ''
+    if (data.forceRelayUnavailable) {
+      lastKind = 'relay'
+      relayReason = typeof data.forceRelayReason === 'string' ? data.forceRelayReason : ''
+      if (attempt < CONFIG_MAX_ATTEMPTS && Date.now() - started < CONFIG_RETRY_BUDGET_MS) {
+        await new Promise((resolve) => setTimeout(resolve, CONFIG_RETRY_BASE_MS * attempt))
+        continue
+      }
+      break
+    }
     iceServers.value = data.iceServers ?? []
     // 后端只在 TURN 凭据可用时才下发 forceRelay；被降级说明开了强制中继但 TURN 配不通。
     forceRelay.value = data.forceRelay === true
-    if (data.forceRelayUnavailable) {
-      // 清掉缓存的 ICE 配置，避免下次因 iceServers 非空跳过检查而走直连
-      iceServers.value = []
-      forceRelay.value = false
-      const msg = relayBlockedMessage(data.forceRelayReason)
-      emit('error', t(msg.template, { reason: t(msg.reasonKey as 'call.relayBlockReason_unknown') }))
-      return false
-    }
     const stunUrls = (data.iceServers ?? [])
       .flatMap((s) => toUrls(s.urls))
       .filter((u) => u.startsWith('stun:'))
@@ -320,10 +344,13 @@ async function loadIceConfig(): Promise<boolean> {
       })
     }
     return true
-  } catch {
-    // 失败时退回空配置：只有 host candidates，同网可用
-    return true
   }
+  iceServers.value = []
+  forceRelay.value = false
+  const reasonCode = lastKind === 'relay' ? relayReason || 'turn_not_configured' : 'config_unreachable'
+  const msg = relayBlockedMessage(reasonCode)
+  emit('error', t(msg.template, { reason: t(msg.reasonKey as 'call.relayBlockReason_unknown') }))
+  return false
 }
 
 /** 远端音轨绑到隐藏 audio；同一个成员只绑一次（重复 ontrack 覆盖即可）。 */

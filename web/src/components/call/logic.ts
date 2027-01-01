@@ -289,6 +289,7 @@ export const RELAY_BLOCK_REASONS = [
   'voicegw_bad_response',
   'voicegw_failed',
   'turn_config_incomplete',
+  'config_unreachable',
 ] as const
 
 /**

@@ -240,6 +240,7 @@ describe('强制中继不可用原因码 → 文案键', () => {
     expect(relayBlockReasonKey('voicegw_rejected')).toBe('call.relayBlockReason_voicegw_rejected')
     expect(relayBlockReasonKey('turn_not_configured')).toBe('call.relayBlockReason_turn_not_configured')
     expect(relayBlockReasonKey(' turn_config_incomplete ')).toBe('call.relayBlockReason_turn_config_incomplete')
+    expect(relayBlockReasonKey('config_unreachable')).toBe('call.relayBlockReason_config_unreachable')
   })
 
   it('未知 / 缺失原因回落到通用类目，不返回非法 key', () => {

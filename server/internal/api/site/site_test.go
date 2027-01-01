@@ -5,10 +5,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/config"
+	"github.com/modern-day-team/modern-chat-new/server/internal/voicegw"
 )
 
 // TestSiteGetETagAnd304 /api/site 的轮询优化：首次返回带 ETag 的完整 JSON，
@@ -75,5 +77,27 @@ func TestResolveForceRelay(t *testing.T) {
 		if force != c.wantForce || unavailable != c.wantPrompt {
 			t.Errorf("%s: got (%v,%v), want (%v,%v)", c.name, force, unavailable, c.wantForce, c.wantPrompt)
 		}
+	}
+}
+
+// TURN 凭据缓存：同一网关且在有效期内复用；换网关或临近过期不再复用。
+func TestTurnCredentialCache(t *testing.T) {
+	h := &SiteHandler{}
+	future := time.Now().Add(30 * time.Minute).Unix()
+	cred := voicegw.Credential{Username: "1:bob", Credential: "c", URLs: []string{"turn:1.2.3.4:3478"}, ExpiresAt: future}
+	h.cachedTurnPut(7, "https://gw.example", cred)
+	if got, ok := h.cachedTurnGet(7, "https://gw.example"); !ok || got.Username != "1:bob" {
+		t.Fatalf("期望命中缓存，实际 ok=%v got=%+v", ok, got)
+	}
+	if _, ok := h.cachedTurnGet(8, "https://gw.example"); ok {
+		t.Fatal("不同用户不应共用缓存")
+	}
+	if _, ok := h.cachedTurnGet(7, "https://other.example"); ok {
+		t.Fatal("网关地址变化后旧凭据不应复用")
+	}
+	// 临近过期（< 5 分钟）不缓存、也不复用
+	h.cachedTurnPut(9, "https://gw.example", voicegw.Credential{Username: "old", ExpiresAt: time.Now().Add(2 * time.Minute).Unix()})
+	if _, ok := h.cachedTurnGet(9, "https://gw.example"); ok {
+		t.Fatal("临近过期的凭据不应复用")
 	}
 }

@@ -472,6 +472,7 @@ export default {
     relayBlockReason_voicegw_failed: '语音网关签发失败',
     relayBlockReason_turn_config_incomplete: '静态 TURN 配置不完整（缺少用户名或密码）',
     relayBlockReason_unknown: '未知原因',
+    relayBlockReason_config_unreachable: '无法获取通话配置（服务器无响应）',
     // 通话记录消息（msgType=call）
     recordTitle: '语音通话',
     recordTitleVideo: '视频通话',

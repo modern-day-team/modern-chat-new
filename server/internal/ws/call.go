@@ -453,14 +453,14 @@ func (h *Hub) handleCallSwitch(c *Client, f *clientFrame) {
 	h.ToUsers([]uint{info.fromUID, info.toUID}, ginH{
 		"type": "call.switched", "callId": f.CallID, "mediaType": target, "by": c.UserID,
 	})
-	if target == "video" {
-		// 分别为两位参与者各签发一枚绑定其自身 uid 的房间令牌（同一枚令牌不能复用给双方）。
-		if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
-			h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
-		}
-		if token, err := h.sfuToken(f.CallID, info.toUID); err == nil {
-			h.ToSid(info.toUID, info.toSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
-		}
+	// 无论切到视频还是语音都补发 SFU 令牌：视频通话本来就需要；语音通话在「强制中继
+	// 拿不到 TURN」时会改走 SFU 服务器中转（见前端 loadIceConfig），同样需要令牌。
+	// 分别为两位参与者各签发一枚绑定其自身 uid 的房间令牌（同一枚令牌不能复用给双方）。
+	if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
+		h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
+	}
+	if token, err := h.sfuToken(f.CallID, info.toUID); err == nil {
+		h.ToSid(info.toUID, info.toSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
 	}
 }
 
@@ -689,13 +689,12 @@ func (h *Hub) handleCallAccept(c *Client, f *clientFrame) {
 	h.ToSid(info.fromUID, info.fromSID, ginH{
 		"type": "call.accepted", "callId": f.CallID, "fromSid": c.sid,
 	})
-	// 视频通话走 SFU 时，双方各自需要一枚绑定本次 callId 的短期房间令牌（按房间隔离媒体）。
-	// 只签给本次通话的接听设备（被叫）与主叫设备，其它连接拿不到。
-	if info.mediaType == "video" {
-		if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
-			h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
-			c.trySend(mustJSON(ginH{"type": "call.sfu", "callId": f.CallID, "token": token}))
-		}
+	// 视频通话走 SFU；语音通话在「强制中继但拿不到 TURN」时也会回落到 SFU 服务器中转，
+	// 因此两种媒体类型都签发 SFU 房间令牌（按 callId 隔离，只签给本次通话的双方设备）。
+	// 客户端不用 SFU 时（普通语音 P2P/TURN 通话）会忽略这枚令牌，无副作用。
+	if token, err := h.sfuToken(f.CallID, info.fromUID); err == nil {
+		h.ToSid(info.fromUID, info.fromSID, ginH{"type": "call.sfu", "callId": f.CallID, "token": token})
+		c.trySend(mustJSON(ginH{"type": "call.sfu", "callId": f.CallID, "token": token}))
 	}
 	// 多端响铃联动：通话已归属本设备，其余响铃设备立即停止（通话并未结束，
 	// 用独立原因与挂断区分，前端据 i18n 提示「已在其他设备接听」）。
