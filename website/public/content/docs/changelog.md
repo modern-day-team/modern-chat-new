@@ -72,6 +72,10 @@
 
 ### 修复
 
+**通话记录内容改用发起方名称（callerName）**：语音与视频通话记录不再写入发起方用户 id（callerId）
+- **服务端**（`server/internal/ws/call_record.go`）：通话记录消息的 JSON 快照字段由 `callerId`（发起方 uid）改为 `callerName`（发起方显示名称，昵称优先、缺省退回用户名），语音与视频通话一视同仁；写入前经 `UserStore.ByIDBasic` 取名称，查不到时留空。单测更新并锁住「载荷里不再出现 callerId」
+- **前端**：`parseCallRecord()` 改为读取 `callerName`（缺失/旧记录含 `callerId` 时仍可解析，`callerName` 为空串，不会丢弃整条记录）；记录归属哪一侧改由消息 `senderId`（服务端一直写成发起方 uid）判断，`isOutgoingCallRecord()` 签名相应调整；呼入记录的对方名称可直接回退到 `callerName` 展示。历史记录无需迁移，旧数据照常显示
+
 **视频通话画面卡顿 / 延迟高、手机端挂断按钮不可见、刷新掉登录与 AI 审查项修复**
 - **视频通话卡顿 / 延迟（服务端 SFU）**：HK-2 上的 `sfu-ws` 此前从不读取 RTCP，Pion 默认拦截器不生效——订阅端的 NACK 丢包重传不会被响应、解码器发来的 PLI/FIR 也不会转给发布者（只能等每 3 秒一次的全房间关键帧请求），丢一个包画面就卡到下一个关键帧。现为每个 sender 持续 `ReadRTCP()`（启用 NACK 丢失重传 + 把 PLI/FIR 按轨转发回发布者请求关键帧，500ms 合并防风暴），并持续读走 receiver RTCP；客户端远端接收设置 `jitterBufferTarget = 0` / `playoutDelayHint = 0` 压低播放缓冲
 - **P2P 远端流与 SFU 一致**：非 SFU 的 `pc.ontrack` 也改为把所有远端轨累积进同一个 `MediaStream`（SDP 不带 msid 时不再互相覆盖导致有声无画 / 有画无声），同样应用低延迟接收设置

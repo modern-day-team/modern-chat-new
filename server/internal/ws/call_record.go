@@ -16,10 +16,10 @@ import (
 //
 // 消息 content 是 JSON 快照（与 chatcard 同思路），字段：
 //
-//	{"peerId":7,"mediaType":"audio","seconds":93,"callerId":3}
+//	{"peerId":7,"mediaType":"audio","seconds":93,"callerName":"张三"}
 //
-// callerId 是发起方 uid：前端据此判断这条记录是「我打给对方的」还是「对方打给我的」，
-// 从而把记录显示在正确的一侧（发起方一侧）。
+// callerName 是发起方的显示名称（昵称优先，退回用户名）：语音与视频通话记录都写这个字段，
+// 不再写入发起方 uid（callerId）。记录归属哪一侧由消息本身的 senderId（= 发起方）决定。
 //
 // 为什么不落库成独立表：通话记录只用于展示与再次发起，挂在会话消息流里最自然，
 // 也让「最近消息预览」与消息列表共用同一套逻辑。
@@ -32,8 +32,8 @@ type callRecordContent struct {
 	MediaType string `json:"mediaType"`
 	// Seconds 通话时长（秒）。
 	Seconds int `json:"seconds"`
-	// CallerID 发起方用户 id。
-	CallerID uint `json:"callerId"`
+	// CallerName 发起方显示名称（昵称优先，缺省退回用户名）。
+	CallerName string `json:"callerName"`
 }
 
 // callRecordMessageType 是通话记录消息的 msgType。
@@ -75,17 +75,38 @@ func callRecordClientMsgID(callID string) string {
 
 // callRecordPayload 把通话信息序列化成通话记录消息的 content JSON。
 // 抽成独立函数便于单测（writeCallRecord 依赖数据库与 Hub 状态）。
-func callRecordPayload(info callInfo, seconds int) (string, error) {
+func callRecordPayload(info callInfo, callerName string, seconds int) (string, error) {
 	payload, err := json.Marshal(callRecordContent{
-		PeerID:    info.toUID,
-		MediaType: info.mediaType,
-		Seconds:   seconds,
-		CallerID:  info.fromUID,
+		PeerID:     info.toUID,
+		MediaType:  info.mediaType,
+		Seconds:    seconds,
+		CallerName: strings.TrimSpace(callerName),
 	})
 	if err != nil {
 		return "", err
 	}
 	return string(payload), nil
+}
+
+// callRecordCallerName 取发起方的显示名称（昵称优先，缺省退回用户名）。
+// 通话记录里写名称而不是 uid：用户看记录时直接可读，也避免历史记录因用户改名/删号
+// 只剩一串数字。查不到用户时返回空串，由前端回落到会话成员名 / 占位文案。
+func (h *Hub) callRecordCallerName(uid uint) string {
+	if uid == 0 || h.deps == nil || h.deps.Users == nil {
+		return ""
+	}
+	u, err := h.deps.Users.ByIDBasic(uid)
+	if err != nil {
+		slog.Warn("call record: resolve caller name failed", "uid", uid, "err", errText(err))
+		return ""
+	}
+	if u == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(u.Nickname); name != "" {
+		return name
+	}
+	return strings.TrimSpace(u.Username)
 }
 
 // shouldSkipCallRecord 是否跳过写通话记录：未接听（acceptedAt 为零）或时长不足 1 秒。
@@ -121,7 +142,7 @@ func (h *Hub) writeCallRecord(info callInfo, seconds int) {
 		slog.Warn("call record: resolve members failed", "conv", convID, "err", errText(err))
 		return
 	}
-	payload, err := callRecordPayload(info, seconds)
+	payload, err := callRecordPayload(info, h.callRecordCallerName(info.fromUID), seconds)
 	if err != nil {
 		slog.Warn("call record: marshal failed", "err", err.Error())
 		return

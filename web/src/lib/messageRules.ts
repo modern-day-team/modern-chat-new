@@ -94,8 +94,8 @@ export interface CallRecord {
   mediaType: 'audio' | 'video'
   /** 通话时长（秒） */
   seconds: number
-  /** 发起方用户 id（据此判断记录归属哪一侧） */
-  callerId: number
+  /** 发起方显示名称（昵称优先；服务端不再写发起方 uid，旧记录可能没有该字段） */
+  callerName: string
 }
 
 /**
@@ -114,15 +114,16 @@ export function parseCallRecord(content: string | undefined | null): CallRecord 
   const v = raw as Record<string, unknown>
   const peerId = Number(v.peerId)
   const seconds = Number(v.seconds)
-  const callerId = Number(v.callerId)
   if (!Number.isFinite(peerId) || peerId <= 0) return null
   if (!Number.isFinite(seconds) || seconds < 0) return null
-  if (!Number.isFinite(callerId) || callerId <= 0) return null
+  // callerName 是可选的展示字段：旧记录（含 callerId 的 JSON）与查不到用户名时都可能为空，
+  // 不能因此丢弃整条记录；记录归属哪一侧由消息的 senderId（= 发起方）判定。
+  const callerName = typeof v.callerName === 'string' ? v.callerName.trim() : ''
   return {
     peerId,
     mediaType: v.mediaType === 'video' ? 'video' : 'audio',
     seconds: Math.floor(seconds),
-    callerId,
+    callerName,
   }
 }
 
@@ -151,9 +152,11 @@ export function formatCallDuration(seconds: number): string {
 }
 
 /**
- * 通话记录是否属于自己发起的：只有发起方一侧才展示可点击「再次通话」的卡片流，
- * 接收方一侧同样能看到记录，但不重复提供入口（避免双方都点）。
+ * 通话记录是否属于自己发起的：服务端把通话记录消息的 senderId 写成发起方，
+ * 因此直接用「消息发送者是否是自己」判断（记录内容里已不再写 callerId）。
+ * 只有发起方一侧才展示可点击「再次通话」的卡片流，接收方一侧同样能看到记录，
+ * 但不重复提供入口（避免双方都点）。
  */
-export function isOutgoingCallRecord(rec: CallRecord, selfId: number | undefined): boolean {
-  return !!selfId && rec.callerId === selfId
+export function isOutgoingCallRecord(senderId: number | undefined, selfId: number | undefined): boolean {
+  return !!selfId && senderId === selfId
 }

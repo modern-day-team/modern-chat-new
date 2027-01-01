@@ -2,12 +2,13 @@ package ws
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
 func TestCallRecordPayload(t *testing.T) {
 	info := callInfo{callID: "c-1", fromUID: 3, toUID: 7, mediaType: "audio"}
-	got, err := callRecordPayload(info, 93)
+	got, err := callRecordPayload(info, "张三", 93)
 	if err != nil {
 		t.Fatalf("callRecordPayload: %v", err)
 	}
@@ -15,19 +16,23 @@ func TestCallRecordPayload(t *testing.T) {
 	if err := json.Unmarshal([]byte(got), &c); err != nil {
 		t.Fatalf("payload not valid json: %v (%s)", err, got)
 	}
-	if c.PeerID != 7 || c.CallerID != 3 || c.Seconds != 93 || c.MediaType != "audio" {
+	if c.PeerID != 7 || c.CallerName != "张三" || c.Seconds != 93 || c.MediaType != "audio" {
 		t.Fatalf("unexpected payload: %+v", c)
+	}
+	// 契约：通话记录里不再出现发起方 uid（callerId），改为可读的 callerName
+	if strings.Contains(got, "callerId") {
+		t.Fatalf("payload 不应再包含 callerId：%s", got)
 	}
 }
 
 func TestCallRecordPayloadVideo(t *testing.T) {
 	info := callInfo{callID: "c-2", fromUID: 5, toUID: 9, mediaType: "video"}
-	got, _ := callRecordPayload(info, 3600)
+	got, _ := callRecordPayload(info, "李四", 3600)
 	var c callRecordContent
 	if err := json.Unmarshal([]byte(got), &c); err != nil {
 		t.Fatalf("payload not valid json: %v", err)
 	}
-	if c.MediaType != "video" || c.Seconds != 3600 {
+	if c.MediaType != "video" || c.Seconds != 3600 || c.CallerName != "李四" {
 		t.Fatalf("unexpected payload: %+v", c)
 	}
 }
