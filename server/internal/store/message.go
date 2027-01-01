@@ -146,16 +146,26 @@ func (s *MessageStore) PageBefore(convID, viewerID uint, beforeID uint64, limit 
 	return rows, hasMore, nil
 }
 
+// maxReplyBriefCipherBytes 引用摘要里允许原样携带的密文长度上限（16KB）。
+// 正常 E2EE 文本消息远小于该值；设置上限是为了防止异常超长密文被大量引用时，
+// 引用摘要随引用数线性放大列表分页与 WS/outbox 推送的载荷。超过上限时返回空串，
+// 客户端会回落到本地同一条消息的明文（通常就在当前会话里）或占位文案。
+const maxReplyBriefCipherBytes = 16 * 1024
+
 // replyBriefContent 生成引用块的展示摘要：
 //   - 已撤回 / 管理员删除：空串（前端渲染成「引用内容已撤回」）；
 //   - E2EE 密文（enc1./enc2.）：必须原样返回，不能截断——截断后的密文永远解不开，
 //     客户端引用块会一直显示「无法解密」，必须让客户端拿到完整信封自行解密；
+//     超过 maxReplyBriefCipherBytes 的异常超长密文返回空串，避免载荷随引用数放大；
 //   - 普通文本：截断到 60 字 + 省略号，避免撑破气泡。
 func replyBriefContent(content string, recalled bool) string {
 	if recalled {
 		return ""
 	}
 	if strings.HasPrefix(content, "enc1.") || strings.HasPrefix(content, "enc2.") {
+		if len(content) > maxReplyBriefCipherBytes {
+			return ""
+		}
 		return content
 	}
 	if r := []rune(content); len(r) > 60 {

@@ -788,7 +788,7 @@ func (h *Hub) quotaExemptUser(userID uint64) bool {
 	if err != nil || u == nil {
 		return false
 	}
-	return u.IsOwner || u.Role == "admin"
+	return u.CallQuotaExempt()
 }
 
 // callQuotaRemaining 返回用户本月该媒体类型剩余可用秒数；第二个返回值为 false 表示额度已用尽。

@@ -162,7 +162,7 @@ func (h *AdminHandler) quotaExempt(id uint) bool {
 	if err != nil || u == nil {
 		return false
 	}
-	return u.IsOwner || u.Role == "admin" || u.Role == "owner"
+	return u.CallQuotaExempt()
 }
 
 // CallQuota GET /api/admin/users/:id/call-quota

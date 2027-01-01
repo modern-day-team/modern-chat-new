@@ -500,6 +500,7 @@ export default {
     qualityUp: 'Good network — video quality upgraded to {quality}',
     qualityDown: 'Network degraded — video quality lowered to {quality}',
     qualityAdminOnly: '1080P is only available to admins and the owner',
+    qualityFailed: 'Failed to apply the video quality, keeping the previous setting',
   },
   join: {
     title: 'Join group',

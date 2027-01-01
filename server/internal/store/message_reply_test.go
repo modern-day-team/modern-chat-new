@@ -14,6 +14,14 @@ func TestReplyBriefContent(t *testing.T) {
 	if got := replyBriefContent(cipher, true); got != "" {
 		t.Fatalf("已撤回的引用应为空，实际 %q", got)
 	}
+	huge := "enc2." + strings.Repeat("A", maxReplyBriefCipherBytes+1)
+	if got := replyBriefContent(huge, false); got != "" {
+		t.Fatalf("超长密文引用应返回空串（避免载荷放大），实际长度 %d", len(got))
+	}
+	atLimit := "enc2." + strings.Repeat("A", maxReplyBriefCipherBytes-len("enc2."))
+	if got := replyBriefContent(atLimit, false); got != atLimit {
+		t.Fatalf("上限内的密文应原样保留，实际长度 %d", len(got))
+	}
 	short := "先用来测试视频连通性"
 	if got := replyBriefContent(short, false); got != short {
 		t.Fatalf("短文本不应改动，实际 %q", got)

@@ -493,6 +493,7 @@ export default {
     qualityUp: '网络良好，视频画质已自动提升为 {quality}',
     qualityDown: '网络波动，视频画质已自动降至 {quality}',
     qualityAdminOnly: '1080P 画质仅管理员和站长可用',
+    qualityFailed: '视频画质切换失败，已保持原画质',
   },
   join: {
     title: '加入群聊',

@@ -77,6 +77,13 @@ func (u *User) IsBanned() bool {
 	return u.BannedUntil != nil && u.BannedUntil.After(time.Now())
 }
 
+// CallQuotaExempt 管理员与站长不受通话时长限制。
+// /api/call/quota、WS 结算与后台「查看通话时长」三处必须同口径，统一收敛到这里，
+// 避免角色字面量（admin / owner）分散在各处后漂移。
+func (u *User) CallQuotaExempt() bool {
+	return u != nil && (u.IsOwner || u.Role == "admin" || u.Role == "owner")
+}
+
 // 前端默认头像取色板（与 TDesign 色系协调）。
 var AvatarPalette = []string{
 	"#0052d9", "#2ba471", "#d54941", "#ed7b2f", "#ca8d04",

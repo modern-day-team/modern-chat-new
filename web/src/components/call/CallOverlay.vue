@@ -24,7 +24,7 @@ import {
   normalizeRelayReason, relayReasonKey, resolveRelayFailure, routeLabelKey, safeParseJson, shouldHandleFrame,
   type CallRoute, type CallState, type IceServer, type MediaType, type RelayDiag, type RelayFailReason,
 } from './logic'
-import { connectSfu, sfuRoomUrl, type SfuSession } from './sfu'
+import { applyLowLatencyReceiver, connectSfu, sfuRoomUrl, type SfuSession } from './sfu'
 import {
   AutoQualityController, DEFAULT_AUTO_TIER, VIDEO_TIER_SPECS, normalizeVideoQuality, qualityOptionsFor,
   readStoredVideoQuality, sampleQuality, tierForChoice, videoConstraintsFor, videoTierLabel,
@@ -113,6 +113,9 @@ const quotaExhausted = ref(false)
 let quotaReported = 0
 let quotaReportTimer: ReturnType<typeof setInterval> | null = null
 let pc: RTCPeerConnection | null = null
+// P2P 模式下把远端所有轨道收进同一个 MediaStream（与 SFU 会话同思路：SDP 不带 msid 时
+// 音轨 / 视频轨会各自成流，逐轨覆盖 srcObject 会导致有画无声或第一轨丢失）
+let p2pRemoteStream: MediaStream | null = null
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let incomingTimer: ReturnType<typeof setTimeout> | null = null
 let connectingTimer: ReturnType<typeof setTimeout> | null = null
@@ -307,16 +310,27 @@ function createPC(): boolean {
     }
   }
   pc.ontrack = (e) => {
-    const stream = e.streams[0] ?? new MediaStream([e.track])
-    if (e.track.kind === 'audio' && mediaType.value === 'audio') {
-      // 语音通话：远端音轨绑到隐藏 audio；视频通话时 video 元素自带声音，不重复绑定
-      remoteStream.value = stream
-      attachRemoteStream(remoteAudio.value, stream)
-      return
+    // 与 SFU 会话保持一致：远端音轨 / 视频轨可能各自触发一次 ontrack（SDP 未带 msid 时
+    // 浏览器会为每条轨生成独立 MediaStream），必须把轨累积进同一个 MediaStream 并复用同一对象，
+    // 否则后到的那条轨会把先到的轨从 srcObject 上覆盖掉（视频通话有声无画 / 有画无声）。
+    const track = e.track
+    if (track) applyLowLatencyReceiver(e.receiver)
+    if (!p2pRemoteStream) p2pRemoteStream = new MediaStream()
+    if (track && !p2pRemoteStream.getTracks().some((t) => t.id === track.id)) {
+      p2pRemoteStream.addTrack(track)
+      track.addEventListener('ended', () => {
+        try { p2pRemoteStream?.removeTrack(track) } catch { /* 已经移除 */ }
+      })
     }
-    // 视频通话（以及语音通话里迟到的视频轨）：统一挂到浮窗里的 <video>
+    const stream = p2pRemoteStream
     remoteStream.value = stream
-    attachRemoteStream(remoteVideo.value, stream)
+    if (mediaType.value === 'audio') {
+      // 语音通话：远端媒体绑到隐藏 audio（视频轨不渲染，仅播放声音）
+      attachRemoteStream(remoteAudio.value, stream)
+    } else {
+      // 视频通话：统一挂到浮窗里的 <video>（其自带音轨，不重复绑 remoteAudio）
+      attachRemoteStream(remoteVideo.value, stream)
+    }
   }
   pc.onconnectionstatechange = () => {
     const st = pc?.connectionState
@@ -895,6 +909,7 @@ function cleanup() {
   if (remoteVideo.value) remoteVideo.value.srcObject = null
   if (remoteAudio.value) remoteAudio.value.srcObject = null
   remoteStream.value = null
+  p2pRemoteStream = null
   pc?.close()
   pc = null
   pendingIce.length = 0
@@ -954,6 +969,7 @@ function teardownMediaChannel() {
   if (remoteVideo.value) remoteVideo.value.srcObject = null
   if (remoteAudio.value) remoteAudio.value.srcObject = null
   remoteStream.value = null
+  p2pRemoteStream = null
 }
 
 /** 按目标媒体类型重建本地媒体与连接（在 call.switched 后由双方执行）。 */
@@ -1232,10 +1248,10 @@ let qualityTimer: ReturnType<typeof setInterval> | null = null
 const QUALITY_SAMPLE_INTERVAL = 4000
 
 /** 把当前档位的采集约束应用到本地摄像头轨（分辨率 / 帧率实时切换，无需重新协商 SDP）。 */
-async function applyCaptureQuality(): Promise<void> {
-  if (mediaType.value !== 'video' || screenSharing.value) return
+async function applyCaptureQuality(): Promise<boolean> {
+  if (mediaType.value !== 'video' || screenSharing.value) return true
   const track = localStream.value?.getVideoTracks()[0]
-  if (!track) return
+  if (!track) return true
   const spec = VIDEO_TIER_SPECS[activeTier.value]
   // 采集分辨率已在目标档位（且不是更高档）就不再重复 applyConstraints，避免接通时画面闪一下
   const settings = track.getSettings?.()
@@ -1247,17 +1263,18 @@ async function applyCaptureQuality(): Promise<void> {
     settings.height <= spec.height &&
     settings.height >= spec.height * 0.75
   ) {
-    return
+    return true
   }
   const constraints = videoConstraintsFor(activeTier.value)
   try {
     await track.applyConstraints(constraints)
+    return true
   } catch {
     // 个别浏览器 / 摄像头不支持运行时改约束：重新采集一路摄像头轨并替换
     try {
       const cam = await navigator.mediaDevices.getUserMedia({ video: constraints })
       const next = cam.getVideoTracks()[0]
-      if (!next) return
+      if (!next) return false
       if (localStream.value) {
         for (const old of localStream.value.getVideoTracks()) {
           localStream.value.removeTrack(old)
@@ -1267,8 +1284,10 @@ async function applyCaptureQuality(): Promise<void> {
       }
       if (localVideo.value) localVideo.value.srcObject = localStream.value
       await replaceVideoTrack(next)
+      return true
     } catch {
       /* 取不到新轨道时保留原轨：只是画质档位没生效，不打断通话 */
+      return false
     }
   }
 }
@@ -1290,10 +1309,20 @@ async function applySenderQuality(): Promise<void> {
   }
 }
 
-/** 应用当前生效档位：改采集分辨率 / 帧率 + 改发送码率上限。 */
-async function applyActiveQuality(): Promise<void> {
-  await applyCaptureQuality()
-  await applySenderQuality()
+/**
+ * 应用当前生效档位：改采集分辨率 / 帧率 + 改发送码率上限。
+ * 永不 reject（调用点多为 fire-and-forget）：任何异常都在内部消化并返回是否真正生效，
+ * 由调用方决定是否回滚档位 / 提示失败，避免出现未处理的 Promise rejection。
+ */
+async function applyActiveQuality(): Promise<boolean> {
+  try {
+    const captured = await applyCaptureQuality()
+    await applySenderQuality()
+    return captured
+  } catch (err) {
+    console.warn('[call] apply video quality failed:', err)
+    return false
+  }
 }
 
 function stopQualityMonitor(): void {
@@ -1309,13 +1338,19 @@ async function runQualityTick(): Promise<void> {
   if (state.value !== 'active' || mediaType.value !== 'video' || qualityChoice.value !== 'auto') return
   const result = autoQuality.update(activeTier.value, sample, Date.now(), isAdminUser.value)
   if (result.tier === activeTier.value) return
+  const prevTier = activeTier.value
   autoTier.value = result.tier
   // 先提示再落档：applyConstraints 在个别设备上耗时较久，提示不能拖到之后
   emit(
     'error',
     t(result.direction === 'up' ? 'call.qualityUp' : 'call.qualityDown', { quality: videoTierLabel(result.tier) }),
   )
-  void applyActiveQuality()
+  const applied = await applyActiveQuality()
+  // 约束没真正应用（设备不支持 / 摄像头被占用）：回滚档位并告知失败，避免提示与实际画质不一致
+  if (!applied && autoTier.value === result.tier) {
+    autoTier.value = prevTier
+    emit('error', t('call.qualityFailed'))
+  }
 }
 
 function startQualityMonitor(): void {
@@ -1355,7 +1390,8 @@ async function chooseQuality(next: VideoQualityChoice): Promise<void> {
     emit('error', t('call.qualityChanged', { quality }))
   }
   if (state.value === 'active' || state.value === 'connecting') {
-    await applyActiveQuality()
+    const applied = await applyActiveQuality()
+    if (!applied && mediaType.value === 'video') emit('error', t('call.qualityFailed'))
     if (mediaType.value === 'video' && !qualityTimer) startQualityMonitor()
   }
 }
@@ -1640,16 +1676,21 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <!-- 语音模式下播放远端声音 -->
       <audio v-if="mediaType === 'audio'" ref="remoteAudio" autoplay />
       <div class="call-float__bar">
-        <span class="call-float__status">{{ statusText }}</span>
+        <!-- 第一行：状态 / 线路 / 剩余时长（可换行，窄屏不挤占操作按钮）-->
+        <div class="call-float__meta">
+          <span class="call-float__status">{{ statusText }}</span>
         <span v-if="routeText" class="call-float__route" :title="t('call.routeTitle')">{{ routeText }}</span>
-        <span
-          v-if="quotaCountdown"
-          class="call-float__countdown"
-          :class="{ 'is-near': quotaCountdownNear }"
-          :title="t('call.quotaRemaining')"
-        >
-          {{ t('call.quotaRemaining') }} {{ quotaCountdown }}
-        </span>
+          <span
+            v-if="quotaCountdown"
+            class="call-float__countdown"
+            :class="{ 'is-near': quotaCountdownNear }"
+            :title="t('call.quotaRemaining')"
+          >
+            {{ t('call.quotaRemaining') }} {{ quotaCountdown }}
+          </span>
+        </div>
+        <!-- 第二行：画质与操作按钮（自动换行，手机窄屏上挂断按钮也始终可见）-->
+        <div class="call-float__actions">
         <!-- 视频画质：自动（默认 360P 按网络自适应）/ 360P / 720P / 1080P（仅管理员）-->
         <div v-if="mediaType === 'video'" ref="qualityBox" class="call-float__quality">
           <button
@@ -1725,6 +1766,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
         <UiButton theme="danger" shape="circle" size="small" :aria-label="t('call.hangup')" @click="finish('hangup')">
           <template #icon><CallOffIcon size="18px" /></template>
         </UiButton>
+        </div>
       </div>
     </div>
 
@@ -1791,6 +1833,9 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
   position: fixed;
   z-index: 95;
   width: 320px;
+  /* 手机小屏：宽度不超过视口，避免左右被裁 + 控制栏溢出 */
+  max-width: calc(100vw - 8px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   border-radius: var(--mc-radius-lg);
@@ -1867,8 +1912,41 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
   object-fit: cover;
   border: 1px solid var(--mc-hairline-strong);
 }
-.call-float__bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
-.call-float__status { flex: 1; font-size: var(--mc-fs-sm); color: var(--td-text-color-secondary); font-variant-numeric: tabular-nums; }
+/* 控制栏分两行：状态信息一行、操作按钮一行；两行都可换行，窄屏（手机）上
+   不会因为按钮太多把「挂断」挤出浮窗可视区域（浮窗 overflow:hidden 会直接裁掉）。 */
+.call-float__bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  min-width: 0;
+}
+.call-float__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.call-float__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  min-width: 0;
+}
+.call-float__status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--mc-fs-sm);
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
 /* 连接路线标签（内网直连 / P2P / 服务器中转）：小圆角胶囊，颜色与状态文字区分开 */
 .call-float__route {
   padding: 1px 8px;
