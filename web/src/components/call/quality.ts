@@ -126,12 +126,39 @@ export interface QualitySample {
   availableOutgoingBitrate: number | null
   /** 候选对 RTT（毫秒），拿不到为 null */
   rttMs: number | null
-  /** 发送方向丢包率（0-1），拿不到为 null */
+  /** 丢包率（0-1）：优先对端反馈的发送丢包，其次本端接收丢包，拿不到为 null */
   lossRate: number | null
   /** 编码器受限原因：bandwidth 说明上行已经顶满 */
   qualityLimit: QualityLimit
   /** navigator.connection.downlink（Mbps），作为拿不到 stats 带宽时的兜底估计 */
   downlinkMbps: number | null
+  /** 实际发送的视频码率（bps，由 outbound-rtp.bytesSent 两次采样差分得出），首次采样为 null */
+  outboundVideoBitrate: number | null
+  /** 实际接收的视频码率（bps，由 inbound-rtp.bytesReceived 差分得出），首次采样为 null */
+  inboundVideoBitrate: number | null
+}
+
+/** 上一次采样的计数快照：用于差分算出实际收发码率与接收丢包率。 */
+interface RateSnapshot {
+  ts: number
+  outBytes: number
+  inBytes: number
+  inLost: number
+  inRecv: number
+}
+
+const rateSnapshots = new WeakMap<object, RateSnapshot>()
+
+function newSample(downlinkMbps: number | null): QualitySample {
+  return {
+    availableOutgoingBitrate: null,
+    rttMs: null,
+    lossRate: null,
+    qualityLimit: null,
+    downlinkMbps,
+    outboundVideoBitrate: null,
+    inboundVideoBitrate: null,
+  }
 }
 
 /** 可采样对象：真实 RTCPeerConnection 或单测里的假实现（getStats 返回 RTCStatsReport）。 */
@@ -161,13 +188,7 @@ function readDownlinkMbps(): number | null {
  * 全拿不到时返回全 null 的样本（自动模式会维持当前档位不动）。
  */
 export async function sampleQuality(conn: QualityStatsSource): Promise<QualitySample> {
-  const out: QualitySample = {
-    availableOutgoingBitrate: null,
-    rttMs: null,
-    lossRate: null,
-    qualityLimit: null,
-    downlinkMbps: readDownlinkMbps(),
-  }
+  const out = newSample(readDownlinkMbps())
   let report: unknown
   try {
     report = await conn.getStats()
@@ -179,6 +200,10 @@ export async function sampleQuality(conn: QualityStatsSource): Promise<QualitySa
   let fractionLost = 0
   let hasFractionLost = false
   let limit: QualityLimit = null
+  let outBytes = 0
+  let inBytes = 0
+  let inLost = 0
+  let inRecv = 0
   const visit = (raw: unknown) => {
     if (typeof raw !== 'object' || raw === null) return
     const r = raw as Record<string, unknown>
@@ -208,6 +233,17 @@ export async function sampleQuality(conn: QualityStatsSource): Promise<QualitySa
       if (kind && kind !== 'video') return
       const reason = typeof r.qualityLimitationReason === 'string' ? r.qualityLimitationReason : ''
       if (reason === 'bandwidth' || reason === 'cpu' || reason === 'other' || reason === 'none') limit = reason
+      const sent = num(r.bytesSent)
+      if (sent !== null && sent > outBytes) outBytes = sent
+    } else if (type === 'inbound-rtp') {
+      const kind = typeof r.kind === 'string' ? r.kind : typeof r.mediaType === 'string' ? r.mediaType : ''
+      if (kind && kind !== 'video') return
+      const recv = num(r.bytesReceived)
+      if (recv !== null && recv > inBytes) inBytes = recv
+      const lost = num(r.packetsLost)
+      if (lost !== null && lost > inLost) inLost = lost
+      const got = num(r.packetsReceived)
+      if (got !== null && got > inRecv) inRecv = got
     }
   }
   type ReportLike = { forEach?: (cb: (r: unknown) => void) => void } & Iterable<unknown>
@@ -218,9 +254,32 @@ export async function sampleQuality(conn: QualityStatsSource): Promise<QualitySa
   } else if (rep && typeof rep[Symbol.iterator] === 'function') {
     for (const item of rep) visit(Array.isArray(item) ? item[1] : item)
   }
+  // 用两次采样的计数差分算实际收发码率与接收丢包：某些移动端浏览器 / SFU 不回传
+  // availableOutgoingBitrate，就用「当前档位是否已跑满且无受限」作为能否升档的判据。
+  const now = Date.now()
+  let inboundLoss: number | null = null
+  if (typeof conn === 'object' && conn !== null) {
+    const prev = rateSnapshots.get(conn)
+    if (prev && now > prev.ts) {
+      const seconds = (now - prev.ts) / 1000
+      if (outBytes > 0 && prev.outBytes > 0 && outBytes >= prev.outBytes) {
+        out.outboundVideoBitrate = Math.round(((outBytes - prev.outBytes) * 8) / seconds)
+      }
+      if (inBytes > 0 && prev.inBytes > 0 && inBytes >= prev.inBytes) {
+        out.inboundVideoBitrate = Math.round(((inBytes - prev.inBytes) * 8) / seconds)
+      }
+      const dLost = inLost - prev.inLost
+      const dRecv = inRecv - prev.inRecv
+      if (dLost > 0 && dRecv + dLost > 0) {
+        inboundLoss = Math.min(1, dLost / (dRecv + dLost))
+      }
+    }
+    rateSnapshots.set(conn, { ts: now, outBytes, inBytes, inLost, inRecv })
+  }
   out.availableOutgoingBitrate = bestAvailable > 0 ? bestAvailable : null
   out.rttMs = rttMs !== null && rttMs >= 0 ? rttMs : null
-  out.lossRate = hasFractionLost ? Math.min(1, Math.max(0, fractionLost)) : null
+  const loss = Math.max(hasFractionLost ? fractionLost : 0, inboundLoss ?? 0)
+  out.lossRate = hasFractionLost || inboundLoss !== null ? Math.min(1, Math.max(0, loss)) : null
   out.qualityLimit = limit
   return out
 }
@@ -248,14 +307,23 @@ export function shouldDowngrade(tier: VideoTier, sample: QualitySample): boolean
   return false
 }
 
-/** 升到这个档位是否稳妥：可用带宽至少是目标码率上限的 1.5 倍，且丢包 / RTT / 编码器都健康。 */
-export function canUpgradeTo(tier: VideoTier, sample: QualitySample): boolean {
+/**
+ * 升到这个档位是否稳妥：可用带宽至少是目标码率上限的 1.25 倍，且丢包 / RTT / 编码器都健康。
+ *
+ * 拿不到任何带宽估计（部分移动端浏览器、或 SFU 不回传带宽反馈）时退化为「当前档位已跑满」判据：
+ * 当前档位实际发送码率已达到上限的 75% 且编码器没有报受限，说明链路吃得下当前档位，可以试探升一档；
+ * 升上去后若真的吃不消，下一次采样会出现 bandwidth 受限 / 丢包升高并立即降档（带 20 秒冷却）。
+ */
+export function canUpgradeTo(tier: VideoTier, sample: QualitySample, current?: VideoTier): boolean {
   if (sample.qualityLimit === 'bandwidth' || sample.qualityLimit === 'cpu' || sample.qualityLimit === 'other') return false
   if (sample.lossRate !== null && sample.lossRate > 0.03) return false
-  if (sample.rttMs !== null && sample.rttMs > 350) return false
+  if (sample.rttMs !== null && sample.rttMs > 450) return false
   const cap = capacityOf(sample)
-  if (cap === null) return false
-  return cap >= VIDEO_TIER_SPECS[tier].maxBitrate * 1.5
+  if (cap !== null) return cap >= VIDEO_TIER_SPECS[tier].maxBitrate * 1.25
+  if (current && sample.outboundVideoBitrate !== null) {
+    return sample.outboundVideoBitrate >= VIDEO_TIER_SPECS[current].maxBitrate * 0.75
+  }
+  return false
 }
 
 export function nextHigherTier(current: VideoTier, isAdmin: boolean): VideoTier | null {
@@ -298,7 +366,7 @@ export class AutoQualityController {
       return { tier: cur, direction: 'same' }
     }
     const higher = nextHigherTier(cur, isAdmin)
-    if (higher && now >= this.cooldownUntil && canUpgradeTo(higher, sample)) {
+    if (higher && now >= this.cooldownUntil && canUpgradeTo(higher, sample, cur)) {
       this.streak += 1
       if (this.streak >= AUTO_UP_STREAK) {
         this.streak = 0

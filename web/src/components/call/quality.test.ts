@@ -12,6 +12,8 @@ const healthy = (over: Partial<QualitySample> = {}): QualitySample => ({
   lossRate: 0.005,
   qualityLimit: 'none',
   downlinkMbps: null,
+  outboundVideoBitrate: null,
+  inboundVideoBitrate: null,
   ...over,
 })
 
@@ -132,17 +134,31 @@ describe('自动画质判定', () => {
     expect(shouldDowngrade('720p', healthy())).toBe(false)
   })
 
-  it('升档条件：带宽至少是目标档码率的 1.5 倍，且丢包 / RTT / 编码器健康', () => {
-    // 720P 上限 1.5Mbps → 需要 ≥ 2.25Mbps
-    expect(canUpgradeTo('720p', healthy({ availableOutgoingBitrate: 2_200_000 }))).toBe(false)
-    expect(canUpgradeTo('720p', healthy({ availableOutgoingBitrate: 2_300_000 }))).toBe(true)
+  it('升档条件：带宽至少是目标档码率的 1.25 倍，且丢包 / RTT / 编码器健康', () => {
+    // 720P 上限 1.5Mbps → 需要 ≥ 1.875Mbps
+    expect(canUpgradeTo('720p', healthy({ availableOutgoingBitrate: 1_800_000 }))).toBe(false)
+    expect(canUpgradeTo('720p', healthy({ availableOutgoingBitrate: 1_900_000 }))).toBe(true)
     expect(canUpgradeTo('720p', healthy({ qualityLimit: 'cpu' }))).toBe(false)
     expect(canUpgradeTo('720p', healthy({ lossRate: 0.05 }))).toBe(false)
-    expect(canUpgradeTo('720p', healthy({ rttMs: 400 }))).toBe(false)
+    expect(canUpgradeTo('720p', healthy({ rttMs: 500 }))).toBe(false)
     expect(canUpgradeTo('720p', healthy({ availableOutgoingBitrate: null, downlinkMbps: null }))).toBe(false)
-    // 1080P 上限 3Mbps → 需要 ≥ 4.5Mbps
-    expect(canUpgradeTo('1080p', healthy({ availableOutgoingBitrate: 4_400_000 }))).toBe(false)
-    expect(canUpgradeTo('1080p', healthy({ availableOutgoingBitrate: 5_000_000 }))).toBe(true)
+    // 1080P 上限 3Mbps → 需要 ≥ 3.75Mbps
+    expect(canUpgradeTo('1080p', healthy({ availableOutgoingBitrate: 3_700_000 }))).toBe(false)
+    expect(canUpgradeTo('1080p', healthy({ availableOutgoingBitrate: 3_800_000 }))).toBe(true)
+  })
+
+  it('拿不到带宽估计时：当前档位已跑满（≥ 上限 75%）且无受限也允许试探升一档', () => {
+    const noCap = healthy({ availableOutgoingBitrate: null, downlinkMbps: null })
+    // 当前 360P 上限 500kbps：实际发送 400kbps（80%）→ 可以试探升到 720P
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 400_000 }, '360p')).toBe(true)
+    // 只发了 200kbps（40%）：链路还没跑满当前档位，不升
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 200_000 }, '360p')).toBe(false)
+    // 没有当前档位 / 没有实际码率（首次采样）时不升
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 400_000 })).toBe(false)
+    expect(canUpgradeTo('720p', noCap, '360p')).toBe(false)
+    // 即使跑满，编码器受限 / 丢包 / RTT 差也不升
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 450_000, qualityLimit: 'bandwidth' }, '360p')).toBe(false)
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 450_000, lossRate: 0.05 }, '360p')).toBe(false)
   })
 
   it('下一档受角色上限约束：普通用户 720P 封顶，管理员可到 1080P', () => {
@@ -207,6 +223,7 @@ describe('AutoQualityController 自动升降档状态机', () => {
   it('拿不到网络统计（全 null）时保持当前档位不动', () => {
     const ctrl = new AutoQualityController()
     const empty = healthy({ availableOutgoingBitrate: null, rttMs: null, lossRate: null, qualityLimit: null, downlinkMbps: null })
+    // 注：outboundVideoBitrate 为 null 时没有「已跑满」信号，因此保持原档位
     for (let i = 0; i < 4; i += 1) {
       expect(ctrl.update('360p', empty, i * 4000, false)).toEqual({ tier: '360p', direction: 'same' })
     }
@@ -227,5 +244,42 @@ describe('AutoQualityController 自动升降档状态机', () => {
     ctrl.reset()
     expect(ctrl.update('360p', healthy(), 1500, false).tier).toBe('360p')
     expect(ctrl.update('360p', healthy(), 2000, false).tier).toBe('720p')
+  })
+})
+
+describe('sampleQuality 实际收发码率（无带宽反馈时的兜底信号）', () => {
+  const report = (entries: Record<string, unknown>[]) => ({
+    forEach(cb: (r: unknown) => void) {
+      for (const e of entries) cb(e)
+    },
+  })
+
+  it('两次采样差分得出实际发送/接收视频码率与接收丢包率', async () => {
+    const conn = { bytesSent: 100_000, bytesReceived: 50_000, lost: 0, recv: 100 }
+    const fake = {
+      getStats: async () =>
+        report([
+          { id: 'cp1', type: 'candidate-pair', state: 'succeeded', currentRoundTripTime: 0.05 },
+          { id: 'vo1', type: 'outbound-rtp', kind: 'video', bytesSent: conn.bytesSent, qualityLimitationReason: 'none' },
+          { id: 'vi1', type: 'inbound-rtp', kind: 'video', bytesReceived: conn.bytesReceived, packetsLost: conn.lost, packetsReceived: conn.recv },
+        ]),
+    }
+    const first = await sampleQuality(fake)
+    // 首次采样没有上一帧可差分
+    expect(first.outboundVideoBitrate).toBeNull()
+    expect(first.inboundVideoBitrate).toBeNull()
+    expect(first.lossRate).toBeNull()
+
+    conn.bytesSent += 250_000
+    conn.bytesReceived += 100_000
+    conn.lost += 5
+    conn.recv += 195
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const second = await sampleQuality(fake)
+    expect(second.outboundVideoBitrate).toBeGreaterThan(0)
+    expect(second.inboundVideoBitrate).toBeGreaterThan(0)
+    expect(second.lossRate).toBeCloseTo(5 / 200, 6)
+    // 没有可用带宽估计时返回 null，由控制器走「已跑满」兜底
+    expect(second.availableOutgoingBitrate).toBeNull()
   })
 })
