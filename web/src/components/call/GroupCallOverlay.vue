@@ -203,7 +203,7 @@ async function refreshGroupRoutes() {
       const remote = pair?.remoteId ? cands[pair.remoteId] : undefined
       const r = classifyRoute(local?.candidateType, remote?.candidateType)
       if (r) next[uid] = r
-      const t = classifyTransport(stats as unknown as Iterable<{ id?: string; type?: string; [k: string]: unknown }>)
+      const t = classifyTransport(stats)
       if (t) {
         const rank = r === 'relay' ? 2 : r === 'p2p' ? 1 : 0
         if (rank > transportWorst) {

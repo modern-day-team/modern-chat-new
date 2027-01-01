@@ -190,7 +190,7 @@ function mediaLabel(conn: AdminCallConnection): string {
       </div>
       <div v-for="conn in connections" :key="conn.callId + '-' + conn.userId" class="mc-call__row">
         <span class="mc-call__col mc-call__col--media">
-          <UiTag :theme="conn.mediaType === 'video' ? 'brand' : 'success'" variant="light" size="small">
+          <UiTag :theme="conn.mediaType === 'video' ? 'primary' : 'success'" variant="light" size="small">
             {{ mediaLabel(conn) }}
           </UiTag>
         </span>

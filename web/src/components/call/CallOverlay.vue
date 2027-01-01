@@ -474,7 +474,7 @@ async function refreshRoute() {
     const remote = pair?.remoteId ? candidates[pair.remoteId] : undefined
     route.value = classifyRoute(local?.candidateType, remote?.candidateType)
     // 后台「通话管理」展示：协议 / 端口 / 候选类型 / 中转类型（relay 即 TURN）
-    const t = classifyTransport(stats as unknown as Iterable<{ id?: string; type?: string; [k: string]: unknown }>)
+    const t = classifyTransport(stats)
     if (t) reportTransport(t)
   } catch {
     route.value = null

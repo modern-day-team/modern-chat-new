@@ -35,10 +35,6 @@ func (t callTransport) fresh() bool {
 // CallConnection 是 httpx 包定义的连接视图别名（与 Notifier 接口保持一致）。
 type CallConnection = httpx.CallConnectionView
 
-// callTransport 缓存单聊双方（按 uid）的传输信息；未上报时 map 里没有该 uid。
-// 群聊成员则在 groupCallMember 里各自保存一份 transport。
-type transportMap map[uint]callTransport
-
 // reportCallTransport 保存单聊一方上报的传输信息（只接受通话参与方）。
 func (h *Hub) reportCallTransport(callID string, uid uint, t callTransport) {
 	info, ok := h.calls.snapshot(callID)
@@ -193,7 +189,11 @@ func (h *Hub) DropCallConnection(callID string, userID uint, message string) boo
 	if !removed {
 		return false
 	}
-	h.recordCallUsageForUser(userID, member.joinedAt, "audio", callID)
+	mediaType := call.mediaType
+	if mediaType == "" {
+		mediaType = "audio"
+	}
+	h.recordCallUsageForUser(userID, member.joinedAt, mediaType, callID)
 	if message != "" {
 		h.ToUsers([]uint{userID}, ginH{"type": "notice", "level": "warning", "message": message})
 	}

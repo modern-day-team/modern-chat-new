@@ -213,35 +213,59 @@ export interface CallTransportInfo {
   candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | ''
   relayKind: 'turn' | 'sfu' | 'none' | ''
 }
-export function classifyTransport(
-  stats: Iterable<{ id?: string; type?: string; [k: string]: unknown }>,
-): CallTransportInfo | null {
+
+/** getStats 报告的宽松视图：字段逐个用 typeof 校验后再取值（不依赖 any）。 */
+interface StatRecord {
+  id?: unknown
+  type?: unknown
+  localId?: unknown
+  remoteId?: unknown
+  state?: unknown
+  nominated?: unknown
+  selectedCandidatePairId?: unknown
+  candidateType?: unknown
+  protocol?: unknown
+  port?: unknown
+}
+
+function toStatRecord(v: unknown): StatRecord | null {
+  return typeof v === 'object' && v !== null ? (v as StatRecord) : null
+}
+
+export function classifyTransport(stats: Iterable<unknown>): CallTransportInfo | null {
   let pairId: string | null = null
-  const pairs: Record<string, { localId?: string; remoteId?: string; state?: string; nominated?: boolean }> = {}
-  const cands: Record<string, { candidateType?: string; protocol?: string; port?: number }> = {}
-  for (const report of stats) {
+  const pairs: Record<string, StatRecord> = {}
+  const cands: Record<string, StatRecord> = {}
+  for (const raw of stats) {
+    const report = toStatRecord(raw)
+    if (!report || typeof report.type !== 'string') continue
+    const id = typeof report.id === 'string' ? report.id : ''
     if (report.type === 'transport') {
-      const sel = report.selectedCandidatePairId
-      if (typeof sel === 'string' && sel) pairId = sel
-    } else if (report.type === 'candidate-pair') {
-      pairs[String(report.id)] = report as never
-      if (!pairId && (report.nominated === true || report.state === 'succeeded')) pairId = String(report.id)
-    } else if (report.type === 'local-candidate' || report.type === 'remote-candidate') {
-      cands[String(report.id)] = report as never
+      if (typeof report.selectedCandidatePairId === 'string' && report.selectedCandidatePairId) {
+        pairId = report.selectedCandidatePairId
+      }
+    } else if (report.type === 'candidate-pair' && id) {
+      pairs[id] = report
+      if (!pairId && (report.nominated === true || report.state === 'succeeded')) pairId = id
+    } else if ((report.type === 'local-candidate' || report.type === 'remote-candidate') && id) {
+      cands[id] = report
     }
   }
   if (!pairId) return null
   const pair = pairs[pairId]
   if (!pair) return null
-  const local = pair.localId ? cands[pair.localId] : undefined
-  const remote = pair.remoteId ? cands[pair.remoteId] : undefined
+  const localId = typeof pair.localId === 'string' ? pair.localId : ''
+  const remoteId = typeof pair.remoteId === 'string' ? pair.remoteId : ''
+  const local = localId ? cands[localId] : undefined
+  const remote = remoteId ? cands[remoteId] : undefined
   if (!local) return null
-  const ct = (local.candidateType ?? '').toLowerCase()
+  const ct = typeof local.candidateType === 'string' ? local.candidateType.toLowerCase() : ''
   const candidateType: CallTransportInfo['candidateType'] =
     ct === 'host' || ct === 'srflx' || ct === 'prflx' || ct === 'relay' ? ct : ''
-  const proto = (local.protocol ?? '').toLowerCase()
+  const proto = typeof local.protocol === 'string' ? local.protocol.toLowerCase() : ''
   const protocol: CallTransportInfo['protocol'] = proto === 'tcp' ? 'tcp' : proto === 'udp' ? 'udp' : ''
-  const isRelay = candidateType === 'relay' || (remote?.candidateType ?? '').toLowerCase() === 'relay'
+  const remoteType = typeof remote?.candidateType === 'string' ? remote.candidateType.toLowerCase() : ''
+  const isRelay = candidateType === 'relay' || remoteType === 'relay'
   return {
     protocol,
     port: typeof local.port === 'number' ? local.port : 0,
