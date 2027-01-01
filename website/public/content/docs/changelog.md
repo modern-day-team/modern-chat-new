@@ -72,6 +72,13 @@
 
 ### 修复
 
+**强制中继连接更可靠、减少弹窗：静默重试 + SFU 回落 + TURN 凭据缓存**；系统设置「查看文档」改为 GitHub 链接
+- **少弹提示、提高成功率**：`/api/call/config` 请求失败或回报强制中继拿不到 TURN 时，客户端不再立刻弹错/取消，而是**静默重试**（最多 4 次、总预算 5 秒，期间不弹任何提示）；重试后仍拿不到 TURN 且配置了 SFU 时**改走 SFU 服务器中转**（视频本来就走 SFU；语音此时也切到 SFU，仍是服务器中转而非 P2P），正常接通不弹提示；只有既没有 TURN 又没有 SFU（或配置接口彻底不可达）时，才按具体原因弹出「连接失败，原因：…问题在你…」最终提示卡片并结束通话；SFU 连接失败重试的进度改为在浮窗状态栏显示，不再每次重试都弹 toast，仅 10 次都失败才弹最终责任提示
+- **服务端 TURN 凭据缓存**：`/api/call/config` 记忆每个用户最近一次由语音网关签发的 TURN 凭据（按网关地址校验、到期前 5 分钟自动重新签发），网关瞬时抖动时直接复用有效凭据，显著提高强制中继接通成功率并减少每次通话的网关往返
+- **语音通话支持 SFU 服务器中转回落**：服务端接听与媒体切换时也为语音通话签发 SFU 房间令牌，客户端在强制中继不可用时用 SFU 承载语音（远端音频挂隐藏 `<audio>`），复用已有的 SFU 10 次重试与责任判定机制
+- **接口安全**：`/api/call/config` 不再在响应里返回 `forceRelayDetail`（含内部网关 URL / 网关响应体），原始错误只写服务端 WARN 日志；`voicegw.Reason` 把 `context.Canceled` 归为通用失败而不是「网关超时」，并补单测
+- **admin 设置「查看文档」**：链接由官网镜像地址改为 GitHub 上对应文档 `docs/ops/语音视频通话服务器配置.md` 的链接
+
 **强制中继不可用时直接给出具体原因并结束通话（不再回退 P2P）**，并修复语音网关签发偶发超时
 - **不再回退直连/P2P**：站长开启「强制全部走中继」但拿不到 TURN 凭据时，此前只弹一句提示然后把 `forceRelay` 降级、按直连/P2P 继续通话；现在一对一的发起 / 接听、通话中切回语音、以及群聊语音的发起 / 加入在检测到 `forceRelayUnavailable` 时都会**直接取消本次通话**（发起侧不再发 `call.invite`，接听侧回 `call.reject` 让主叫立刻结束，群聊侧清理本地麦克风），并把已缓存的 ICE 配置清空，避免下一次因缓存跳过检查而误走直连
 - **具体原因**：`GET /api/call/config` 在强制中继不可用时新增 `forceRelayReason` 原因码与 `forceRelayDetail` 原始错误（同时记 WARN 日志）：`turn_not_configured`（未配置任何 TURN）、`voicegw_config_incomplete`（网关地址/密钥缺一项）、`voicegw_unreachable`（连不上网关）、`voicegw_timeout`（网关超时）、`voicegw_rejected`（网关 4xx，密钥或签名错误）、`voicegw_server_error`（网关 5xx）、`voicegw_bad_response`（返回内容异常或无 TURN 地址）、`voicegw_failed`（其它失败）、`turn_config_incomplete`（静态 TURN 缺用户名/密码）；前端按原因码翻译成具体文案「无法建立服务器中转：{原因}，已取消本次通话」（中英文各一套）

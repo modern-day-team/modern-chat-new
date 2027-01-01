@@ -117,8 +117,13 @@ func Reason(err error) string {
 		}
 		return ReasonFailed
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return ReasonTimeout
+	}
+	// 调用方主动取消（例如浏览器断开导致请求 ctx 被取消）不是「超时」：不能展示成网关超时，
+	// 否则会误导排查方向；按通用失败归类即可。
+	if errors.Is(err, context.Canceled) {
+		return ReasonFailed
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {

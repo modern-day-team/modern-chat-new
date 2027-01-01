@@ -21,7 +21,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
   classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, normalizeMediaType,
-  normalizeRelayReason, relayBlockedMessage, relayReasonKey, resolveRelayFailure, routeLabelKey,
+  normalizeRelayReason, relayBlockReasonKey, relayReasonKey, resolveRelayFailure, routeLabelKey,
   safeParseJson, shouldHandleFrame,
   type CallRoute, type CallState, type IceServer, type MediaType, type RelayDiag, type RelayFailReason,
 } from './logic'
@@ -62,6 +62,15 @@ const iceServers = ref<IceServer[]>([])
 const forceRelay = ref(false)
 // sfuUrl 非空且为视频通话时走 SFU 转发（SDP 由 SFU 统一协商，不再点对点交换）。
 const sfuUrl = ref('')
+// 站点开启了「强制全部走中继」：语音通话也统一走 SFU 服务器中转（不依赖 TURN；视频本来就
+// 走 SFU）。`forceRelay`（TURN 可用）与 `forceRelayUnavailable`（TURN 不可用）都算开启——
+// 这是同一个站点开关，两端判断一致，不会出现一端 P2P 一端 SFU 的错配。
+const forceRelaySiteOn = ref(false)
+// 本次通话是否已拿到可用 ICE 配置（每通电话重新拉取，避免复用过期 TURN 凭据）。
+const iceConfigLoaded = ref(false)
+// 中转重试进度文字：只显示在浮窗状态栏，不弹 toast（少打扰，只在最终失败时弹提示卡片）。
+const relayRetryText = ref('')
+let relayRetryClearTimer: ReturnType<typeof setTimeout> | null = null
 // 服务端为本次通话签发的短期房间令牌（按 callId 隔离媒体）；收到 call.sfu 帧后填充。
 const sfuToken = ref('')
 let sfuSession: SfuSession | null = null
@@ -177,6 +186,10 @@ const statusText = computed(() => {
   if (state.value === 'incoming') {
     return mediaType.value === 'video' ? t('call.incomingVideo') : t('call.incomingAudio')
   }
+  // 中转重试进度直接显示在状态栏（不是弹窗），最终仍失败才由提示卡片告知责任与原因
+  if (relayRetryText.value && (state.value === 'connecting' || state.value === 'active')) {
+    return relayRetryText.value
+  }
   if (state.value === 'connecting') return t('call.connecting')
   if (state.value === 'active') return `${t('call.connected')} | ${formatDuration(elapsed.value)}`
   return ''
@@ -264,46 +277,113 @@ async function pickFastestStun(urls: string[]): Promise<string[]> {
  * 返回 false 表示「本次通话不能继续」：站长开启了强制中继但拿不到 TURN 凭据时，
  * 不再悄悄回退直连/P2P —— 直接提示具体的无法中转原因并结束本次通话（调用方负责收尾）。
  */
+interface CallConfigPayload {
+  iceServers?: IceServer[]
+  forceRelay?: boolean
+  forceRelayUnavailable?: boolean
+  forceRelayReason?: string
+  sfuUrl?: string
+}
+
+/** 拉取通话配置的最大尝试次数与退避基数：网络/网关瞬时抖动时静默重试，不弹任何提示。 */
+const CONFIG_MAX_ATTEMPTS = 4
+const CONFIG_RETRY_BASE_MS = 300
+/** 配置重试的总时间预算：网关慢时（每次最多 4s）不能把发起通话拖太久。 */
+const CONFIG_RETRY_BUDGET_MS = 5000
+
+function configSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** 强制中继拿不到 TURN（且重试后仍失败）时，按之前约定的最终提示卡片告知原因并挂断。 */
+function showRelayBlockedNotice(reasonCode: string): void {
+  const reason = t(relayBlockReasonKey(reasonCode) as 'call.relayBlockReason_unknown')
+  relayFailNotice.value = {
+    before: t('call.relayFailSelfBefore', { reason }),
+    linkText: t('call.natTestLink'),
+    linkUrl: t('call.natTestLink'),
+    after: t('call.relayFailSelfAfter'),
+  }
+}
+
+/**
+ * 加载 ICE / TURN / SFU 配置。
+ *
+ * 策略（兼顾成功率与「少弹提示」）：
+ *   1. 接口请求失败或服务端回报「强制中继拿不到 TURN」时，静默重试若干次（网络抖动、
+ *      语音网关瞬时故障都能自愈），重试期间不弹任何提示；
+ *   2. 重试后仍拿不到 TURN 且配置了 SFU：**改走 SFU 服务器中转**（视频本来就走 SFU；
+ *      语音此时也切到 SFU，仍是服务器中转而非 P2P），正常接通、不弹提示；
+ *   3. 连 SFU 都没有（纯语音且无 TURN），或配置接口彻底不可达（无法确认强制中继策略，
+ *      不能放行 P2P）：才按具体原因弹出最终提示卡片并返回 false 中止本次通话。
+ */
 async function loadIceConfig(): Promise<boolean> {
-  if (iceServers.value.length) return true
-  try {
-    // 必须走统一 REST 客户端（带 Bearer）：/api/call/config 在鉴权组，
-    // 裸 fetch 不带 Authorization 会恒 401，STUN/TURN 从未下发（跨 NAT 打不通）
-    const data = await http.get<{
-      iceServers?: IceServer[]
-      forceRelay?: boolean
-      forceRelayUnavailable?: boolean
-      forceRelayReason?: string
-      sfuUrl?: string
-    }>('/call/config')
-    iceServers.value = data.iceServers ?? []
-    // 后端只在 TURN 凭据可用时才接受 forceRelay；被降级说明站长开了强制中继但
-    // TURN 配不通。强制中继下不允许回退 P2P：按服务端给的原因直接提示并结束通话。
-    forceRelay.value = data.forceRelay === true
-    if (data.forceRelayUnavailable) {
-      // 清空已缓存的 ICE 配置：否则下次通话会因为 iceServers 非空直接跳过本检查而放行 P2P
-      iceServers.value = []
-      forceRelay.value = false
-      const msg = relayBlockedMessage(data.forceRelayReason)
-      emit('error', t(msg.template, { reason: t(msg.reasonKey as 'call.relayBlockReason_unknown') }))
-      return false
+  if (iceConfigLoaded.value) return true
+  const started = Date.now()
+  let lastKind: 'net' | 'relay' | '' = ''
+  let relayReason = ''
+  let lastStun: IceServer[] = []
+  for (let attempt = 1; attempt <= CONFIG_MAX_ATTEMPTS; attempt += 1) {
+    let data: CallConfigPayload
+    try {
+      // 必须走统一 REST 客户端（带 Bearer）：/api/call/config 在鉴权组，
+      // 裸 fetch 不带 Authorization 会恒 401，STUN/TURN 从未下发（跨 NAT 打不通）
+      data = await http.get<CallConfigPayload>('/call/config')
+    } catch {
+      lastKind = 'net'
+      if (attempt < CONFIG_MAX_ATTEMPTS && Date.now() - started < CONFIG_RETRY_BUDGET_MS) {
+        await configSleep(CONFIG_RETRY_BASE_MS * attempt)
+        continue
+      }
+      break
     }
+    lastStun = data.iceServers ?? []
+    sfuUrl.value = typeof data.sfuUrl === 'string' ? data.sfuUrl.trim() : ''
+    if (data.forceRelayUnavailable) {
+      lastKind = 'relay'
+      relayReason = typeof data.forceRelayReason === 'string' ? data.forceRelayReason : ''
+      // 语音网关可能只是瞬时故障：静默重试，成功前不提示用户
+      if (attempt < CONFIG_MAX_ATTEMPTS && Date.now() - started < CONFIG_RETRY_BUDGET_MS) {
+        await configSleep(CONFIG_RETRY_BASE_MS * attempt)
+        continue
+      }
+      break
+    }
+    // 正常拿到配置
+    iceServers.value = lastStun
     // 多台 STUN 时先测速，只保留最快的一台；仅一台则跳过测速。
-    const stunUrls = (data.iceServers ?? []).flatMap((s) => toUrls(s.urls)).filter((u) => u.startsWith("stun:"))
+    const stunUrls = lastStun.flatMap((s) => toUrls(s.urls)).filter((u) => u.startsWith('stun:'))
     const fastest = await pickFastestStun(stunUrls)
     if (fastest.length) {
       iceServers.value = iceServers.value.map((s) => {
-        const urls = toUrls(s.urls).filter((u) => !u.startsWith("stun:"))
+        const urls = toUrls(s.urls).filter((u) => !u.startsWith('stun:'))
         return { ...s, urls: [...urls, ...fastest] }
       })
     }
-    // SFU 地址：视频通话走 SFU 转发；语音通话仍点对点。
-    sfuUrl.value = typeof data.sfuUrl === 'string' ? data.sfuUrl.trim() : ''
-    return true
-  } catch {
-    // 失败时退回空配置：只有 host candidates，同网可用；跨网需部署 TURN，不阻断通话
+    forceRelay.value = data.forceRelay === true
+    forceRelaySiteOn.value = data.forceRelay === true
+    iceConfigLoaded.value = true
     return true
   }
+
+  // 重试耗尽仍没拿到可用配置
+  iceServers.value = []
+  forceRelay.value = false
+  forceRelaySiteOn.value = false
+  if (lastKind === 'relay') {
+    if (sfuUrl.value !== '') {
+      // 用 SFU 做服务器中转（保留 STUN 作为 SFU 的反射候选来源）：仍是服务器中转，不回退 P2P
+      iceServers.value = lastStun
+      forceRelaySiteOn.value = true
+      iceConfigLoaded.value = true
+      return true
+    }
+    showRelayBlockedNotice(relayReason || 'turn_not_configured')
+    return false
+  }
+  // 配置接口不可达：强制中继策略未知，fail-closed（不再静默回退直连 P2P）
+  showRelayBlockedNotice('config_unreachable')
+  return false
 }
 
 function createPC(): boolean {
@@ -417,9 +497,14 @@ function enterActive() {
   evaluateAutoSwitch()
 }
 
-/** 是否走 SFU：仅视频通话且站长配置了 SFU 地址时启用。 */
+/**
+ * 是否走 SFU：
+ *   - 视频通话且站长配置了 SFU 地址：始终走 SFU；
+ *   - 语音通话：站点开启强制中继且配置了 SFU 时，也走 SFU 服务器中转（forceRelaySiteOn）。
+ */
 function isSfuMode(): boolean {
-  return mediaType.value === 'video' && sfuUrl.value !== ''
+  if (sfuUrl.value === '') return false
+  return mediaType.value === 'video' || (mediaType.value === 'audio' && forceRelaySiteOn.value)
 }
 
 /**
@@ -453,11 +538,28 @@ function clearRelayTimers(): void {
   if (sfuAttemptTimer) { clearTimeout(sfuAttemptTimer); sfuAttemptTimer = null }
   if (relayRetryTimer) { clearTimeout(relayRetryTimer); relayRetryTimer = null }
   if (finalDiagTimer) { clearTimeout(finalDiagTimer); finalDiagTimer = null }
+  if (relayRetryClearTimer) { clearTimeout(relayRetryClearTimer); relayRetryClearTimer = null }
+}
+
+/** 状态栏显示中转重试进度（5 秒后自动消失，不弹窗）。 */
+function setRelayRetryText(text: string): void {
+  relayRetryText.value = text
+  if (relayRetryClearTimer) clearTimeout(relayRetryClearTimer)
+  relayRetryClearTimer = setTimeout(() => {
+    relayRetryClearTimer = null
+    relayRetryText.value = ''
+  }, 5000)
+}
+
+function clearRelayRetryText(): void {
+  if (relayRetryClearTimer) { clearTimeout(relayRetryClearTimer); relayRetryClearTimer = null }
+  relayRetryText.value = ''
 }
 
 /** 新的一通电话 / 切换媒体通道：清掉上一轮的诊断与重试状态（保留最终提示由用户手动关）。 */
 function resetRelayRound(clearNotice = false): void {
   clearRelayTimers()
+  clearRelayRetryText()
   relayAttempt = 0
   retryingSfu = false
   finalDiagPhase = false
@@ -547,6 +649,7 @@ function showRelayFailureNotice(verdict: { culprit: 'self' | 'peer'; reason: str
 function finalizeRelayFailure(): void {
   if (relayFailNotice.value) return
   if (finalDiagTimer) { clearTimeout(finalDiagTimer); finalDiagTimer = null }
+  clearRelayRetryText()
   const verdict = resolveRelayFailure(ownFinalDiag ?? {}, peerFinalDiag, props.selfId, peerId.value)
   showRelayFailureNotice(verdict)
   // 结束通话：双方最终都会挂断；提示卡片独立于通话浮窗，挂断后仍在页面上
@@ -580,7 +683,8 @@ function onSfuFailure(reason: string): void {
   }
   relayAttempt += 1
   const attempt = relayAttempt
-  emit('error', t('call.sfuRetrying', { n: attempt, max: MAX_RELAY_RETRIES }))
+  // 重试进度只更新浮窗状态栏（不弹 toast），避免每次重试都打扰用户；最终 10 次都失败才弹卡片
+  setRelayRetryText(t('call.sfuRetrying', { n: attempt, max: MAX_RELAY_RETRIES }))
   postCallDiag({ phase: 'retry', attempt, reason: code })
   retryingSfu = true
   // connecting 阶段每次重试都重新计时：否则 10 次重试还没跑完就被 30 秒兜底结束通话
@@ -622,10 +726,12 @@ async function startSfu(): Promise<boolean | RelayFailReason> {
       localStream.value,
       (remote) => {
         // 视频通话的 SFU 回传流由 <video> 元素播放（其自带音轨），只挂 remoteVideo，
-        // 不能再同时挂 remoteAudio，否则同一音轨会被播两次。
+        // 不能再同时挂 remoteAudio，否则同一音轨会被播两次；语音通话（强制中继回落到
+        // SFU）则挂到隐藏的 <audio>。
         // remote 是 SFU 会话内固定的那一个 MediaStream（音视频轨都在里面）。
         remoteStream.value = remote
-        attachRemoteStream(remoteVideo.value, remote)
+        if (mediaType.value === 'audio') attachRemoteStream(remoteAudio.value, remote)
+        else attachRemoteStream(remoteVideo.value, remote)
       },
       (st, detail) => {
         // 已结束/已挂断后迟到的 connected 不处理（enterActive 自身也做状态守卫）。
@@ -635,6 +741,7 @@ async function startSfu(): Promise<boolean | RelayFailReason> {
           // 接通即把重试计数归零：通话中再次掉线时重新从第 1 次开始重试
           relayAttempt = 0
           retryingSfu = false
+          clearRelayRetryText()
           enterActive()
         } else if (st === 'failed') {
           onSfuFailure(detail ?? 'unknown')
@@ -895,6 +1002,12 @@ function cleanup() {
   resetQualityForCall()
   // 清掉中转重试的计时与诊断状态（最终失败提示 relayFailNotice 不清，留给用户手动关闭）
   clearRelayTimers()
+  clearRelayRetryText()
+  // 每通电话重新拉取 ICE/TURN/SFU 配置，不复用上一通的凭据与回落状态
+  iceServers.value = []
+  forceRelay.value = false
+  forceRelaySiteOn.value = false
+  iceConfigLoaded.value = false
   relayAttempt = 0
   retryingSfu = false
   finalDiagPhase = false
@@ -1016,9 +1129,11 @@ async function applySwitch(target: MediaType) {
     /* 取摄像头失败时保留原状：下面连接会失败，走统一错误提示 */
   }
   if (localVideo.value) localVideo.value.srcObject = mediaType.value === 'video' ? localStream.value : null
-  // 语音切换需要最新的 ICE 配置（TURN 凭据），重新拉一次；强制中继不可用时提示原因并结束通话
-  if (target === 'audio') {
+  // 语音切换需要最新的 ICE 配置（TURN 凭据），重新拉一次；强制中继不可用时按原因处理。
+  // 站点强制中继开启（语音统一走 SFU）时不重复拉配置（网关慢时每次要等好几秒），沿用 SFU。
+  if (target === 'audio' && !forceRelaySiteOn.value) {
     iceServers.value = []
+    iceConfigLoaded.value = false
     if (!(await loadIceConfig())) {
       finish('error', true)
       return
@@ -1558,7 +1673,8 @@ async function handleFrame(frame: ServerFrame) {
       if (frame.fromUserId === props.selfId) break
       if (frame.phase === 'retry') {
         if (state.value === 'connecting' || state.value === 'active') {
-          emit('error', t('call.peerSfuRetrying', { n: frame.attempt, max: MAX_RELAY_RETRIES }))
+          // 对端重试也只更新状态栏文字，不弹 toast
+          setRelayRetryText(t('call.peerSfuRetrying', { n: frame.attempt, max: MAX_RELAY_RETRIES }))
         }
         break
       }

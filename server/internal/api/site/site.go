@@ -37,6 +37,12 @@ type SiteHandler struct {
 	// 这条 EXISTS 查询越频繁；而首个账号之外的场景永远返回 true。
 	hasUsersSeen atomic.Bool
 
+	// turnCache 语音网关签发出的 TURN 临时凭据缓存（uid -> 凭据）。
+	// TURN 凭据本身有效 1 小时，而每次通话 / 重试都打网关既慢又容易因网关抖动失败；
+	// 缓存命中时直接复用最近一次有效凭据，网关瞬时故障也能照常建立强制中继（提高接通率）。
+	turnCacheMu sync.Mutex
+	turnCache   map[uint]cachedTurn
+
 	// 序列化结果短 TTL 缓存 + ETag：客户端每 30 秒轮询，绝大多数响应完全没变。
 	// 命中条件同时要求配置版本未变：SettingStore.Save/Invalidate 会递增 revision，
 	// 后台改完配置的下一个请求立即重建，而不是等 TTL 到期。
@@ -45,6 +51,50 @@ type SiteHandler struct {
 	cacheRev  uint64
 	cacheETag string
 	cacheBody []byte
+}
+
+// cachedTurn 缓存的 TURN 凭据（附带签发它的网关地址，后台改网关后旧凭据作废）。
+type cachedTurn struct {
+	cred    voicegw.Credential
+	gateway string
+	expires time.Time
+}
+
+// turnCacheMinRemaining 缓存凭据至少还要有这么久有效期才复用：太接近过期就重新签发。
+const turnCacheMinRemaining = 5 * time.Minute
+
+// cachedTurnGet 取仍在有效期内的缓存凭据。
+func (h *SiteHandler) cachedTurnGet(uid uint, gateway string) (voicegw.Credential, bool) {
+	if uid == 0 || gateway == "" {
+		return voicegw.Credential{}, false
+	}
+	h.turnCacheMu.Lock()
+	defer h.turnCacheMu.Unlock()
+	c, ok := h.turnCache[uid]
+	if !ok || c.gateway != gateway || time.Until(c.expires) < turnCacheMinRemaining {
+		return voicegw.Credential{}, false
+	}
+	return c.cred, true
+}
+
+// cachedTurnPut 记住刚签发的凭据（有效期按网关返回的 expiresAt，缺省按 1 小时算）。
+func (h *SiteHandler) cachedTurnPut(uid uint, gateway string, cred voicegw.Credential) {
+	if uid == 0 || gateway == "" {
+		return
+	}
+	expires := time.Unix(cred.ExpiresAt, 0)
+	if cred.ExpiresAt <= 0 {
+		expires = time.Now().Add(time.Hour)
+	}
+	if time.Until(expires) < turnCacheMinRemaining {
+		return
+	}
+	h.turnCacheMu.Lock()
+	defer h.turnCacheMu.Unlock()
+	if h.turnCache == nil {
+		h.turnCache = make(map[uint]cachedTurn)
+	}
+	h.turnCache[uid] = cachedTurn{cred: cred, gateway: gateway, expires: expires}
 }
 
 // siteCacheTTL 站点配置响应的 TTL 上限。配置变更由 SettingStore.Revision
@@ -225,8 +275,9 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		username   string
 		credential string
 	)
-	// failReason / failDetail 记录「为什么拿不到 TURN」：强制中继开启时会一并下发给前端，
-	// 前端据此展示具体原因并直接结束本次通话（不再悄悄回退 P2P）。
+	// failReason / failDetail 记录「为什么拿不到 TURN」：failReason 会在强制中继不可用时
+	// 下发给前端（前端静默重试，仍不可用时有 SFU 走 SFU 中转，否则按原因提示并取消通话）；
+	// failDetail 只写服务端日志，不回显给客户端。
 	var failReason, failDetail string
 	setFail := func(code, detail string) {
 		if code == "" || failReason != "" {
@@ -246,34 +297,43 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 	}
 	opsGWPartial := (ops.CallVoiceGWURL != "") != (ops.CallVoiceGWSecret != "")
 	envGWPartial := (h.call.VoiceGWURL != "") != (h.call.VoiceGWSecret != "")
+	var u *model.User
+	if v, ok := c.Get("user"); ok {
+		if m, ok2 := v.(*model.User); ok2 {
+			u = m
+		}
+	}
+	if u == nil {
+		u = &model.User{}
+	}
 	if gwURL != "" && gwSecret != "" {
-		voice := voicegw.New(gwURL, gwSecret)
-		var u *model.User
-		if v, ok := c.Get("user"); ok {
-			if m, ok2 := v.(*model.User); ok2 {
-				u = m
-			}
-		}
-		if u == nil {
-			u = &model.User{}
-		}
-		name := u.Username
-		if name == "" {
-			name = fmt.Sprintf("u%d", u.ID)
-		}
-		cred, err := voice.Issue(c.Request.Context(), name, u.Role, 3600)
-		switch {
-		case err != nil:
-			slog.Warn("voicegw issue failed", "err", err.Error(), "reason", voicegw.Reason(err))
-			setFail(voicegw.Reason(err), err.Error())
-		case cred == nil || len(cred.URLs) == 0:
-			slog.Warn("voicegw returned no turn urls")
-			setFail(voicegw.ReasonBadResponse, "gateway returned no turn urls")
-		default:
+		// 先看缓存：凭据本身还在有效期内就直接复用，不打网关（快且抗网关抖动）。
+		if cached, ok := h.cachedTurnGet(u.ID, gwURL); ok {
 			turnIssued = true
-			turnURLs = cred.URLs
-			username = cred.Username
-			credential = cred.Credential
+			turnURLs = cached.URLs
+			username = cached.Username
+			credential = cached.Credential
+		} else {
+			voice := voicegw.New(gwURL, gwSecret)
+			name := u.Username
+			if name == "" {
+				name = fmt.Sprintf("u%d", u.ID)
+			}
+			cred, err := voice.Issue(c.Request.Context(), name, u.Role, 3600)
+			switch {
+			case err != nil:
+				slog.Warn("voicegw issue failed", "err", err.Error(), "reason", voicegw.Reason(err))
+				setFail(voicegw.Reason(err), err.Error())
+			case cred == nil || len(cred.URLs) == 0:
+				slog.Warn("voicegw returned no turn urls")
+				setFail(voicegw.ReasonBadResponse, "gateway returned no turn urls")
+			default:
+				h.cachedTurnPut(u.ID, gwURL, *cred)
+				turnIssued = true
+				turnURLs = cred.URLs
+				username = cred.Username
+				credential = cred.Credential
+			}
 		}
 	} else if opsGWPartial || envGWPartial {
 		setFail("voicegw_config_incomplete", "voice gateway url/secret incomplete")
@@ -314,7 +374,8 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 	// 强制中继必须有 TURN 才成立：iceTransportPolicy=relay 时浏览器只收集 relay
 	// candidate，如果没有下发任何 TURN 凭据，连接永远建立不起来（用户看到的就是
 	// 「开了强制中继之后完全连不上」）。所以 TURN 不可用时必须把 forceRelay 降级为
-	// false，并在响应里说明原因；开启强制中继时前端会按原因直接结束通话、不回退 P2P。
+	// false，并在响应里说明原因；前端收到后静默重试，仍不可用则优先改走 SFU 服务器中转，
+	// 连 SFU 都没有时才按原因提示并结束通话（不回退直连/P2P）。
 	forceRelay, relayUnavailable := resolveForceRelay(ops.CallForceRelay, turnIssued)
 
 	// 视频通话的 SFU 地址：后台配置优先，其次环境变量 SFU_URL。
@@ -328,7 +389,7 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		"enabled":    true,
 		"iceServers": servers,
 		"forceRelay": forceRelay,
-		// 站长开了强制中继但拿不到 TURN 凭据：附带原因码与原始错误，前端据此展示具体原因并退出
+		// 站长开了强制中继但拿不到 TURN 凭据：布尔标记 + 原因码（原始错误只进服务端日志）
 		"forceRelayUnavailable": relayUnavailable,
 		// sfuUrl 非空时，视频通话改走 SFU 转发而非点对点。
 		"sfuUrl": sfuURL,
@@ -338,12 +399,13 @@ func (h *SiteHandler) CallConfig(c *gin.Context) {
 		if reason == "" {
 			reason = "turn_not_configured"
 		}
+		// 响应里只给稳定原因码，原始错误（含内部网关 URL / 网关响应体）只进服务端日志，
+		// 不回显给客户端（避免向调用方泄露内部地址与第三方响应内容）。
+		resp["forceRelayReason"] = reason
 		if rs := []rune(failDetail); len(rs) > 240 {
 			failDetail = string(rs[:240])
 		}
-		resp["forceRelayReason"] = reason
-		resp["forceRelayDetail"] = failDetail
-		slog.Warn("force relay unavailable", "reason", reason, "detail", failDetail)
+		slog.Warn("force relay unavailable", "reason", reason, "detail", failDetail, "uid", u.ID)
 	}
 	c.JSON(http.StatusOK, resp)
 }

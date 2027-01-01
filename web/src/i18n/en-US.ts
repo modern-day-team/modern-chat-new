@@ -479,6 +479,7 @@ export default {
     relayBlockReason_voicegw_failed: 'the voice gateway failed to issue credentials',
     relayBlockReason_turn_config_incomplete: 'the static TURN configuration is incomplete (missing username or password)',
     relayBlockReason_unknown: 'unknown reason',
+    relayBlockReason_config_unreachable: 'failed to load the call configuration (server unreachable)',
     // Call record message (msgType=call)
     recordTitle: 'Voice call',
     recordTitleVideo: 'Video call',

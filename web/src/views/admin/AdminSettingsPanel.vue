@@ -660,7 +660,7 @@ onBeforeUnmount(() => {})
     <p class="mc-settings__desc text-placeholder">{{ t('admin.callDesc') }}</p>
     <p class="mc-settings__warn">
       {{ t('admin.callPortWarning') }}
-      <a class="mc-settings__doclink" href="https://modern-chat.top/docs/call-servers.md" target="_blank" rel="noopener">{{ t('admin.callPortDocLink') }}</a>
+      <a class="mc-settings__doclink" href="https://github.com/modern-day-team/modern-chat-new/blob/main/docs/ops/%E8%AF%AD%E9%9F%B3%E8%A7%86%E9%A2%91%E9%80%9A%E8%AF%9D%E6%9C%8D%E5%8A%A1%E5%99%A8%E9%85%8D%E7%BD%AE.md" target="_blank" rel="noopener">{{ t('admin.callPortDocLink') }}</a>
     </p>
     <div class="mc-settings__grid">
     <label class="mc-settings__field">
