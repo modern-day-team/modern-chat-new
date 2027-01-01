@@ -146,6 +146,24 @@ func (s *MessageStore) PageBefore(convID, viewerID uint, beforeID uint64, limit 
 	return rows, hasMore, nil
 }
 
+// replyBriefContent 生成引用块的展示摘要：
+//   - 已撤回 / 管理员删除：空串（前端渲染成「引用内容已撤回」）；
+//   - E2EE 密文（enc1./enc2.）：必须原样返回，不能截断——截断后的密文永远解不开，
+//     客户端引用块会一直显示「无法解密」，必须让客户端拿到完整信封自行解密；
+//   - 普通文本：截断到 60 字 + 省略号，避免撑破气泡。
+func replyBriefContent(content string, recalled bool) string {
+	if recalled {
+		return ""
+	}
+	if strings.HasPrefix(content, "enc1.") || strings.HasPrefix(content, "enc2.") {
+		return content
+	}
+	if r := []rune(content); len(r) > 60 {
+		return string(r[:60]) + "…"
+	}
+	return content
+}
+
 // AttachReply 为一批消息装配引用摘要。
 //
 // 批量查而不是逐条查：消息列表一次 30-50 条，N+1 会让翻页变慢。
@@ -180,13 +198,7 @@ func (s *MessageStore) AttachReply(rows []model.Message) error {
 
 	briefs := make(map[uint64]model.ReplyBrief, len(targets))
 	for _, t := range targets {
-		content := t.Content
-		if t.IsRecalled || t.AdminDeletedAt != nil {
-			content = ""
-		} else if r := []rune(content); len(r) > 60 {
-			// 引用块只做提示，截断避免撑破气泡
-			content = string(r[:60]) + "…"
-		}
+		content := replyBriefContent(t.Content, t.IsRecalled || t.AdminDeletedAt != nil)
 		briefs[t.ID] = model.ReplyBrief{
 			ID:             t.ID,
 			SenderID:       t.SenderID,

@@ -27,6 +27,7 @@ import {
 import {
   detectMentionIds,
   isMediaMsgType,
+  quotePreviewText,
   recallNoticeVisible,
 } from '@/lib/messageRules'
 import { useSiteStore } from './site'
@@ -1281,14 +1282,42 @@ export const useConversationsStore = defineStore('conversations', () => {
   /**
    * 引用摘要里的被引用正文也是密文（服务端 AttachReply 取的是目标消息当前内容），
    * 必须与消息正文一样异步解密回填，否则引用块会把 enc1./enc2. 密文直接显示出来。
-   * 解密完成前显示「正在解密…」占位，解不开时置空由渲染层兜底成占位文案。
+   *
+   * 关键：优先跟着「本地这条被引用消息」走 —— 旧版服务端 / 旧缓存里的引用快照会把密文
+   * 截断到 60 字（普通文本的摘要规则），截断后的密文永远解不开，引用块就会一直显示
+   * 「无法在当前设备解密」，即使被引用消息本身已经正常解密；本地消息自己保有完整密文
+   * 或已解出的明文，复用它的解密任务（同一个去重键）既不会重复解密也保证结果一致。
+   * 只有本地找不到被引用消息时才退回解密 brief 里自带的（完整）密文。
    */
   function decryptReplyBrief(
     convId: number,
     brief: ReplyBrief | null | undefined,
     priority: 'realtime' | 'history' = 'history',
   ): void {
-    if (!brief || brief.isRecalled || !isCipher(brief.content)) return
+    if (!brief || brief.isRecalled) return
+    const applyPlain = (plain: string | null | undefined): void => {
+      if (plain === DECRYPT_PENDING_TEXT) {
+        brief.content = DECRYPT_PENDING_TEXT
+        return
+      }
+      brief.content = plain && !isCipher(plain) ? quotePreviewText(plain) : ''
+    }
+    const quoted = msgById(convId, brief.id)
+    if (quoted && !quoted.isRecalled) {
+      if (!isCipher(quoted.content)) {
+        if (quoted.content) brief.content = quotePreviewText(quoted.content)
+        return
+      }
+      decryptIncoming(
+        convId,
+        quoted.content,
+        applyPlain,
+        '',
+        { priority, dedupeKey: quoted.id > 0 ? String(quoted.id) : quoted.clientMsgId },
+      )
+      return
+    }
+    if (!isCipher(brief.content)) return
     decryptIncoming(
       convId,
       brief.content,
@@ -1297,7 +1326,7 @@ export const useConversationsStore = defineStore('conversations', () => {
           brief.content = DECRYPT_PENDING_TEXT
           return
         }
-        brief.content = isCipher(plain) ? '' : plain
+        applyPlain(plain)
       },
       '',
       { priority, dedupeKey: `reply:${brief.id}` },
@@ -1705,7 +1734,7 @@ export const useConversationsStore = defineStore('conversations', () => {
                 if (plain === DECRYPT_PENDING_TEXT) return
                 const plainCipher = isCipher(plain)
                 for (const m of list ?? []) {
-                  if (m.replyTo?.id === frame.id) m.replyTo.content = plainCipher ? '' : plain
+                  if (m.replyTo?.id === frame.id) m.replyTo.content = plainCipher ? '' : quotePreviewText(plain)
                 }
                 const cv = convById(frame.convId)
                 if (cv && cv.lastMessageId === frame.id) {

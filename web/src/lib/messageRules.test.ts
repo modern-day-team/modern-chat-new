@@ -8,6 +8,7 @@ import {
   isMediaMsgType,
   isOutgoingCallRecord,
   parseCallRecord,
+  quotePreviewText,
   recallNoticeDeadline,
   recallNoticeVisible,
   RECALL_NOTICE_TTL,
@@ -136,5 +137,22 @@ describe('通话记录消息', () => {
     expect(isOutgoingCallRecord(rec, 3)).toBe(true)
     expect(isOutgoingCallRecord(rec, 7)).toBe(false)
     expect(isOutgoingCallRecord(rec, undefined)).toBe(false)
+  })
+})
+
+describe('quotePreviewText 引用摘要文本', () => {
+  it('60 字以内原样返回，超长截断并加省略号（与服务端 AttachReply 一致）', () => {
+    expect(quotePreviewText('先用来测试视频连通性')).toBe('先用来测试视频连通性')
+    const sixty = '字'.repeat(60)
+    expect(quotePreviewText(sixty)).toBe(sixty)
+    const long = '字'.repeat(61)
+    expect(quotePreviewText(long)).toBe(`${'字'.repeat(60)}…`)
+  })
+
+  it('按字符（rune）计数而不是 UTF-16 码元，emoji 不会被截半', () => {
+    const emojis = '😀'.repeat(61)
+    const out = quotePreviewText(emojis)
+    expect(out).toBe(`${'😀'.repeat(60)}…`)
+    expect(out.includes('\uFFFD')).toBe(false)
   })
 })
