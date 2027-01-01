@@ -395,6 +395,15 @@ export type ClientFrame =
   | { type: 'call.switch'; callId: string; mediaType: 'audio' | 'video' }
   /** 上报自己摄像头/屏幕共享是否开启（供对端自动切换判断） */
   | { type: 'call.video-state'; callId: string; video: boolean }
+  /** 上报当前媒体连接的传输信息（协议/端口/候选类型/中转类型），后台「通话管理」展示用 */
+  | {
+      type: 'call.transport'
+      callId: string
+      protocol: 'udp' | 'tcp' | ''
+      port: number
+      candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | ''
+      relayKind: 'turn' | 'sfu' | 'none' | ''
+    }
   /** 群聊语音通话（mesh）：加入/离开/离开后的成员快照由服务端广播 call.group.state */
   | { type: 'call.group.join'; callId: string; convId: number; mediaType: 'audio' }
   | { type: 'call.group.leave'; callId: string }

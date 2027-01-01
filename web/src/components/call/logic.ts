@@ -200,3 +200,77 @@ export function routeLabelKey(route: CallRoute | null): string | null {
   if (route === 'relay') return 'call.routeRelay'
   return 'call.routeP2p'
 }
+
+/**
+ * 从 RTCPeerConnection 统计（getStats 的原始报告）中推导当前媒体连接的传输信息：
+ * 协议（udp/tcp）、本地端口、候选类型（host/srflx/relay）、以及中转类型
+ * （candidateType=relay 时为 turn，否则 none；SFU 模式由调用方另传）。
+ * 取不到选中候选对时返回 null（调用方不上报，等服务端过期后不展示旧数据）。
+ */
+export interface CallTransportInfo {
+  protocol: 'udp' | 'tcp' | ''
+  port: number
+  candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | ''
+  relayKind: 'turn' | 'sfu' | 'none' | ''
+}
+
+/** getStats 报告的宽松视图：字段逐个用 typeof 校验后再取值（不依赖 any）。 */
+interface StatRecord {
+  id?: unknown
+  type?: unknown
+  localId?: unknown
+  remoteId?: unknown
+  state?: unknown
+  nominated?: unknown
+  selectedCandidatePairId?: unknown
+  candidateType?: unknown
+  protocol?: unknown
+  port?: unknown
+}
+
+function toStatRecord(v: unknown): StatRecord | null {
+  return typeof v === 'object' && v !== null ? (v as StatRecord) : null
+}
+
+export function classifyTransport(stats: Iterable<unknown>): CallTransportInfo | null {
+  let pairId: string | null = null
+  const pairs: Record<string, StatRecord> = {}
+  const cands: Record<string, StatRecord> = {}
+  for (const raw of stats) {
+    // RTCStatsReport 是 maplike：for...of 产出 [id, report] 元组；直接传报告数组时是报告本身。
+    const report = toStatRecord(Array.isArray(raw) ? raw[1] : raw)
+    if (!report || typeof report.type !== 'string') continue
+    const id = typeof report.id === 'string' ? report.id : ''
+    if (report.type === 'transport') {
+      if (typeof report.selectedCandidatePairId === 'string' && report.selectedCandidatePairId) {
+        pairId = report.selectedCandidatePairId
+      }
+    } else if (report.type === 'candidate-pair' && id) {
+      pairs[id] = report
+      if (!pairId && (report.nominated === true || report.state === 'succeeded')) pairId = id
+    } else if ((report.type === 'local-candidate' || report.type === 'remote-candidate') && id) {
+      cands[id] = report
+    }
+  }
+  if (!pairId) return null
+  const pair = pairs[pairId]
+  if (!pair) return null
+  const localId = typeof pair.localId === 'string' ? pair.localId : ''
+  const remoteId = typeof pair.remoteId === 'string' ? pair.remoteId : ''
+  const local = localId ? cands[localId] : undefined
+  const remote = remoteId ? cands[remoteId] : undefined
+  if (!local) return null
+  const ct = typeof local.candidateType === 'string' ? local.candidateType.toLowerCase() : ''
+  const candidateType: CallTransportInfo['candidateType'] =
+    ct === 'host' || ct === 'srflx' || ct === 'prflx' || ct === 'relay' ? ct : ''
+  const proto = typeof local.protocol === 'string' ? local.protocol.toLowerCase() : ''
+  const protocol: CallTransportInfo['protocol'] = proto === 'tcp' ? 'tcp' : proto === 'udp' ? 'udp' : ''
+  const remoteType = typeof remote?.candidateType === 'string' ? remote.candidateType.toLowerCase() : ''
+  const isRelay = candidateType === 'relay' || remoteType === 'relay'
+  return {
+    protocol,
+    port: typeof local.port === 'number' ? local.port : 0,
+    candidateType,
+    relayKind: isRelay ? 'turn' : 'none',
+  }
+}

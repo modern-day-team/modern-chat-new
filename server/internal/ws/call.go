@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,10 @@ type callInfo struct {
 	convID uint
 	// mediaType 通话媒体类型（audio / video），用于通话记录展示。
 	mediaType string
+	// fromTransport / toTransport 双方最近一次上报的传输信息（协议/端口/候选类型/中转类型）。
+	// 仅在后台「通话管理」展示用，未上报时为零值（fresh() 为 false）。
+	fromTransport callTransport
+	toTransport   callTransport
 }
 
 // callManager 通话状态：callID -> 状态，uid -> callID（忙线判定）。
@@ -160,6 +165,22 @@ func (m *callManager) findByDevice(uid uint, sid string) []string {
 		}
 	}
 	return out
+}
+
+// setTransport 记录某一方上报的传输信息（uid 必须是通话参与方）。
+func (m *callManager) setTransport(id string, uid uint, t callTransport) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info := m.calls[id]
+	if info == nil {
+		return
+	}
+	switch uid {
+	case info.fromUID:
+		info.fromTransport = t
+	case info.toUID:
+		info.toTransport = t
+	}
 }
 
 // setMediaType 通话中切换媒体类型（语音 <-> 视频）；通话不存在时返回 false。
@@ -325,6 +346,70 @@ func (h *Hub) dispatchCall(c *Client, f *clientFrame) {
 		h.handleCallSwitch(c, f)
 	case "call.video-state":
 		h.handleCallVideoState(c, f)
+	case "call.transport":
+		h.handleCallTransport(c, f)
+	}
+}
+
+// handleCallTransport 记录前端上报的当前媒体连接传输信息（协议/端口/候选类型/中转类型）。
+// 单聊按 callId 匹配单聊通话；否则按群聊通话匹配（群成员上报）。
+func (h *Hub) handleCallTransport(c *Client, f *clientFrame) {
+	if f.CallID == "" {
+		return
+	}
+	t := callTransport{
+		Protocol:      normalizeTransportProtocol(f.Protocol),
+		Port:          f.Port,
+		CandidateType: normalizeCandidateType(f.CandidateType),
+		RelayKind:     normalizeRelayKind(f.RelayKind),
+	}
+	// 端口范围防御：非法值直接丢弃上报（避免后台展示异常数字）
+	if t.Port < 0 || t.Port > 65535 {
+		t.Port = 0
+	}
+	if _, ok := h.calls.snapshot(f.CallID); ok {
+		h.reportCallTransport(f.CallID, c.UserID, t)
+		return
+	}
+	h.reportGroupCallTransport(f.CallID, c.UserID, t)
+}
+
+func normalizeTransportProtocol(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "tcp":
+		return "tcp"
+	case "udp":
+		return "udp"
+	default:
+		return ""
+	}
+}
+
+func normalizeCandidateType(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "host":
+		return "host"
+	case "srflx":
+		return "srflx"
+	case "prflx":
+		return "prflx"
+	case "relay":
+		return "relay"
+	default:
+		return ""
+	}
+}
+
+func normalizeRelayKind(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "turn":
+		return "turn"
+	case "sfu":
+		return "sfu"
+	case "none":
+		return "none"
+	default:
+		return ""
 	}
 }
 

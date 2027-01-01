@@ -19,7 +19,7 @@ import { useCallWindowTarget } from '@/composables/useCallWindowTarget'
 import { usePrefsStore } from '@/stores/prefs'
 import type { ClientFrame, ServerFrame } from '@/types/proto'
 import {
-  classifyMediaError, classifyRoute, endedPresentation, formatDuration, normalizeMediaType,
+  classifyMediaError, classifyRoute, classifyTransport, endedPresentation, formatDuration, normalizeMediaType,
   routeLabelKey, safeParseJson, shouldHandleFrame,
   type CallRoute, type CallState, type IceServer, type MediaType,
 } from './logic'
@@ -97,6 +97,8 @@ const callActive = computed(() => state.value === 'connecting' || state.value ==
 const callWindow = useCallWindowTarget(computed(() => prefs.callWindowMode), { width: 380, height: 480 }, callActive)
 
 let routeTimer: ReturnType<typeof setInterval> | null = null
+// SFU 模式的连接信息上报定时器（与 P2P 的 routeTimer 互补，同一时刻只有一个在跑）
+let transportTimer: ReturnType<typeof setInterval> | null = null
 const quotaRemaining = ref<number | null>(null)
 const quotaWarned30 = ref(false)
 const quotaWarned10 = ref(false)
@@ -314,8 +316,15 @@ function enterActive() {
   quotaReportTimer = setInterval(reportCallUsageTick, 15_000)
   void loadCallQuota()
   // SFU 走服务器转发，路线固定显示「服务器中转」；P2P 才需要从 stats 取候选对。
-  if (isSfuMode()) route.value = 'relay'
-  else startRoutePolling()
+  if (isSfuMode()) {
+    route.value = 'relay'
+    // SFU 模式没有 P2P 候选对：定时按 wss(tcp/443) 上报中转信息，后台「通话管理」可见。
+    stopTransportPolling()
+    reportSfuTransport()
+    transportTimer = setInterval(reportSfuTransport, 5000)
+  } else {
+    startRoutePolling()
+  }
   // 初始化本地视频状态并通知对端（自动切换媒体类型依据）；随后评估一次自动切换。
   localVideoActive.value = screenSharing.value || (mediaType.value === 'video' && camOn.value)
   notifyVideoState()
@@ -420,6 +429,22 @@ async function loadCallQuota() {
  * 选中的候选对由 selectedCandidatePairId（现代浏览器）或 candidatePair 的
  * state === 'succeeded' 给出；两端 candidate 的 candidateType 决定路线。
  */
+/**
+ * 上报当前媒体连接的传输信息（后台「通话管理」展示用）：
+ * 协议 / 端口 / 候选类型 / 中转类型（turn / sfu / none）。
+ */
+function reportTransport(info: { protocol: 'udp' | 'tcp' | ''; port: number; candidateType: 'host' | 'srflx' | 'prflx' | 'relay' | ''; relayKind: 'turn' | 'sfu' | 'none' | '' }) {
+  if (state.value !== 'active' || !callId.value) return
+  post({
+    type: 'call.transport',
+    callId: callId.value,
+    protocol: info.protocol,
+    port: info.port,
+    candidateType: info.candidateType,
+    relayKind: info.relayKind,
+  })
+}
+
 async function refreshRoute() {
   if (!pc) return
   try {
@@ -448,9 +473,25 @@ async function refreshRoute() {
     const local = pair?.localId ? candidates[pair.localId] : undefined
     const remote = pair?.remoteId ? candidates[pair.remoteId] : undefined
     route.value = classifyRoute(local?.candidateType, remote?.candidateType)
+    // 后台「通话管理」展示：协议 / 端口 / 候选类型 / 中转类型（relay 即 TURN）
+    const t = classifyTransport(stats)
+    if (t) reportTransport(t)
   } catch {
     route.value = null
   }
+}
+
+/** SFU 模式没有本地 pc 的候选对：固定按 wss（tcp/443）上报，中转类型为 sfu。 */
+function reportSfuTransport() {
+  if (state.value !== 'active') return
+  let port = 443
+  try {
+    const u = new URL(sfuUrl.value.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'))
+    port = u.port ? Number(u.port) : (u.protocol === 'https:' ? 443 : 80)
+  } catch {
+    // 解析失败用 443
+  }
+  reportTransport({ protocol: 'tcp', port, candidateType: 'relay', relayKind: 'sfu' })
 }
 
 function startRoutePolling() {
@@ -461,6 +502,11 @@ function startRoutePolling() {
 
 function stopRoutePolling() {
   if (routeTimer) { clearInterval(routeTimer); routeTimer = null }
+  if (transportTimer) { clearInterval(transportTimer); transportTimer = null }
+}
+
+function stopTransportPolling() {
+  if (transportTimer) { clearInterval(transportTimer); transportTimer = null }
 }
 
 const routeText = computed(() => {
@@ -634,7 +680,7 @@ function switchTo(target: MediaType) {
 
 /** 关闭当前媒体通道（P2P pc 与 SFU 会话），保留通话状态与计时，用于切换前重建。 */
 function teardownMediaChannel() {
-  if (routeTimer) { clearInterval(routeTimer); routeTimer = null }
+  stopRoutePolling()
   route.value = null
   if (sfuAbort) { sfuAbort.abort(); sfuAbort = null }
   sfuSession?.close()

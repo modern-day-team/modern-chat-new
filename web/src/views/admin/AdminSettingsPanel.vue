@@ -93,7 +93,7 @@ async function fetchSettings() {
         provider: s.storage.provider || 'custom', endpoint: s.storage.endpoint, region: s.storage.region,
         bucket: s.storage.bucket, accessKey: s.storage.accessKey, secretKey: '', publicBase: s.storage.publicBase,
       },
-      site: { ...s.site, mediaDomains: (s.site.mediaDomains ?? []).join('\n') },
+      site: { ...s.site, mediaDomains: normalizeMediaDomainsText(s.site.mediaDomains) },
       chat: { ...s.chat }, upload: { ...s.upload }, security: { ...s.security },
       uploadRelayFallback: s.uploadRelayFallback ?? false,
     }
@@ -231,6 +231,16 @@ async function syncMailTemplates(kinds: string[]) {
 
 const syncAllMailTemplates = () => syncMailTemplates(mailTemplates.value.map((it) => it.kind))
 const syncOneMailTemplate = (kind: string) => syncMailTemplates([kind])
+
+/**
+ * 媒体域名白名单在「读取」时可能是换行分隔字符串（老/新后端都是字符串），
+ * 也可能是字符串数组（旧版前端或公开接口 /api/site 的形态）：统一转成文本框用的文本。
+ */
+function normalizeMediaDomainsText(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return v.filter((x) => typeof x === 'string').join('\n')
+  return ''
+}
 
 function fmtBytes(n: number): string {
   if (!n) return '0 B'

@@ -40,6 +40,7 @@
     "call.usage": { "type": "call.usage", "callId": "c-3f2504e0", "seconds": 15 },
     "call.switch": { "type": "call.switch", "callId": "c-3f2504e0", "mediaType": "audio" },
     "call.video-state": { "type": "call.video-state", "callId": "c-3f2504e0", "video": false },
+    "call.transport": { "type": "call.transport", "callId": "c-3f2504e0", "protocol": "udp", "port": 50200, "candidateType": "relay", "relayKind": "turn" },
     "call.group.join": { "type": "call.group.join", "callId": "gc-3f2504e0", "convId": 1, "mediaType": "audio" },
     "call.group.leave": { "type": "call.group.leave", "callId": "gc-3f2504e0" },
     "call.group.offer": { "type": "call.group.offer", "callId": "gc-3f2504e0", "toUserId": 7, "sdp": "v=0..." },

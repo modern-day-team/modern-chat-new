@@ -563,6 +563,8 @@ func New(d Deps) *gin.Engine {
 		// 通话服务器连接统计（后台概览 / 用户管理顶部展示）与批量断开
 		admin.GET("/call/stats", adminH.CallStats)
 		admin.POST("/call/drop", adminH.DropCalls)
+		admin.GET("/call/connections", adminH.CallConnectionsGET)
+		admin.POST("/call/drop-conn", adminH.DropCallConnectionPOST)
 		admin.POST("/disconnect-all", adminH.DisconnectAll)
 		admin.GET("/users", adminH.Users)
 		admin.GET("/users/:id", adminH.UserDetail)

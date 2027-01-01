@@ -148,6 +148,9 @@
         },
         {
           "$ref": "#/$defs/C_call_video_state"
+        },
+        {
+          "$ref": "#/$defs/C_call_transport"
         }
       ]
     },
@@ -1974,6 +1977,51 @@
       "required": [
         "callId",
         "video"
+      ],
+      "additionalProperties": false
+    },
+    "C_call_transport": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "call.transport"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protocol": {
+          "enum": [
+            "udp",
+            "tcp",
+            ""
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "candidateType": {
+          "enum": [
+            "host",
+            "srflx",
+            "prflx",
+            "relay",
+            ""
+          ]
+        },
+        "relayKind": {
+          "enum": [
+            "turn",
+            "sfu",
+            "none",
+            ""
+          ]
+        }
+      },
+      "required": [
+        "callId"
       ],
       "additionalProperties": false
     }

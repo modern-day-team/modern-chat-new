@@ -51,6 +51,8 @@ type groupCallMember struct {
 	Avatar   string `json:"avatar"`
 	// joinedAt 加入通话的时刻：离开/断线时用于结算该成员的通话时长配额。
 	joinedAt time.Time
+	// transport 该成员最近一次上报的传输信息（协议/端口/候选类型/中转类型），仅供后台展示。
+	transport callTransport
 }
 
 // groupCallManager 群通话状态：convID -> 通话。每个会话同时只允许一路群通话。
@@ -204,6 +206,22 @@ func (m *groupCallManager) join(convID uint, callID, mediaType string, creator g
 	}
 	c.members[creator.UserID] = creator
 	return c.clone(), true
+}
+
+// setMemberTransport 记录群成员上报的传输信息（成员不存在时忽略）。
+func (m *groupCallManager) setMemberTransport(callID string, uid uint, t callTransport) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.callByIDLocked(callID)
+	if c == nil {
+		return
+	}
+	mem, ok := c.members[uid]
+	if !ok {
+		return
+	}
+	mem.transport = t
+	c.members[uid] = mem
 }
 
 // leave 移除成员；成员清空时删除整路通话（保留给单元测试/简单调用）。
