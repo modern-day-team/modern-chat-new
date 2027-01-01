@@ -61,13 +61,14 @@ const groupFloatingMin = computed<FloatingMinSize>(() => ({ w: 340, h: 150 }))
 const groupFloating = useFloatingWindow(groupFloatingMin, ref(readGroupRect()), (r) => {
   try { localStorage.setItem(GROUP_RECT_KEY, JSON.stringify(r)) } catch { /* ignore */ }
 })
-watch(active, (on) => { if (on) groupFloating.init() })
-const groupWindow = useCallWindowTarget(prefs.callWindowMode, { width: 360, height: 260 }, active)
 
 /** 通话状态：idle 未开始 / active 已加入 */
 const active = ref(false)
 const callId = ref('')
 const convId = ref(0)
+// 浮窗几何初始化（通话开始时）与通话窗口目标（页面上 / 独立窗口）
+watch(active, (on) => { if (on) groupFloating.init() })
+const groupWindow = useCallWindowTarget(computed(() => prefs.callWindowMode), { width: 360, height: 260 }, active)
 const members = ref<GroupMember[]>([])
 const elapsed = ref(0)
 const micOn = ref(true)

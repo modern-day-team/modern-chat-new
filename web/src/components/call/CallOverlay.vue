@@ -94,7 +94,7 @@ watch([state, mediaType], ([st, mt]) => {
 
 // ===== 通话窗口：页面上（body）或独立窗口（Document PiP，按用户偏好）=====
 const callActive = computed(() => state.value === 'connecting' || state.value === 'active')
-const callWindow = useCallWindowTarget(prefs.callWindowMode, { width: 380, height: 480 }, callActive)
+const callWindow = useCallWindowTarget(computed(() => prefs.callWindowMode), { width: 380, height: 480 }, callActive)
 
 let routeTimer: ReturnType<typeof setInterval> | null = null
 const quotaRemaining = ref<number | null>(null)

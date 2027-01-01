@@ -93,7 +93,8 @@ async function fetchSettings() {
         provider: s.storage.provider || 'custom', endpoint: s.storage.endpoint, region: s.storage.region,
         bucket: s.storage.bucket, accessKey: s.storage.accessKey, secretKey: '', publicBase: s.storage.publicBase,
       },
-      site: { ...s.site }, chat: { ...s.chat }, upload: { ...s.upload }, security: { ...s.security },
+      site: { ...s.site, mediaDomains: (s.site.mediaDomains ?? []).join('\n') },
+      chat: { ...s.chat }, upload: { ...s.upload }, security: { ...s.security },
       uploadRelayFallback: s.uploadRelayFallback ?? false,
     }
     void loadStorageStats()
