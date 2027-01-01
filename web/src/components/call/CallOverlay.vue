@@ -120,8 +120,48 @@ const pendingIce: RTCIceCandidateInit[] = []
 // 媒体现在在 state 进入 connecting 之前就已采集（必须在用户手势内），
 // 此时浮窗里的 <video> 还没挂载；元素挂载后再补绑本地预览，否则画面是黑的。
 watch(localVideo, (el) => {
-  if (el && localStream.value) el.srcObject = localStream.value
+  if (el && localStream.value) {
+    el.srcObject = localStream.value
+    resumePlay(el)
+  }
 })
+
+/**
+ * 远端媒体流（音视频轨合并后的单一 MediaStream）。
+ * 挂在 ref 上以便 <video> 元素重建（切换媒体类型、转入/转出独立小窗）后重新绑定，
+ * 否则新挂载的元素 srcObject 为空，对端画面就是全黑。
+ */
+const remoteStream = ref<MediaStream | null>(null)
+
+/** 主动播放：部分浏览器（iOS Safari / 自动播放策略）对 srcObject 赋值后不会自动起播。 */
+function resumePlay(el: HTMLMediaElement | null): void {
+  if (!el) return
+  try {
+    const p = el.play?.()
+    if (p && typeof p.catch === 'function') p.catch(() => { /* 需用户手势时忽略，点击画面可重试 */ })
+  } catch {
+    /* 旧浏览器 play 不返回 Promise */
+  }
+}
+
+/** 把远端流绑到 <video>/<audio> 并尝试起播（幂等，可重复调用）。 */
+function attachRemoteStream(el: HTMLMediaElement | null, stream: MediaStream | null): void {
+  if (!el || !stream) return
+  if (el.srcObject !== stream) el.srcObject = stream
+  resumePlay(el)
+}
+
+watch(remoteVideo, (el) => {
+  if (el && remoteStream.value) attachRemoteStream(el, remoteStream.value)
+})
+watch(remoteAudio, (el) => {
+  if (el && remoteStream.value) attachRemoteStream(el, remoteStream.value)
+})
+
+/** 点击远端画面：自动播放被浏览器拦截时，用这次手势恢复播放。 */
+function onRemoteVideoClick(): void {
+  resumePlay(remoteVideo.value)
+}
 
 const statusText = computed(() => {
   if (state.value === 'incoming') {
@@ -262,12 +302,15 @@ function createPC(): boolean {
   }
   pc.ontrack = (e) => {
     const stream = e.streams[0] ?? new MediaStream([e.track])
-    if (e.track.kind === 'audio') {
+    if (e.track.kind === 'audio' && mediaType.value === 'audio') {
       // 语音通话：远端音轨绑到隐藏 audio；视频通话时 video 元素自带声音，不重复绑定
-      if (mediaType.value === 'audio' && remoteAudio.value) remoteAudio.value.srcObject = stream
+      remoteStream.value = stream
+      attachRemoteStream(remoteAudio.value, stream)
       return
     }
-    if (remoteVideo.value) remoteVideo.value.srcObject = stream
+    // 视频通话（以及语音通话里迟到的视频轨）：统一挂到浮窗里的 <video>
+    remoteStream.value = stream
+    attachRemoteStream(remoteVideo.value, stream)
   }
   pc.onconnectionstatechange = () => {
     const st = pc?.connectionState
@@ -376,7 +419,9 @@ async function startSfu(): Promise<boolean> {
       (remote) => {
         // 视频通话的 SFU 回传流由 <video> 元素播放（其自带音轨），只挂 remoteVideo，
         // 不能再同时挂 remoteAudio，否则同一音轨会被播两次。
-        if (remoteVideo.value) remoteVideo.value.srcObject = remote
+        // remote 是 SFU 会话内固定的那一个 MediaStream（音视频轨都在里面）。
+        remoteStream.value = remote
+        attachRemoteStream(remoteVideo.value, remote)
       },
       (st) => {
         // 已结束/已挂断后迟到的 connected 不处理（enterActive 自身也做状态守卫）。
@@ -636,6 +681,7 @@ function cleanup() {
   if (localVideo.value) localVideo.value.srcObject = null
   if (remoteVideo.value) remoteVideo.value.srcObject = null
   if (remoteAudio.value) remoteAudio.value.srcObject = null
+  remoteStream.value = null
   pc?.close()
   pc = null
   pendingIce.length = 0
@@ -693,6 +739,7 @@ function teardownMediaChannel() {
   pendingIce.length = 0
   if (remoteVideo.value) remoteVideo.value.srcObject = null
   if (remoteAudio.value) remoteAudio.value.srcObject = null
+  remoteStream.value = null
 }
 
 /** 按目标媒体类型重建本地媒体与连接（在 call.switched 后由双方执行）。 */
@@ -1149,7 +1196,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <span class="call-float__resize call-float__resize--se" @pointerdown="floating.startResize('se', $event)" />
       <!-- 视频通话：远端 + 本地预览 -->
       <div v-if="mediaType === 'video'" class="call-float__videos">
-        <video ref="remoteVideo" class="call-float__remote" autoplay playsinline />
+        <video ref="remoteVideo" class="call-float__remote" autoplay playsinline @click="onRemoteVideoClick" />
         <video ref="localVideo" class="call-float__local" autoplay playsinline muted />
       </div>
       <!-- 语音通话：无视频画面，展示对方头像 + 状态 -->

@@ -1,9 +1,11 @@
 package ws
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
@@ -36,6 +38,40 @@ type callRecordContent struct {
 
 // callRecordMessageType 是通话记录消息的 msgType。
 const callRecordMessageType = "call"
+
+// callRecordClientMsgID 生成通话记录消息的幂等键（client_msg_id）。
+//
+// messages.client_msg_id（以及 message_outbox.trigger_client_msg_id）是 VARCHAR(36)，
+// 而 callId 是 36 位 UUID：直接拼 "call-<uuid>" 会变成 41 位，写库时报
+// 「Data too long for column 'client_msg_id'」导致通话记录永远缺失。
+// 这里把键压缩到 36 位以内，并保持「同一 callId → 同一键」的幂等语义。
+func callRecordClientMsgID(callID string) string {
+	const maxLen = 36
+	clean := strings.TrimSpace(callID)
+	if clean == "" {
+		return "call-"
+	}
+	// 短 callId（测试数据、旧客户端）直接拼前缀
+	if len("call-")+len(clean) <= maxLen {
+		return "call-" + clean
+	}
+	// 36 位 UUID：去掉连字符后 "call" + 32 位 = 36 位，完整保留原 id（唯一且可回溯）
+	compact := strings.ReplaceAll(clean, "-", "")
+	if len("call")+len(compact) <= maxLen {
+		return "call" + compact
+	}
+	// 仍超长（非标准 callId）：截断 + 短哈希，既满足列宽也保持唯一与幂等
+	sum := sha256.Sum256([]byte(clean))
+	hash := hex.EncodeToString(sum[:4])
+	keep := maxLen - len("call-") - len(hash) - 1
+	if keep < 0 {
+		keep = 0
+	}
+	if len(compact) < keep {
+		keep = len(compact)
+	}
+	return "call-" + compact[:keep] + "-" + hash
+}
 
 // callRecordPayload 把通话信息序列化成通话记录消息的 content JSON。
 // 抽成独立函数便于单测（writeCallRecord 依赖数据库与 Hub 状态）。
@@ -94,7 +130,7 @@ func (h *Hub) writeCallRecord(info callInfo, seconds int) {
 		ConversationID: convID,
 		// SenderID 用发起方：记录归属在发起方一侧，与「谁发起谁留痕」一致。
 		SenderID:    info.fromUID,
-		ClientMsgID: fmt.Sprintf("call-%s", info.callID),
+		ClientMsgID: callRecordClientMsgID(info.callID),
 		MsgType:     callRecordMessageType,
 		Content:     payload,
 		CreatedAt:   time.Now(),
