@@ -130,6 +130,7 @@ async function prepareAutomatically() {
   if (props.autoLoadBytes != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, props.autoLoadBytes)) return
   const confirmedSize = props.autoLoadBytes
   let measuredSize = confirmedSize != null && confirmedSize > 0 ? confirmedSize : null
+  let abortedCheck = false
   if (confirmedSize == null) {
     const controller = new AbortController()
     activeCheck = controller
@@ -142,7 +143,11 @@ async function prepareAutomatically() {
       if (controller.signal.aborted) return
       timeout = window.setTimeout(() => controller.abort(), 10_000)
       measuredSize = await requestMediaSize(props.sourceUrl || props.src, controller.signal)
+    } catch {
+      // 排队或探测途中被中止（卸载/隐藏/切换地址）：静默退出，不抛出未处理的 AbortError 拒绝。
+      return
     } finally {
+      abortedCheck = controller.signal.aborted
       if (timeout !== undefined) window.clearTimeout(timeout)
       queued.cancel()
       if (releaseMeta === queued.cancel) releaseMeta = null
@@ -152,7 +157,8 @@ async function prepareAutomatically() {
       }
     }
   }
-  if (props.src !== token || failed.value) return
+  // 探测已返回但途中被取消（如卸载时请求恰好完成）：已中止的实例不再自动激活播放。
+  if (abortedCheck || props.src !== token || failed.value) return
   if (!prefs.videoAutoLoad.enabled || (measuredSize != null && exceedsAutoLoadLimit(prefs.videoAutoLoad, measuredSize))) return
   if (
     measuredSize != null &&
@@ -168,8 +174,6 @@ const onPageVisibility = () => {
   if (document.visibilityState === 'visible') loadAutomatically()
   else cancelAutoPrepare()
 }
-
-onBeforeUnmount(cancelAutoPrepare)
 
 /**
  * 解码失败（code 3）或容器/编码不被支持（code 4）时通知上层：

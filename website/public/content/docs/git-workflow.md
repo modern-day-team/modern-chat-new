@@ -188,6 +188,7 @@ node website/scripts/check-docs-sync.mjs        # 校验文档映射/镜像/死�
 - 版本号基准是 `CHANGELOG.md` 最新正式版本，需同步 `web/package.json`、`website/package.json`（含 lock）与 `website/src/links.ts` 的 `VERSION`，`scripts/check-version.sh` 校验。
 - 预发行版：每次 PR 合并进 `main` 自动发布一个 GitHub Pre-release（tag `v<CHANGELOG 最新正式版>-pre.<NNN>`，`pre.` + 三位预发布编号从 `000` 开始按该稳定版递增，如 `v0.16.0261226-pre.000`；标记 `prerelease=true`，不写回 `package.json` / `links.ts`，`/releases/latest` 与在线更新 / 自动更新不会选中它）。触发路径、编号分配、幂等与排障见 [预发行版](../ops/预发行版.md)。
 - 正式发版顺序：打 `vX.Y.Z` tag → 打包 → 上传 GitHub Release 附件（需登录操作）；`release.yml` 会忽略含 `-` 的预发行 tag。Windows 打包只用 PowerShell + 系统自带 `tar.exe` / `Get-FileHash`，不要用 bash / WSL。
+- Docker 镜像：正式 tag 与预发行 tag 发布时由 `.github/workflows/docker-publish.yml` 自动构建 `linux/amd64` + `linux/arm64` 后端镜像并推送到 GHCR（`ghcr.io/modern-day-team/modern-chat-new`，标签规则见 [运维手册](../ops/运维手册.md) §4）；`workflow_dispatch` 手动触发只推 `sha-<短哈希>`，不覆盖 `latest` / `edge`。
 
 ## 8. AI 协作约定
 

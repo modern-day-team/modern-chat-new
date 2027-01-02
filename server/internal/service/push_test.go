@@ -1,8 +1,11 @@
 package service
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/modern-day-team/modern-chat-new/server/internal/model"
 )
 
 // endpoint 由客户端提交，服务端会向它 POST；必须只允许已知推送网关，
@@ -54,5 +57,40 @@ func TestPushPreview(t *testing.T) {
 	got := PushPreview(long, "text")
 	if got != strings.Repeat("中", 60)+"…" {
 		t.Errorf("long text preview = %q, want 60 runes + ellipsis", got)
+	}
+	if exact := strings.Repeat("中", 60); PushPreview(exact, "text") != exact {
+		t.Errorf("60-rune text must not be truncated")
+	}
+	mixed := strings.Repeat("😀a", 30) // 60 runes，字节长度远大于 rune 数
+	if PushPreview(mixed, "text") != mixed {
+		t.Errorf("60-rune emoji mix must not be truncated")
+	}
+	if got := PushPreview(mixed+"😀extra", "text"); got != mixed+"…" {
+		t.Errorf("emoji boundary truncation = %q", got)
+	}
+	if file := PushPreview("https://x/f.zip", "file"); file != "[文件]" {
+		t.Errorf("file preview = %q, want [文件]", file)
+	}
+}
+
+type errMarshalPayload struct{ err error }
+
+func (m errMarshalPayload) MarshalJSON() ([]byte, error) { return nil, m.err }
+
+func TestPushSendMarshalErrorAndDisabledSendBody(t *testing.T) {
+	// 已启用 VAPID 时，payload 序列化失败应在出网前直接返回错误。
+	enabled := NewPushService("pub", "priv", "mailto:test@example.com")
+	boom := errors.New("marshal failed")
+	sub := &model.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/x"}
+	if err := enabled.Send(sub, errMarshalPayload{boom}); !errors.Is(err, boom) {
+		t.Fatalf("expected marshal error %v, got %v", boom, err)
+	}
+	// 未启用推送时 Send / SendBody 都静默成功，不访问网络。
+	disabled := NewPushService("", "", "")
+	if err := disabled.Send(sub, errMarshalPayload{boom}); err != nil {
+		t.Fatalf("disabled Send should return nil, got %v", err)
+	}
+	if err := disabled.SendBody(sub, []byte("not-json")); err != nil {
+		t.Fatalf("disabled SendBody should return nil, got %v", err)
 	}
 }

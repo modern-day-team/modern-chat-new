@@ -5,7 +5,12 @@
 ARG GO_IMAGE=golang:1.26-alpine
 ARG RUNTIME_IMAGE=alpine:3.20
 
-FROM ${GO_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+
+# 目标平台由 BuildKit 注入（buildx 多架构构建时在宿主机原生编译，不跑 QEMU）：
+# 默认 docker build 未启用 BuildKit 时变量为空，下面的 shell 回退到宿主平台。
+ARG TARGETOS
+ARG TARGETARCH
 
 # Go module 代理（默认值与 Go 官方默认一致，不传参时行为不变）
 ARG GOPROXY=https://proxy.golang.org,direct
@@ -22,7 +27,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" go build -trimpath \
     -ldflags="-s -w \
       -X github.com/modern-day-team/modern-chat-new/server/internal/version.Version=${VERSION} \
       -X github.com/modern-day-team/modern-chat-new/server/internal/version.Commit=${COMMIT} \

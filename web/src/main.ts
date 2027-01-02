@@ -5,7 +5,6 @@ import App from './App.vue'
 import router from './router'
 import i18n from './i18n'
 import { installSingleVideoPlayback } from './composables/singleVideoPlayback'
-import { cacheUploadedBlob } from './composables/uploadCache'
 import { configureUploadDeps } from './api/upload'
 import { MessagePlugin } from './components/ui/feedback'
 import { configureHttpDeps } from './core/network/http'
@@ -40,8 +39,14 @@ app.use(router)
 configureUploadDeps({
   relayFallback: () => useSiteStore().config.uploadRelayFallback === true,
   translate: key => i18n.global.t(key),
-  cacheBlob: (url, blob) => {
-    void cacheUploadedBlob(url, blob)
+  cacheBlob: async (url, blob) => {
+    // IndexedDB 上传缓存按需加载，不进首屏静态依赖图；缓存失败不影响上传结果。
+    try {
+      const { cacheUploadedBlob } = await import('./composables/uploadCache')
+      await cacheUploadedBlob(url, blob)
+    } catch {
+      /* 忽略 */
+    }
   },
 })
 

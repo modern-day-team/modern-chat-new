@@ -64,12 +64,14 @@ const messages = computed(() => convStore.currentMessages)
 // 撤回后先显示「XXX 撤回了一条消息」，满 3 分钟把整条提示从聊天记录移除。
 // 撤回时间由服务端下发并落库（recalledAt），跨刷新/跨设备一致；
 // 历史遗留的撤回消息没有时间信息，按「已过期」处理（不再显示）。
-const nowTick = ref(Date.now())
+// 撤回提示下线与「正在输入」过期分别用独立 tick：打字过期频繁，
+// 不应连带重建整份 displayItems 并触发虚拟列表 diff。
+const recallTick = ref(Date.now())
 let recallTimer: ReturnType<typeof setTimeout> | undefined
 
 // 精确调度到最近的到期时刻，不做每秒轮询（有 2000 条历史的会话也不该空转）。
-// nowTick 到期后 computed 重算，提示随之下线。
-// 用 Date.now() 而不是 recallVisible()：后者读 nowTick，会让本 watcher 在
+// recallTick 到期后 computed 重算，提示随之下线。
+// 用 Date.now() 而不是 recallVisible()：后者读 recallTick，会让本 watcher 在
 // 到期回调里再次触发、反复重排定时器；这里只需「仍未到期的最小 deadline」。
 watch(
   () => {
@@ -87,7 +89,7 @@ watch(
     if (!deadline) return
     recallTimer = setTimeout(
       () => {
-        nowTick.value = Date.now()
+        recallTick.value = Date.now()
       },
       Math.max(50, deadline - Date.now() + 30),
     )
@@ -99,7 +101,7 @@ const displayItemBuilder = new DisplayItemBuilder()
 const displayItems = computed(() =>
   displayItemBuilder.build(
     messages.value,
-    nowTick.value,
+    recallTick.value,
     t('message.today'),
     t('message.yesterday'),
   ),
@@ -921,25 +923,26 @@ function messageStatus(m: Message): string {
 
 // ===== 正在输入 =====
 
+const typingTick = ref(Date.now())
 const typingNames = computed(() => {
   const c = conv.value
   if (!c) return []
   const map = convStore.typingByConv[c.id] ?? {}
-  // 过滤要用 nowTick 而非裸 Date.now()：后者不是响应式依赖，
+  // 过滤要用 typingTick 而非裸 Date.now()：后者不是响应式依赖，
   // 对方停止输入 3 秒后提示不会随时间下线，会一直残留到切会话
-  const now = nowTick.value
+  const now = typingTick.value
   return Object.entries(map)
     .filter(([, expiry]) => expiry > now)
     .map(([userId]) => (c.type === 1 ? (c.peer?.nickname ?? '') : memberName(Number(userId))))
 })
 
 // typing 条目只有 3 秒有效期，store 写入后没有到期回调：与撤回提示同一机制，
-// 精确调度到最近的过期时刻 bump nowTick，让 typingNames 重算下线，不做每秒轮询。
+// 精确调度到最近的过期时刻 bump typingTick，让 typingNames 重算下线，不做每秒轮询。
 // 只调度仍然有效的过期时刻，避免对 store 里从未清理的已过期条目空转。
 let typingTimer: ReturnType<typeof setTimeout> | undefined
 watch(
   () => {
-    const now = nowTick.value // 依赖 tick：到期 bump 后重排下一个过期时刻
+    const now = typingTick.value // 依赖 tick：到期 bump 后重排下一个过期时刻
     const map = conv.value ? convStore.typingByConv[conv.value.id] : undefined
     const deadlines = Object.values(map ?? {}).filter((expiry) => expiry > now)
     return deadlines.length ? Math.min(...deadlines) : 0
@@ -949,7 +952,7 @@ watch(
     if (!deadline) return
     typingTimer = setTimeout(
       () => {
-        nowTick.value = Date.now()
+        typingTick.value = Date.now()
       },
       Math.max(50, deadline - Date.now() + 30),
     )

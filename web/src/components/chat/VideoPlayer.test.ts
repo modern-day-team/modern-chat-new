@@ -13,9 +13,10 @@ import VideoPlayer from './VideoPlayer.vue'
 import { usePrefsStore } from '@/stores/prefs'
 
 describe('视频延迟加载与自动加载', () => {
-  const root = document.createElement('div')
-  document.body.appendChild(root)
-  let app: ReturnType<typeof createApp> | undefined
+  // 每次挂载使用独立容器：并发挂载用例互不覆盖 DOM，也不会触发
+  // 「同一容器重复 mount」的 Vue 告警或卸载 A 误清 B 的容器标记。
+  let unmountAll: Array<() => void> = []
+  let hosts: HTMLElement[] = []
   const play = vi.fn(async () => {})
   const fetchMedia = vi.fn()
   const blobUrls = new Set<string>()
@@ -50,8 +51,10 @@ describe('视频延迟加载与自动加载', () => {
   })
 
   afterEach(() => {
-    app?.unmount()
-    app = undefined
+    for (let i = unmountAll.length - 1; i >= 0; i--) unmountAll[i]!()
+    for (const host of hosts) host.remove()
+    unmountAll = []
+    hosts = []
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -71,19 +74,29 @@ describe('视频延迟加载与自动加载', () => {
     usePrefsStore().setVideoAutoLoad(settings)
     const props = reactive({ src: '/uploads/video.mp4', sourceUrl: '/uploads/video.mp4', autoLoadBytes: 4 * MB_BYTES, ...extra })
     let nativeVideo: HTMLVideoElement | null = null
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    hosts.push(host)
     const instance = createApp({
       render: () => h(VideoPlayer, { ...props, ref: (value: unknown) => {
         nativeVideo = (value as { $?: { setupState?: { videoEl?: HTMLVideoElement } } } | null)?.$?.setupState?.videoEl ?? null
       } }),
     })
-    app = instance
     instance.use(pinia)
     instance.config.warnHandler = (message) => { throw new Error(message) }
-    instance.mount(root)
+    instance.mount(host)
     await nextTick()
+    let unmounted = false
+    const unmount = () => {
+      if (unmounted) return
+      unmounted = true
+      instance.unmount()
+      host.remove()
+    }
+    unmountAll.push(unmount)
     return {
       get video() {
-        return root.querySelector('video')!
+        return host.querySelector('video')!
       },
       get src() {
         return this.video.getAttribute('src')
@@ -92,14 +105,14 @@ describe('视频延迟加载与自动加载', () => {
         return this.video.getAttribute('preload')
       },
       get cover() {
-        return root.querySelector('.mc-video__cover')
+        return host.querySelector('.mc-video__cover')
       },
       get element() {
-        if (!nativeVideo) throw new Error(`missing mounted video element: ${root.innerHTML}`)
+        if (!nativeVideo) throw new Error(`missing mounted video element: ${host.innerHTML}`)
         return nativeVideo!
       },
       props,
-      unmount: () => instance.unmount(),
+      unmount,
     }
   }
 
@@ -354,28 +367,33 @@ describe('视频延迟加载与自动加载', () => {
     }))
     const first = await mountVideo(undefined, { sourceUrl: 'https://cdn.example.com/0.mp4', autoLoadBytes: undefined })
     const second = await mountVideo(undefined, { sourceUrl: 'https://cdn.example.com/1.mp4', autoLoadBytes: undefined })
+    // 并发上限为 2：third 只能排队，不会立即发请求。
+    const third = await mountVideo(undefined, { sourceUrl: 'https://cdn.example.com/2.mp4', autoLoadBytes: undefined })
     await flushPromises()
     expect(metaMedia).toHaveBeenCalledTimes(2)
-    const firstRequest = signals[0]
+    expect(targets).toEqual(['https://cdn.example.com/0.mp4', 'https://cdn.example.com/1.mp4'])
+
+    // 排队中卸载 third：释放后不应补发 third 的请求，也不应挤占其他组件。
+    third.unmount()
     first.unmount()
-    expect(firstRequest?.aborted).toBe(true)
-    const rest = []
-    for (const n of [2, 3, 4]) {
-      rest.push(await mountVideo(undefined, { sourceUrl: `https://cdn.example.com/${n}.mp4`, autoLoadBytes: undefined }))
-    }
-    expect(targets.slice(0, 2)).toEqual(['https://cdn.example.com/0.mp4', 'https://cdn.example.com/1.mp4'])
-    second.unmount()
-    expect(signals[1]?.aborted).toBe(true)
-    for (let i = 0; i < 8; i++) await Promise.resolve()
-    await flushPromises()
-    await flushPromises()
-    expect(targets).toHaveLength(5)
-    expect(targets.slice(2)).toEqual(expect.arrayContaining(['https://cdn.example.com/2.mp4', 'https://cdn.example.com/3.mp4']))
-    expect(targets).toContain('https://cdn.example.com/4.mp4')
     expect(signals[0]?.aborted).toBe(true)
+    await flushPromises()
+    await flushPromises()
+    expect(targets).toEqual(['https://cdn.example.com/0.mp4', 'https://cdn.example.com/1.mp4'])
+    expect(signals[1]?.aborted).toBe(false)
+
+    // 空出的名额可正常给后续挂载的组件使用。
+    const later = await mountVideo(undefined, { sourceUrl: 'https://cdn.example.com/3.mp4', autoLoadBytes: undefined })
+    await flushPromises()
+    expect(targets).toEqual([
+      'https://cdn.example.com/0.mp4',
+      'https://cdn.example.com/1.mp4',
+      'https://cdn.example.com/3.mp4',
+    ])
+    second.unmount()
+    later.unmount()
     expect(signals[1]?.aborted).toBe(true)
-    expect(signals.length).toBeGreaterThanOrEqual(5)
-    for (const w of rest) w.unmount()
+    expect(signals[2]?.aborted).toBe(true)
   })
   it('音量滑杆调节播放器音量，拖到 0 静音，拖离 0 取消静音', async () => {
     const w = await mountVideo({ enabled: false, maxMB: 1024 })

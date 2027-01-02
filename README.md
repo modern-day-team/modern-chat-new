@@ -19,6 +19,7 @@
 | [docs/frontend/前端技术方案.md](docs/frontend/前端技术方案.md) | 前端结构、状态管理、WS 实时链路、性能约定、易踩的坑 | 改前端 |
 | [docs/ops/运维手册.md](docs/ops/运维手册.md) | 环境变量全表、后台可配置项、对象存储、部署、备份升级、日志、排障 FAQ | 部署与运维 |
 | [docs/ops/预发行版.md](docs/ops/预发行版.md) | 自动预发布：触发路径、版本号与编号分配、权限与安全边界、安装更新与排障 | 验证合并 / 查预发行版流水线 |
+| [docs/ops/语音视频通话服务器配置.md](docs/ops/语音视频通话服务器配置.md) | TURN / SFU 服务器部署、防火墙端口、与主站共用密钥与后台配置 | 部署或排查语音 / 视频通话 |
 | [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | 附件鉴权、登出与 token_version、WS 复核、插件沙箱、上传链路、0023–0025 迁移、Docker 参数 | 接手项目 / 排查安全与数据一致性 |
 | [docs/backend/storage-providers.md](docs/backend/storage-providers.md) | 对象存储服务商预设、端点/区域/寻址风格、连接自检与已知边界 | 配置对象存储 / 排查 403 |
 | [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | 设计令牌、动效规范、组件手感、验收标准与实施记录 | 改样式 / 加动效 / 新增控件 |
@@ -60,25 +61,25 @@
 | 表情 / 转发 | 个人表情库（上传 ≤2 MB、点一下即发、右键删除）；右键消息转发到任意会话（单条，气泡标注「转发」） |
 | 群协作 | 群公告（群主发布，聊天区顶部折叠条 + 详情面板编辑/撤销）、群文件（≤20 MB，成员可传，上传者或群主可删）、拉好友入群、**群邀请链接**（任意成员可生成，0–30 天有效，落地页免登录可看群信息） |
 | 群管理 | 改群名、**群头像**（群主 / 管理员上传，可恢复默认）、**管理员**（群主可设置 / 取消）、**禁言**（群主与管理员可操作，到期自动解除）、**全员禁言**（群主/管理员仍可发言）、拉好友入群、踢人、转让群主（`owner_id` 与成员角色事务同步；群主须先转让才能退群） |
-| 实时通话 | 一对一**语音 / 视频通话**（WebRTC）：服务端只中继 `call.*` 信令与下发 STUN/TURN 配置，媒体端到端 P2P；来电弹窗、多端只接听第一台、60s 未接超时、断线自动结束；站长可一键关闭入口 |
+| 实时通话 | 一对一**语音 / 视频通话**与**群聊语音通话**（WebRTC + TURN）：服务端中继 `call.*` 信令并签发 TURN 临时凭据；视频通话可接入 **SFU**（Pion sfu-ws，短期房间令牌绑定 `callId`）由服务器转发，强制中继下语音也可走 SFU；支持屏幕共享、语音 ↔ 视频切换、画质三档（默认 360P / 可切 720P / 仅管理员 1080P，按网络自动升降档）、连接路线显示与通话记录消息（可点击再次发起）、通话窗口（可拖动 / 调大小 / 独立小窗）、语音与视频时长分维度月度配额（可按用户调整，0 = 不限制）、后台「通话管理」连接明细与逐条 / 批量断开；来电弹窗、多端只接听第一台、60s 未接超时、断线自动结束；站长可一键关闭入口 |
 | 端到端加密 | **E2EE（默认开启）**：每会话 AES-256-GCM 密钥由服务端托管并支持版本化轮换（`enc2.` + 历史密钥版本，旧 X25519 身份包装为兼容路径）；文字/卡片正文以密文传输，敏感词/搜索/预览/@提醒/媒体归属对密文降级；图片/语音/视频/文件按明文 URL 直发，不参与端到端加密；关闭需群主/管理员 |
 | Agent / AI | **Agent 会话运行时**：创建/绑定 Agent，`@Agent` 触发 OpenAI 兼容 SSE 流式回复（按 `(runId, seq)` 聚合与断线重放）；内置工具 `conv_search`（只读）/ `conv_send`（写，需人类审批），`agentd` 独立进程运行 WASM 沙箱工具；MCP 外部工具源（Streamable HTTP + allowedHosts 白名单+审批）；append-only 哈希链审计与校验接口；Agent 市场深链；跨会话定时任务；E2EE 会话走浏览器端侧 Agent（零明文） |
 | 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、权限确认、启停、卸载、同名升级、自定义消息渲染、完整插件页面、账号级数据、服务端 AI 对话代理、会话/消息/文件操作、站长全局下架；服务端插件：管理员 JSON manifest / WASM 安装，提供全站页面 / API / 事件 / 定时任务，以及 KV / 受控 HTTP / AI / 扫码 / 消息 / 会话 / 用户宿主能力；描述式 UI 白名单 22 个组件（含安全的 `markdown` 富文本）；官网插件市场与 Agent 市场支持一键深链预填（仍需人工确认） |
 | 界面 | 飞书式四栏（图标栏 / 分组栏 / 会话列表 / 聊天区）、统一设置页（外观 / 账号 / 布局 / 插件 / 站长 / 关于）、**全站公告弹窗提醒**（在线即时弹出，离线期间的公告下次进入聊天页补弹，关闭即标记已读；系统通知会话仅作存储，不在会话列表展示）、登录页背景色与特效（光晕/波纹/网格，访客可自选，本地持久化）、全站页面背景（预设色 / 自定义色 / 本地图片 + 网格 / 圆点 / 斜纹；图片自动压缩后存本机，全站生效；**入口只在设置页「外观」**）、连续消息分组、头像/昵称实时同步、中 / 英文切换、亮 / 暗 / 跟随系统主题 |
 | 布局 | 分组栏 / 会话列表 / 详情面板均可**拖拽调宽**、双击分隔条在「常驻 / 抽屉」间切换，宽度与形态跨刷新保持，设置页可一键恢复默认 |
-| 站长后台 | 概览统计、用户管理（搜索 / 筛选 / 封禁 / 强制下线 / 重置密码）、插件上下架、**全站公告**、操作审计、**注册邀请码**（批量生成 / 停用 / 原子核销）、系统设置（SMTP / Redis / 对象存储，密钥加密落库不回显；**站点名 / 注册开关 / 维护模式 / 消息长度 / 撤回时限 / 群上限 / 上传体积 / 登录锁定**即时生效） |
+| 站长后台 | 概览统计、用户管理（搜索 / 筛选 / 封禁 / 强制下线 / 重置密码 / **语音与视频通话时长查看与调整**）、**通话管理**（当前连接明细与逐条 / 批量断开）、插件上下架、**全站公告**、操作审计、**注册邀请码**（批量生成 / 停用 / 原子核销）、系统设置（SMTP / Redis / 对象存储，密钥加密落库不回显；**站点名 / 注册开关 / 维护模式 / 消息长度 / 撤回时限 / 群上限 / 上传体积 / 登录锁定 / 通话开关与时长配额 / STUN・TURN・SFU・媒体域名白名单**即时生效） |
 | 安全与运营 | **维护模式**（非管理员只见维护页，管理员仍可进后台关闭）、**注册邀请码**（后台批量生成 / 停用，原子核销）、**登录失败锁定**（按账号计数 + 临时锁定，与 IP 限流互补） |
 | 邮件 | 验证码 / 找回密码 / 登录通知等邮件；支持 SMTP 与**腾讯云 SES**，模板 ID 后台可编辑并保存后热生效，模板缺失时可从仓库同步本地 HTML；未配置发信时重置链接仅落脱敏日志 |
 | 运维 | 结构化日志（轮转 + 保留天数）、健康检查 `/api/health`、版本 `/api/version`、Prometheus `/api/metrics`（`METRICS_TOKEN` 可选保护，含 outbox / Agent SLO / 堆内存 / DB 池指标）、三级限流（Redis 共享配额可选）、WS Origin 白名单、**消息可靠分发 outbox**（同事务写入、`SKIP LOCKED` 消费、指数退避、死信列表与重放、租约 2 分钟可重领）、多实例 Redis Pub/Sub 踢线广播（跨实例消息广播仍属二期）、数据库备份（后台手动 / 定时）、附件孤儿清理、发行版一键安装与在线更新（**稳定版 / 尝鲜版（预发行版）双通道**，发现新 Release 可自动升级，`AUTO_UPDATE` 默认关闭，站长可在后台启停，仅 systemd 托管部署生效）、覆盖率脚本（单测 + 集成合并统计） |
 
-**本期不做（二期）**：群管理员禁言之外的进阶权限、完整的水平扩展（Redis 限流与跨实例踢线已支持，outbox 与消息广播仍在单实例完成，多副本会让连在其他实例上的用户收不到消息，见 ADR-0001）、图片多选预览发送、Agent 月分区审计冷存 / 多租户沙箱隔离。一对一语音/视频通话已实现（WebRTC，服务端只中继信令，状态单实例内存）。
+**本期不做（二期）**：群管理员进阶权限、完整的水平扩展（Redis 限流与跨实例踢线已支持，outbox 与消息广播仍在单实例完成，多副本会让连在其他实例上的用户收不到消息，见 ADR-0001）、图片多选预览发送、Agent 月分区审计冷存 / 多租户沙箱隔离。一对一语音 / 视频通话与群聊语音通话已实现（WebRTC：媒体走 P2P / TURN / SFU，不经过主站业务进程；信令与通话状态仍在单实例内存，跨实例不共享，与 presence 同属二期边界）。
 
 ## 技术栈
 
 | 层 | 选型 |
 |---|---|
 | 前端 | Vue 3 + Vite + TypeScript + Pinia + Vue Router |
-| UI | **UnoCSS 原子类 + 自研控件层 `components/ui/Ui*`**（18 个组件，含表格 `UiTable`、分页 `UiPagination`、表单字段壳 `UiFormField`）；**无第三方组件库依赖**（TDesign 与 Naive UI 均已移除）。图标为本地内联 SVG。颜色/圆角/字号/动效全部走项目自有 `--td-*`（`assets/tokens.css`）与 `--mc-*` 令牌，插件可直接换肤 |
+| UI | **UnoCSS 原子类 + 自研控件层 `components/ui/Ui*`**（18 个 `Ui*` 控件 + 2 个设置辅助组件，含表格 `UiTable`、分页 `UiPagination`、表单字段壳 `UiFormField`）；**无第三方组件库依赖**（TDesign 与 Naive UI 均已移除）。图标为本地内联 SVG。颜色/圆角/字号/动效全部走项目自有 `--td-*`（`assets/tokens.css`）与 `--mc-*` 令牌，插件可直接换肤 |
 | 大列表 | vue-virtual-scroller（消息流虚拟滚动） |
 | 存储 | 本地磁盘（`DATA_DIR/uploads`）或 **S3 兼容对象存储**（MinIO / AWS S3 / OSS / COS），后台可切 |
 | 实时 | 原生 WebSocket 封装（心跳 25s + 指数退避重连） |
@@ -93,7 +94,7 @@ modernchat-new/
 ├── deploy/                     # nginx 配置示例（裸机 / compose 两版）
 ├── contracts/                  # 跨端契约金样本（ws-frames.json / rest-samples.json + .sha256）
 ├── agentd/                     # Rust + Wasmtime 版 Agent 工具沙箱（试点，与 server/cmd/agentd 同契约）
-├── website/                    # 官网（Vue 3 + Vite，无组件库）：落地页 / 文档站 / 插件与 Agent 市场
+├── website/                    # 官网（Vue 3 + Vite，无组件库）：落地页 / 文档站 / 插件与 Agent 市场 / 桌面客户端下载页（/download/） / 桌面客户端下载页 /download/
 │   ├── public/content/docs/    # 由仓库文档同步生成的文档站内容（website/scripts/sync-docs.*）
 │   ├── public/content/plugins/ # 由 scripts/sync-plugins.mjs 生成的插件副本 / index.json / agents.json
 │   └── scripts/sync-docs.*     # 把 README / docs / server / web / website 文档同步到官网
@@ -114,33 +115,35 @@ modernchat-new/
 │   │   ├── model/ store/       # GORM 模型与响应视图 / 数据访问 + 迁移执行器 + secretbox + outbox
 │   │   ├── api/<domain>/       # HTTP 传输层：auth / admin / chat / plugin / upload / site / user / migrate
 │   │   ├── httpx/ middleware/  # 共享 HTTP 工具 / 鉴权、限流、维护、Ban、CORS 等中间件
-│   │   ├── ws/                 # hub(64 分片) / serve / dispatch / presence / outbox / agent / call
+│   │   ├── ws/                 # hub(64 分片) / serve / dispatch / presence / outbox / agent / call（含群语音与连接明细）
+│   │   ├── sfutoken/ voicegw/  # SFU 短期房间令牌签发 / 语音凭据网关客户端（TURN 临时凭据）
 │   │   ├── agentd/ agenttool/  # WASM 沙箱客户端 / Agent 工具注册表
 │   │   ├── mcp/ cluster/       # MCP Streamable HTTP 客户端 / Redis 跨实例事件总线
 │   │   ├── plugin/ serverplugin/# 用户插件 manifest/转译/SSRF / 服务端插件运行时
 │   │   ├── service/ bounded/   # mailer / storage(本地+S3) / push / backup / updater / 有界异步队列
 │   │   ├── logx/ metrics/      # 日志轮转 / Prometheus 指标
 │   │   └── router/             # 全部路由与中间件装配
-│   ├── migrations/             # 0001_init … 0049_e2ee_key_versions（版本化 SQL，ExpectedVersion=49）
+│   ├── migrations/             # 0001_init … 0052_call_quota_video（版本化 SQL，ExpectedVersion=52）
 │   ├── tests/integration/      # 集成测试（-tags integration；需 MySQL，详见 server/README）
 │   └── Dockerfile
 ├── web/                        # Vue 前端
 │   └── src/
-│       ├── core/network/       # REST/WS 传输层与端点用例清单（http.ts / endpoints.ts / ws.ts）
-│       ├── core/crypto/        # E2EE：X25519 身份密钥、会话密钥包装、消息信封
-│       ├── core/ondevice/      # 端侧 Agent 信封与本地模型适配
-│       ├── stores/             # auth / ws / conversations / friends / favorites / plugins / prefs / layout / site / e2ee / agents / badge
-│       ├── composables/        # useWebSocket、usePluginHost、notifications、announcement、localCache、useOverlay 等
+│       ├── core/               # 内核层：仅传输原语（network/http.ts、ws.ts、uuid、safeRedirect）+ message 信封判定
+│       ├── api/                # 接口层：按域拆分的 REST 用例 + upload/ 上传编排 + types/paths
+│       ├── lib/                # 应用层共享基础设施（clientIdentity / messageRules / notice / storage/）
+│       ├── optional/           # 可选层（仅动态 import）：e2ee/ 端到端加密、agent/ 端侧 Agent
+│       ├── stores/             # auth / ws / conversations(+indexing/drafts/members) / friends / favorites / plugins / prefs / layout / site / e2ee / agents / badge / callLauncher / groupCall / videoAutoLoad 等
+│       ├── composables/        # useWebSocket、usePluginHost、notifications、announcement、localCache、useOverlay、videoPoster / singleVideoPlayback 等
 │       ├── features/           # 业务模块边界（chat / contacts / settings）
 │       ├── components/
-│       │   ├── ui/             # 15 个自研 Ui* 控件（UiButton/UiInput/UiDialog/UiDrawer/…）
-│       │   ├── chat/           # 图标栏 / 分组栏 / 会话列表 / 消息流 / 输入区 / 详情面板 /
-│       │   │                   # 插件抽屉 / 收藏抽屉 / 通知抽屉 / E2EE 面板 / Agent 管理 / 审批弹窗等
-│       │   ├── common/         # AuthScene / AvatarBadge / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox
-│       │   ├── call/           # WebRTC 一对一通话浮层
+│       │   ├── ui/             # 18 个自研 Ui* 控件 + SettingsRow / SettingsSegmented
+│       │   ├── chat/           # 图标栏 / 分组栏 / 会话列表 / 消息流 / 输入区 / 详情面板 / 插件抽屉 / 收藏抽屉 / 通知抽屉 / E2EE 面板 / Agent 管理 / 审批弹窗等
+│       │   ├── common/         # AuthScene / AvatarBadge / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox / VideoLightbox
+│       │   ├── call/           # 一对一与群聊通话浮层（CallOverlay / GroupCallOverlay / logic / quality / sfu）
+│       │   ├── admin/          # OwnerTransferPanel
 │       │   └── declarative/    # 描述式 UI 白名单渲染器（22 组件，含 markdown）+ 插件面板
 │       ├── types/proto.ts      # WS 帧与业务契约（前后端共用口径）
-│       └── views/              # 登录注册 / 找回密码 / 扫码确认 / SSO 回调 / 设置 / 协议 / 聊天主界面 / 群邀请 / 维护页 / 站长后台
+│       └── views/              # auth（登录/注册/找回/扫码确认/SSO 回调/维护页）/ chat / settings / legal / admin（含通话管理）
 ├── docker-compose.yml          # MySQL + 后端一键环境
 └── bin/ dist-release/          # 本地构建产物 / 发行包输出（gitignore）
 ```
@@ -196,6 +199,16 @@ docker build --build-arg GOPROXY=https://goproxy.cn,direct \
 - `GO_IMAGE` / `RUNTIME_IMAGE`：构建阶段与运行阶段的基础镜像
 - `GOPROXY`：Go module 代理，默认 `https://proxy.golang.org,direct`
 - `APK_MIRROR`：Alpine 软件源域名（只填域名），默认 `dl-cdn.alpinelinux.org`
+
+云端预构建镜像（GitHub Container Registry）：每次 PR 合并生成的预发行版与正式 tag 会由 `.github/workflows/docker-publish.yml` 构建 `linux/amd64` + `linux/arm64` 双架构后端镜像并推送（仅后端，不含 MySQL 与前端静态文件）：
+
+```bash
+docker pull ghcr.io/modern-day-team/modern-chat-new:latest      # 最新正式版（同时有 :X.Y.Z / :vX.Y.Z / :X.Y）
+docker pull ghcr.io/modern-day-team/modern-chat-new:edge        # 最新预发行版（vX.Y.Z-pre.NNN 同时可精确拉取）
+docker pull ghcr.io/modern-day-team/modern-chat-new:sha-1a2b3c4 # 任意工作流构建的提交镜像
+```
+
+镜像内的 `VERSION` / `COMMIT` / `BUILD_TIME` 由工作流自动注入（`/api/version` 可查）；可在 Actions 页面手动触发 `Docker Publish`（只推 `sha-<短哈希>`，不覆盖 `latest` / `edge`）。首次发布后若无法匿名拉取，在组织 Packages 设置里把 `modern-chat-new` 可见性改为 Public（工作流会尝试自动设置，权限不足时仅告警）。本地开发仍可用下面的 `docker compose up -d --build` 从源码构建。
 
 ### 方式二：手动运行
 
@@ -367,7 +380,7 @@ UI 描述仅接受 22 个组件：`text / image / button / input / select / text
 
 - **REST**：前缀 `/api`，除注册/登录/登出/找回/重置/健康检查/版本外均需 `Authorization: Bearer <token>`；错误统一 `{ "error": "msg" }`。登录会下发同源 `mc_auth` cookie，仅用于 `/uploads` 子资源与 WS 握手回退，REST 仍只认头。全量接口与字段见 [后端需求规格 §3](docs/backend/后端需求规格.md)。
 - **附件**：`GET /uploads/**` 必须登录（`Authorization` 或 `mc_auth` cookie），禁止目录列举，缓存 `private, max-age=3600`。S3 模式的新文件由桶/CDN 提供，访问控制下沉。
-- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧包含 `chat / typing / read / delivered / recall / edit / reaction / ping`，以及 `call.*`（WebRTC 信令）、`agent.invoke / agent.cancel / agent.approve`、`ping`；下行帧包含 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`，以及 `e2ee_state`、`call.*`、`agent_start / agent_delta / agent_end / agent_tool_call / agent_approval / agent_error`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB。详见 [设计文档 §7](docs/architecture/设计文档.md) 与 [后端需求规格 §3.3](docs/backend/后端需求规格.md)。
+- **WebSocket**：`GET /ws?token=<JWT>`（兼容旧客户端；token 缺失时回退 `mc_auth` cookie），Origin 白名单校验；**每一帧**都复核封禁与 `token_version`，不通过回 `error` 帧并断开。上行帧包含 `chat / typing / read / delivered / recall / edit / reaction / ping`，以及 `call.*`（一对一与群聊通话信令、媒体切换与连接明细）、`agent.invoke / agent.cancel / agent.approve`；下行帧包含 `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`，以及 `e2ee_state`、`call.*`、`agent_start / agent_delta / agent_end / agent_tool_call / agent_approval / agent_error`、`notice / disconnected / server_restart`。消息以 `clientMsgId` 幂等去重，单帧上行上限 64 KB；客户端离线补齐已读可用 `GET /api/conversations/:id/read-cursors`。详见 [设计文档 §7](docs/architecture/设计文档.md) 与 [后端需求规格 §3.3](docs/backend/后端需求规格.md)。
 - **版本**：`GET /api/version` → `{version, commit, buildTime}`，用于核对升级是否生效。发行包由 `-ldflags` 注入；本地直接构建也可在 `server/.env` 配 `VERSION` / `COMMIT` / `BUILD_TIME` 覆盖默认值。
 
 ## 更新与升级
