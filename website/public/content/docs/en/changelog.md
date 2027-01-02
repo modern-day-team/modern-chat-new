@@ -10,6 +10,12 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ## [Unreleased]
 
+### Fixed
+
+**On phones the peer's video in a call froze until the page was tapped (then updated one frame and froze again)**: the global "single video playback" guard was pausing call videos too
+- **Cause**: `installSingleVideoPlayback()` listens for `play` on any `<video>` and pauses every other playing video on the page; a call has both the local preview and the remote video as `<video>` elements, so every local-preview `play` (including the per-second playback self-heal) paused the remote video, leaving it on its last frame; tapping resumed the remote video, which was paused again by the local preview — one frame per tap
+- **Fix**: both call `<video>` elements are marked `data-call-video`; `singleVideoPlayback` neither pauses them when a normal video starts nor pauses other videos when they start; the per-second call heartbeat also resumes the remote video when the browser pauses it; unit tests added
+
 ## [0.19.0] - 2027-01-02
 
 ### Added

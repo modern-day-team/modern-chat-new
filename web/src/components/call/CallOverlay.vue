@@ -521,8 +521,11 @@ function enterActive() {
   elapsedTimer = setInterval(() => {
     elapsed.value += 1
     checkCallQuota()
-    // 视频通话每秒自检本地预览：被浏览器 / 系统暂停（切后台、自动播放策略等）时自动重新起播
-    if (mediaType.value === 'video') ensureLocalPreviewPlaying()
+    // 视频通话每秒自检：本地预览与远端画面被浏览器 / 系统暂停（切后台、自动播放策略等）时自动重新起播
+    if (mediaType.value === 'video') {
+      ensureLocalPreviewPlaying()
+      if (remoteVideo.value?.paused) resumePlay(remoteVideo.value)
+    }
   }, 1000)
   if (quotaReportTimer) clearInterval(quotaReportTimer)
   quotaReportTimer = setInterval(reportCallUsageTick, 15_000)
@@ -1881,8 +1884,8 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <span class="call-float__resize call-float__resize--se" @pointerdown="floating.startResize('se', $event)" />
       <!-- 视频通话：远端 + 本地预览 -->
       <div v-if="mediaType === 'video'" class="call-float__videos">
-        <video ref="remoteVideo" class="call-float__remote" autoplay playsinline @click="onRemoteVideoClick" />
-        <video ref="localVideo" class="call-float__local" autoplay playsinline muted @click="onLocalVideoClick" />
+        <video ref="remoteVideo" class="call-float__remote" autoplay playsinline data-call-video @click="onRemoteVideoClick" />
+        <video ref="localVideo" class="call-float__local" autoplay playsinline muted data-call-video @click="onLocalVideoClick" />
       </div>
       <!-- 语音通话：无视频画面，展示对方头像 + 状态 -->
       <div v-else class="call-float__voice">
