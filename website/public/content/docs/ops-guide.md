@@ -58,6 +58,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 - 聊天前端构建时 `base` 必须是 `/app/`，否则 `assets/`、`sw.js`、`manifest.webmanifest` 全部 404；
 - `/app/` 用 `try_files $uri $uri/ /app/index.html` 做 SPA 回退，且 `index.html` / `sw.js` 必须禁缓存；
 - 静态资源的正则缓存规则（`~* \.(js|css|png|...)$`）要能命中 `/app/assets/*`，所以 `/app/` 用普通前缀而不是 `^~`；
+- 官网文档镜像在 `/content/docs/`（公开内容）：宝塔面板默认的「禁止访问敏感文件」正则（`~*`，大小写不敏感匹配 `CHANGELOG.md` / `README.md` / `LICENSE`）会把镜像里同名的 `changelog.md`、`*-readme.md` 以及文档站路由 `/docs/` 下同样以这些名字结尾的 URL 一起拦成 404（文档页显示「文档加载失败」、刷新 404），必须加 `location ^~ /content/docs/` 与 `location ^~ /docs` 两个前缀块绕开（`^~` 优先于正则）；官网 history 回退的 `location /` 同样必须有。站点根目录的 `CHANGELOG.md` / `README.md` / `LICENSE` / `.env` 等仍按原规则拒绝访问；
 - 反代对象存储时，**不要把域名写死在 `proxy_pass`**：nginx 加载配置时就会解析它，域名解析失败会让 `nginx -t`
   直接 emerg（整站 reload 失败）。用 `resolver` + 变量形式延迟解析。
 

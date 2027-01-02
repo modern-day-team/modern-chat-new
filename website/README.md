@@ -157,11 +157,24 @@ cd website && npm run build
 # 把 website/dist 交给 nginx
 ```
 
-history 路由需要 fallback，否则刷新 `/docs` 会 404：
+history 路由需要 fallback，否则刷新 `/docs`、`/download/` 会 404。文档正文由前端 `fetch('content/docs/*.md')` 读取，**若站点配置里有「禁止访问敏感文件」之类的正则（宝塔面板默认就有，大小写不敏感地匹配 `CHANGELOG.md`、`README.md`、`LICENSE` 等）**，它会把 `/content/docs/changelog.md`、`/content/docs/*-readme.md` 以及 `/docs/changelog.md` 这类 URL 一并拦成 404（表现为文档页「文档加载失败」、刷新 404），必须用 `^~` 前缀块绕开：
 
 ```nginx
 location / {
     root /var/www/modernchat-site;
+    try_files $uri $uri/ /index.html;
+}
+
+# 文档镜像（公开内容）：^~ 前缀优先于正则 location，绕开敏感文件拦截
+location ^~ /content/docs/ {
+    default_type text/plain;
+    charset utf-8;
+    charset_types text/plain text/markdown;
+    try_files $uri =404;
+}
+
+# 文档站路由：/docs/changelog.md 等以敏感文件名结尾，同样要绕开正则
+location ^~ /docs {
     try_files $uri $uri/ /index.html;
 }
 ```

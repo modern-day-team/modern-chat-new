@@ -22,7 +22,7 @@ Config samples:
 - `deploy/nginx.conf.example` — bare metal (systemd + nginx)
 - `deploy/nginx.compose.conf` — Docker Compose
 
-**nginx must configure Upgrade headers for `/ws`**, otherwise the WebSocket handshake fails (see §7).
+**nginx must configure Upgrade headers for `/ws`**, otherwise the WebSocket handshake fails (see §7). The site needs a history fallback for the website and `^~` prefix blocks for `/content/docs/` and `/docs`: panel-style "sensitive files" regexes (case-insensitive `CHANGELOG.md` / `README.md` / `LICENSE`) otherwise turn `/content/docs/changelog.md`, `/content/docs/*-readme.md` and `/docs/changelog.md` into 404s (see `deploy/nginx.conf.example`).
 
 ### 1.0 Single-binary deployment (optional, `embedweb`)
 
