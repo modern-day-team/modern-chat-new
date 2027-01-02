@@ -27,6 +27,7 @@
 - 新增 `.github/workflows/docker-publish.yml`（`workflow_call` + `workflow_dispatch`）：`release.yml` 在正式 tag 后推送 `vX.Y.Z` / `X.Y.Z` / `X.Y` / `latest` / `sha-<短哈希>`，`prerelease.yml` 在每次合并生成的预发行 tag 后推送 `vX.Y.Z-pre.NNN` / `edge` / `sha-<短哈希>`；手动触发只推 `sha-<短哈希>`（可传发布 tag），不覆盖 `latest` / `edge`；使用 `GITHUB_TOKEN` 登录，不引入额外 secret；推送后尝试把包设为 public（失败仅告警）
 - `server/Dockerfile` 支持多架构构建：构建阶段固定 `$BUILDPLATFORM` 并用 `TARGETOS` / `TARGETARCH` 交叉编译，arm64 不再走 QEMU 模拟编译；镜像仍仅含后端、非 root、监听 8080
 - README / 运维手册 / 预发行版文档新增 GHCR 拉取与标签规则说明；首次发布后需确认 Packages 可见性为 Public（工作流会尝试自动设置，权限不足时手动改一次）
+- 预发行流程由 `workflow_run` 触发时 GitHub Actions 缓存导出可能无写权限（`cache write denied: token has no writable scopes`），`cache-to` 增加 `ignore-error=true`，缓存保存失败不再阻断镜像推送（镜像仍正常推送）
 
 **官网展示页更新到 v0.19.0，新增桌面客户端下载页 `/download/`**
 - 首页重写：首屏加入「下载桌面客户端」入口；新增「v0.19.0 新增了什么」区块（语音 / 视频通话、通话管理后台、E2EE v2、桌面客户端 V0.2.0、已读游标接口、登录与插件加固共 6 条）；核心能力改为三组各 4 项，补上语音 / 视频通话、端到端加密、插件系统与桌面客户端

@@ -165,7 +165,10 @@ jobs:
             COMMIT=${{ steps.meta.outputs.commit }}
             BUILD_TIME=${{ steps.meta.outputs.build_time }}
           cache-from: type=gha,scope=server-docker
-          cache-to: type=gha,mode=max,scope=server-docker
+          # workflow_run 触发的预发行流程里 GHA 缓存导出可能没有写权限
+          # （cache write denied: token has no writable scopes）；忽略缓存导出失败，
+          # 避免缓存保存失败反过来阻断镜像推送。
+          cache-to: type=gha,mode=max,scope=server-docker,ignore-error=true
 
       - name: 尝试将 GHCR 包设为公开
         continue-on-error: true
