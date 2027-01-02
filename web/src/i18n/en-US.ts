@@ -1302,6 +1302,7 @@ export default {
     callPanelHint: 'Live voice/video call connections: who is talking to whom, voice or video, protocol and port, and whether it goes through TURN / SFU. Disconnecting asks for an admin note that the users will see.',
     callRefresh: 'Refresh',
     callEmpty: 'No active call connections',
+    callLoadFailed: 'Failed to load call connections — check your network and click Refresh to retry',
     callColMedia: 'Type',
     callColPeer: 'User → Peer',
     callColProto: 'Protocol/port',

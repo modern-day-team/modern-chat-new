@@ -37,6 +37,10 @@
 
 ### 修复
 
+**后台「通话管理」报「网络连接失败」、列表一直为空**：`/api/admin/call/connections` 被 CDN 缓存的旧 301 卡成重定向循环
+- **原因**：站点被临时改成强制 HTTPS 的那次事故里，CDN 回源拿到 301 并把 `/api/admin/call/connections` 的 301 长期缓存；浏览器轮询该接口时在 CDN 层被 301 自跳转，达到 20 次后报 `ERR_TOO_MANY_REDIRECTS`，前端按网络错误提示「网络连接失败，请检查网络后重试」，列表因请求失败一直为空
+- **修复**：`adminApi.callConnections` / `callStats` 每次请求带 `_=<时间戳>` 查询参数（每次唯一 URL，绕过 CDN 缓存，也不会读到旧列表）；「通话管理」拉取失败时显示「读取通话连接失败，请检查网络后点击『刷新』重试」而不是「当前没有已建立的通话连接」；补路径单测
+
 **官网更新日志等文档加载失败、刷新 404**：宝塔「禁止访问敏感文件」正则误伤文档镜像
 - **原因**：站点配置里的 `location ~* (…|LICENSE|README\.md|CHANGELOG\.md|…)$` 大小写不敏感，把官网文档镜像（`/content/docs/` 下的 `changelog.md`、`*-readme.md` 等）以及文档站路由（`/docs/` 下同名的 `changelog.md` 等）一起拦成 404；文档正文由前端 `fetch('content/docs/*.md')` 读取，于是更新日志页显示「文档加载失败，请刷新重试。」，直接刷新路由也是 404
 - **修复**：nginx 增加 `location ^~ /content/docs/`（按静态文件返回，`text/plain; charset=utf-8`）与 `location ^~ /docs`（SPA 回退），`^~` 前缀优先于正则；`website/README.md` 部署段、`docs/ops/运维手册.md` §1.1 与 `deploy/nginx.conf.example` 同步补充这两个块与原因说明；站点根目录的 `CHANGELOG.md` / `README.md` / `LICENSE` / `.env` 仍按原规则 404
