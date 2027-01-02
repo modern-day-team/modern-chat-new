@@ -143,12 +143,12 @@ type CallConfig struct {
 	TURNServer string
 	TURNUser   string
 	TURNPass   string
-	// VoiceGWURL 语音凭证网关地址（如 http://154.36.163.110:8099）。
+	// VoiceGWURL 语音凭证网关地址（如 http://203.0.113.10:8099）。
 	// 配置后 TURN 凭据按登录用户动态签发，优先于静态 TURNUser/TURNPass。
 	VoiceGWURL string
 	// VoiceGWSecret 调用凭证网关的共享密钥（HMAC-SHA256）。
 	VoiceGWSecret string
-	// SFUURL 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）。
+	// SFUURL 视频通话 SFU 的 WebSocket 地址（如 wss://video.example.com/websocket）。
 	// 配置后视频通话走 SFU 转发（不再点对点），留空则视频仍走 P2P。
 	SFUURL string
 }

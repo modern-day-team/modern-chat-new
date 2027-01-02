@@ -163,7 +163,7 @@ type siteSetting struct {
 	CallTurnPass string `json:"callTurnPass,omitempty"`
 	// HasCallTurnPass 已配置静态 TURN 密码（只写不读）。
 	HasCallTurnPass bool `json:"hasCallTurnPass"`
-	// CallSfuUrl 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；
+	// CallSfuUrl 视频通话 SFU 的 WebSocket 地址（如 wss://video.example.com/websocket）；
 	// 留空则用环境变量 SFU_URL，都为空时视频通话仍走 P2P。
 	// 用指针：未传时保持原值，避免旧前端整体 PUT 时把已配置的 SFU 地址清空。
 	CallSfuUrl *string `json:"callSfuUrl"`

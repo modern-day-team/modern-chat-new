@@ -450,7 +450,7 @@ export interface AdminSettingsSite {
   callTurnPass?: string
   /** 已配置静态 TURN 密码（只写不读） */
   hasCallTurnPass?: boolean
-  /** 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；留空则视频仍走 P2P */
+  /** 视频通话 SFU 的 WebSocket 地址（如 wss://video.example.com/websocket）；留空则视频仍走 P2P */
   callSfuUrl?: string
   /** 端到端加密全局开关（仅管理端可改，默认开启） */
   e2eeEnabled?: boolean

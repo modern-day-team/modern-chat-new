@@ -68,6 +68,7 @@ services:
       LOG_LEVEL: info
       MIGRATE: "true"
       FRONTEND_URL: "http://localhost:5173"
+      SITE_URL: "http://localhost:5173"
       # nginx 与 backend 同 compose 网络；显式信任该网段，否则 ClientIP 会坍缩成 nginx 容器地址。
       TRUSTED_PROXIES: "172.28.0.0/16"
     # 探活走免鉴权的 /api/health（busybox wget，运行镜像自带，无需额外安装 curl）

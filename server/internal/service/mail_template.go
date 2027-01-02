@@ -80,17 +80,43 @@ func EnsureMailTemplate(kind string) (body string, source string, err error) {
 }
 
 // RenderMailTemplate 渲染模板：读取本地 HTML（缺失时下载），替换 {{var}}。
+//
+// 所有本地 HTML 模板都可使用 {{siteUrl}}：站点对外根地址（如 https://chat.example.com）。
+// 该值来自环境变量 SITE_URL（未配置时回退 FRONTEND_URL 的第一个来源，与找回密码链接同源），
+// 模板与源码里都不写死任何站点域名。
 func RenderMailTemplate(kind string, vars map[string]string) (string, error) {
 	raw, _, err := ensureMailTemplate(kind)
 	if err != nil {
 		return "", err
 	}
-	body := string(raw)
+	all := make(map[string]string, len(vars)+1)
 	for k, v := range vars {
+		all[k] = v
+	}
+	if _, ok := all["siteUrl"]; !ok {
+		all["siteUrl"] = mailSiteURL()
+	}
+	body := string(raw)
+	for k, v := range all {
 		// 外部变量（邮箱、用户名）必须 HTML 转义，避免注入官方邮件正文。
 		body = strings.ReplaceAll(body, "{{"+k+"}}", html.EscapeString(v))
 	}
 	return body, nil
+}
+
+// mailSiteURL 邮件模板 {{siteUrl}} 的取值：站点对外根地址（去掉结尾斜杠）。
+// 优先环境变量 SITE_URL；未配置时取 FRONTEND_URL 的第一个来源。
+// 两者都未配置时返回空串（模板里的链接退化为相对路径）。
+func mailSiteURL() string {
+	if v := strings.TrimSpace(os.Getenv("SITE_URL")); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	for _, u := range strings.Split(os.Getenv("FRONTEND_URL"), ",") {
+		if v := strings.TrimSpace(u); v != "" {
+			return strings.TrimRight(v, "/")
+		}
+	}
+	return ""
 }
 
 func templatePath(kind string) string {

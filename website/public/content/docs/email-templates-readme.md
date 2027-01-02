@@ -36,6 +36,7 @@ https://raw.githubusercontent.com/modern-day-team/modern-chat-new/refs/heads/mai
 - `reset`：`{{token}}` `{{minutes}}` `{{username}}`
 - `login`：`{{time}}` `{{loginDevice}}` `{{loginLocation}}` `{{loginIp}}`
 - `notice` / `announce`：`{{noticeTitle}}` `{{noticeContent}}` `{{noticePath}}` `{{time}}`
+- **所有 kind 通用**：`{{siteUrl}}` —— 站点对外根地址（如 `https://chat.example.com`），由环境变量 `SITE_URL` 提供（未配置时回退 `FRONTEND_URL` 的第一个来源）。模板里不写死任何域名，换域名只需改环境变量
 
 > 新增变量时必须同步修改服务端 `mail_template.go` 的 `RenderMailTemplate`
 > 调用处，否则占位符原样保留。

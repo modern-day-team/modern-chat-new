@@ -458,7 +458,8 @@ fi
 # 续跑时若 .env 的 FRONTEND_URL 与当前推导的 PUBLIC_URL 不一致（如旧版端口为空留下的
 # http://IP:），重新生成 .env —— 参数都在 state 里，重写是幂等的
 stage_done config && ! [ "$FORCE" = "1" ] && [ -f server/.env ] \
-  && grep -q "^FRONTEND_URL=$PUBLIC_URL$" server/.env && { skip_stage "配置" config; } || {
+  && grep -q "^FRONTEND_URL=$PUBLIC_URL$" server/.env \
+  && grep -q "^SITE_URL=$PUBLIC_URL$" server/.env && { skip_stage "配置" config; } || {
   cat > server/.env <<ENV
 # 由 scripts/install.sh 生成（$(date '+%F %T')）。修改后需 systemctl restart modernchat@<端口>
 PORT=$BACKEND_PORT
@@ -466,6 +467,8 @@ GIN_MODE=release
 DB_DSN=${DB_USER}:${DB_PASS}@tcp(${DB_HOST}:${DB_PORT})/${DB_NAME}?charset=utf8mb4&parseTime=True&loc=Local
 JWT_SECRET=$JWT_SECRET
 FRONTEND_URL=$PUBLIC_URL
+# 邮件模板 {{siteUrl}} 的站点根地址（模板与源码里不写死域名）
+SITE_URL=$PUBLIC_URL
 TRUSTED_PROXIES=127.0.0.1,::1
 LOG_LEVEL=info
 LOG_DIR=logs

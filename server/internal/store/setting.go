@@ -90,7 +90,7 @@ const (
 	KeySiteCallTurnURL  = "site.callTurnUrl"
 	KeySiteCallTurnUser = "site.callTurnUser"
 	KeySiteCallTurnPass = "site.callTurnPass"
-	// 视频通话 SFU 的 WebSocket 地址（如 wss://video.modern-chat.top/websocket）；留空则视频仍走 P2P。
+	// 视频通话 SFU 的 WebSocket 地址（如 wss://video.example.com/websocket）；留空则视频仍走 P2P。
 	KeySiteCallSfuURL = "site.callSfuUrl"
 	// 端到端加密全局开关：默认开启；关闭后所有会话按明文收发，
 	// 用户侧不再暴露开关，只有管理员/站长可在系统设置里控制。

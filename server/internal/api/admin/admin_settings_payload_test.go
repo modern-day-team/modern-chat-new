@@ -123,7 +123,7 @@ func TestCollectSettingsUpdatesFieldPresence(t *testing.T) {
 // 裸主机名（如站长误填的 "xmh"）会导致 voicegw 拼出无协议头的 URL 签不出 TURN 凭据。
 func TestValidHTTPURL(t *testing.T) {
 	ok := []string{
-		"http://154.36.163.110:8099",
+		"http://203.0.113.10:8099",
 		"https://voice.example.com",
 		"http://host:8099/",
 	}
@@ -132,7 +132,7 @@ func TestValidHTTPURL(t *testing.T) {
 			t.Errorf("validHTTPURL(%q) = false, want true", s)
 		}
 	}
-	bad := []string{"xmh", "", "  ", "154.36.163.110:8099", "ftp://host/x", "http://", "/relative", "http:/host"}
+	bad := []string{"xmh", "", "  ", "203.0.113.10:8099", "ftp://host/x", "http://", "/relative", "http:/host"}
 	for _, s := range bad {
 		if validHTTPURL(s) {
 			t.Errorf("validHTTPURL(%q) = true, want false", s)
@@ -143,13 +143,13 @@ func TestValidHTTPURL(t *testing.T) {
 // TestValidWSURL 视频 SFU 地址必须是 ws:// 或 wss://（浏览器 new WebSocket 只认这两种协议）：
 // 填成 https:// 或裸主机名时连接会直接抛错。
 func TestValidWSURL(t *testing.T) {
-	ok := []string{"wss://video.modern-chat.top/websocket", "ws://127.0.0.1:8080/websocket", "wss://host"}
+	ok := []string{"wss://video.example.com/websocket", "ws://127.0.0.1:8080/websocket", "wss://host"}
 	for _, s := range ok {
 		if !validWSURL(s) {
 			t.Errorf("validWSURL(%q) = false, want true", s)
 		}
 	}
-	bad := []string{"", "  ", "video.modern-chat.top", "https://video.modern-chat.top/websocket", "http://host", "wss://", "/ws"}
+	bad := []string{"", "  ", "video.example.com", "https://video.example.com/websocket", "http://host", "wss://", "/ws"}
 	for _, s := range bad {
 		if validWSURL(s) {
 			t.Errorf("validWSURL(%q) = true, want false", s)
