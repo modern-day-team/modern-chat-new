@@ -127,6 +127,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | DELETE `/api/conversations/:id` | — | `{ok:true}`；只删自己的收件箱行，不退群不删消息 |
 | PATCH `/api/conversations/:id/prefs` | `{pinned?, muted?, archived?}` | `{ok:true, pinned, muted, archived}`；个人设置，只影响自己的收件箱行 |
 | **PUT** `/api/conversations/:id/read-cursor` | `{upToId}` | `{ok:true}`；清未读与 @ 标记（规范端点）；游标只前进 |
+| **GET** `/api/conversations/:id/read-cursors` | — | `{cursors: {"<userId>": <lastReadMessageId>}}`；会话各成员当前已读游标（来自 `user_conversations.last_read_message_id`，没有收件箱行的成员不出现）。需登录且为会话成员；客户端重连 / 重启后补齐「已读 / 已发送」，实时状态仍以 WS `read` 帧为准 |
 | POST `/api/conversations/:id/read` | 同上 | 旧动作端点（deprecated） |
 | **DELETE** `/api/conversations/:id/messages` | `?upToId=`（可空=清到最新） | `{ok:true, clearedBeforeId}`；只清我的记录，消息本体保留（规范端点） |
 | POST `/api/conversations/:id/clear` | `{upToId?}` | 旧动作端点（deprecated） |

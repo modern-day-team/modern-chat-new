@@ -147,6 +147,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | DELETE `/api/conversations/:id` | — | `{ok:true}`; deletes only your own inbox row, does not leave the group, does not delete messages |
 | POST `/api/conversations/:id/clear` | `{upToId?}` | `{ok:true, clearedBeforeId}`; clears my history (message bodies are kept) |
 | POST `/api/conversations/:id/read` | `{upToId}` | `{ok:true}`; clears unread and `mention_unread`, writes last_read_message_id, pushes `read` frames to online members |
+| GET `/api/conversations/:id/read-cursors` | — | `{cursors: {"<userId>": <lastReadMessageId>}}`; current read cursor of every member (offline backfill for read/sent state, reads `user_conversations.last_read_message_id`); must be a member, non-members get 403 |
 | PATCH `/api/conversations/:id/prefs` | `{pinned?:bool, muted?:bool, archived?:bool}` (at least one) | `{ok:true, pinned, muted, archived}`; **personal preferences**, affecting only the caller's own inbox row; omitted fields stay unchanged |
 | PUT `/api/conversations/:id/announcement` | `{content}` (≤500 chars, empty string=revoke) | `{ok:true}`; group owner only, `type=2` only; pushes `conv_change` to all members after the change |
 | GET `/api/conversations/:id/files` | — | `ConversationFile[]` (`{id,conversationId,uploaderId,uploaderName,name,url,size,createdAt}`, newest→oldest, ≤100, `[]` when empty) |

@@ -155,6 +155,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | DELETE `/api/conversations/:id/messages` | `?upToId=`（可空=清到最新） | `{ok:true, clearedBeforeId}`；清空我的记录（消息本体保留；规范端点） |
 | POST `/api/conversations/:id/clear` | `{upToId?}` | 旧动作端点（deprecated） |
 | PUT `/api/conversations/:id/read-cursor` | `{upToId}` | `{ok:true}`；清未读与 `mention_unread`、写 last_read_message_id（规范端点） |
+| GET `/api/conversations/:id/read-cursors` | — | `{cursors: {"<userId>": <lastReadMessageId>}}`；各成员当前已读游标（离线补齐「已读 / 已发送」，读 `user_conversations.last_read_message_id`）；需登录且为会话成员，非成员 403 |
 | POST `/api/conversations/:id/read` | 同上 | 旧动作端点（deprecated） |
 | PATCH `/api/conversations/:id/prefs` | `{pinned?:bool, muted?:bool, archived?:bool}`（至少一项） | `{ok:true, pinned, muted, archived}`；**个人设置**，只影响调用者自己的收件箱行；不传表示不改 |
 | PUT `/api/conversations/:id/announcement` | `{content}`（≤500 字，空串=撤销） | `{ok:true}`；仅群主、仅 `type=2`；变更后向全员推 `conv_change` |

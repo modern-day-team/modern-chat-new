@@ -78,6 +78,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Desktop client read cursors: new `GET /api/conversations/:id/read-cursors`**
+- **Endpoint**: returns every member's current read cursor `{"cursors": {"<userId>": <lastReadMessageId>}}` (reads `user_conversations.last_read_message_id`; members without an inbox row are omitted); requires login and conversation membership (404 when the conversation does not exist, 403 for non-members, 400 for an invalid conversation id)
+- **Why**: live `read` frames are only broadcast when `MarkRead` actually changes something, so read frames missed while a desktop client restarts or is offline cannot be recovered and history stays on "sent"; the client calls this endpoint when entering a conversation to merge historical cursors and restore "read / sent" state, while live updates still come from `read` frames
+- **Implementation**: `ConversationStore.ReadCursors` + `ConversationHandler.ReadCursors`, route registered in the authenticated conversation group; store and handler unit tests added (member 200, non-member 403 without querying cursors, missing conversation 404, invalid id 400); API reference and backend requirements spec updated
+
 **No more hard-coded site / call-server addresses in source: all injected via environment variables**
 - **Email-template site URL moved to an environment variable**: the `https://<main-site-domain>` / `https://<account-center-domain>` prefixes in the 7 HTML templates under `docs/backend/email-templates/` are replaced with the `{{siteUrl}}` placeholder; `RenderMailTemplate` injects it automatically — from the `SITE_URL` environment variable, falling back to the first `FRONTEND_URL` origin when unset (unit test added); `scripts/install.sh` and `docker-compose.yml` now write `SITE_URL`, and the ops manual documents it; the template docs explain that changing domains only needs an env change
 - **Real addresses removed from source comments and test fixtures**: the real voice-gateway IP and SFU domain used as examples in config comments and URL-validation tests are replaced with `example.com` and the documentation range `203.0.113.10`; the main-site source no longer contains real server addresses (domains remain only in historical changelogs and migration docs)
