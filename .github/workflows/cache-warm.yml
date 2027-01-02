@@ -48,7 +48,7 @@ jobs:
         id: wheels
         with:
           path: ~/.cache/gatekeeper-wheels
-          key: gatekeeper-wheels-${{ runner.os }}-0.9.4-py3.12
+          key: gatekeeper-wheels-${{ runner.os }}-0.9.5-py3.12
       - name: 日志：缓存状态
         env:
           CACHE_HIT: ${{ steps.wheels.outputs.cache-hit }}
@@ -61,11 +61,11 @@ jobs:
           set -euo pipefail
           echo "========== 下载 Gatekeeper wheel =========="
           echo "索引       : https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple"
-          echo "版本       : 0.9.4"
+          echo "版本       : 0.9.5"
           mkdir -p "$HOME/.cache/gatekeeper-wheels"
           t0=$(date +%s)
           pip download -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple \
-            --dest "$HOME/.cache/gatekeeper-wheels" gatekeeper==0.9.4
+            --dest "$HOME/.cache/gatekeeper-wheels" gatekeeper==0.9.5
           echo "下载耗时   : $(( $(date +%s) - t0 ))s"
           ls -la "$HOME/.cache/gatekeeper-wheels"
           echo "=========================================="

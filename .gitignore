@@ -78,11 +78,15 @@ desktop.ini
 .wiki/
 .taste-skill/
 .agent/
+.agents/
 .zcode/
 .codebuddy/
 # Percho 桌面端目标/会话状态（本地元数据，勿入库）
 .pi/
 AGENTS.md
+CODEBUDDY.md
+# Gatekeeper 审查输出临时落盘（勿入库）
+.gk*.md
 # ===== 运行时数据（如后续启用上传）=====
 uploads/
 data/

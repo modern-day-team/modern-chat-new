@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -107,9 +108,18 @@ type pushJob struct {
 }
 
 // sendPushJob 逐个订阅发送同一条载荷；失效订阅（410 Gone）直接移除。
+// 载荷只序列化一次，多订阅复用同一 body，减少 CPU 与内存分配。
 func (h *Hub) sendPushJob(job pushJob) {
+	if h.deps == nil || h.deps.Push == nil || !h.deps.Push.Enabled() || len(job.subs) == 0 {
+		return
+	}
+	body, err := json.Marshal(job.payload)
+	if err != nil {
+		slog.Warn("push payload marshal failed", "err", err.Error())
+		return
+	}
 	for i := range job.subs {
-		if err := h.deps.Push.Send(&job.subs[i], job.payload); err != nil {
+		if err := h.deps.Push.SendBody(&job.subs[i], body); err != nil {
 			if errors.Is(err, service.ErrPushGone) {
 				_ = h.deps.PushSubs.Remove(job.subs[i].Endpoint)
 			} else {

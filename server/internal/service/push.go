@@ -102,14 +102,32 @@ func PushPreview(content, msgType string) string {
 	case "file":
 		return "[文件]"
 	}
-	if r := []rune(content); len(r) > 60 {
-		return string(r[:60]) + "…"
+	// 按 range 的字节下标取前 60 个 rune，避免把整段长正文转成 []rune 分配大切片。
+	count := 0
+	for i := range content {
+		count++
+		if count > 60 {
+			return content[:i] + "…"
+		}
 	}
 	return content
 }
 
 // Send 推送一条 JSON 消息；410/404 视为端点失效。
 func (p *PushService) Send(sub *model.PushSubscription, payload any) error {
+	if !p.Enabled() {
+		return nil
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return p.SendBody(sub, body)
+}
+
+// SendBody 推送已序列化的 JSON 字节：多订阅扇出时调用方只 Marshal 一次，
+// 避免同一 payload 在每个订阅上重复编码。
+func (p *PushService) SendBody(sub *model.PushSubscription, body []byte) error {
 	if !p.Enabled() {
 		return nil
 	}
@@ -121,10 +139,6 @@ func (p *PushService) Send(sub *model.PushSubscription, payload any) error {
 	default:
 		slog.Warn("web push concurrency limit reached, drop")
 		return nil
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
 	}
 	resp, err := webpush.SendNotification(body, &webpush.Subscription{
 		Endpoint: sub.Endpoint,

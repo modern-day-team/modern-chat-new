@@ -71,7 +71,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/gatekeeper-wheels
-          key: gatekeeper-wheels-${{ runner.os }}-0.9.4-py3.12
+          key: gatekeeper-wheels-${{ runner.os }}-0.9.5-py3.12
 
       - name: 安装 Gatekeeper CLI
         # 独立成步：重试只重跑审查本身，不重复装依赖（pip 装在审查步里会被重试 N 次）。
@@ -84,17 +84,17 @@ jobs:
           echo "========== 安装 Gatekeeper =========="
           echo "缓存命中   : ${CACHE_HIT:-false}"
           wheels="$HOME/.cache/gatekeeper-wheels"
-          if [ ! -f "$wheels/gatekeeper-0.9.4-py3-none-any.whl" ]; then
-            echo "wheelhouse 缺少 gatekeeper-0.9.4，联网从 CNB 私有 PyPI 索引下载（约 26 秒）"
+          if [ ! -f "$wheels/gatekeeper-0.9.5-py3-none-any.whl" ]; then
+            echo "wheelhouse 缺少 gatekeeper-0.9.5，联网从 CNB 私有 PyPI 索引下载（约 26 秒）"
             mkdir -p "$wheels"
             pip download -i https://pypi.cnb.cool/modern_team/ssc/gatekeeper/-/packages/simple \
-              --dest "$wheels" gatekeeper==0.9.4
+              --dest "$wheels" gatekeeper==0.9.5
           else
-            echo "wheelhouse 已存在 gatekeeper-0.9.4，离线安装（约 4 秒）"
+            echo "wheelhouse 已存在 gatekeeper-0.9.5，离线安装（约 4 秒）"
           fi
           echo "wheel 数量 : $(ls -1 "$wheels"/*.whl 2>/dev/null | wc -l | tr -d ' ')"
           t0=$(date +%s)
-          pip install --no-index --find-links "$wheels" gatekeeper==0.9.4
+          pip install --no-index --find-links "$wheels" gatekeeper==0.9.5
           echo "安装耗时   : $(( $(date +%s) - t0 ))s"
           echo "Python     : $(python --version 2>&1)"
           pip show gatekeeper | sed -n '1,2p'
@@ -333,7 +333,7 @@ jobs:
           GATEKEEPER_LLM_BASE_URL: "https://token.sensenova.cn/v1"
           GATEKEEPER_LLM_MODEL: "sensenova-6.9-flash"
           GATEKEEPER_LLM_API_KEY: ${{ secrets.SENSENOVA_API_KEY }}
-          # 单次请求超时按档位设置：高风险 180s、快速档 120s（0.9.4 关闭 SDK 自动重试，
+          # 单次请求超时按档位设置：高风险 180s、快速档 120s（0.9.4 起关闭 SDK 自动重试，
           # 实测正常完成约 2 分钟；此前 300s 在长 prompt 的第二遍上白等超时）。
           # 推理档位由「判断推理档位」按改动路径选择：
           # 高风险 reasoning_effort=low + 第二遍专项审查；其余 reasoning_effort=none（关闭思考，大幅压缩耗时）。
