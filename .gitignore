@@ -118,3 +118,6 @@ web/blob-report/
 # 构建产物与示例 WASI 工具产物均不入库（Cargo.lock 例外：二进制 crate 应当提交）
 agentd/target/
 agentd/tools/*/target/
+
+# ===== 本地 TURN/SFU 部署资料（独立维护，不并入主项目；禁止入库）=====
+TURN+SFU/
