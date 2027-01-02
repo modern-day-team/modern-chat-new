@@ -12,6 +12,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Added
 
+**Docker images published to GitHub Container Registry**: formal and pre-release versions automatically build dual-arch backend images (`ghcr.io/modern-day-team/modern-chat-new`)
+- Added `.github/workflows/docker-publish.yml` (`workflow_call` + `workflow_dispatch`): `release.yml` pushes `vX.Y.Z` / `X.Y.Z` / `X.Y` / `latest` / `sha-<short>` after a formal tag, `prerelease.yml` pushes `vX.Y.Z-pre.NNN` / `edge` / `sha-<short>` after each merge-generated pre-release tag; manual runs push only `sha-<short>` (or an explicit release tag) and never override `latest` / `edge`; logs in with `GITHUB_TOKEN`, no extra secret; attempts to make the package public after pushing (warns only on failure)
+- `server/Dockerfile` supports multi-arch builds: the build stage is pinned to `$BUILDPLATFORM` and cross-compiles with `TARGETOS` / `TARGETARCH`, so arm64 no longer compiles under QEMU emulation; the image still contains only the backend, runs as non-root and listens on 8080
+- README / Ops Manual / Pre-release docs document GHCR pulls and tag rules; after the first publish make sure the package visibility is Public (the workflow tries to set it automatically; set it manually once if the token lacks permission)
+
 **Showcase site updated to v0.19.0 with a new desktop-client download page at `/download/`**
 - Home page rewrite: a "Download desktop app" entry in the hero; a "What's new in v0.19.0" section (voice / video calls, call admin panel, E2EE v2, desktop client V0.2.0, read-cursor endpoint, login and plugin hardening — 6 cards); capabilities regrouped into 3 groups of 4, adding voice / video calls, end-to-end encryption, the plugin system and the desktop client
 - New `/download` (`/download/`) page: matches the visitor's OS (Windows setup / macOS disk image / Linux AppImage) and architecture (x86_64 / arm64) and shows "Download for {OS}"; before downloading it probes direct GitHub and acceleration mirrors (`gh-proxy.com`, `ghproxy.net`) in parallel, picks the fastest route by time-to-first-byte and starts the download, with direct / mirror / release-page fallbacks and a table of all 12 installers

@@ -1,0 +1,204 @@
+# ============================================================================
+# Docker 镜像：构建后端镜像并推送到 GitHub Container Registry（GHCR）
+#
+# 调用方（镜像构建逻辑只在这一份，避免三处重复）：
+#   - release.yml    正式 tag（vX.Y.Z）→ vX.Y.Z / X.Y.Z / X.Y / latest / sha-<短哈希>
+#   - prerelease.yml 预发行 tag（vX.Y.Z-pre.NNN）→ vX.Y.Z-pre.NNN / edge / sha-<短哈希>
+#   - workflow_dispatch（Actions 页面手动触发）→ 只推 sha-<短哈希>，不覆盖 latest / edge
+#
+# 镜像：ghcr.io/<owner>/<repo>（linux/amd64 + linux/arm64，仅后端，非 root，默认 8080）
+# 凭据：GITHUB_TOKEN（packages: write），不引入额外 secret
+# 版本注入：VERSION / COMMIT / BUILD_TIME 作为 build args 传给 server/Dockerfile
+#
+# 包可见性：首次发布后工作流会尝试把 GHCR 包设为 public；GITHUB_TOKEN 权限不足时
+# 仅告警不失败，到组织 Packages 页面手动把该包改为 Public 即可（只需一次）。
+# ============================================================================
+name: Docker Publish
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "发布标签（vX.Y.Z 或 vX.Y.Z-pre.NNN）；留空只推 sha-<短哈希>"
+        required: false
+        type: string
+        default: ""
+      sha:
+        description: "要构建的完整提交 SHA；留空使用当前触发提交"
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "可选发布标签（vX.Y.Z 或 vX.Y.Z-pre.NNN）；留空只推 sha-<短哈希>，不覆盖 latest / edge"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ inputs.tag || inputs.sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build & push GHCR image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 日志：运行上下文
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "::group::运行上下文"
+          echo "UTC        : $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "工作流     : ${GITHUB_WORKFLOW} / ${GITHUB_JOB}"
+          echo "事件       : ${GITHUB_EVENT_NAME} actor=${GITHUB_ACTOR}"
+          echo "仓库       : ${GITHUB_REPOSITORY}"
+          echo "tag        : ${INPUT_TAG:-（未指定）}"
+          echo "sha        : ${INPUT_SHA:-${GITHUB_SHA}}"
+          echo "运行       : ${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT} runner=${RUNNER_OS}/${RUNNER_ARCH}"
+          date +%s > "${RUNNER_TEMP:-/tmp}/job-start.epoch"
+          echo "::endgroup::"
+
+      # 先按常量 ref 检出，再校验 40 位 SHA 后切到目标提交：
+      # workflow_run / workflow_call 场景下不能用事件输出直接作为 checkout 的 ref。
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: 切换到目标提交
+        env:
+          TARGET_SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          sha="$TARGET_SHA"
+          case "$sha" in
+            ''|*[!0-9a-f]*) echo "::error::非法提交 SHA：$sha"; exit 1 ;;
+          esac
+          if [ "${#sha}" -ne 40 ]; then
+            echo "::error::提交 SHA 长度异常：$sha"
+            exit 1
+          fi
+          if ! git checkout --detach "$sha" >/dev/null 2>&1; then
+            git fetch --no-tags origin "$sha"
+            git checkout --detach "$sha"
+          fi
+          echo "构建提交：$(git rev-parse HEAD)"
+
+      - name: 解析镜像标签
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          TARGET_SHA: ${{ inputs.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          short="${TARGET_SHA:0:7}"
+          raw="${INPUT_TAG:-}"
+          tags=()
+          if [ -z "$raw" ]; then
+            version="sha-${short}"
+            tags+=("${image}:sha-${short}")
+          elif printf '%s' "$raw" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            version="$raw"
+            plain="${raw#v}"
+            major_minor="${plain%.*}"
+            tags+=("${image}:${raw}" "${image}:${plain}" "${image}:${major_minor}" "${image}:latest" "${image}:sha-${short}")
+          elif printf '%s' "$raw" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-pre\.[0-9]+$'; then
+            version="$raw"
+            tags+=("${image}:${raw}" "${image}:edge" "${image}:sha-${short}")
+          else
+            echo "::error::非法发布标签：${raw}（只接受 vX.Y.Z 或 vX.Y.Z-pre.NNN）"
+            exit 1
+          fi
+          build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "镜像       : ${image}"
+          echo "构建版本   : ${version}"
+          echo "输出标签   : ${tags[*]}"
+          {
+            echo "image=${image}"
+            echo "version=${version}"
+            echo "commit=${short}"
+            echo "sha=${TARGET_SHA}"
+            echo "build_time=${build_time}"
+            echo "tags<<EOF"
+            printf '%s\n' "${tags[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 设置 QEMU（构建 arm64）
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: 设置 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: 构建并推送镜像
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=ModernChat Server
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ steps.meta.outputs.commit }}
+            BUILD_TIME=${{ steps.meta.outputs.build_time }}
+          cache-from: type=gha,scope=server-docker
+          cache-to: type=gha,mode=max,scope=server-docker
+
+      - name: 尝试将 GHCR 包设为公开
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          set -uo pipefail
+          package="${IMAGE#ghcr.io/}"
+          package="${package#*/}"
+          owner="${GITHUB_REPOSITORY%%/*}"
+          echo "尝试设置 ${IMAGE} 可见性为 public（包名 ${package}）"
+          if [ "$owner" = "$GITHUB_ACTOR" ] && gh api --method PATCH "/user/packages/container/${package}" -f visibility=public >/dev/null 2>&1; then
+            echo "已设为 public（个人账号）"
+          elif gh api --method PATCH "/orgs/${owner}/packages/container/${package}" -f visibility=public >/dev/null 2>&1; then
+            echo "已设为 public（组织）"
+          else
+            echo "::warning::未能自动设为 public（GITHUB_TOKEN 无包管理权限或包尚未创建完成），请到 Packages 页面手动把 ${IMAGE} 设为 Public（只需一次）"
+          fi
+
+      - name: 日志：结果汇总
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          start="$(cat "${RUNNER_TEMP:-/tmp}/job-start.epoch" 2>/dev/null || true)"
+          elapsed="未知"; if [ -n "$start" ]; then elapsed="$(( $(date +%s) - start ))s"; fi
+          echo "job=${GITHUB_JOB} status=${JOB_STATUS} 耗时=${elapsed} 结束(UTC)=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ "$JOB_STATUS" = "failure" ]; then echo "失败提示：向上查找第一个失败步骤的输出（::error:: 或 exit code）"; fi
+          {
+            echo "### ${GITHUB_WORKFLOW} / ${GITHUB_JOB} → ${JOB_STATUS}"
+            echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
+            echo "- 镜像=${IMAGE:-未解析}"
+            echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

@@ -21,7 +21,7 @@
 | Release 标题 | 固定为 tag 本身（不附加 PR 标题） |
 | Release 说明 | 合并提交、基线正式版、对比链接、测试环境安装 / 更新命令（不含 PR 标题 / 作者 / 链接） |
 
-产物由 `scripts/package-release.sh "$TAG"` 生成：前端构建产物 + 注入版本号的后端二进制 + 迁移 SQL + nginx 模板 + 更新脚本；二进制版本即预发行 tag。
+产物由 `scripts/package-release.sh "$TAG"` 生成：前端构建产物 + 注入版本号的后端二进制 + 迁移 SQL + nginx 模板 + 更新脚本；二进制版本即预发行 tag。同一预发行 tag 还会由 `.github/workflows/docker-publish.yml` 构建 `linux/amd64` + `linux/arm64` 后端镜像并推送 `ghcr.io/modern-day-team/modern-chat-new`（标签 `vX.Y.Z-pre.NNN` / `edge` / `sha-<短哈希>`，不覆盖 `latest`）。
 
 ## 触发路径
 
