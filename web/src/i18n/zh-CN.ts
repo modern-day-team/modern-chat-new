@@ -1268,6 +1268,7 @@ export default {
     callPanelHint: '这里列出当前已建立的语音/视频通话连接：哪个用户到哪个用户、语音还是视频、走什么协议与端口、是否经 TURN / SFU 中转。断开会弹窗填写留言，用户会收到对应提示。',
     callRefresh: '刷新',
     callEmpty: '当前没有已建立的通话连接',
+    callLoadFailed: '读取通话连接失败，请检查网络后点击「刷新」重试',
     callColMedia: '类型',
     callColPeer: '用户 → 对端',
     callColProto: '协议/端口',

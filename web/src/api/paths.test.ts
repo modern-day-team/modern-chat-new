@@ -82,6 +82,14 @@ describe('endpoints 路径拼装', () => {
     expect(get).toHaveBeenLastCalledWith('/admin/update/jobs/job-1/log', { before: 5, limit: 10 })
   })
 
+  it('通话轮询接口带缓存破坏参数（绕开 CDN 缓存的旧响应 / 旧 301）', () => {
+    adminApi.callConnections()
+    expect(get).toHaveBeenLastCalledWith('/admin/call/connections', { _: expect.any(Number) })
+
+    adminApi.callStats()
+    expect(get).toHaveBeenLastCalledWith('/admin/call/stats', { _: expect.any(Number) })
+  })
+
   it('已编码的查询值不走参数对象（避免 + 与空格的编码语义变化）', () => {
     pluginDataApi.remove(3, 'a b+c')
     expect(del).toHaveBeenLastCalledWith('/plugins/3/data?key=a%20b%2Bc')

@@ -24,6 +24,8 @@ const { t, te } = useAppI18n()
 const stats = ref<{ voice: number; video: number } | null>(null)
 const connections = ref<AdminCallConnection[]>([])
 const loading = ref(false)
+/** 上一次拉取是否失败：失败时不能显示「没有已建立的连接」，否则会让人误以为真的没有通话 */
+const loadFailed = ref(false)
 let timer: ReturnType<typeof setInterval> | null = null
 let errorNotified = false
 
@@ -42,6 +44,7 @@ async function fetchConnections(silent = false) {
     connections.value = Array.isArray(res.connections) ? res.connections : []
     emit('count', connections.value.length)
     errorNotified = false
+    loadFailed.value = false
   } catch (e) {
     if (!silent || !errorNotified) {
       errorNotified = true
@@ -49,6 +52,7 @@ async function fetchConnections(silent = false) {
     }
     connections.value = []
     emit('count', 0)
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
@@ -214,6 +218,9 @@ function mediaLabel(conn: AdminCallConnection): string {
         </span>
       </div>
     </div>
+    <p v-else-if="!loading && loadFailed" class="mc-call__empty text-placeholder">
+      {{ t('admin.callLoadFailed') }}
+    </p>
     <p v-else-if="!loading" class="mc-call__empty text-placeholder">{{ t('admin.callEmpty') }}</p>
 
     <!-- 断开确认：输入管理员留言 -->

@@ -6,17 +6,24 @@ import type { AdminGroupDetail, AdminGroupListResp, AdminGroupMessagesResp } fro
 export const adminApi = {
   /** 概览统计 */
   stats: () => http.get<AdminStats>('/admin/stats'),
-  /** 通话服务器连接数（语音 / 视频通话中的人数） */
-  callStats: () => http.get<{ voice: number; video: number }>('/admin/call/stats'),
+  /**
+   * 通话服务器连接数（语音 / 视频通话中的人数）。
+   * 带 `_` 时间戳查询参数：CDN 按 URL 缓存响应，曾把一次回源 301（证书/强制 HTTPS 事故）
+   * 长期缓存，浏览器请求该路径直接 ERR_TOO_MANY_REDIRECTS；轮询接口每次用唯一 URL 绕过缓存。
+   */
+  callStats: () =>
+    http.get<{ voice: number; video: number }>('/admin/call/stats', { _: Date.now() }),
   /** 批量断开通话：scope=all|audio|video，message 为管理员留言 */
   dropCalls: (scope: 'all' | 'audio' | 'video', message: string) =>
     http.post<{ ok: true; voice: number; video: number }>('/admin/call/drop', { scope, message }),
   /** 断开所有在线连接（WS + 语音 + 视频），客户端提示后自动重连 */
   disconnectAll: (message: string) =>
     http.post<{ ok: true; conns: number }>('/admin/disconnect-all', { message }),
-  /** 当前全部通话连接（后台「通话管理」列表：对端、协议端口、候选与中转类型） */
+  /** 当前全部通话连接（后台「通话管理」列表：对端、协议端口、候选与中转类型）；`_` 同上，绕开 CDN 缓存 */
   callConnections: () =>
-    http.get<{ connections: AdminCallConnection[] }>('/admin/call/connections'),
+    http.get<{ connections: AdminCallConnection[] }>('/admin/call/connections', {
+      _: Date.now(),
+    }),
   /** 断开单条通话连接（单聊整路 / 群聊移除该成员） */
   dropCallConnection: (callId: string, userId: number, message: string) =>
     http.post<{ ok: true }>('/admin/call/drop-conn', { callId, userId, message }),

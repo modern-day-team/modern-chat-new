@@ -20,6 +20,10 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Admin "Call management" reported a network error and stayed empty**: `/api/admin/call/connections` was stuck in a redirect loop by a stale CDN-cached 301
+- **Cause**: during the incident where the site was temporarily forced to HTTPS, the CDN fetched a 301 from origin and cached it long-term for `/api/admin/call/connections`; browser polls bounced on that 301 until `ERR_TOO_MANY_REDIRECTS`, the frontend showed "network connection failed" and the list stayed empty
+- **Fix**: `adminApi.callConnections` / `callStats` now send a `_=<timestamp>` query parameter on every request (a unique URL per poll, bypassing the CDN cache and avoiding stale lists); when the panel fails to load it now shows "failed to load call connections, click Refresh to retry" instead of "no active call connections"; a path unit test was added
+
 **Docs pages such as the changelog failed to load and returned 404 on refresh**: the panel's "sensitive files" regex blocked the docs mirror
 - **Cause**: the site's `location ~* (…|LICENSE|README\.md|CHANGELOG\.md|…)$` rule is case-insensitive and matched the docs mirror (`changelog.md`, `*-readme.md` under `/content/docs/`) as well as the docs route (`/docs/` with the same file names); the docs body is fetched by the SPA via `fetch('content/docs/*.md')`, so the changelog page showed "failed to load the document" and a direct refresh returned 404
 - **Fix**: nginx now has `location ^~ /content/docs/` (serves the public mirror as static files, `text/plain; charset=utf-8`) and `location ^~ /docs` (SPA fallback); the `^~` prefix takes precedence over regex locations. `website/README.md`, `docs/ops/运维手册.md` §1.1 and `deploy/nginx.conf.example` document both blocks and why; root-level `CHANGELOG.md` / `README.md` / `LICENSE` / `.env` stay blocked
