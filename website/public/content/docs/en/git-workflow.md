@@ -187,6 +187,7 @@ If `web/src/types/proto.ts` or `contracts/` golden samples changed, sync compone
 - Version baseline is the latest stable entry in `CHANGELOG.md`; sync `web/package.json`, `website/package.json` (and locks) and `VERSION` in `website/src/links.ts`; verified by `scripts/check-version.sh`.
 - Pre-releases: every PR merged into `main` automatically publishes a GitHub Pre-release (tag `v<latest formal CHANGELOG version>-pre.<NNN>`, `pre.` plus a three-digit pre-release number starting at 000 and incrementing for that stable version, e.g. `v0.16.0261226-pre.000`; marked `prerelease=true`, nothing is written back to `package.json` / `links.ts`, and `/releases/latest`, online updates and auto-updates never select it). See [Pre-releases](docs/ops/预发行版.md) for triggers, number allocation, idempotency and troubleshooting.
 - Formal release order: tag `vX.Y.Z` → package → upload GitHub Release assets (requires a logged-in user); `release.yml` ignores pre-release tags containing `-`. On Windows use only PowerShell plus built-in `tar.exe` / `Get-FileHash`, not bash / WSL.
+- Docker images: `.github/workflows/docker-publish.yml` builds `linux/amd64` + `linux/arm64` backend images and pushes them to GHCR (`ghcr.io/modern-day-team/modern-chat-new`) for both formal tags and pre-release tags (tag rules in the ops manual §4); manual `workflow_dispatch` only pushes `sha-<short>`, never overwriting `latest` / `edge`.
 
 ## 8. AI collaboration
 

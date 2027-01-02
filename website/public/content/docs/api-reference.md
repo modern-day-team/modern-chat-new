@@ -90,7 +90,9 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/me/2fa/disable` | `{password}` | `{ok:true}`；关闭（需密码再认证），密钥与恢复码一并清除 |
 | GET `/api/me/sessions` | — | `{sessions: SessionView[]}`；列出本人各端登录设备（平台 / 客户端类型 / 版本 / IP / 当前设备标记） |
 | DELETE `/api/me/sessions/:id` | 路径参数=会话 ID | `{ok:true}`；撤销指定会话并踢该设备 WS（含 `kicked` 帧） |
-| GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}], forceRelay, forceRelayUnavailable, forceRelayReason?, sfuUrl}`；WebRTC ICE 配置，含可选 TURN（凭据只经此接口下发，不写日志、不放公开接口）。开启强制中继但拿不到 TURN 时 `forceRelay=false`、`forceRelayUnavailable=true` 并给出原因码 `forceRelayReason`（`turn_not_configured` / `voicegw_config_incomplete` / `voicegw_unreachable` / `voicegw_timeout` / `voicegw_rejected` / `voicegw_server_error` / `voicegw_bad_response` / `voicegw_failed` / `turn_config_incomplete`；原始错误只写服务端日志，不在响应里回显）；前端收到后静默重试，仍不可用时有 SFU 则改走 SFU 服务器中转，没有 SFU 才按原因提示并结束通话（不回退直连/P2P） |
+| GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}], forceRelay, forceRelayUnavailable, forceRelayReason?, sfuUrl}`；WebRTC ICE 配置，含可选 TURN（凭据只经此接口下发，不写日志、不放公开接口）与 SFU 地址（`sfuUrl` 非空时视频通话走 SFU 转发）。`site.callEnabled=false` 返回 403。开启强制中继但拿不到 TURN 时 `forceRelay=false`、`forceRelayUnavailable=true` 并给出原因码 `forceRelayReason`（`turn_not_configured` / `voicegw_config_incomplete` / `voicegw_unreachable` / `voicegw_timeout` / `voicegw_rejected` / `voicegw_server_error` / `voicegw_bad_response` / `voicegw_failed` / `turn_config_incomplete`；原始错误只写服务端日志，不在响应里回显）；前端收到后静默重试，仍不可用时有 SFU 则改走 SFU 服务器中转，没有 SFU 才按原因提示并结束通话（不回退直连/P2P） |
+| GET `/api/call/quota` | — | `{exempt, limitSeconds, usedSeconds, remainingSeconds, unlimited, voice:{limitMinutes,usedSeconds,remainingSeconds,unlimited}, video:{limitMinutes,usedSeconds,remainingSeconds,unlimited}}`；本人本月语音 / 视频通话额度与已用（分媒体维度；管理员 / 站长豁免，`unlimited=true` 时 `remainingSeconds=0`） |
+| POST `/api/call/usage` | `{seconds>0, mediaType:"audio"\|"video"}` | `{ok:true}`；通话中上报已用秒数（单次上限 120，非法媒体类型按 `audio`），按媒体类型累加当月已用；挂断结算时扣除已上报部分 |
 | GET `/api/version` | — | `{version, commit, buildTime}`；**免鉴权** |
 | GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{version, minVersion, upgradeRequired, message?}`；**免鉴权**。非 Web 端（桌面 / 移动）启动时探测，配合 `MIN_CLIENT_VERSION` 只提示不阻断；分页比较按点分数字逐段进行 |
 
@@ -170,7 +172,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | POST `/api/messages/:messageId/report` | `{reason:1-200 字}` | `{ok:true, duplicate?}`；已撤回→422；每人每条一次 |
 | POST `/api/messages/:messageId/admin-delete` | — | `{ok:true, duplicate?}`；站点管理员或群主/管理员；广播 `message_admin_deleted` |
 
-> 发消息 / 撤回 / 编辑 / 已读回执 / 表情回应都走 **WebSocket**（见 §11）；REST 只提供查询与删除。
+> 发消息 / 撤回 / 编辑 / 已读回执 / 表情回应 / 通话信令都走 **WebSocket**（见 §11）；REST 只提供查询、删除与通话配置 / 配额。通话结束后服务端会向会话写入 `msgType=call` 的通话记录消息（`content` 为快照 JSON `{peerId, mediaType, seconds, callerName}`，已接听且 ≥1 秒才写，发送者取发起方，可点击再次发起）。
 
 ### 5.5 表情包
 
@@ -234,7 +236,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 
 ### 8.2 端到端加密（E2EE）
 
-默认所有会话启用 E2EE（`conversations.e2ee_enabled` 默认 1，管理端全局开关 `e2ee.enabled` 默认开，显式设 `false` 时全部按明文处理）。消息密文以 `content` 前缀 `enc1.` 自描述，**消息字段名零变更**。服务端以**方案 A 托管会话密钥**：成员取 `key` 即可直接收发，换设备无需口令身份；服务端/管理员因此具备解密能力。开关变化广播下行帧 `e2ee_state`。详细威胁模型与降级矩阵见设计文档 §13.28–§13.30。
+默认所有会话启用 E2EE（`conversations.e2ee_enabled` 默认 1，管理端全局开关 `e2ee.enabled` 默认开，显式设 `false` 时全部按明文处理）。消息密文以 `content` 前缀 `enc2.` 自描述（新消息携带 keyId，兼容 `enc1.`），**消息字段名零变更**。服务端以**方案 A 托管会话密钥**：成员取 `key` 即可直接收发，换设备无需口令身份；服务端/管理员因此具备解密能力。开关变化广播下行帧 `e2ee_state`。详细威胁模型与降级矩阵见设计文档 §13.28–§13.30。
 
 | 方法 路径 | 权限 | 请求 / 响应 |
 |---|---|---|
@@ -246,7 +248,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | PUT `/api/e2ee/conversations/:id` | 开启=会话成员；关闭=群主/管理员 | `{enabled}`：开关会话 E2EE；关闭不删密钥；写 `admin_audits` 并广播 `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | 会话成员 | `{urls:[]}`：加密会话引用的 `/uploads/` 地址加入孤儿 GC 保护集（≤100） |
 
-降级口径：密文消息跳过敏感词 / chatcard 深校验 / 媒体归属；`@` 提及强制清空；会话列表密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`；消息搜索排除 `enc1.%`。客户端发送前用 CK 加密（AES-256-GCM，AAD `mc-e2ee|<convId>|<purpose>`，信封 `enc1.` + base64url(`[1][nonce12][ct]`)），接收遇 `enc1.` 解密；加密失败不得降级明文；加密媒体消息需上报 `protected-urls`。以上接口共用按 UID 的 `e2ee` 限流（30 次/分）。
+降级口径：密文消息跳过敏感词 / chatcard 深校验 / 媒体归属；`@` 提及强制清空；会话列表密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`；消息搜索排除 `enc1.%` / `enc2.%`。客户端发送前用 CK 加密（AES-256-GCM，AAD `mc-e2ee|<convId>|<purpose>`，新消息用 `enc2.` + base64url(`[2][keyId 4 字节大端][nonce12][ct]`)，兼容 `enc1.`），接收遇 `enc1.` / `enc2.` 按 keyId 选密钥解密；加密失败不得降级明文；加密媒体消息需上报 `protected-urls`。以上接口共用按 UID 的 `e2ee` 限流（30 次/分）。
 
 ### 8.3 Agent 运行时与定时任务
 
@@ -290,6 +292,13 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | **PUT** `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`；仅站长可调用；降级最后一个管理员→403（规范端点） |
 | **DELETE** `/api/admin/users/:id/sessions` | — | `{ok:true, wasOnline}`；仅断线不封禁（规范端点） |
 | **POST** `/api/admin/users/:id/password-resets` | — | `{newPassword}`（随机 12 位；tv+1 强制下线；规范端点） |
+| GET `/api/admin/users/:id/call-quota` | — | `{quota}`；用户本月语音 / 视频通话时长、剩余与合计（`quota` 含 `voice` / `video` / `remainingTotalSeconds` / `totalUnlimited`） |
+| PUT `/api/admin/users/:id/call-quota` | `{limitMinutes?: >=-1, reset?:bool}` | `{quota}`；`0`=沿用站点默认、`-1`=不限、正数=语音月度上限（仅语音维度）；`reset=true` 清零本月已用并保留上限；写审计 `set_call_quota` |
+| GET `/api/admin/call/stats` | — | `{voice, video}`；当前语音 / 视频通话中人数 |
+| GET `/api/admin/call/connections` | — | `{connections: CallConnectionView[]}`；通话连接明细（`callId/mediaType/group/convId/userId/userName/peerId/peerName/fromUser*/toUser*/protocol/port/candidateType/relayKind/connectedAt`） |
+| POST `/api/admin/call/drop` | `{scope:"all"\|"audio"\|"video", message?}` | `{ok:true, voice, video, operator}`；批量断开通话，被断开者收 `call.ended{reason:"admin"}` 与含管理员留言的 `notice`；写审计 `drop_calls` |
+| POST `/api/admin/call/drop-conn` | `{callId, userId, message?}` | `{ok:true, operator}`；断开单条连接（单聊整路结束 / 群聊移除该成员），不存在 404；写审计 `drop_call_conn` |
+| POST `/api/admin/disconnect-all` | `{message?}` | `{ok:true, conns}`；断开全部连接（WS + 语音 + 视频），客户端收 `disconnected` 后提示并自动重连；写审计 `disconnect_all` |
 | POST `/api/admin/users/:id/ban` / `unban` / `kick` / `reset-password` / `role` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 
 > 命名、方法、状态码与废弃策略见 [RESTful 规范](RESTful规范.md)。
@@ -303,8 +312,8 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits, total, page, pageSize}`；操作审计倒序 |
 | GET `/api/admin/outbox/failed` | `?limit=20`（上限 200） | `MessageOutbox[]`（脱敏：`{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`，不含成员快照与插件数据） |
 | **POST** `/api/admin/outbox/:id/replay` | — | `{ok:true, replayed:true}`；仅 `failed` 行可重放，清零 attempts 重新入队，写审计 `outbox_replay`；非 failed 返回 `{ok:false,replayed:false}` |
-| GET `/api/admin/settings` | — | 分域生效值；**密钥只给 hasXxx，永不回显** |
-| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥留空=不改；SMTP 热生效，Redis 需重启；数值越界 400；写审计 |
+| GET `/api/admin/settings` | — | 分域生效值；**密钥只给 hasXxx，永不回显**；`site` 含 `callEnabled/callForceRelay/callStunServers/callQuotaMinutes/callVideoQuotaMinutes/callVoiceGwUrl/hasCallVoiceGwSecret/callTurnUrl/callTurnUser/hasCallTurnPass/callSfuUrl/e2eeEnabled/mediaDomains` |
+| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?, uploadRelayFallback?}` | `{ok:true, redisNeedsRestart, storageApplied}`；密钥留空=不改；SMTP 热生效，Redis 需重启；`call*` / `e2eeEnabled` / `mediaDomains` 不传保持原值；数值越界 400；写审计 |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`；失败 400 含原始错误；写审计 |
 | GET `/api/admin/invites` | — | `InviteCode[]` |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]` |
@@ -375,7 +384,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | 方法 路径 | 说明 |
 |---|---|
 | GET `/api/health` | `{"status":"ok"}`；探活 |
-| GET `/api/site` | 站点公开配置：`{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`；`call.enabled` 只用于前端判断是否显示通话入口，**不含 TURN 凭据**；维护模式下仍可用 |
+| GET `/api/site` | 站点公开配置：`{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, uploadRelayFallback, call:{enabled,configured}, e2eeEnabled, mediaDomains}`；`call.enabled` 只用于前端判断是否显示通话入口，`call.configured` 表示是否已配置任一通话服务器，**不含 TURN 凭据与 SFU 地址**；`mediaDomains` 为外部媒体域名白名单（空数组=不信任任何外部域名）；维护模式下仍可用 |
 | GET `/api/metrics` | Prometheus 文本格式；`METRICS_TOKEN` 非空时需 Bearer |
 
 ### 10.1 旧站数据迁移（免鉴权，一次性票据）
@@ -402,7 +411,7 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 - **每一帧**路由前统一复核封禁与 tv（不通过回 `error` 帧并断开）
 - 上行帧字节上限 64 KB；tv 变化 / 封禁 / 站长重置密码 → 推 `kicked` 后关闭
 
-### 11.2 上行帧（客户端 → 服务端，18 种；含 7 类通话信令与 3 类 Agent 帧）
+### 11.2 上行帧（客户端 → 服务端，含一对一 / 群聊通话信令与 Agent 帧）
 
 | type | 载荷 | 说明 |
 |---|---|---|
@@ -418,12 +427,23 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | `call.offer` / `call.answer` | `{callId, sdp}` | SDP 交换；**不带 toSid**，服务端按 callId 推导目标设备 |
 | `call.ice` | `{callId, candidate}` | trickle ICE（单 candidate 一帧） |
 | `call.hangup` | `{callId}` | 挂断；双方收 `call.ended` |
+| `call.usage` | `{callId, seconds}` | 通话中每 15s 上报已用秒数；挂断结算时去重（配额另见 `POST /api/call/usage`） |
+| `call.switch` | `{callId, mediaType:"audio"\|"video"}` | 任一方发起语音 ↔ 视频切换；校验双方目标维度额度，按旧媒体类型结算；广播 `call.switched` |
+| `call.video-state` | `{callId, video:boolean}` | 上报本端摄像头 / 屏幕共享状态；对端收 `call.peer-state`（双方关闭超 60s 自动转语音、任一方开启自动转视频） |
+| `call.transport` | `{callId, protocol:"udp"\|"tcp"\|"", port, candidateType, relayKind:"turn"\|"sfu"\|"none"\|""}` | 通话中每 3s 上报媒体传输信息，供后台「通话管理」展示（SFU 按 tcp/443 上报） |
+| `call.diag` | `{callId, phase:"retry"\|"final", attempt, reason, hasRelay?, relayMs?, score?}` | SFU 连接失败重试进度 / 最终诊断（最多重试 10 次），仅转发给对端，不落库 |
+| `call.group.join` | `{callId, convId, mediaType:"audio"}` | 发起或加入群聊语音通话（仅群会话；每会话同时一路、上限 32 人；单人 60s 无人加入自动结束） |
+| `call.group.leave` | `{callId}` | 离开群通话；广播新成员快照并结算时长 |
+| `call.group.offer` / `call.group.answer` | `{callId, toUserId, sdp}` | 群通话成员间定向 SDP 交换 |
+| `call.group.cand` | `{callId, toUserId, candidate}` | 群通话成员间定向 ICE candidate |
+| `call.group.relay` | `{callId}` | 任一成员连接失败时请求全员切中继并重建连接（广播 `call.group.relay`） |
+| `call.group.invite` | `{callId, toUserId}` | 邀请群成员加入当前群通话（被邀请人收 `call.group.invite` 提示） |
 | `agent.invoke` | `{convId, agentId, clientMsgId, content}` | 触发 Agent：content 先按普通 `chat` 规则落库广播，再启动流式 run；同一 `clientMsgId` 幂等回放 |
 | `agent.cancel` | `{convId, runId}` | 取消运行中的 Agent（触发者本人或群主/管理员）；未落库的部分回复丢弃 |
 | `agent.approve` | `{convId, approvalId, decision:"approve"\|"reject"}` | 审批写/外部工具（触发者本人或群主/管理员）；重复点击幂等；2 分钟超时后不执行 |
 | `ping` | — | 心跳 |
 
-### 11.3 下行帧（服务端 → 客户端，29 种；含通话信令与 Agent 帧）
+### 11.3 下行帧（服务端 → 客户端，含一对一 / 群聊通话信令与 Agent 帧）
 
 | type | 载荷 | 时机 |
 |---|---|---|
@@ -451,7 +471,19 @@ curl https://站点/api/conversations -H 'Authorization: Bearer <token>'
 | `call.rejected` / `call.busy` | `{callId}` | 被拒 / 对方忙 |
 | `call.offer` / `call.answer` | `{callId, sdp}` | 对端 SDP |
 | `call.ice` | `{callId, candidate}` | 对端 ICE candidate |
-| `call.ended` | `{callId, reason?}` | 通话结束（`hangup` / `timeout` / `disconnect` / `error`） |
+| `call.sfu` | `{callId, token}` | SFU 短期房间令牌（绑定 `callId` 与用户，HMAC 签发）；视频通话走 SFU 或强制中继回落 SFU 时下发 |
+| `call.switched` | `{callId, mediaType, by}` | 通话已切换媒体类型（`by` 为发起切换的用户 id） |
+| `call.peer-state` | `{callId, video}` | 对端摄像头 / 屏幕共享状态（用于自动切换媒体类型） |
+| `call.diag` | `{callId, fromUserId, phase, attempt, reason, hasRelay?, relayMs?, score?}` | 对端 SFU 连接失败重试 / 最终诊断，双方据此判定责任方 |
+| `call.ended` | `{callId, reason?}` | 通话结束（`hangup` / `timeout` / `disconnect` / `error` / `rejected` / `accepted-elsewhere` / `admin`）；管理员批量断开时另附 `notice` |
+| `call.group.state` | `{callId, convId, mediaType, members:[{userId,nickname,avatar?}]}` | 群通话成员快照（加入 / 离开 / 断线后广播） |
+| `call.group.peer` | `{callId, convId, fromUserId, peerType:"offer"\|"answer"\|"cand", sdp?, candidate?}` | 群通话成员间定向信令 |
+| `call.group.relay` | `{callId}` | 通知全员切换中继并重建连接 |
+| `call.group.ended` | `{callId, reason?}` | 群通话结束（`timeout` / `admin` / `disconnect` 等） |
+| `call.group.invite` | `{callId, convId, convName, inviterId, inviterName, mediaType}` | 群通话邀请提示（被邀请人可加入或忽略） |
+| `notice` | `{level?, message}` | 管理员留言提示（如批量断开连接 / 通话）；`level` 取 `info` / `warning` |
+| `disconnected` | `{message?}` | 管理员断开全部连接；客户端提示后自动重连、不退出登录 |
+| `server_restart` | `{message}` | 服务即将重启，所有在线连接会被断开 |
 | `error` | `{reason, clientMsgId?}` | 业务拒绝（校验失败等；带 clientMsgId 时前端把乐观消息标失败） |
 
 ---
@@ -504,4 +536,6 @@ SearchHit           { messageId, conversationId, convType, convName, senderId, s
 ```
 
 > `Conversation.type`：1=单聊、2=群聊、3=系统公告会话（不入会话列表展示）。
-> `Message.msgType`：内置 `text` / `image` / `audio` / `sticker` / `video` / `chatcard`（合并转发卡片快照），其余为插件自定义类型（≤32 字符，`^[a-z0-9_-]+$`）。
+> `Message.msgType`：内置 `text` / `image` / `audio` / `sticker` / `video` / `chatcard`（合并转发卡片快照）/ `call`（通话记录，`content` 为 `{peerId, mediaType, seconds, callerName}` 快照 JSON），其余为插件自定义类型（≤32 字符，`^[a-z0-9_-]+$`）。
+
+> 语音 / 视频通话部署与端口见 [语音视频通话服务器配置](../ops/语音视频通话服务器配置.md)；信令语义与配额规则见 [后端需求规格 §3.3.1](后端需求规格.md)。

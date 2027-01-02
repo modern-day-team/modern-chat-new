@@ -19,8 +19,9 @@
 | 会话 | 单聊（幂等复用）/ 群聊（建 / 搜 / 加 / 退）、群管理（改群名 / 管理员 / 禁言 / 转让 / 公告 / 群文件 / 邀请链接）、会话列表（最后消息 + 未读） |
 | 消息 | 历史游标分页、发送（WS）、撤回（默认 2 分钟，后台可配 0–60）、5 分钟内编辑（仅文本）、已读回执、"正在输入"、在线状态、消息内容搜索（FULLTEXT ngram）、合并转发卡片、表情回应 |
 | 可靠分发 | `message_outbox` 同事务写入、`SKIP LOCKED` 后台消费、指数退避、租约 2 分钟、死信列表与重放；单实例拓扑见 ADR-0001 |
-| 实时 | WebSocket 管道（心跳、重连容错、outbox fan-out、presence）、一对一 WebRTC 通话信令中继、Agent 流式帧 |
-| 端到端加密 | 会话级 E2EE（`enc1.` 信封）：文字/卡片正文加密，媒体/文件消息（image/audio/sticker/video/file）为明文 URL 直发不参与加密；托管会话密钥、开关（关闭限群主/管理员）与 GC 保护集 |
+| 实时 | WebSocket 管道（心跳、重连容错、outbox fan-out、presence）、Agent 流式帧 |
+| 通话 | 一对一**语音 / 视频通话**与**群聊语音通话**（mesh，每会话一路、上限 32 人）：WS `call.*` 信令中继、STUN / TURN（语音网关签发临时凭据或静态 TURN）与 SFU 房间令牌（`internal/sfutoken`，绑定 `callId` / 用户）、语音 ↔ 视频切换、屏幕共享状态、连接明细上报、通话记录消息（`msgType=call`，可点击再次发起）、语音 / 视频分维度月度时长配额（`call_quota`，管理端可按用户调整）与后台「通话管理」（连接明细、逐条 / 批量断开） |
+| 端到端加密 | 会话级 E2EE（`enc2.` 信封 + 历史密钥版本，兼容 `enc1.`）：文字/卡片正文加密，媒体/文件消息（image/audio/sticker/video/file）为明文 URL 直发不参与加密；托管会话密钥、开关（关闭限群主/管理员）与 GC 保护集 |
 | Agent / AI | Agent 管理与会话绑定、OpenAI 兼容 SSE 流式运行、审计哈希链与校验、工具注册表与审批、WASM 沙箱 `agentd`、MCP 外部工具源、跨会话定时任务、端侧 Agent（E2EE 会话，浏览器执行） |
 | 插件 | 用户插件：上传 / URL 安装（SSRF 防护）、启停 / 卸载、代码下发、全局下架、SDK v5 宿主 API；服务端插件：JSON manifest / WASM，提供页面 / 动态 API / 事件 / 定时任务与宿主能力 |
 | 站长 | 用户分页列表、封禁 / 解封 / 重置密码 / 角色 / 会话，插件上下架，公告 / 审计 / 邀请码 / 系统设置 / 备份 / 对象存储 / 在线更新 / 死信重放 / 站长转让 |
@@ -128,6 +129,9 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/me/sessions` | — | `{sessions: Session[]}`；当前账号的登录会话列表（新→旧），空为 `[]`。`Session = {id, platform, clientType, appVersion, ip, createdAt, lastSeenAt, current}`；`platform` ∈ `web|desktop|mobile|tablet|other`，`current=true` 表示签发本次请求的会话；IP 只展示给本人 |
 | DELETE `/api/me/sessions/:id` | 路径参数 = 会话 ID | `{ok:true}`；撤销该会话：JWT `sid` 加入失效名单（该 token 再请求 REST 返回 401、WS 握手被拒），并踢掉该 `sid` 对应的已建 WS 连接；不能撤销他人会话（404）；撤销当前会话等价于退出当前设备（客户端需自行清 token） |
 | GET `/api/client/version` | `?platform=&clientType=&appVersion=`（均可选，≤32 字符） | `{version, minVersion, upgradeRequired, message?}`；**免鉴权**。各端启动时探测兼容性：`minVersion` 取自 `MIN_CLIENT_VERSION`（空=不限制），`appVersion` 低于它时 `upgradeRequired=true` 并给出中文提示；比较规则为点分数字逐段比较，非数字段按 0。该接口不写库、不限流 |
+| GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}], forceRelay, forceRelayUnavailable, forceRelayReason?, sfuUrl}`；需登录。STUN / TURN（后台配置优先，环境变量 `STUN_SERVER` / `TURN_*` / `VOICE_GW_*` 兜底；语音网关签发临时 TURN 凭据并按用户缓存至到期前 5 分钟，网关不可用时回落静态 TURN）与视频 SFU 地址（后台 `site.callSfuUrl` 优先，`SFU_URL` 兜底；留空表示不接入 SFU）。`site.callEnabled=false` 返回 403。强制中继拿不到 TURN 时 `forceRelay=false`、`forceRelayUnavailable=true` 并给出稳定原因码 `forceRelayReason`（`turn_not_configured` / `voicegw_config_incomplete` / `voicegw_unreachable` / `voicegw_timeout` / `voicegw_rejected` / `voicegw_server_error` / `voicegw_bad_response` / `voicegw_failed` / `turn_config_incomplete`；原始错误只写服务端日志） |
+| GET `/api/call/quota` | — | `{exempt, limitSeconds, usedSeconds, remainingSeconds, unlimited, voice:{limitMinutes,usedSeconds,remainingSeconds,unlimited}, video:{limitMinutes,usedSeconds,remainingSeconds,unlimited}}`；需登录。当前用户本月语音 / 视频时长配额与已用（`call_quota` 按月统计）；管理员 / 站长与 `limit_minutes=-1` 用户豁免；站点配置为 0 表示该维度不限制（`unlimited=true`，`remainingSeconds=0`） |
+| POST `/api/call/usage` | `{seconds>0, mediaType:"audio"\|"video"}` | `{ok:true}`；通话中上报已用秒数（单次上限 120，非法媒体类型按 `audio`），按媒体类型累加当月已用，供断线 / 强退时及时结算；挂断结算扣除已上报部分，避免重复计数 |
 | GET `/api/users/search` | `?kw=`（≤50） | `User摘要[]`（不含 email，≤20 条） |
 | GET `/api/friends` | — | `FriendItem[]`（已通过的好友；同意后双向记录按对方去重，每人一条） |
 | GET `/api/friends/requests` | — | `FriendRequestItem[]`（status=0 且指向我） |
@@ -201,6 +205,13 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | PUT `/api/admin/users/:id/ban` | `{days:0-3650, reason?}`（0=永久） | `{ok:true}`；规范端点；tv+1 并向其全部连接推 `kicked` |
 | DELETE `/api/admin/users/:id/ban` | — | `{ok:true}`；规范端点 |
 | DELETE `/api/admin/users/:id/sessions` | — | `{ok:true, wasOnline}`；规范端点；仅断开连接，不封禁 |
+| GET `/api/admin/users/:id/call-quota` | — | `{quota:{userId, period, siteLimitMinutes, limitMinutes, unlimited, usedSeconds, remainingSeconds, voice:{limitMinutes,unlimited,usedSeconds,remainingSeconds}, video:{limitMinutes,unlimited,usedSeconds,remainingSeconds}, remainingTotalSeconds, totalUnlimited}}`；查看用户本月通话时长与剩余 |
+| PUT `/api/admin/users/:id/call-quota` | `{limitMinutes?: >=-1, reset?:bool}` | `{quota}`；`limitMinutes=0` 沿用站点默认、`-1` 不限、正整数为该用户月度语音分钟上限（仅语音维度）；`reset=true` 清零本月已用并保留上限；写审计 `set_call_quota` |
+| GET `/api/admin/call/stats` | — | `{voice, video}`；当前语音 / 视频通话中人数 |
+| GET `/api/admin/call/connections` | — | `{connections: CallConnectionView[]}`；当前全部通话连接明细（`callId/mediaType/group/convId/userId/userName/peerId/peerName/fromUser*/toUser*/protocol/port/candidateType/relayKind/connectedAt`），空为 `[]` |
+| POST `/api/admin/call/drop` | `{scope:"all"\|"audio"\|"video", message?}` | `{ok:true, voice, video, operator}`；批量断开通话，被断开者收到 `call.ended{reason:"admin"}` 与含管理员留言的 `notice`；写审计 `drop_calls` |
+| POST `/api/admin/call/drop-conn` | `{callId, userId, message?}` | `{ok:true, operator}`；断开单条连接（单聊整路结束、群聊仅移除该成员），不存在返回 404；写审计 `drop_call_conn` |
+| POST `/api/admin/disconnect-all` | `{message?}` | `{ok:true, conns}`；断开全部在线连接（WS + 语音 + 视频），客户端收到 `disconnected` 后提示并自动重连、不退出登录；写审计 `disconnect_all` |
 | POST `/api/admin/users/:id/password-resets` | — | `{newPassword}`（随机 12 位；tv+1 强制下线；规范端点） |
 | POST `/api/admin/users/:id/kick` / `ban` / `unban` / `reset-password` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/plugins` | `?page=&pageSize=` | `{plugins: AdminPluginRow[], total, page, pageSize}`；**按 name 聚合**：`{name, version, installCount, enabledCount, globalDisabled, createdAt}` |
@@ -218,9 +229,9 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/admin/ownership-transfers/staff` | — | `{staff}`；候选管理员（规范端点） |
 | GET `/api/admin/ownership/pending` / POST `transfer` / `respond` / `cancel` / GET `staff` | 同旧契约 | 旧动作端点（deprecated，保留兼容） |
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits: AdminAudit[], total, page, pageSize}`；`AdminAudit = {id, adminId, action, targetType, targetId, targetName, detail, ip, createdAt}`，倒序 |
-| GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}, e2eeEnabled}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开）。只含可公开字段，维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值**。响应带强 `ETag`；请求带匹配的 `If-None-Match` 时返回 `304` 且无响应体（配置未变时前端轮询不再传整份 JSON）；序列化结果做 2 秒上限缓存，且配置版本（`SettingStore.Revision`）变化时**立即失效**；构建失败返回 `500 {"error":"站点配置读取失败"}`，不会把错误体当配置下发 |
-| GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值） |
-| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId` | `{ok:true, redisNeedsRestart, storageApplied}`；**存在性感知**：请求里没出现的分区不写库，旧值保留；`smtp`（邮件通道 / SES）与 `storage`（对象存储 / CDN）两个分区再做字段级判断——分区内没提交的字段同样不写库（如只渲染 SMTP 表单不会清空已配置的 SES 模板 ID 或 `storage.publicBase`）；显式提交空串仍会写入，可用于主动清空非敏感项；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
+| GET `/api/site` | **免登录** | `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, uploadRelayFallback, call:{enabled,configured}, e2eeEnabled, mediaDomains}`；`call.enabled` 由站长后台控制语音/视频通话开关（默认开），`call.configured` 表示是否已配置任一通话服务器（STUN / TURN / 语音网关，前端仅在 `enabled && configured` 时显示通话入口）；`mediaDomains` 为允许解析的外部媒体域名白名单（空数组表示不信任任何外部域名）。只含可公开字段（TURN 凭据、SFU 地址等绝不出现在此接口），维护模式下也保持可用（前端维护页靠它拿文案）。`requireEmail` = 注册是否必填邮箱（开关开启即 true，首账号也是）；`requireEmailVerify` = 是否还需要验证码（开关 && SMTP 可用 && 已有账号，首账号豁免）。两者都是**实际生效值**。响应带强 `ETag`；请求带匹配的 `If-None-Match` 时返回 `304` 且无响应体（配置未变时前端轮询不再传整份 JSON）；序列化结果做 2 秒上限缓存，且配置版本（`SettingStore.Revision`）变化时**立即失效**；构建失败返回 `500 {"error":"站点配置读取失败"}`，不会把错误体当配置下发 |
+| GET `/api/admin/settings` | — | `{smtp:{provider,apiUrl,hasApiKey,sesSecretId,hasSesSecretKey,sesRegion,sesTemplateId,sesResetTemplateId,host,port,user,from,hasPass}, redis, storage, site:{name,allowRegister,maintenanceMode,maintenanceMessage,requireInviteCode,requireEmailVerify,callEnabled,callForceRelay,callStunServers,callQuotaMinutes,callVideoQuotaMinutes,callVoiceGwUrl,hasCallVoiceGwSecret,callTurnUrl,callTurnUser,hasCallTurnPass,callSfuUrl,e2eeEnabled,mediaDomains}, chat:{maxMessageLength,recallMinutes,maxGroupMembers,blockedWords}, upload:{maxImageMB,maxAudioMB,maxFileMB,maxVideoMB,maxStorageMB}, uploadRelayFallback, security:{loginMaxAttempts,loginLockMinutes}, smtpEnabled, redisEnabled, storageApplied, redisNeedsRestart}`；**密钥只给 hasXxx，永不回显**（`sesSecretId` 为公开标识，正常回显）；站点 / 聊天 / 上传 / 安全部分显示的是**当前真实生效值**（含默认值）；`callStunServers` 为逗号分隔字符串、`mediaDomains` 为换行分隔字符串（前端拆分展示） |
+| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?, uploadRelayFallback?}`，其中 `smtp.provider` ∈ `smtp` / `api` / `ses`，ses 额外接受 `sesSecretId,sesSecretKey?,sesRegion,sesTemplateId,sesResetTemplateId`；`site` 的 `call*` / `e2eeEnabled` / `mediaDomains` 不传保持原值（指针字段，兼容旧前端整体 PUT） | `{ok:true, redisNeedsRestart, storageApplied}`；**存在性感知**：请求里没出现的分区不写库，旧值保留；`smtp`（邮件通道 / SES）与 `storage`（对象存储 / CDN）两个分区再做字段级判断——分区内没提交的字段同样不写库（如只渲染 SMTP 表单不会清空已配置的 SES 模板 ID 或 `storage.publicBase`）；显式提交空串仍会写入，可用于主动清空非敏感项；密钥字段留空 = 不修改；邮件通道（SMTP / API / SES）保存后热生效，Redis 需重启；站点 / 聊天 / 上传 / 安全**即时生效**；数值越界返回 400（不静默收敛）；`callSfuUrl` 须为 `ws://` / `wss://` 绝对地址；写审计 `save_settings`。`smtp.from` 为 SES 通道必填项 |
 | GET `/api/admin/invites` | — | `InviteCode[]`（`{id,code,createdBy,creator,maxUses,uses,expiresAt,disabled,createdAt}`，新→旧） |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]`；码为 crypto/rand 12 字节 hex（24 位） |
 | PATCH `/api/admin/invites/:id` | `{disabled}` | `{ok:true}`；规范端点；停用 / 启用，不删除（保留审计线索） |
@@ -252,7 +263,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | GET `/api/metrics` | `METRICS_TOKEN` 非空时需 `Authorization: Bearer`；`GIN_MODE=release` 时 token 留空直接 401 | Prometheus 文本格式 |
 
 #### 3.2.1 端到端加密（E2EE，默认开启 + 服务端托管会话密钥）
-默认所有会话启用 E2EE（迁移 `0047_e2ee_escrow` 回填既有会话，新会话默认 `e2ee_enabled=1`；管理端全局开关 `e2ee.enabled` 默认开，显式设为 `false` 时全部会话按明文收发）。消息密文以 content 前缀 `enc1.` 自描述，**消息字段名零变更**；会话 E2EE 开关变化广播下行帧 `e2ee_state`，已同步金样本与两端副本。
+默认所有会话启用 E2EE（迁移 `0047_e2ee_escrow` 回填既有会话，新会话默认 `e2ee_enabled=1`；管理端全局开关 `e2ee.enabled` 默认开，显式设为 `false` 时全部会话按明文收发）。消息密文以 content 前缀 `enc1.` / `enc2.` 自描述（新消息默认 `enc2.` 携带 keyId，兼容 `enc1.`），**消息字段名零变更**；会话 E2EE 开关变化广播下行帧 `e2ee_state`，已同步金样本与两端副本。
 
 服务端采用**方案 A 托管会话密钥**：已验证的会话成员调用 `GET /api/e2ee/conversations/:id/key` 直接拿回明文会话密钥 `key`（base64url 32B），换设备/重新登录/群成员变更均无需口令身份或成员间逐人封装；代价是服务端（管理员）凭托管密钥具备解密能力。旧的 X25519 身份密钥与逐成员封装接口（`/e2ee/identity*`、`/e2ee/conversations/:id/keys`）已标记废弃，仅保留用于旧数据兼容与历史解密；新客户端只需调用 `GET /api/e2ee/conversations/:id/key` 取托管 CK，确认 desktop/mobile 全部切换后可按版本策略移除。
 
@@ -270,7 +281,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - **密文降级**：`content` 以 `enc1.` 或 `enc2.` 开头时，服务端跳过敏感词、chatcard 深校验、媒体 URL 归属校验；`mentions` 强制清空；长度按密文字节校验（≤48KB，仍受 64KB 帧上限）；会话列表对密文末条返回 `lastMessageType:"encrypted"`、`lastMessagePreview:""`（客户端展示「[加密消息]」）；消息搜索排除 `enc1.%`/`enc2.%`；孤儿 GC 跳过上报的受保护 URL。
 - **密钥体系**：会话密钥 32B。方案 A 托管：`v2:base64url(nonce12 || AES-256-GCM(KEK, ck))` 封存于 `e2ee_conv_secrets`，`KEK = HKDF-SHA256(主密钥, salt=convId 4 字节大端, info="mc-escrow-ck-v2")`，AAD 为 `mc-escrow-ck-v2|<convId>`；无前缀旧封装按 `AES-256-GCM(主密钥, nonce12, aad="mc-escrow-ck|<convId>")` 兼容解封并在读取时惰性重封。主密钥取 `E2EE_MASTER_KEY`（缺省由 `JWT_SECRET` 派生），旧主密钥放 `E2EE_MASTER_KEY_PREVIOUS`（逗号/分号/空白分隔，可多把）；兼容旧路径：X25519 身份密钥（口令 `PBKDF2-SHA256(salt16,310000) → AES-256-GCM` 备份）、`ECDH→HKDF-SHA256(salt=convId,info=mc-e2ee-ck-wrap)→AES-GCM` 逐成员包装。消息加密统一为 `AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit`；信封支持 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`) 与版本化 `enc2.` + base64url(`[ver=2][keyId4][nonce12][ciphertext+tag]`)（keyId 大端 4 字节；AAD 不变）；轮换时旧当前密钥封存 `e2ee_conv_secret_versions` 历史版本（新版本号按当前与历史最大 keyId + 1），`e2ee_conv_secrets.key_id` 记录当前版本。详见设计文档 §13.28。
 - **客户端接入**：会话收发前先确认开关并取 `key`；发送用当前版本 CK 加密后把 `enc2.`（或兼容 `enc1.`）信封放进 `content`（仅文字/chatcard 等文本类；图片/语音/视频/文件消息正文是明文 URL，不加密直发），加密失败不得降级发明文；接收遇 `enc1.`/`enc2.` 按 keyId 选择对应版本密钥解密后再按 `msgType` 渲染，解密失败显示占位；加密内容中引用的 `/uploads/` 地址（如合并转发卡片内媒体）需上报 `protected-urls` 防 GC；`e2ee_state` 帧到达时就地更新开关并清理本地会话密钥缓存。
-- **端侧 Agent（P4）**：E2EE 会话拒绝服务端 Agent；客户端本地解密/生成后，把 `{v:1,kind:"agent",agent,text}` 信封用同一 `enc1.` 格式加密，作为普通 `chat` 消息发送。服务端零明文字节，WS/REST 字段不变；代价是服务端无法审计/审批端侧 Agent，旧客户端会看到 JSON。
+- **端侧 Agent（P4）**：E2EE 会话拒绝服务端 Agent；客户端本地解密/生成后，把 `{v:1,kind:"agent",agent,text}` 信封用同一密文格式（优先 `enc2.`，兼容 `enc1.`）加密，作为普通 `chat` 消息发送。服务端零明文字节，WS/REST 字段不变；代价是服务端无法审计/审批端侧 Agent，旧客户端会看到 JSON。
 - **限制**：无前向保密；托管模式下服务端/管理员具备解密能力（后台审查依赖此能力）；元数据（成员/时间/msgType/密文长度）对服务端可见。
 
 #### 3.2.2 Agent 会话运行时（P0）
@@ -321,18 +332,30 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 - 资料变更：`PATCH /api/me` 修改昵称或头像（可选 `avatarThumb` 64×64 缩略图，≤16KB）后，向好友、同会话成员及本人其他连接推 `{"type":"user_change","userId","nickname","avatar","avatarColor"}`；前端就地更新会话列表、好友/申请列表与群成员头像，无需刷新。换主图而未带缩略图时清空旧缩略图，避免新旧混显
 - E2EE 状态：`PUT /api/e2ee/conversations/:id` 成功后向会话全体成员推 `{"type":"e2ee_state","convId","enabled","byUserId"}`；关闭只允许群主/管理员，其他端据此同步开关，避免继续按旧加密态收发。开关同时写 `admin_audits`（`action=e2ee_toggle`）
 
-#### 3.3.1 一对一通话信令（WebRTC）
-- **后端只做信令中继，不处理媒体流**：音视频由浏览器 `RTCPeerConnection` 端到端传输，服务端不落库、不解码、不记录通话内容；本功能不需要新增数据库表。
-- **站长开关**：`site.callEnabled` 默认开，后台「系统设置 → 站点信息」可关；关闭后前端隐藏入口、`GET /api/call/config` 返回 403、WS `call.*` 信令统一回 `error` 帧拒绝发起（三重生效，不能只靠藏按钮）。
-- 上行帧（均带 `callId` 128 位随机串，服务端去重；SDP/ICE 单帧仍受 64KB 上限）：
+#### 3.3.1 语音 / 视频通话信令（一对一 + 群聊语音）
+
+- **后端只做信令中继、配置下发与时长结算，不处理媒体流**：媒体由浏览器 `RTCPeerConnection` 传输（内网直连 / P2P / TURN 中继 / SFU 转发），服务端不解码、不录制；持久化数据只有月度时长配额 `call_quota`，以及通话结束后写入会话的通话记录消息（`msg_type=call`，`content` 为快照 JSON `{peerId, mediaType:"audio"|"video", seconds, callerName}`，已接听且时长 ≥1 秒才写，发送者取发起方，双方在会话内可见并可点击再次发起；`callerName` 为发起方昵称（缺省用户名））。
+- **站长开关**：`site.callEnabled` 默认开，后台「系统设置 → 站点信息」可关；关闭后前端隐藏入口、`GET /api/call/config` 返回 403、WS `call.*` 信令统一回 `error` 帧拒绝发起（三重生效，不能只靠藏按钮）。`/api/site` 只暴露 `call:{enabled, configured}`，**TURN 凭据与 SFU 地址绝不进入公开接口**。
+- **通话配置**（`GET /api/call/config` 下发）：`iceServers` 按「后台语音网关签发临时 TURN（每用户缓存到到期前 5 分钟）→ 后台静态 TURN → 环境变量 `TURN_*`」优先级组装；STUN 取后台 `callStunServers`（多台）否则 `STUN_SERVER`。`forceRelay` 仅在确实拿到 TURN 时为真；拿不到时返回 `forceRelayUnavailable=true` + `forceRelayReason` 原因码，前端静默重试后仍不可用且配置了 SFU（`sfuUrl`）则改走 SFU 服务器中转，否则按原因提示并结束通话（**不回退直连 / P2P**）。`sfuUrl` 取后台 `site.callSfuUrl`，其次环境变量 `SFU_URL`，均为空时视频通话走 P2P / TURN。
+- **时长配额**：语音默认 300 分钟 / 月，视频默认 60 分钟 / 月（`site.callQuotaMinutes` / `site.callVideoQuotaMinutes`，**0 = 不限制**）；管理端可按用户设置语音上限（`call_quota.limit_minutes`：0 沿用站点默认、-1 不限、正数为分钟数，仅作用于语音维度）；管理员 / 站长豁免。发起、接听、群通话加入、媒体切换都会校验目标媒体维度的剩余额度，用尽时回 `error` 帧「本月通话时长已用尽！」（对方用尽时为「对方本月通话时长已用尽！」）。挂断 / 离开 / 断线时按 `acceptedAt`（或加入时刻）把时长计入当月已用，并扣除通话中通过 `call.usage` 帧与 `POST /api/call/usage` 已上报的秒数，避免重复计数。
+- **一对一上行帧**（均带 `callId` 128 位随机串，服务端去重；SDP / ICE 单帧仍受 64KB 上限）：
   - `{"type":"call.invite","callId","toUserId","mediaType":"audio"|"video","convId?"}` —— 发起前校验目标在线（`Hub.Online`）且双方是好友或同会话成员；向目标**全部在线连接**下发 `call.incoming`；同一时刻每个用户最多一路通话，忙线或 callId 重复回 `{"type":"call.busy","callId"}`
   - `{"type":"call.accept","callId"}` / `{"type":"call.reject","callId"}` —— 被叫应答/拒绝；服务端用连接自身的 `sid` 精确投递到发起端（前端无需知道自己的 sid）；多端重复接听只有第一条生效；超时 60s 未应答自动按拒绝处理；接听后向被叫**其余设备**下发 `call.ended{reason:"accepted-elsewhere"}` 停止响铃
-  - `{"type":"call.offer","callId","sdp"}` / `{"type":"call.answer","callId","sdp"}` —— SDP 交换。**客户端不传 `toSid`**：服务端按 `callId` 与发送方身份推导目标设备（主叫→被叫接听设备，被叫→发起设备），避免被叫不知道主叫 sid 导致 answer 全丢；被叫侧只接受**接听设备**的信号，响铃阶段其它设备伪造的 SDP/ICE 一律丢弃
+  - `{"type":"call.offer","callId","sdp"}` / `{"type":"call.answer","callId","sdp"}` —— SDP 交换。**客户端不传 `toSid`**：服务端按 `callId` 与发送方身份推导目标设备（主叫→被叫接听设备，被叫→发起设备）；被叫侧只接受**接听设备**的信号，响铃阶段其它设备伪造的 SDP / ICE 一律丢弃
   - `{"type":"call.ice","callId","candidate"}` —— trickle ICE，单条 candidate 一帧；目标设备同样由服务端推导；高频但受控制帧令牌桶约束
-  - `{"type":"call.hangup","callId"}` —— 任一方挂断，向双方全部连接下发 `call.ended`，释放通话状态
-- 下行帧：`call.incoming {callId,fromUserId,fromSid,nickname?,avatar?,mediaType}`（`fromSid` 供客户端展示/调试，回信令**不需要**它）、`call.accepted {callId,fromSid}`、`call.rejected {callId}`、`call.busy {callId}`、`call.offer/answer {callId,sdp}`、`call.ice {callId,candidate}`、`call.ended {callId,reason?}`（`reason` 为 `hangup` / `timeout` / `disconnect` / `error` / `accepted-elsewhere`（已在其他设备接听），前端据 i18n 映射中文提示）
-- 通话状态仅在 Hub 内存维护（`callId → {fromUid, fromSid, toUid, toSid, created, timer}`），带 5 分钟 TTL 兜底清理；**一方连接断开（含被踢）立即结束其通话并向对端下发 `call.ended{reason:"disconnect"}`**；**多实例部署下通话状态不跨实例共享**，媒体 P2P 本身不受影响，跨实例忙线判定属二期边界（与 presence 一致）。
-- ICE 配置经 **`GET /api/call/config`（需登录）** 下发 `{enabled, iceServers:[{urls,username?,credential?}]}`，前端登录后取一次并缓存；**TURN 凭据绝不放公开接口**（`/api/site` 只暴露 `call:{enabled:true}` 供前端判断入口是否显示）。默认启用公开 STUN，`TURN_*` 环境变量未配置时无 TURN（对称 NAT 下可能无法直连，需部署方自行配置）。
+  - `{"type":"call.hangup","callId"}` —— 任一方挂断，向双方全部连接下发 `call.ended`
+  - `{"type":"call.usage","callId","seconds"}` —— 通话中每 15s 上报已用秒数，挂断结算时去重
+  - `{"type":"call.switch","callId","mediaType":"audio"|"video"}` —— 任一方发起语音 ↔ 视频切换；校验双方目标维度额度，按旧媒体类型结算已用时长并重置计时起点；视频切换重新签发 SFU 令牌，语音切换重新准备 TURN 凭据
+  - `{"type":"call.video-state","callId","video":boolean}` —— 上报本端摄像头 / 屏幕共享是否开启；对端收 `call.peer-state`（双方关闭超过 60s 自动转语音、任一方开启自动转视频）
+  - `{"type":"call.transport","callId","protocol":"udp"|"tcp"|"","port":number,"candidateType":"host"|"srflx"|"prflx"|"relay"|"","relayKind":"turn"|"sfu"|"none"|""}` —— 通话中每 3s 上报当前媒体连接传输信息，供后台「通话管理」展示（SFU 模式按 `tcp` / 443 上报）
+  - `{"type":"call.diag","callId","phase":"retry"|"final","attempt":number,"reason":string,"hasRelay?":bool,"relayMs?":number,"score?":number}` —— SFU 连接失败重试进度 / 最终诊断（最多重试 10 次、单次 10s 超时），服务端仅转发给通话对端，不落库
+- **一对一 下行帧**：`call.incoming {callId,fromUserId,fromSid,nickname?,avatar?,mediaType}`（`fromSid` 供客户端展示/调试，回信令**不需要**它）、`call.accepted {callId,fromSid}`、`call.rejected {callId}`、`call.busy {callId}`、`call.offer/answer {callId,sdp}`、`call.ice {callId,candidate}`、`call.sfu {callId,token}`（SFU 短期房间令牌，绑定 `callId` 与用户，HMAC 签名，仅中转媒体）、`call.switched {callId,mediaType,by}`、`call.peer-state {callId,video}`、`call.diag {callId,fromUserId,phase,attempt,reason,hasRelay?,relayMs?,score?}`、`call.ended {callId,reason?}`（`reason` 为 `hangup` / `timeout` / `disconnect` / `error` / `rejected` / `accepted-elsewhere` / `admin`，前端据 i18n 映射中文提示；管理员断开时另附 `notice`）。
+- **群聊语音通话（mesh）**：
+  - 上行：`call.group.join {callId,convId,mediaType:"audio"}`（发起或加入，仅群会话；每会话同时只允许一路群通话，成员上限 32；只有 1 人时 60s 无人加入自动结束）、`call.group.leave {callId}`、`call.group.offer/answer {callId,toUserId,sdp}`、`call.group.cand {callId,toUserId,candidate}`、`call.group.relay {callId}`（任一成员连接失败时请求全员切中继并重建连接）、`call.group.invite {callId,toUserId}`（邀请群成员加入当前群通话）
+  - 下行：`call.group.state {callId,convId,mediaType,members:[{userId,nickname,avatar?}]}`（加入 / 离开 / 断线后广播全量成员快照）、`call.group.peer {callId,convId,fromUserId,peerType:"offer"|"answer"|"cand",sdp?,candidate?}`、`call.group.relay {callId}`、`call.group.ended {callId,reason?}`（`timeout` / `admin` / `disconnect` 等）、`call.group.invite {callId,convId,convName,inviterId,inviterName,mediaType}`（被邀请人收到加入提示）
+  - 拓扑：前端 mesh——每个成员两两建立 `RTCPeerConnection`，约定 userId 较小的一方发起 offer；路线优先级为内网直连 → P2P → TURN 中继；配额按每个加入成员的加入时长分别结算（沿用月度上限与 30 / 10 分钟提醒、用尽自动结束的既有逻辑，单人 60s 超时关闭时会广播 `call.group.ended{reason:"timeout"}`）
+- **状态与多实例边界**：一对一与群通话状态仅存 Hub 内存（一对一 5 分钟 TTL 兜底、callId 去重、60s 未接超时）；**一方连接断开（含被踢）立即结束其通话 / 将其移出群通话并向对端下发 `call.ended` / `call.group.ended`**；**多实例部署下通话状态不跨实例共享**（与 presence 同属二期边界），媒体传输本身不受影响。
+- **后台「通话管理」**：`GET /api/admin/call/connections` 列出全部连接明细（含 `protocol/port/candidateType/relayKind`），`POST /api/admin/call/drop-conn` 断开单条（单聊整路结束、群聊移除该成员），`POST /api/admin/call/drop` 按 `scope=all|audio|video` 批量断开，`GET /api/admin/call/stats` 返回当前语音 / 视频通话人数；被断开者收到 `call.ended{reason:"admin"}`（或群通话成员变化）与含管理员留言的 `notice`。配额管理走 `GET/PUT /api/admin/users/:id/call-quota`。详见 [运维手册 §2](../ops/运维手册.md) 与 [语音视频通话服务器配置](../ops/语音视频通话服务器配置.md)。
 
 #### 3.3.2 Agent 流式帧（P0）
 
@@ -360,7 +383,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 
 ## 4. 数据模型与校验规则
 
-全部表（users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes / user_sessions / ownership_transfers / message_outbox / e2ee_identities / e2ee_conv_keys / e2ee_protected_urls / agents / conversation_agents / agent_runs / agent_run_events / agent_audits / agent_audit_heads / agent_approvals / agent_workflows / 服务端插件相关表）结构见设计文档 §5 与 `server/migrations/`，此处只定校验与关键索引。
+全部表（users / conversations / conversation_members / messages / user_conversations / message_deletions / message_favorites / message_reactions / user_blocks / message_reports / friends / plugins / password_resets / admin_audits / system_settings / stickers / conversation_files / conversation_invites / invite_codes / login_attempts / push_subscriptions / email_codes / user_sessions / ownership_transfers / message_outbox / e2ee_identities / e2ee_conv_keys / e2ee_protected_urls / agents / conversation_agents / agent_runs / agent_run_events / agent_audits / agent_audit_heads / agent_approvals / agent_workflows / call_quota / 服务端插件相关表）结构见设计文档 §5 与 `server/migrations/`，此处只定校验与关键索引。
 
 | 字段 | 规则 |
 |---|---|
@@ -371,7 +394,7 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | avatar_color | 服务端从 10 色板按 id 取模生成 |
 | 群名 name | 1–30 |
 | content | `text`：1–`chat.maxMessageLength` 字符（按 rune 计，后台可配 100–5000，默认 1000）；`image`/`audio`/`sticker`/`video`：≤1000 字符的 URL，且必须落在 `Storage.Owns()` 认得的地址下（禁止外链）；`chatcard`：≤12000 字符 / ≤60000 字节的快照 JSON（`{v:1,title,items:[{n,t,m,c}]}`，1–20 条） |
-| msg_type | ≤32，`^[a-z0-9_-]+$`；缺省 `text`；内置 `text`/`image`/`audio`/`sticker`/`video`/`chatcard`，其余为插件自定义类型 |
+| msg_type | ≤32，`^[a-z0-9_-]+$`；缺省 `text`；内置 `text`/`image`/`audio`/`sticker`/`video`/`chatcard`/`call`（通话记录，服务端写入），其余为插件自定义类型 |
 | 上传文件 | 图片 / 语音 / 表情 / 群文件 / 视频体积上限后台可配（默认 8 / 5 / 2 / 20 / **30** MB，视频 1–100）；**真实类型以文件头为准**（image/jpeg,png,webp,gif；audio/webm,ogg,mpeg,mp4,wav；video/mp4,webm,quicktime,x-m4v——mp4/mov 家族靠 `ftyp` brand 兜底识别，纯音频 m4a 会被拒）；文件名 128 位随机 |
 | 撤回 | 仅发送者本人、`chat.recallMinutes` 分钟内（后台可配 0–60，**0 = 关闭撤回**）；落库同时写 `recalled_at`（服务端时间），随 `recall` 帧广播 |
 | 编辑 | 仅发送者本人、消息创建后 **5 分钟内**、且未撤回的 `text` 消息；新正文长度按 `chat.maxMessageLength` 校验并检查敏感词；落库写 `edited_at`，随 `message_update` 帧广播 |
@@ -393,6 +416,8 @@ AdminPluginRow  { name, version, installCount, enabledCount, globalDisabled, cre
 | Web Push | 未配置 VAPID 时 `enabled=false`、所有推送静默跳过；端点 410/404 时删除订阅 |
 | 在线更新 | 仅 `role=admin`；`WEB_UPDATE=false` 整体关闭；统一从 GitHub Release 拉取发行版（稳定版 / 尝鲜版预发行版），命令与 URL 固定，不接受用户输入；每次触发写审计 `web_update`，切换通道写 `web_update_channel` |
 | 自动更新 | `AUTO_UPDATE=true`（**默认关闭** `false`）+ systemd 托管才生效；每 `AUTO_UPDATE_INTERVAL` 分钟（默认 30、下限 5）按当前更新通道查 GitHub Release，发现新版本复用 `Updater.Start()`；启动后等一个间隔才首查，`busy` 时跳过本轮；站长可在后台「在线更新」页签凭当前登录密码启停（规范端点 `PUT /api/admin/update/auto` 需校验密码、`DELETE /api/admin/update/auto` 无需；旧 `POST /api/admin/update/auto/enable`、`/auto/disable` 保留兼容），偏好持久化到 `DATA_DIR/logs/update-auto`，通道偏好持久化到 `DATA_DIR/logs/update-channel`，重启后仍生效；每次触发写审计 `auto_update`（`admin_id=0`，`ip=system`）。状态随 `update/status.auto` 返回：`{enabled,available,channel?,intervalMin,lastCheck?,lastTag?,upToDate,result?,lastError?,nextCheck?,triggeredTag?,skipReason?}` |
+| 通话配额 | `call_quota(user_id, period CHAR(7), used_seconds, video_used_seconds, limit_minutes, updated_at)` 主键 `(user_id, period)`、索引 `period`（迁移 `0050`–`0052`）；语音已用记 `used_seconds`、视频已用记 `video_used_seconds`；`limit_minutes`：0 沿用站点默认、-1 不限、正数为该用户语音月度上限；管理员 / 站长豁免；站点配额 0 表示不限制 |
+| 通话记录 | 服务端在通话结束（已接听且时长 ≥1 秒）时写入 `messages`：`msg_type=call`，`content` 为快照 JSON `{peerId, mediaType, seconds, callerName}`，发送者取发起方；`client_msg_id` 由服务端生成（`call` + 32 位 UUID 去连字符，同时用于去重）；不参与敏感词 / 插件渲染 / 搜索；`callerName` 为发起方显示名称 |
 | client_msg_id | UUID（≤36），索引 `(conversation_id, client_msg_id)` 唯一 |
 | messages 索引 | `conversation_id`（游标分页）、`(conversation_id, client_msg_id)` 唯一、`sender_id`（后台按发送者统计，迁移 `0021`）；`content` 在迁移 `0023` 扩为 `TEXT`，支持后台最高 5000 字符 |
 | Agent name | 1–30 字符，trim 后非空；同一 `owner_id` 下唯一（`uk_agents_owner_name`） |
@@ -538,6 +563,15 @@ MAIL_SES_SECRET_ID= MAIL_SES_SECRET_KEY=   # ses 通道：腾讯云凭证
 MAIL_SES_REGION=ap-hongkong   # ses 地域（香港填 ap-hongkong，国内站 ap-guangzhou）
 MAIL_SES_TEMPLATE_ID=         # 验证码模板 ID（变量 code/minutes/email/username/year）；留空走 Simple
 MAIL_SES_RESET_TEMPLATE_ID=   # 重置密码模板 ID（变量 token/minutes/email/username/year）；留空走 Simple
+# 站点与 E2EE（可选；后台可改的项以数据库为准）
+SITE_URL=                   # 邮件模板 {{siteUrl}} 占位符；未设回退 FRONTEND_URL 第一项
+E2EE_MASTER_KEY=            # 托管会话密钥主密钥（32 字节 base64/hex；未设由 JWT_SECRET 派生）
+E2EE_MASTER_KEY_PREVIOUS=   # 轮换过渡期旧主密钥（逗号/分号/空白分隔）
+# 语音 / 视频通话（后台「语音 / 视频通话配置」优先，环境变量兜底）
+STUN_SERVER=                # 默认公开 STUN；后台可配多台 STUN
+TURN_SERVER= TURN_USER= TURN_PASS=          # 静态 TURN 中继（三项齐全才生效）
+VOICE_GW_URL= VOICE_GW_SECRET=              # 语音凭据网关（签发临时 TURN 凭据，后台可配）
+SFU_URL=                    # 视频 SFU WebSocket 地址（如 wss://video.example.com/websocket；需与 SFU 共用 JWT_SECRET 签名）
 ```
 
 - 启动：读 env（JWT/前端来源校验）→ 连 DB（重试 10 次×2s）→ `MIGRATE=true` 跑迁移否则 AutoMigrate → 起 WS Hub → 监听
@@ -563,14 +597,15 @@ server/
 │   ├── api/<domain>/      # HTTP 传输层：auth/admin/chat/plugin/upload/site/user/migrate
 │   ├── httpx/             # 共享 HTTP 工具（fail/bind/parse/validate/notifier）
 │   ├── middleware/        # logger / jwt / ban / admin / limiter / maintenance / guard / cors
-│   ├── ws/                # hub(64 分片) / serve(握手+读写 pump) / dispatch / presence / outbox / agent / call
+│   ├── ws/                # hub(64 分片) / serve(握手+读写 pump) / dispatch / presence / outbox / agent / call（一对一与群语音、连接明细、通话记录）
+│   ├── sfutoken/ voicegw/ # SFU 短期房间令牌 / 语音凭据网关（TURN 临时凭据）
 │   ├── agentd/ agenttool/ # WASM 沙箱客户端 / Agent 工具注册表
 │   ├── mcp/ cluster/      # MCP Streamable HTTP 客户端 / 跨实例事件总线
 │   ├── plugin/ serverplugin/ # 用户插件 manifest/转译/SSRF + 服务端插件运行时
 │   ├── service/ bounded/  # mailer / storage / push / backup / updater / 有界异步队列
 │   ├── logx/ metrics/     # 日志轮转 / Prometheus
 │   └── router/            # 全部路由与中间件装配
-├── migrations/            # 0001_init … 0049_e2ee_key_versions（up/down SQL，ExpectedVersion=49）
+├── migrations/            # 0001_init … 0052_call_quota_video（up/down SQL，ExpectedVersion=52）
 ├── tests/integration/     # 集成测试（//go:build integration）
 ├── Dockerfile             # 多阶段构建（含 migrations）
 ├── .env.example
@@ -598,7 +633,7 @@ server/
 
 ### 10.4 验收标准（Definition of Done）
 
-1. 前端 `web/src/core/network/endpoints/`（barrel `index.ts`）中**每一个**调用的端点可用，响应形状与本文档 §3 逐项一致（联调清单逐项勾选）
+1. 前端 `web/src/api/`（接口层各域用例，barrel `@/api`）中**每一个**调用的端点可用，响应形状与本文档 §3 逐项一致（联调清单逐项勾选）
 2. WS 帧与 `web/src/types/proto.ts` 字段级一致；心跳 / 重连 / kicked 在真实前端上验证
 3. 首个注册用户 role=admin；封禁后该用户 REST 全部 403、WS 收 kicked
 4. `client_msg_id` 重发不产生重复消息；未读数与已读回执在双端表现一致

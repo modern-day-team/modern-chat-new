@@ -19,6 +19,7 @@
 **内核（不可禁用）**
 - 账号：注册/登录/找回密码、JWT、封禁、token 失效
 - 好友、会话（单聊/群聊）、**文本 / 图片 / 语音 / 视频消息收发**、消息漫游、收藏、WebSocket 管道
+- **实时通话**：一对一语音 / 视频通话与群聊语音通话（WebRTC；TURN / SFU 服务器中转、画质档位、通话记录与时长配额）
 - 文件存储（本地磁盘或 S3 兼容对象存储）
 - 插件运行时：加载器、权限模型、事件总线、描述式 UI 渲染器、沙箱
 - 站长后台、插件上下架
@@ -38,19 +39,21 @@
 - 已读回执、未读数、撤回（时限后台可配，提示 3 分钟后自动移除）、消息编辑（**5 分钟内、仅文本**）、"对方正在输入"、在线/离线、送达 / 已读状态、多端已读同步
 - **图片 / 语音 / 视频消息**（图片发送前压缩，每张图只存一份；视频选本地文件上传，默认 ≤30 MB，原生播放器内联播放）、消息收藏、转发、仅自己删除、清空记录
 - 群管理（改群名 / 群头像 / 踢人 / 转让 / 管理员 / 单人禁言 / 全员禁言 / 群公告 / 群文件）、站长后台（封禁/解封/重置密码/插件全局下架/系统设置/备份/在线更新）
+- **实时通话**：一对一语音 / 视频通话 + 群聊语音通话（mesh）、TURN / SFU 中转、屏幕共享与语音 ↔ 视频切换、视频画质档位与网络自适应、通话记录消息与连接路线、通话窗口、语音 / 视频分维度月度时长配额与后台通话管理（§14.21）
 - 插件沙箱 + 描述式 UI + 权限白名单 + 上传/URL 安装 + 同名升级 + TypeScript 服务端转译
 - 界面：中 / 英文切换、亮 / 暗 / 跟随系统主题、区域可拖拽调宽与抽屉形态、PWA、桌面通知 / Web Push
 - 运维：维护模式、登录失败锁定、注册邀请码、敏感词、Prometheus 指标、数据库备份、孤儿文件清理
-- **端到端加密（E2EE，默认开启）**：每会话 AES-256-GCM 对称密钥（默认启用并由服务端托管，全局开关 `e2ee.enabled` 可关闭），密文以 `enc1.` 信封随消息传输；旧 X25519 身份包装为兼容路径；设计与降级矩阵见 §13.28
+- **端到端加密（E2EE，默认开启）**：每会话 AES-256-GCM 对称密钥（默认启用并由服务端托管，全局开关 `e2ee.enabled` 可关闭），新消息以 `enc2.` 信封（携带 keyId）加密并兼容 `enc1.` 与历史密钥版本；旧 X25519 身份包装为兼容路径；设计与降级矩阵见 §13.28
 - **登录增强**：两步验证 2FA（TOTP / 邮箱码 / 恢复码，全部登录路径统一接入）、扫码登录、登录会话管理、SSO 聚合登录与站长转让
 - **Agent 运行时**：流式会话 Agent、审计哈希链、内置工具与人类审批、WASM 沙箱 `agentd`、MCP 外部工具源、端侧 Agent（E2EE 会话）、Agent 市场深链与跨会话定时任务（§13.31–§13.40）
 - **消息可靠分发**：`message_outbox` 同事务写入 + 后台 worker 至少一次投递、死信查询与重放、有界异步队列；单实例拓扑决策见 ADR-0001
 
 **本期不做（二期）**
-- 图片多选发送（一对一语音/视频通话已实现 WebRTC，见 §7）
-- 视频的进阶能力：拍摄即传、前端转码/压缩、封面帧（poster）、播放进度记忆
+- 图片多选发送
+- 视频的进阶能力：拍摄即传、前端转码/压缩、播放进度记忆（封面帧已由 `videoPoster` 缓存实现）
 - 插件市场的运营体系（安装量 / 评分 / 第三方入驻审核）——官网市场「一键装进应用」深链与 `index.json` 单一真源已实现（2026-11-26，`scripts/sync-plugins.mjs`），剩余为运营层
-- 水平扩展（本期单实例，见 §9）
+- 水平扩展（本期单实例，见 §9）；通话状态与 presence 同理不跨实例共享
+- 通话的录制 / 服务端转码 / 多人群视频通话（群聊目前仅语音 mesh，视频通话为一对一 + SFU）
 
 > 「表情回应默认入口」原列于此（代码保留、`FEATURES.reactions=false` 隐藏），2026-11-26 已启用（`web/src/config/features.ts` 开关切 true，见 §5 message_reactions 与 §7 reaction 帧）。
 
@@ -156,7 +159,7 @@ modernchat-new/
 ├── agentd/                 Rust + Wasmtime 版 Agent 工具沙箱（试点）：与 server/cmd/agentd 同 HTTP 契约
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 版本化 SQL（0001…0049，生产用，ExpectedVersion=49）
+│   ├── migrations/                 版本化 SQL（0001…0052，生产用，ExpectedVersion=52）
 │   ├── tests/integration/          集成测试（//go:build integration）
 │   ├── data/uploads/               上传的图片 / 语音 / 视频（本地存储时；已 gitignore）
 │   ├── cmd/server/main.go          入口
@@ -173,7 +176,8 @@ modernchat-new/
 │       ├── service/                mailer（热更新）/ storage（本地 + S3）/ push / backup / updater
 │       ├── bounded/                有界异步队列（服务端插件事件与定时任务出站）
 │       ├── cluster/                Redis Pub/Sub 跨实例事件总线（踢线 / presence 预留）
-│       ├── ws/                     hub(64 分片)/serve(读写 pump)/dispatch/presence/outbox/agent/call
+│       ├── ws/                     hub(64 分片)/serve(读写 pump)/dispatch/presence/outbox/agent/call（一对一与群语音、通话记录、连接明细）
+│       ├── sfutoken/ voicegw/      SFU 短期房间令牌签发 / 语音凭据网关（TURN 临时凭据）
 │       ├── agentd/ agenttool/      WASM 沙箱客户端 / Agent 工具注册表
 │       ├── mcp/                    MCP Streamable HTTP 外部工具源客户端
 │       ├── plugin/ serverplugin/   用户插件（manifest/esbuild/SSRF）/ 服务端插件运行时
@@ -184,24 +188,25 @@ modernchat-new/
     ├── uno.config.ts               # 原子类配置：颜色/圆角映射到 CSS 变量
     ├── scripts/precompress.mjs     # 构建后生成 .gz / .br
     └── src/
-        ├── core/network/           # REST/WS 传输层与端点用例清单（http.ts / upload/ 六模块 / endpoints/ 按域分文件 / ws.ts）
-        ├── core/codec/             # base64url / UTF-8 / 字节拼接（零依赖工具）
-        ├── core/message/            # 密文前缀判定（envelope）与端侧 Agent 信封 JSON 解析（agentEnvelope）
-        ├── core/storage/           # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
-        ├── optional/e2ee/          # 【可选层·动态 import】E2EE 身份密钥 / 会话密钥包装 / 消息信封
+        ├── core/network/           # REST/WS 传输原语（http.ts / ws.ts / uuid.ts / safeRedirect.ts）
+        ├── core/message/           # 密文前缀判定（envelope）与端侧 Agent 信封 JSON 解析（agentEnvelope）
+        ├── api/                   # 接口层：按域拆分的 REST 用例 + upload/ 上传编排 + types/paths
+        ├── lib/                   # 应用层共享基础设施：clientIdentity / messageRules / notice / storage/（idb / boundedCache）
+        ├── optional/e2ee/          # 【可选层·动态 import】E2EE 身份密钥 / 会话密钥包装 / 消息信封 / 字节工具
         ├── optional/agent/         # 【可选层·动态 import】端侧 Agent 本地模型适配与市场深链解析
         ├── features/               # 业务模块边界（chat / contacts / settings）
-        ├── stores/                 # auth/ws/conversations(+indexing/drafts/members)/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge
-        ├── composables/            # useWebSocket / usePluginHost / plugin / notifications / announcement / localCache / useOverlay / format / clipboard
+        ├── stores/                 # auth/ws/conversations(+indexing/drafts/members)/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge/callLauncher/groupCall/videoAutoLoad 等
+        ├── composables/            # useWebSocket / usePluginHost / plugin / notifications / announcement / localCache / useOverlay / videoPoster / singleVideoPlayback 等
         ├── components/
-        │   ├── ui/                 # 15 个 Ui* 控件 + SettingsRow / SettingsSegmented
+        │   ├── ui/                 # 18 个 Ui* 控件 + SettingsRow / SettingsSegmented
         │   ├── chat/               图标栏/分组栏/会话列表/消息流/输入区/详情面板/插件抽屉/
-        │   │                       收藏抽屉/通知抽屉/公告弹窗/语音气泡/好友搜索弹窗/资料弹窗/E2EE 面板/Agent 管理/审批弹窗
-        │   ├── common/             AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox / TdConfig
-        │   ├── call/               WebRTC 一对一通话浮层
+        │   │                       收藏抽屉/通知抽屉/公告弹窗/语音气泡/视频播放器/好友搜索弹窗/资料弹窗/E2EE 面板/Agent 管理/审批弹窗
+        │   ├── common/             AuthScene / AvatarBadge / QuickPrefs / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox / VideoLightbox
+        │   ├── call/               一对一与群聊通话浮层（CallOverlay / GroupCallOverlay / logic / quality / sfu）
+        │   ├── admin/              OwnerTransferPanel
         │   └── declarative/        白名单渲染器（22 组件，含 markdown）+ 插件面板
         ├── types/proto.ts
-        └── views/                  auth（登录/找回/扫码确认/SSO 回调/维护页）/ settings / chat（含群邀请与插件页面）/ legal / admin
+        └── views/                  auth（登录/注册/找回/扫码确认/SSO 回调/维护页）/ settings / chat（含群邀请与插件页面）/ legal / admin（含通话管理）
 ```
 
 ---
@@ -374,12 +379,12 @@ modernchat-new/
 ### system_settings（运行时配置）
 `key(主键,size:64), value(text), encrypted(bool), updated_by, updated_at`
 > 后台「系统设置」写入的键值配置，**优先级高于环境变量**（启动时用库里的值覆盖 `Mailer` 等）。
-> 仅允许 `store.IsKnownKey` 白名单中的键：`mail.*` / `smtp.*` / `redis.*` / `storage.*` / `site.*` / `chat.*` / `upload.*` / `security.*`。
-> 密钥类字段（`smtp.pass`、`mail.apiKey`、`mail.sesSecretKey`、`redis.pass`、`storage.secretKey`）以 **AES-256-GCM 加密**存储，
+> 仅允许 `store.IsKnownKey` 白名单中的键：`mail.*` / `smtp.*` / `redis.*` / `storage.*` / `site.*`（含 `site.call*` 通话配置、`site.mediaDomains` 媒体域名白名单）/ `chat.*` / `upload.*` / `security.*` / `e2ee.*`。
+> 密钥类字段（`smtp.pass`、`mail.apiKey`、`mail.sesSecretKey`、`redis.pass`、`storage.secretKey`、`site.callVoiceGwSecret`、`site.callTurnPass`）以 **AES-256-GCM 加密**存储，
 > 密钥由 `JWT_SECRET` 派生（`store/secretbox.go`）——**更换 `JWT_SECRET` 会导致这些值无法解密**。
 > 对外接口永不回显密钥明文，只返回 `hasPass` / `hasSecretKey`；提交时空值表示不修改。
 
-### 0033–0048 新增表与字段（按迁移号索引）
+### 0033–0052 新增表与字段（按迁移号索引）
 
 | 迁移 | 表 / 字段 | 用途 |
 |---|---|---|
@@ -397,6 +402,9 @@ modernchat-new/
 | 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` 默认值 | 服务端托管会话密钥（E2EE 默认开启） |
 | 0048 | `users.password_hash` 放宽为 `VARCHAR(255)` | 容纳 Argon2id PHC 字符串（约 97 字符）；列宽 60 会截断成永远验不过的值 |
 | 0049 | `e2ee_conv_secrets.key_id` + `e2ee_conv_secret_versions` | 会话密钥版本化轮换：`enc2.` 信封携带 keyId，旧密钥封存历史版本用于解旧密文 |
+| 0050 | `call_quota` | 语音 / 视频通话月度配额（`(user_id, period)` 主键，记录 `used_seconds`） |
+| 0051 | `call_quota.limit_minutes` | 站长可按用户单独配置月度上限：0 沿用站点默认、-1 不限、正数为分钟数（仅语音维度） |
+| 0052 | `call_quota.video_used_seconds` | 语音 / 视频已用时长拆分统计（语音 `used_seconds`、视频 `video_used_seconds`） |
 
 其余新增结构：`messages` 增 `audit_status`/`audit_*`（内容审核异步回调）、`plugin_data`（用户插件账号级 KV）、`templates`/邮件模板等，完整定义以 `server/migrations/` 与 `server/internal/model/` 为准。
 
@@ -501,7 +509,7 @@ modernchat-new/
 `PATCH /api/me` 换绑邮箱必须核销新邮箱验证码，成功后才落库并置 `email_verified=true`；解绑（空串）不需要验证。
 插件上传 / URL 安装命中"同一用户 + 同名插件"时执行**升级覆盖**（复用记录、保留启停、响应头 `X-Plugin-Updated: true`）；升级后权限 / `allowedHosts` 集合变化时另带 `X-Plugin-Perms-Changed: true`（前端强制重新确认，拒绝即停用），安装与升级均写入审计表（`plugin_install` / `plugin_update`）。
 
-> **新增端点以 [后端需求规格 §3.2](后端需求规格.md) 与 `server/internal/router/router.go` 为准**：上表为早期核心视图，后续已补充 2FA / SSO / 扫码登录 / 登录会话（`/api/auth/*`、`/api/me/2fa/*`、`/api/me/sessions`）、`GET /api/client/version`、`/api/call/config`、E2EE（`/api/e2ee/*` 七个接口）、Agent 管理与会话绑定/运行重放（`/api/agents/*`、`/api/conversations/:id/agents`、`/agent-runs`）、Agent 定时任务（`/api/agent-workflows*`）、站长死信 outbox（`GET /api/admin/outbox/failed`、`POST /api/admin/outbox/:id/replay`）等；RESTful 资源化端点与 deprecated 兼容端点见 [RESTful规范.md](../backend/RESTful规范.md)。
+> **新增端点以 [后端需求规格 §3.2](后端需求规格.md) 与 `server/internal/router/router.go` 为准**：上表为早期核心视图，后续已补充 2FA / SSO / 扫码登录 / 登录会话（`/api/auth/*`、`/api/me/2fa/*`、`/api/me/sessions`）、`GET /api/client/version`、`GET /api/conversations/:id/read-cursors`（离线补齐已读游标）、通话（`/api/call/config`、`/api/call/quota`、`/api/call/usage` 与站长 `/api/admin/call/{stats,connections,drop,drop-conn}`、`/api/admin/users/:id/call-quota`、`/api/admin/disconnect-all`）、E2EE（`/api/e2ee/*` 七个接口）、Agent 管理与会话绑定/运行重放（`/api/agents/*`、`/api/conversations/:id/agents`、`/agent-runs`）、Agent 定时任务（`/api/agent-workflows*`）、站长死信 outbox（`GET /api/admin/outbox/failed`、`POST /api/admin/outbox/:id/replay`）等；RESTful 资源化端点与 deprecated 兼容端点见 [RESTful规范.md](../backend/RESTful规范.md)。
 
 ---
 
@@ -535,6 +543,12 @@ type ClientFrame =
       candidateType:"host"|"srflx"|"prflx"|"relay"|""; relayKind:"turn"|"sfu"|"none"|"" } /* 后台「通话管理」连接明细 */
   | { type:"call.diag"; callId:string; phase:"retry"|"final"; attempt:number; reason:string;
       hasRelay?:boolean; relayMs?:number; score?:number } /* SFU 连接失败重试进度 / 最终诊断（服务端仅转发给通话对端，不落库） */
+  | { type:"call.group.join"; callId:string; convId:number; mediaType:"audio" } /* 发起或加入群聊语音通话（仅群会话，每会话一路，上限 32 人） */
+  | { type:"call.group.leave"; callId:string }
+  | { type:"call.group.offer"|"call.group.answer"; callId:string; toUserId:number; sdp:string }
+  | { type:"call.group.cand"; callId:string; toUserId:number; candidate:string }
+  | { type:"call.group.relay"; callId:string } /* 全员切中继并重建 mesh 连接 */
+  | { type:"call.group.invite"; callId:string; toUserId:number } /* 邀请群成员加入当前群通话 */
   | { type:"ping" };
 ```
 
@@ -543,7 +557,7 @@ type ClientFrame =
 type ServerFrame =
   | { type:"message"; id:number; convId:number;
       from:{id:number;nickname:string}; content:string;
-      msgType:string; /* text | image | audio | sticker | video | chatcard | 插件自定义 */ clientMsgId?:string;
+      msgType:string; /* text | image | audio | sticker | video | chatcard | call | 插件自定义 */ clientMsgId?:string;
       replyToId?:number; replyTo?:ReplyBrief; mentions?:number[]; forwarded?:boolean; createdAt:string }
   | { type:"message_update"; id:number; convId:number; content:string; editedAt:string /* RFC3339，服务端时间 */ }
   | { type:"recall"; messageId:number; convId:number; recalledAt:string /* RFC3339，服务端时间 */ }
@@ -566,12 +580,29 @@ type ServerFrame =
   | { type:"call.rejected"|"call.busy"|"call.ended"; callId:string; reason?:string }
   | { type:"call.offer"|"call.answer"; callId:string; sdp:string }
   | { type:"call.ice"; callId:string; candidate:string }
-  | { type:"pong" } | { type:"error"; reason:string };
+  | { type:"call.group.state"; callId:string; convId:number; mediaType:"audio"|"video";
+      members:Array<{userId:number; nickname:string; avatar?:string}> } /* 群通话全量成员快照 */
+  | { type:"call.group.peer"; callId:string; convId:number; fromUserId:number;
+      peerType:"offer"|"answer"|"cand"; sdp?:string; candidate?:string } /* 群通话成员间定向信令 */
+  | { type:"call.group.relay"; callId:string }
+  | { type:"call.group.ended"; callId:string; reason?:string }
+  | { type:"call.group.invite"; callId:string; convId:number; convName:string;
+      inviterId:number; inviterName:string; mediaType:"audio"|"video" } /* 被邀请加入群通话 */
+  | { type:"notice"; level?:"info"|"warning"; message:string } /* 管理员留言提示 */
+  | { type:"disconnected"; message?:string } /* 管理员断开全部连接，客户端提示后自动重连 */
+  | { type:"server_restart"; message:string } /* 服务即将重启 */
+  | { type:"pong" } | { type:"error"; reason:string; clientMsgId?:string };
 ```
 
 **幂等**：上行 `chat` 带 `clientMsgId`，服务端按唯一索引去重；前端按消息 `id`（回显前按 `clientMsgId`）去重，重连不重复收发。
 
-**一对一通话（WebRTC 信令）**：服务端只中继 `call.*` 帧，媒体走浏览器 `RTCPeerConnection` 端到端，不落库不解码。`call.invite` 向对方全部在线连接响铃；被叫 accept 幂等（多端只有第一台生效），**offer/answer/ICE 的目标设备由服务端按 `callId` 与发送方身份推导，客户端不传 `toSid`**（早期设计要求客户端带 `toSid`，但被叫无从得知主叫 sid，会导致 answer 全部被丢弃，已改为服务端推导）；任一方断线/被踢立即结束通话并向对端下发 `call.ended{reason:"disconnect"}`。通话状态仅存 Hub 内存（带 TTL、callId 去重、60s 未接超时），多实例间不共享忙线状态（与 presence 同属二期边界）；媒体 P2P 与信令在单实例下完整可用，跨实例需把 call 状态纳入 `internal/cluster` 广播（本期未做）。ICE 配置由登录后的 `GET /api/call/config` 下发（默认公开 STUN，TURN 走环境变量；凭据绝不放公开的 `/api/site`，该接口只给 `call.enabled`）。详见后端需求规格 §3.3.1。
+**实时通话（WebRTC 信令）**：服务端只中继 `call.*` / `call.group.*` 帧、下发 ICE / SFU 配置并按规则结算时长配额与写通话记录，不处理媒体流、不解码不落库。`call.invite` 向对方全部在线连接响铃；被叫 accept 幂等（多端只有第一台生效），**offer/answer/ICE 的目标设备由服务端按 `callId` 与发送方身份推导，客户端不传 `toSid`**（早期设计要求客户端带 `toSid`，但被叫无从得知主叫 sid，会导致 answer 全部被丢弃，已改为服务端推导）；任一方断线/被踢立即结束通话并向对端下发 `call.ended{reason:"disconnect"}`。通话状态仅存 Hub 内存（带 5 分钟 TTL 兜底、callId 去重、60s 未接超时），多实例间不共享忙线 / 群通话状态（与 presence 同属二期边界）。
+
+- **媒体路径**：`GET /api/call/config` 下发 STUN / TURN / `sfuUrl` 与 `forceRelay` 状态（后台配置优先，环境变量兜底；TURN 凭据与 SFU 地址绝不放公开的 `/api/site`，该接口只给 `call:{enabled,configured}`）。视频通话配置了 SFU 地址时走 SFU（服务端接听 / 切换时签发绑定 `callId` 与用户的短期房间令牌 `call.sfu`，SFU 与主站共用 `JWT_SECRET` 签名）；语音默认走 P2P / TURN，强制中继拿不到 TURN 且配置了 SFU 时也走 SFU。SFU 连接失败由前端重试最多 10 次并通过 `call.diag` 互换诊断判定责任方。
+- **语音 ↔ 视频切换与画质**：`call.switch` / `call.switched`、`call.video-state` / `call.peer-state` 驱动媒体切换；视频画质三档（360P 默认 / 720P / 1080P 仅管理员，按网络自动升降档，见前端技术方案 §4.1）。
+- **群聊语音通话**：`call.group.join/leave/offer/answer/cand/relay/invite` 与 `call.group.state/peer/relay/ended/invite`；前端 mesh 两两建连，userId 较小方发起 offer；每会话同时一路、上限 32 人，仅 1 人 60 秒无人加入自动结束。
+- **配额与记录**：月度配额存 `call_quota`（语音 `used_seconds`、视频 `video_used_seconds`，可按用户设置语音上限），发起 / 接听 / 加入 / 切换前校验；`call.usage` 每 15s 上报、挂断按已上报秒数去重结算；`POST /api/call/usage` 供断线前及时上报。已接听且时长 ≥1 秒的通话结束写入 `msgType=call` 记录消息（`{peerId, mediaType, seconds, callerName}`）。后台「通话管理」经 `call.transport` 上报的数据展示连接明细并可逐条 / 批量断开（`call.ended{reason:"admin"}` + `notice`）。
+详见后端需求规格 §3.3.1 与 [语音视频通话服务器配置](../ops/语音视频通话服务器配置.md)。
 **上行帧上限**：64 KB（`ws/serve.go` 的 `maxMsgSize`）。必须覆盖 `chat.maxMessageLength` 上限 5000 字符在 UTF-8 下的字节数（约 20 KB）加 JSON 开销；原 4 KB 会让管理员调大长度后的合法长消息被直接断连。
 
 ---
@@ -984,14 +1015,14 @@ cd web && npm install && npm run dev  # :5173，代理 /api 与 /ws 到 :8080
 - **会话密钥 CK（兼容旧路径，已标记废弃）**：每个开启 E2EE 的会话一把 32B 随机 AES-256 密钥；CK 不落盘明文 localStorage，仅在当前页面内存缓存，由服务端托管按需下发。旧 X25519 身份/逐成员包装代码保留用于历史数据解密（前端模块仍按需动态加载，不进入首屏），待 desktop/mobile 确认全部切托管后移除。分发：对每成员取其 `ik_pub`，`ECDH(ik_priv, peer_pub) → HKDF-SHA256(salt=convId, info="mc-e2ee-ck-wrap") → wrapKey → AES-GCM(CK)`，上传 `{convId, toUserId, wrappedCK}`；接收方以 `ECDH(ik_priv, sender_pub)` 派生同一 wrapKey 解出 CK。
 - **消息加密**：`AES-256-GCM(CK, nonce12, aad="mc-e2ee|<convId>|<purpose>")`，purpose=`msg`/`edit` 隔离编辑帧。信封支持 `enc1.` + base64url(`[ver=1][nonce12][ciphertext+tag]`) 与版本化 `enc2.` + base64url(`[ver=2][keyId4][nonce12][ciphertext+tag]`)；`e2ee_conv_secrets.key_id` 记录当前版本，轮换后旧密钥封存 `e2ee_conv_secret_versions`，客户端取钥响应带 `keyId` 与 `keys:[{keyId,key}]` 以便解密历史。**`enc1.` 前缀是协议内自描述标志，消息字段名零变更**；开关状态另增下行帧 `e2ee_state`，已纳入金样本。第三方客户端（desktop/mobile）可直接按托管 `key` 用标准 AES-GCM 实现收发，无需 X25519/PBKDF2。
 
-**服务端降级矩阵**（检测到 `content` 以 `enc1.` 开头）
+**服务端降级矩阵**（检测到 `content` 以 `enc1.` 或 `enc2.` 开头）
 | 能力 | 行为 |
 |---|---|
 | 敏感词 / chatcard 深校验 / 媒体 URL 归属 | 跳过（服务端无法读正文） |
 | 长度 | 按密文长度校验，仍受 64KB 帧上限约束 |
 | @ 提及 | 强制清空 `mentions` |
 | 会话预览 | 固定 `[加密消息]` |
-| 消息搜索 | 排除密文消息（`content NOT LIKE 'enc1.%'`） |
+| 消息搜索 | 排除密文消息（`content NOT LIKE 'enc1.%'` 且非 `enc2.%`） |
 | 孤儿文件 GC | 加密文本/卡片内嵌的媒体 URL 由客户端上报保护集，GC 跳过；媒体消息本体为明文 URL，由服务端正常抽取 |
 
 **客户端接入**：发送在 `conversations.ts` 的 `pushAndSend` / `resend` / `editMessage` 三处加密；接收在 `handleIncomingMessage` / `mergeServerPage` / `message_update` 三处解密；乐观消息保留本地明文，回显时用 `clientMsgId` 命中后写入解密结果。收藏抽屉与搜索结果对密文显示占位。
@@ -1673,3 +1704,23 @@ profile 里 RequestID 也是请求平面的主要开销之一（约 16%），试
 - 新增 Node 脚本扫描 `server/internal/**/*.go`（跳过 `_test.go`，214 个文件），按 `server/internal/README.md` 校验：`api/<domain>` 不得导入其它 api 包；`service` 不得依赖 Gin / api / router / middleware / ws；`store` 不得依赖业务层或 `gin` / `net/http`；`model` 为叶子；`httpx` 不得依赖业务 / 持久化 / 装配层；`ws` / `middleware` 不得依赖 `api` / `router`；平台能力包（cluster / config / logx / metrics / textutil / version / passhash / bounded / avatar）不得依赖业务 / 装配层。`router` 为组合根不设限。
 - 探针验证：`service` 引 Gin、`api/chat` 引 `api/admin`、`store` 引 `net/http` 均被拦截（exit 1）。
 - 接入 CI `repo` job（`check-layers-server` 步骤）与 `scripts/pre-push-check.sh` 常跑组；`server/internal/README.md` 更新 `ws/` 依赖行（补 service / middleware）并登记第 7 条护栏。
+
+### 14.21 实时通话体系：群聊语音、SFU、画质与通话管理（2027-01-01）
+
+**范围**：在原有「一对一 WebRTC 信令中继」之上补齐群聊语音通话、TURN / SFU 服务器中转、媒体切换、画质档位、时长配额、通话记录与后台管理。服务端仍只中继信令与结算时长，不处理媒体流；持久化仅新增 `call_quota`（迁移 `0050`–`0052`）与 `messages.msg_type='call'` 记录消息。
+
+- **群聊语音通话（mesh）**：`call.group.join/leave/offer/answer/cand/relay/invite` 上行与 `call.group.state/peer/relay/ended/invite` 下行；服务端按会话维护一路群通话（成员上限 32，仅 1 人 60s 无人加入自动结束），加入 / 离开 / 断线广播全量成员快照；前端两两建连（userId 较小方发起 offer），内网直连 → P2P → TURN，任一成员失败经 `call.group.relay` 全员切中继；设备断线自动移出并结算时长。
+- **SFU 中转**：新增 `site.callSfuUrl`（`SFU_URL` 兜底）与 `internal/sfutoken`——接听 / 语音转视频 / 强制中继回落时用 `JWT_SECRET` 签发绑定 `callId` 与用户的短期令牌（`call.sfu`），SFU 与主站共用同一密钥校验；视频优先走 SFU，强制中继拿不到 TURN 且配置了 SFU 时语音也走 SFU。SFU 侧调优：去掉周期性强制关键帧（仅新订阅方请求一次 + 转发 PLI/FIR）、摄像头轨 `contentHint='motion'`、360P 码率上限 800 kbps、RTCP 低延迟缓冲；前端失败重试 10 次并通过 `call.diag` 互换诊断判定责任提示。
+- **强制中继**：`GET /api/call/config` 优先用后台语音网关签发临时 TURN 凭据并按用户缓存到到期前 5 分钟（`voicegw` 每次新建短连接、禁用 HTTP/2 避免复用挂起），其次后台静态 TURN、环境变量 TURN；网关不可用时返回稳定原因码（原始错误只进日志，不返回内部地址 / 网关响应），前端静默重试最多 4 次；仍不可用且有 SFU 则走 SFU，否则提示原因并结束（不回退直连 / P2P）。
+- **语音 ↔ 视频与通话窗口**：`call.switch/switched`、`call.video-state/peer-state` 驱动切换（校验目标维度额度、按旧媒体类型结算、视频转语音重新领 TURN、语音转视频重新签发 SFU 令牌）；双方关闭摄像头 / 屏幕共享超 60s 自动转语音，任一方开启自动转视频。视频支持屏幕共享（`getDisplayMedia` + `replaceTrack`）；通话窗口可拖动 / 调大小 / 独立小窗（Document PiP，不支持时回退页面内），位置尺寸持久化。通话中每 3 秒上报 `call.transport`（协议 / 端口 / 候选类型 / 中转类型），供后台「通话管理」展示。
+- **画质档位与自适应**：360P（640×360@24fps, 800 kbps 上限，默认）/ 720P（1280×720@30fps, 1.5 Mbps）/ 1080P（1920×1080@30fps, 3 Mbps，仅管理员 / 站长）；同时作用于采集约束与 `setParameters` 码率上限（受限时优先 `maintain-framerate`），P2P 与 SFU 均生效，切换无需重新协商 SDP；自动模式每 4s 采样可用发送带宽 / RTT / 丢包 / `qualityLimitationReason`，连续 2 次达标升一档，受限即降档并冷却 20s。
+- **时长配额**：`call_quota(user_id, period, used_seconds, video_used_seconds, limit_minutes)`；语音默认 300 分钟 / 月、视频默认 60 分钟 / 月（0 = 不限制），管理员 / 站长豁免，站长可在后端按用户调整语音上限（0 沿用站点、-1 不限）。发起 / 接听 / 加入群通话 / 媒体切换前校验；挂断或离开时按 `acceptedAt` 结算并扣除 `call.usage` / `POST /api/call/usage` 已上报秒数；语音 30 / 10 分钟提醒、视频 30 分钟提示 + 10 分钟起常驻倒计时，用尽自动结束。
+- **通话记录与路线**：结束后写入 `msgType=call` 消息（`{peerId, mediaType, seconds, callerName}`，≥1 秒才写，发送者取发起方，`client_msg_id = 'call' + 32 位 hex`）；前端按 `callerName` / 发送者展示呼出 / 呼入并可点击再次发起；通话中按 `getStats()` 选中候选对显示路线（内网直连 / P2P / 服务器中转）。
+- **后台「通话管理」**：`GET /api/admin/call/connections`（连接明细）、`POST /api/admin/call/drop-conn`（单条断开：单聊整路结束、群聊移除成员）、`POST /api/admin/call/drop`（按 `all/audio/video` 批量断开）、`GET /api/admin/call/stats`（当前人数）、`GET/PUT /api/admin/users/:id/call-quota`（查看 / 调整 / 重置用户时长）；断开时受影响用户收 `call.ended{reason:"admin"}`（`call.group.ended`）与含管理员留言的 `notice`，并写审计；`POST /api/admin/disconnect-all` 断开全部连接（`disconnected` 帧，客户端提示后自动重连）。
+- **其他**：站点设置新增 `site.mediaDomains`（媒体域名白名单，`/api/site` 下发，空数组不信任任何外部域名）；新增 `GET /api/conversations/:id/read-cursors` 供客户端离线补齐已读游标；端侧 Agent 信封兼容 `enc2.`；E2EE 托管密钥升级为按会话 HKDF 的 `v2:` 封装并支持 `E2EE_MASTER_KEY_PREVIOUS` 主密钥环轮换；插件链路资源上限与真实地址清理见 `CHANGELOG.md` 0.19.0。
+
+### 14.22 首屏减重、渲染合帧与镜像发布（2027-01-02）
+
+- **前端首屏**：全局视频预览 `VideoPlayer` 改为按需异步加载，`uploadCache` 写入时动态加载 IndexedDB 模块，两者移出首屏预加载清单；聊天区「正在输入」使用独立 `typingTick`，不再触发整份 `displayItems` 重建与虚拟列表 diff；通话浮窗拖动 / 缩放按 `requestAnimationFrame` 合帧提交并持久化；修复 `VideoPlayer` 自动探测排队取消产生的未捕获 Promise 拒绝；单视频播放互斥排除通话 `<video>`（`data-call-video`），解决手机端对方画面被本地预览暂停的问题。
+- **后端资源边界**：Web Push 多订阅载荷只序列化一次；`PushPreview` 截断不再把整段正文转为 `[]rune`；附件引用收集按消息主键游标每批 500 条分页；`LimiterStore.Stop` 支持回收后台清扫 goroutine。
+- **镜像与展示**：新增 `.github/workflows/docker-publish.yml`（由 `release.yml` / `prerelease.yml` 调用，也支持手动 `workflow_dispatch`）推送双架构（`linux/amd64` + `linux/arm64`，`server/Dockerfile` 使用 `$BUILDPLATFORM` 交叉编译避免 QEMU）后端镜像到 `ghcr.io/modern-day-team/modern-chat-new`；正式版标签 `vX.Y.Z` / `X.Y.Z` / `X.Y` / `latest`，预发行版 `vX.Y.Z-pre.NNN` / `edge`，均附 `sha-<短哈希>`，镜像仅含后端、非 root、监听 8080。官网展示页更新到 v0.19.0 并新增桌面客户端下载页 `/download/`（按系统 / 架构匹配安装包，自动测速直连 GitHub 与加速代理后选最快线路）；nginx 对 `/content/docs/` 与 `/docs` 使用 `^~` 前缀 location，避免文档镜像被敏感文件正则拦截导致 404。

@@ -41,7 +41,7 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 | `JWT_SECRET` | ≥32 bytes; release mode refuses to start without it; **changing it makes secretbox-encrypted SMTP / SES / Redis / object storage credentials undecryptable** |
 | `FRONTEND_URL` | frontend origins, comma-separated; used for the WS Origin whitelist, CORS and recovery links |
 | `MIN_CLIENT_VERSION` | minimum client version (e.g. `0.2.0`); `GET /api/client/version` uses it to prompt upgrades, empty = no limit |
-| `MIGRATE` | `true` = versioned SQL from `migrations/` (prod, `ExpectedVersion=49`); `false` = AutoMigrate (dev) |
+| `MIGRATE` | `true` = versioned SQL from `migrations/` (prod, `ExpectedVersion=52`); `false` = AutoMigrate (dev) |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` / `DB_CONN_MAX_LIFETIME_MINUTES` | DB pool (defaults 200 / 50 / 60min); the sum across instances must stay within MySQL's `max_connections` budget |
 | `PLUGIN_MAX_SIZE` | plugin file cap, default 1MB |
 | `LOG_DIR` | log directory, default `logs` (relative to the working directory); empty = stdout only |
@@ -60,7 +60,9 @@ All environment variables are listed in [`.env.example`](.env.example); the key 
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE` | OpenAI-compatible AI gateway (enabled only when the first three are set), used by `/api/ai/chat` and the Agent runtime |
 | `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | standalone Agent WASM tool sandbox process (`cmd/agentd`); without it `sandbox_echo` is unavailable, built-in tools still work |
 | `MCP_SERVERS` | MCP external tool source JSON (≤64KB, every server needs `allowedHosts`); tools are discovered at startup, restart required after edits |
-| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | TURN relay for one-to-one WebRTC calls (optional); credentials are only delivered via the authenticated `/api/call/config` |
+| `SITE_URL` / `E2EE_MASTER_KEY` / `E2EE_MASTER_KEY_PREVIOUS` | Base URL for `{{siteUrl}}` in mail templates (falls back to first `FRONTEND_URL`); escrowed E2EE key master key (derived from `JWT_SECRET` when unset) and rotation key ring |
+| `STUN_SERVER` / `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | STUN and static TURN relay for voice / video calls (optional; admin settings take precedence); TURN credentials are only delivered via authenticated `/api/call/config` |
+| `VOICE_GW_URL` / `VOICE_GW_SECRET` / `SFU_URL` | Voice credential gateway (short-lived TURN credentials) and video SFU URL (`wss://...`, shares `JWT_SECRET` for room tokens); both can be overridden in admin call settings |
 
 ## Logs
 
@@ -117,7 +119,7 @@ go vet ./... && gofmt -l .             # static checks
 
 Integration coverage: register (first registrant = site admin) → friend apply/accept → direct-chat idempotency → WS send/receive → `clientMsgId` resend idempotency → read receipts → recall → unread → groups/join/members → ban & kick → plugin upload/same-name upgrade/code serving/SSRF refusal/global takedown; plus outbox dead-letter/replay, E2EE zero-plaintext assertion, Agent run/approval/audit chain and other recent flows.
 
-> **Pitfall**: when integration tests can't reach MySQL they `t.Skip`, and `go test` still returns `ok` for skips — looks "passed" while nothing ran (coverage near 0). The script below detects and warns.
+> **Pitfall**: integration tests now **fail by default** when no MySQL is reachable (also fail when `DB_DSN` / `CI` is set but the server is unreachable); only an explicit `MC_ALLOW_DB_SKIP=true` makes them `t.Skip`. Never use it to fake a green run — the script below detects and warns about skips.
 
 ### Coverage (unit + integration merged)
 
@@ -150,7 +152,9 @@ internal/api/<domain>     HTTP transport, split by domain:
                           auth / admin / chat / plugin / upload / site / user / migrate
 internal/httpx            shared HTTP helpers (fail/bind/parse/validate/notifier)
 internal/middleware       logger / jwt / ban / admin / limiter / maintenance / guard / cors
-internal/ws               hub(64 shards) / serve(handshake+read-write pumps, 64KB uplink) / dispatch / presence / outbox / agent / call
+internal/ws               hub(64 shards) / serve(handshake+read-write pumps, 64KB uplink) / dispatch / presence / outbox / agent / call (1:1 + group voice, call records, connection details)
+internal/sfutoken         short-lived SFU room token signing (bound to callId + user, HMAC via JWT_SECRET)
+internal/voicegw          voice credential gateway client (TURN credentials)
 internal/agentd           client for the standalone sandbox process
 internal/agenttool        Agent tool registry and OpenAI tool_calls parser
 internal/mcp              MCP Streamable HTTP client (tools/list / tools/call)
@@ -161,15 +165,15 @@ internal/serverplugin     server plugin runtime (JSON manifest / WASM)
 internal/service          mailer / storage (local + S3) / push / backup / updater
 internal/logx metrics     log rotation / Prometheus metrics
 internal/router           all routes & middleware wiring
-migrations/               versioned SQL (0001_init … 0049_e2ee_key_versions, ExpectedVersion=48)
+migrations/               versioned SQL (0001_init … 0052_call_quota_video, ExpectedVersion=52)
 tests/integration/        integration tests (//go:build integration)
-Dockerfile                multi-stage build (incl. migrations)
+Dockerfile                multi-stage build (incl. migrations; multi-arch cross-compile via BUILDPLATFORM)
 ```
 
 ## Contract with the frontend
 
 - JSON fields always camelCase; times ISO8601 UTC
-- REST request/response shapes: `docs/backend/后端需求规格.md` §3.2 (item-by-item aligned with `web/src/core/network/endpoints.ts`)
+- REST request/response shapes: `docs/backend/后端需求规格.md` §3.2 (item-by-item aligned with the `web/src/api/` interface layer, barrel `@/api`)
 - WS frames: `web/src/types/proto.ts`'s `ClientFrame` / `ServerFrame` (kept in sync with the `contracts/ws-frames.json` gold sample)
 - Errors are always `{"error": "<Chinese message>"}`; 401 makes the frontend jump to login
 - Plugin upload / URL install returns `X-Plugin-Updated: true` on a same-name hit (upgrade overwrite)

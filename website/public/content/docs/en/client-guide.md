@@ -55,6 +55,8 @@ All clients use the same backend: REST prefix `/api`, WebSocket `/ws`, uploads `
 - Send `{"type":"ping"}` every 25s; server replies `pong` (read timeout 60s).
 - Frame shapes are defined by `ClientFrame` / `ServerFrame` in `web/src/types/proto.ts` — **the single source of truth**; align your types field by field, don't guess.
 - Idempotency: always include `clientMsgId` (UUID) with text messages; after reconnect use `/api/conversations/:id/messages?afterId=` for incremental catch-up.
+- Read-cursor backfill: live `read` frames are only broadcast when `MarkRead` takes effect, so frames missed while offline cannot be replayed. After entering a conversation or reconnecting, call `GET /api/conversations/:id/read-cursors` (returns `{cursors:{"<userId>": lastReadMessageId}}`) and merge the historical cursors; live state still comes from `read` frames.
+- Calls: one-to-one and group-call signaling frames (`call.*` / `call.group.*`), config and quota endpoints (`GET /api/call/config`, `GET /api/call/quota`, `POST /api/call/usage`), and call record messages (`msgType=call`, `content` snapshot `{peerId, mediaType, seconds, callerName}`) follow `proto.ts` and backend spec §3.3.1. TURN credentials and SFU tokens are only delivered by authenticated responses.
 - A `kicked` frame means forced sign-out (ban / password reset / session revoked): clear the token and return to login.
 - Keep stale data during background refresh; apply WS events locally first, prefer targeted updates over full refetches.
 
@@ -71,7 +73,7 @@ All clients use the same backend: REST prefix `/api`, WebSocket `/ws`, uploads `
 ## 7. Multi-client consistency checklist
 
 1. REST shapes match `docs/api-spec.md` §3.2; errors are always `{"error":"Chinese message"}`; 401 always clears the token.
-2. WS frames match `proto.ts` field by field; `clientMsgId` is idempotent; reconnect uses incremental catch-up.
+2. WS frames match `proto.ts` field by field; `clientMsgId` is idempotent; reconnect uses incremental catch-up; read state is backfilled via `read-cursors`.
 3. i18n keys are added to both Chinese and English; server Chinese errors are mapped via `errors.ts`.
 4. UI entry points follow the three-layer information architecture (L1 main / L2 detail panel / L3 settings); classify before adding a new entry.
-5. After a release, smoke-test: login → conversation list → send message → refresh → reconnect → attachment load.
+5. After a release, smoke-test: login → conversation list → send message → refresh → reconnect → attachment load; clients with calls also verify start / answer / hang-up and quota prompts.

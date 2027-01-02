@@ -35,7 +35,7 @@ web/src/
 ├── App.vue                 # 根组件：RouterView + 全局样式
 ├── core/                   # 【内核】传输原语；同步可用、不含业务与密码学库/浏览器 AI
 │   ├── network/            # 网络层（统一出口，业务只经此对接后端）
-│   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token；透传调用方 AbortSignal
+│   │   ├── http.ts         # fetch 封装：Bearer 注入、错误归一化、401 清 token；透传调用方 AbortSignal；客户端标识经依赖注入
 │   │   ├── ws.ts           # WebSocket 传输内核：连接/心跳/退避重连（full jitter）/握手超时/online 快速恢复/握手统计
 │   │   ├── uuid.ts         # UUID v4（非安全上下文回退 getRandomValues / Math.random）
 │   │   └── safeRedirect.ts # 站内跳转白名单
@@ -53,7 +53,7 @@ web/src/
 ├── lib/                    # 【客户端基础设施】共享原语与依赖倒置接口（core/ 与 api/ 不得引用）
 │   ├── clientIdentity.ts   # 客户端标识：UA 解析 / 设备 ID / 版本号（main.ts 注入 http 请求头；WS 握手共用）
 │   ├── notice.ts           # 轻提示窄接口（stores / composables 用它，main.ts 注册 MessagePlugin 实现）
-│   ├── messageRules.ts     # 消息规则纯函数（撤回时限 / @ 成员识别 / 媒体类型判定）
+│   ├── messageRules.ts     # 消息规则纯函数（撤回时限 / @ 成员识别 / 媒体类型判定 / 通话记录对方 id）
 │   └── storage/            # 本地缓存原语（原 core/storage）
 │       ├── idb.ts          # IndexedDB 打开器（消息/上传/首帧缓存共用；密钥库独立）
 │       └── boundedCache.ts # 带上限 localStorage JSON 缓存（语音时长/波形共用；解析镜像）
@@ -78,7 +78,9 @@ web/src/
 │   ├── plugins.ts          # 插件清单
 │   ├── layout.ts           # 三块区域的宽度 / 常驻 / 抽屉形态（localStorage）
 │   ├── site.ts             # 站点公开配置（30s 轮询、可见性暂停）
-│   └── prefs.ts            # 语言 / 主题 / 认证页背景 / 全站页面背景偏好（持久化）
+│   ├── messageCache.ts     # 消息本地缓存（IndexedDB，按会话增量持久化）
+│   ├── callLauncher.ts / groupCall.ts / videoAutoLoad.ts # 通话发起编排 / 群语音通话状态 / 视频自动加载策略
+│   └── prefs.ts            # 语言 / 主题 / 认证页背景 / 全站页面背景 / 通话窗口偏好（持久化）
 ├── composables/
 │   ├── useWebSocket.ts     # 连接生命周期：挂载连接、卸载断开、绑定上行出口
 │   ├── plugin/             # 插件宿主子模块：uiDesc（描述校验）/ permissions（权限表）
@@ -91,18 +93,23 @@ web/src/
 │   ├── format.ts           # 时间/时长格式化唯一出口（formatHm / formatDateLabel / formatDuration…）
 │   ├── clipboard.ts        # 剪贴板写入 + execCommand 回退（http 内网可用）
 │   ├── download.ts         # 附件/图片下载辅助
-│   ├── useOverlay.ts       # 浮层焦点圈定 / body 滚动锁
+│   ├── uploadCache.ts / useUploadCacheUrl.ts # 上传后本地 IndexedDB 数据 URL 缓存与读取
+│   ├── videoPoster.ts / videoPosterCache.ts / videoPreview.ts / videoMetaQueue.ts # 视频首帧封面、探测与元数据并发队列
+│   ├── videoMemoryGuard.ts / singleVideoPlayback.ts / useCallWindowTarget.ts / useFloatingWindow.ts
+│   │                       # 视频内存保护 / 全局单视频播放互斥（通话视频豁免）/ 通话独立窗口 / 浮窗拖动调大小
+│   ├── useMediaQuery.ts    # 与 assets/grid.css 同一套断点的 JS 侧
+│   ├── useOverlay.ts       # 浮层焦点圈定 / body 滚动锁 / 层级栈
 │   └── useAppI18n.ts       # t / te（错误消息映射）
 ├── components/
 │   ├── chat/               # AppRail / GroupPane / ConvSidebar / ConversationRow / MessagePane /
 │   │                       # MessageComposer / MessageRow / DetailPanel / PluginDrawer (+ pluginDeps / pluginSettings 纯逻辑) / FavoriteDrawer /
-│   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage / VideoPlayer /
-│   │                       # MergeForwardCard / ProfileCard / AddFriendDialog / E2EEPanel /
+│   │                       # NotificationDrawer / AnnouncementDialog / VoiceMessage / VoiceWaveform /
+│   │                       # VideoPlayer (+ VideoThumb) / MergeForwardCard / ProfileCard / AddFriendDialog / E2EEPanel /
 │   │                       # AgentManagerDialog / AgentApprovalDialog / UploadProgressStack
 │   ├── common/             # AuthScene（认证页背景场景）/ AvatarBadge（头像统一入口）/ QuickPrefs /
 │   │                       # AppBackgroundPicker（全站页面背景）/ PaneResizer / ContextMenu /
-│   │                       # ImageLightbox
-│   ├── call/               # CallOverlay（WebRTC 通话浮层）+ logic.ts
+│   │                       # ImageLightbox / VideoLightbox
+│   ├── call/               # CallOverlay / GroupCallOverlay（一对一与群聊通话浮层）/ logic.ts / quality.ts（画质档位与自适应）/ sfu.ts（SFU 连接）
 │   ├── admin/              # OwnerTransferPanel
 │   ├── ui/                 # 自研控件层（见 §8.1）：UiButton / UiInput / UiTag / UiBadge /
 │   │                       # UiSelect / UiSlider / UiSwitch / UiCheckbox / UiInputNumber /
@@ -111,7 +118,7 @@ web/src/
 │   │                       # + icons（本地图标集）
 │   └── declarative/        # 插件声明式 UI 渲染器（22 个白名单组件，含 markdown 解析器）
 ├── views/                  # auth（Auth/Forgot/QrConfirm/SsoCallback/Maintenance）/ chat（ChatLayout/Join/
-│                           # PluginPage/ServerPluginPage）/ settings / legal / admin
+│                           # PluginPage/ServerPluginPage）/ settings / legal / admin（含 AdminCallPanel 通话管理、设置各分组）
 ├── router/index.ts         # 路由 + 登录态与站长守卫
 ├── i18n/                   # zh-CN.ts / en-US.ts / errors.ts（服务端中文错误 → 英文）
 ├── content/legal.ts        # 用户协议 / 隐私协议正文
@@ -214,7 +221,9 @@ components/declarative    插件声明式 UI 渲染器（内核）
 | `plugins` | 插件清单（启用 / 停用 / 全局下架） | 与插件宿主 `usePluginHost` 配合 |
 | `layout` | 分组栏 / 会话列表 / 详情面板的宽度、常驻 / 抽屉、展开态 | `localStorage.mc_layout`，跨刷新保持 |
 | `site` | `GET /api/site` 公开配置 | 30s 轮询、页面不可见时暂停、浅比较避免整屏重渲 |
-| `prefs` | 语言、主题、认证页背景色与特效、全站页面背景色与纹理 | 只写 `localStorage`，不影响他人 |
+| `prefs` | 语言、主题、认证页背景色与特效、全站页面背景色与纹理、通话窗口偏好（页面内 / 独立窗口） | 只写 `localStorage`，不影响他人 |
+| `callLauncher` / `groupCall` | 通话发起入口（单聊 / 群聊）、群语音通话状态（成员快照、加入 / 离开 / 切中继） | 通过 `stores/ws` 发送 `call.*` 帧；通话状态以服务端广播为准 |
+| `videoAutoLoad` | 视频自动加载策略（视口与可见性判断、省流开关） | 与 `videoMemoryGuard` 配合释放非可见视频 |
 
 **数据流**
 
@@ -225,7 +234,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 ```
 
 - 只读数据走 REST，写入走 store 动作；视图不直接 `fetch`
-- WS 下行帧统一在 `ws.ts` 分发：`message` / `message_update` / `recall` / `reaction` / `message_delivered` / `message_admin_deleted` / `read` / `typing` / `presence` / `user_change` / `conv_change` / `e2ee_state` / `agent_start` / `agent_delta` / `agent_end` / `agent_tool_call` / `agent_approval` / `agent_error` / `kicked` / `error`；`call.*` 通话信令在 `onFrame()` 旁路分发
+- WS 下行帧统一在 `ws.ts` 分发：`message` / `message_update` / `recall` / `reaction` / `message_delivered` / `message_admin_deleted` / `read` / `typing` / `presence` / `user_change` / `conv_change` / `e2ee_state` / `agent_start` / `agent_delta` / `agent_end` / `agent_tool_call` / `agent_approval` / `agent_error` / `kicked` / `notice` / `disconnected` / `server_restart` / `error`；`call.*` 与 `call.group.*` 通话信令在 `onFrame()` 旁路分发
 - **`user_change` 由 `ws.ts` 直接消费**：同时更新 `conversations`（单聊 peer + 群成员缓存）与 `friends`（好友 / 申请），本人多端也会更新 `auth.user`；否则昵称/头像要刷新页面才同步（该帧一直由服务端广播）
 - **`conv_change` 只做增量**：普通帧（只是来了新消息）不再重拉 `/api/conversations`——`message` 帧已经把最后一条/未读更新到本地；只有 `meta` 帧（成员/群名/公告变化）或**本地还没有该会话**时才 refetch。旧行为是每条别人的消息触发一次全量列表请求 + 整份数组换引用（列表、分组栏、聊天页全部重渲）
 
@@ -246,23 +255,31 @@ components/declarative    插件声明式 UI 渲染器（内核）
 - **快速恢复**：`online` 事件与回到前台时，连接已断开就**立即重连**（跳过退避计时器剩余等待），
   连接还在就补一帧 ping 探活。`visibilitychange` / `online` 监听在 `connect()` 挂载、主动
   `disconnect()` 摘除——自动重连周期内保持挂载，否则网络恢复事件收不到
-- **重连后必须补数据**：断线期间服务端不会补发帧，因此 `onopen` 时若非首次连接会调用 `conversations.resync()` → 重拉会话列表 + 当前会话最新消息（按 `clientMsgId` 与本地合并去重）
+- **重连后必须补数据**：断线期间服务端不会补发帧，因此 `onopen` 时若非首次连接会调用 `conversations.resync()` → 重拉会话列表 + 当前会话最新消息（按 `clientMsgId` 与本地合并去重）；进入会话或重连后调用 `GET /api/conversations/:id/read-cursors` 合并各成员已读游标补齐「已读 / 已发送」，实时状态仍以 `read` 帧为准
 - **断开即清空在线集合**：否则会一直显示过期的"在线"绿点
 - **发送失败可见**：`ws.send()` 在连接未就绪时返回 `false`，`conversations.sendText()` 立刻把乐观消息标记为 `failed`，用户可点重发（而不是永远停在"发送中"）
 - **服务端全帧复核**：封禁 / `token_version` 失效会让任意上行帧（连 `ping` 也算）返回 `error` 并断开；客户端必须把 `kicked` 帧与“鉴权类断开”当作**需要重新登录**，不能只按普通断线指数退避重连，否则会陷入“重连成功→立刻被踢”的循环
 - **握手鉴权**：不再把 JWT 放进查询串（token 会留在代理 / 访问日志与浏览器历史里）。WS 握手依赖登录接口与带 Authorization 的请求补发的 HttpOnly `mc_auth` cookie，同源握手自动携带；服务端仍兼容 `?token=` 供外部客户端使用
 
-上行帧：`chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing` / `ping`，以及 `call.*`（通话信令）、`agent.invoke` / `agent.cancel` / `agent.approve`（详见后端规格 §3.3）。
+上行帧：`chat` / `read` / `delivered` / `recall` / `edit` / `reaction` / `typing` / `ping`，以及 `call.*` / `call.group.*`（一对一与群聊通话信令、媒体切换、连接明细上报）、`agent.invoke` / `agent.cancel` / `agent.approve`（详见后端规格 §3.3）。
 - **单聊送达**：收到单聊消息后自动上行 `delivered`，发送方据此展示「已送达」
 - **表情回应**：`toggleReaction()` 上行 `reaction`，本地按广播增量维护 `{emoji,count,mine}`
 - 上行单帧上限 64 KB（服务端 `maxMsgSize`），前端不需要额外截断，但输入区仍按 `site.maxMessageLength` 提前拦
 
-### 4.1 一对一视频通话（WebRTC）
-- **信令走 WS、媒体走 P2P**：`call.*` 帧由 `stores/ws.ts` 的 `onFrame()` 旁路分发（与公告/通知一致），不进 `conversations` 消息状态机；上行直接 `useWsStore.send()`。通话组件 `components/call/CallOverlay.vue` 自包含 `Teleport to="body"`，在 `ChatLayout.vue` 挂载/解绑监听。
-- **状态机**：`idle → incoming（响铃 60s）→ connecting（30s 兜底超时）→ active → ended`。`callId` 由发起端 `crypto.randomUUID()` 生成，服务端去重；**客户端不传 `toSid`**，offer/answer/ICE 的目标设备由服务端按 `callId` 与发送方身份推导（被叫无需知道主叫 sid）；关键帧发送失败（WS 断）立即回滚状态，一方断线后端下发 `call.ended{reason:"disconnect"}`。
-- **端到端媒体**：`RTCPeerConnection` + `getUserMedia({audio:true, video: mediaType==='video'})`；主叫 createOffer → `call.offer`，被叫 setRemoteDescription → createAnswer → `call.answer`；双方 `onicecandidate` 逐条发 `call.ice`，`addIceCandidate` 入队。ICE 配置取登录后的 `GET /api/call/config`（返回 `iceServers`，默认公开 STUN，TURN 可选且凭据只经此接口下发）；`/api/site` 的 `call.enabled` 仅用于判断是否显示通话入口。
-- **生命周期**：任一方 `call.hangup` → 双方 `call.ended`；`pc.ontrack` 绑定远端 `<video>`；挂断/拒接/超时/错误都调用同一 `cleanup()` 关闭 `MediaStream` 轨道与 `pc`，避免摄像头指示灯常亮；组件卸载与 WS 断开同样触发 cleanup。
-- **视觉与可访问性**：来电弹窗与通话悬浮窗全部用 `--mc-*` / `--td-*` 令牌与自研 `Ui*` 控件，动效只走 `--mc-dur-*` / `--mc-ease-*`；`prefers-reduced-motion` 下自动降级；来电弹窗带明确「接听/拒绝」按钮与状态文案（`i18n` 新增 `call` 分组，中英同步）。
+### 4.1 实时通话（WebRTC + TURN / SFU）
+
+- **信令走 WS、媒体不经主站**：`call.*` 与 `call.group.*` 帧由 `stores/ws.ts` 的 `onFrame()` 旁路分发（不进 `conversations` 消息状态机），上行直接 `useWsStore.send()`。组件在 `components/call/`：`CallOverlay.vue`（一对一）、`GroupCallOverlay.vue`（群聊语音）、`logic.ts`（状态机与路线推导）、`quality.ts`（画质档位与自适应）、`sfu.ts`（SFU WebSocket 连接：接收 SFU 下发的 offer 回 answer、双向转发 ICE candidate）；发起编排与群通话状态在 `stores/callLauncher.ts` / `stores/groupCall.ts`，通话记录渲染与 `callRecordCounterpartId()` 在 `MessageRow.vue` / `lib/messageRules.ts`。
+- **一对一状态机**：`idle → incoming（响铃 60s）→ connecting（30s 兜底超时）→ active → ended`。`callId` 由发起端 `crypto.randomUUID()` 生成，服务端去重；**客户端不传 `toSid`**，offer/answer/ICE 的目标设备由服务端按 `callId` 与发送方身份推导；关键帧发送失败（WS 断）立即回滚状态，一方断线后端下发 `call.ended{reason:"disconnect"}`。
+- **媒体与配置**：`RTCPeerConnection` + `getUserMedia`；主叫 createOffer → `call.offer`，被叫 setRemoteDescription → createAnswer → `call.answer`；双方 `onicecandidate` 逐条发 `call.ice`。ICE / SFU 配置取登录后的 `GET /api/call/config`（`iceServers`、`forceRelay`、`forceRelayUnavailable`、`forceRelayReason`、`sfuUrl`）；`/api/site` 的 `call:{enabled,configured}` 仅用于判断是否显示通话入口，`mediaDomains` 用于放行外部媒体域名。开启强制中继但拿不到 TURN 时先静默重试（最多 4 次、总预算 5s），仍有 `sfuUrl` 则改走 SFU 服务器中转，否则按原因码提示并结束（不回退直连 / P2P）。
+- **SFU 与失败诊断**：视频通话且 `sfuUrl` 非空时走 `sfu.ts`（语音在强制中继回落时也可走 SFU）。服务端在接听 / 切换时下发 `call.sfu{callId, token}`，前端拼到 `sfuUrl?token=`；SFU 连接失败自动重试最多 10 次（单次 10s 超时），进度在浮窗状态栏显示，最终经 `call.diag` 与对端互换诊断并弹出责任提示卡片，仅 10 次全失败才弹最终提示。
+- **群聊语音通话**：`GroupCallOverlay` + `stores/groupCall.ts`；进入群会话可由群成员发起 / 加入（`call.group.join`），服务端广播 `call.group.state` 成员快照；成员两两建立 `RTCPeerConnection`（userId 较小方发起 offer），任一成员连接失败即发 `call.group.relay` 全员切中继重建；支持 `call.group.invite` 邀请成员、仅 1 人 60s 无人加入自动关闭；断线自动移出并结算时长。
+- **媒体切换与屏幕共享**：`call.switch` 切换语音 ↔ 视频（校验双方目标维度额度，视频切换下发新 SFU 令牌，语音切换重新领 TURN 凭据）；`call.video-state` / `call.peer-state` 同步摄像头 / 屏幕共享状态——双方关闭超过 60s 自动转语音并提示，任一方开启自动转视频并提示。屏幕共享用 `getDisplayMedia` + `replaceTrack` 替换视频轨（本地预览不被覆盖，停止后切回摄像头）。
+- **画质档位与自适应（`quality.ts`）**：360P（640×360@24fps，默认，码率上限 800 kbps）/ 720P（1280×720@30fps，1.5 Mbps）/ 1080P（1920×1080@30fps，3 Mbps，仅管理员 / 站长，非管理员本地存了 1080P 也回落 720P）。档位同时作用于采集约束与发送码率上限（受限时 `maintain-framerate` 优先），P2P 与 SFU 均生效，切换无需重新协商 SDP；自动模式每 4s 采样 `getStats()`（可用发送带宽 / RTT / 丢包 / `qualityLimitationReason`），连续 2 次达标升一档，带宽受限 / 丢包 ≥10% / RTT 过高立即降一档并冷却 20s；摄像头轨 `contentHint='motion'`（屏幕共享不标记）。选择持久化到本地；语音通话不显示画质入口。
+- **通话窗口与生命周期**：设置页「通话窗口」偏好（页面内 / 独立窗口，独立窗口用 Document Picture-in-Picture，不支持回退）；浮窗可拖动、四角调大小（最小 340×150 语音 / 350×280 视频），位置尺寸持久化并在视口内夹取，拖动 / 缩放按 `requestAnimationFrame` 合帧提交。挂断 / 拒接 / 超时 / 错误统一 `cleanup()` 关闭 `MediaStream` 与 `pc`，组件卸载与 WS 断开同样触发；本地预览播放自愈 `ensureLocalPreviewPlaying()`（挂载、接通、每秒心跳、`visibilitychange`、切档、屏幕共享结束时都补播，点击本地小窗兜底用户手势），通话每秒心跳同时检查远端画面被浏览器暂停时重新 `play()`；全局单视频播放互斥跳过带 `data-call-video` 的通话视频。
+- **配额与上报**：进入设置页 / 通话前读取 `GET /api/call/quota`（`voice` / `video` 已用、剩余、是否不限）；语音 30 / 10 分钟提醒，视频 30 分钟提示、剩余 10 分钟起常驻倒计时并每 15s 提示实时剩余，用尽自动结束；通话中每 15s 送 `call.usage` 帧并按需 `POST /api/call/usage`，挂断 / 离开时服务端按已上报秒数去重结算。
+- **连接明细**：通话中每 3s 读 `getStats()` 选中候选对，经 `call.transport` 上报协议（udp/tcp）、端口、候选类型与中转类型（turn/sfu/none）；浮窗状态栏按两端候选显示路线（内网直连 / P2P / 服务器中转），群聊取最差的一条汇总。
+- **通话记录**：结束后会话内出现 `msgType=call` 消息（`content` 快照 `{peerId, mediaType, seconds, callerName}`）；卡片显示呼出 / 呼入 + 对方名称 + 时长，只有发起方一侧可点击按原媒体类型再次发起；`callerName` 缺失时按消息 `senderId` 反查成员名，不回落 `peerId`（避免呼入记录显示自己）。
+- **视觉与可访问性**：来电弹窗与通话浮窗全部用 `--mc-*` / `--td-*` 令牌与自研 `Ui*` 控件，动效只走 `--mc-dur-*` / `--mc-ease-*`；`prefers-reduced-motion` 下自动降级；来电弹窗带明确「接听/拒绝」按钮与状态文案（`i18n` 含 `call` 分组，中英同步）。
 
 ---
 
@@ -298,7 +315,7 @@ components/declarative    插件声明式 UI 渲染器（内核）
 
 | 主题 | 做法 | 现状 |
 |---|---|---|
-| 组件体积 | 全部控件为自研 `Ui*`，**无组件库运行时**，在 SFC 内按需具名 import；`VideoPlayer`（视频消息）、`MergeForwardCard`（合并转发）、`ImageLightbox`（点开大图）改为 `defineAsyncComponent`，登录页 `qrcode` 编码库改为点「扫码登录」时动态 import；插件宿主 `usePluginHost` 改为 `pluginHostLazy` 按需加载（先查 active 清单，无启用插件完全不下载宿主 chunk；插件消息经 `whenPluginHost()` 等待宿主就绪，不再永久标记失败）；插件消息的 `DeclarativeNodes` 也改为 `defineAsyncComponent`，只有渲染成功的插件消息才加载（含 Ui* 控件与 markdown 解析器） | 无组件库代码；`Select`、视频、合并转发、灯箱、二维码库、插件宿主、声明式渲染器均按需；生产构建实测见 §9 |
+| 组件体积 | 全部控件为自研 `Ui*`，**无组件库运行时**，在 SFC 内按需具名 import；`VideoPlayer`（视频消息与全局预览）、`MergeForwardCard`（合并转发）、`ImageLightbox`（点开大图）改为 `defineAsyncComponent`，登录页 `qrcode` 编码库改为点「扫码登录」时动态 import，`uploadCache`（上传后本地 IndexedDB 缓存）改为写入时动态加载 IndexedDB 模块；插件宿主 `usePluginHost` 改为 `pluginHostLazy` 按需加载（先查 active 清单，无启用插件完全不下载宿主 chunk；插件消息经 `whenPluginHost()` 等待宿主就绪，不再永久标记失败）；插件消息的 `DeclarativeNodes` 也改为 `defineAsyncComponent`，只有渲染成功的插件消息才加载（含 Ui* 控件与 markdown 解析器） | 无组件库代码；`Select`、视频、合并转发、灯箱、二维码库、插件宿主、声明式渲染器均按需；生产构建实测见 §9 |
 | E2EE 密码学 | `stores/e2ee.ts` 只静态引入编码与消息信封；X25519 身份密钥、会话密钥包装模块在首次创建/解锁/收发密文时动态 `import()`，未启用 E2EE 的用户不下载加密库 | `conversations` chunk gzip **20.86 → 10.46 KB**；`ed25519` chunk **9.77 KB gzip** 仅在 E2EE 操作时加载 |
 | 聊天低频弹窗 | `E2EEPanel`、`AgentManagerDialog`、`AgentApprovalDialog`、`AddFriendDialog` 改为 `defineAsyncComponent`，并只在可见 / 打开时通过 `v-if` 挂载；未触发前对应 chunk 不进入首屏请求 | 聊天路由 JS gzip **33.14 → 29.25 KB**、CSS gzip **7.96 → 7.23 KB**；四个弹窗各自成为独立 chunk（E2EE 1.45 KB、Agent 管理 2.92 KB、审批 0.97 KB、加好友 1.65 KB gzip） |
 | 入口依赖 | `App.vue` 不再静态 import 会话状态机（`stores/conversations`）：标签页未读角标改由 `stores/badge` 承接，会话 store 加载后就地同步总数。聊天与落地页入口不再包含任何组件库代码 | 登录/首页少下 `conversations` chunk（gzip **-17.9 KB**）；入口 `index` chunk 5.35 KB gzip；登录页扫码库按需（gzip **-8.6 KB**） |
@@ -377,9 +394,9 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 - **图片**：选图后先 canvas 压缩（最大边 1600、webp q0.82），小于 300 KB 不压、压完更大则用原图、失败回退原图。点击弹出灯箱，`Esc` 关闭。
 - **语音**：`MediaRecorder` 录制，**点击开始 / 再点结束**（按住模式在移动端与滚动冲突），60 秒上限、<1 秒丢弃。气泡宽度随时长变化（148–236px）、波形用 24 根峰值柱、同一时刻只播一条；webm 的 `duration=Infinity` 用 seek 逼出真实值。
 - **语音波形与拖动 seek**：波形区是 `role="slider"` 的 `.mc-voice__wave`，柱子高度来自 `voiceWaveform.ts` 的峰值百分比（静音段留 12% 底）。**不自动解码**——未点击前只画等高占位柱（零请求），首次播放或首次拖动才 `fetch` → `decodeAudioData` → 按桶取绝对峰值并全局归一化到 0–100，解码完立刻 `close()` AudioContext；结果按 URL 写 localStorage（`mc_voice_waveform`，最多 200 条），重进会话首屏直接出图。拖动用 `pointerdown/move/up`（监听挂 window，拖出气泡也跟随；`touch-action: none` 防滚动抢手势），按下即暂停、松手按原播放态续播；键盘 `←/→`（含 `↑/↓`）±1s、`Home/End` 首尾。解码失败或 `AudioContext` 不可用只降级为占位柱，不影响播放。
-- **视频**：输入区「视频」按钮选本地文件（`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`），前端按 `site.maxVideoMB` 先拦体积，再 `upload(kind=video)`；**不做前端转码**（浏览器转码要 WASM + 长时间占主线程，收益远低于图片压缩）。气泡用 `LazyVideo` 自研播放器，**不使用原生 `<video controls>`**（原生控制条样式不可控，Chrome 还会在上面叠「下载此媒体」按钮）：未点击前不绑定 `src`（零预请求，只渲染占位播放键），点击后才加载并自动播放；控制条为播放/暂停、可拖动进度条、当前时间/总时长、静音、全屏，悬停才显示、播放中自动淡出，支持空格/←→/↑↓/m/f 快捷键，播放时自动暂停其它音视频。容器固定 `16:9`（`object-fit: contain`，竖屏留黑边）——`DynamicScroller` 依赖测量高度，等元数据到达再撑开会让列表跳动。
+- **视频**：输入区「视频」按钮选本地文件（`accept="video/mp4,video/webm,video/quicktime,video/x-m4v"`），前端按 `site.maxVideoMB` 先拦体积，再 `upload(kind=video)`；**不做前端转码**（浏览器转码要 WASM + 长时间占主线程，收益远低于图片压缩）。气泡用 `VideoPlayer` 自研播放器，**不使用原生 `<video controls>`**（原生控制条样式不可控，Chrome 还会在上面叠「下载此媒体」按钮）：未点击前不绑定 `src`（零预请求，只渲染占位播放键 / 封面帧），点击后才加载并自动播放；控制条为播放/暂停、可拖动进度条、当前时间/总时长、静音、全屏，悬停才显示、播放中自动淡出，支持空格/←→/↑↓/m/f 快捷键，播放时自动暂停其它音视频。容器固定 `16:9`（`object-fit: contain`，竖屏留黑边）——`DynamicScroller` 依赖测量高度，等元数据到达再撑开会让列表跳动。视频首帧由 `videoPoster` / `videoPosterCache` 缓存，元数据探测经 `videoMetaQueue` 限并发，`videoAutoLoad` + `videoMemoryGuard` 控制自动加载与内存回收；全局视频预览组件异步加载，不进入首屏预加载清单。
 - **上传链路**：`image` / `audio` / `sticker` / `file` / `video` 都先请求 `/api/upload/presign`，成功后优先用响应里的 `postUrl` + `postFields` 发 POST multipart（`file` 字段最后，`withCredentials=false`）——服务端 policy 已签 `content-length-range`，客户端自称的大小无法绕过上限；没有 `postFields` 的旧服务端才回退到无长度约束的 PUT `uploadUrl`。消息里使用响应中的 `publicUrl`（后台配置的 CDN 域名）；仅在存储不支持、预签名失败或直传失败时回退 multipart。上传卡片通过 XHR `upload.onprogress` 实时显示已传字节与百分比。
-- **渲染**：`MessageRow` 按 `msgType` 分支（`image` → 图片 + 灯箱；`audio` → `VoiceMessage`；`video` → `LazyVideo` 自研播放器；`sticker` → 贴纸；`chatcard` → 摘要卡片 + 详情抽屉）。视频右键走通用消息菜单（无「查看大图 / 保存图片」专属项）。
+- **渲染**：`MessageRow` 按 `msgType` 分支（`image` → 图片 + 灯箱；`audio` → `VoiceMessage`；`video` → `VideoPlayer` 自研播放器；`sticker` → 贴纸；`chatcard` → 摘要卡片 + 详情抽屉；`call` → 通话记录卡片，发起方可点击再次发起）。视频右键走通用消息菜单（无「查看大图 / 保存图片」专属项）。
 - **图片**：气泡直接使用 `content`（即主图）。前端上传前已压到最大边 1600 / webp q0.82，服务端不再派生 `_t.jpg` 缩略图，因此气泡、灯箱、保存、下载全部同源，无需 404 回退逻辑。表情贴图同样不走缩略图。
 - **占位文案**：引用块、会话列表预览、通知、收藏、搜索结果统一按类型给 `[图片]/[语音]/[表情]/[视频]/[聊天记录]`，不能把 `/uploads/...` 地址直接显示出来。合并转发卡片的摘要行按条目类型显示同样占位；卡片快照的正文/URL 只在详情抽屉里展示。
 - **坑**：图片**不能加 `loading="lazy"`**——`DynamicScroller` 依赖测量 item 高度，图片未加载时高度为 0 → 永远进不了视口 → 永远不加载（死循环）。虚拟滚动本身已保证只渲染视口附近。
@@ -481,7 +498,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 ## 10. 测试现状与建议
 
-**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 50 个 spec 文件 / 494 用例（2026-12-31），覆盖：
+**现状**：前端已有 Vitest 自动化测试（`npm test`，脚本为 `vitest run --pool=forks`；Node 26 下默认 threads 池会挂，必须用 forks）。当前 53 个 spec 文件 / 553 用例（2027-01-02），覆盖：
 
 - E2EE 密码学与端侧 Agent 信封（`optional/e2ee/crypto.test.ts`、`core/message/agentEnvelope.test.ts`、`optional/agent/preset.test.ts`）
 - 会话排序 / 断线补拉 / 消息合并 / 本地搜索 / 站点配置浅比较（`stores/*.test.ts`）
@@ -565,14 +582,14 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **代码分割 / Tree Shaking**：
 - 主 web：10 条路由全部 `() => import()`；框架核心固定 `vendor`；本地图标 `components/ui/icons.ts` 随引用它的路由/异步 chunk 打包；**无组件库分包**（项目已不依赖任何组件库）。
-- 2026-12-14 首屏优化：`App.vue` 不再静态引入会话状态机（未读角标改走轻量 `stores/badge`，少下 `conversations` chunk gzip 17.9 KB）；组件库文案/主题不再进入入口（现由 `NaiveConfig` 在认证/后台路由内提供 `zhCN`/`enUS` 与明暗覆盖）；侧栏搜索结果用语义化 `button`；`VideoPlayer`/`MergeForwardCard`/`ImageLightbox` 改为异步组件，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主改为 `pluginHostLazy`（无启用插件不下载，gzip 11.3 KB）；插件消息的 `DeclarativeNodes` 改为异步组件（仅插件消息渲染时加载，gzip 6.8 KB）。首屏 14 请求、gzip 133.0→90.7 KB（-31.8%）。
+- 2026-12-14 首屏优化：`App.vue` 不再静态引入会话状态机（未读角标改走轻量 `stores/badge`，少下 `conversations` chunk gzip 17.9 KB）；组件库文案/主题不再进入入口（2026-12-27 起已无组件库依赖）；侧栏搜索结果用语义化 `button`；`VideoPlayer`/`MergeForwardCard`/`ImageLightbox` 改为异步组件，聊天路由 chunk gzip 33.6→29.1 KB；登录页 `qrcode` 改为点扫码时动态 import（少下 8.6 KB gzip）；插件宿主改为 `pluginHostLazy`（无启用插件不下载，gzip 11.3 KB）；插件消息的 `DeclarativeNodes` 改为异步组件（仅插件消息渲染时加载，gzip 6.8 KB）。首屏 14 请求、gzip 133.0→90.7 KB（-31.8%）。
 - 2026-12-16 聊天低频弹窗继续拆分：`E2EEPanel`、`AgentManagerDialog`、`AgentApprovalDialog`、`AddFriendDialog` 改用异步组件并只在打开时挂载；聊天路由 JS gzip 33.14→29.25 KB、CSS gzip 7.96→7.23 KB。Agent 管理与审批不在首屏时为 Agent 付费，端侧 E2EE 面板也只在用户点开设置后加载。
 - 2026-12-16 消息流 item 继续收敛：`DisplayItemBuilder` 复用日期与消息项对象，单条新消息不再新建 800+ 个 `DisplayItem`；稳定引用让 `DynamicScroller` 只处理真正变化的末条消息，避免全量 item 失效。
 - 2026-12-16 会话侧栏拆热路径：排序缓存移入 `stores/conversations`，WS 消息只把当前会话移动到正确位置；`ConversationRow` 隔离行内草稿、presence、预览与未读更新。侧栏不再在每次消息到达时对整表 `sort` + 重渲所有行。
 - 2026-12-16 断线补齐收敛写入：`collectBackfillMessages` 先收集最多 10 页，`catchUp` 最后只合并一次；网络仍串行，但本地排序、索引与渲染从 10 次降为 1 次。
-- 2026-12-27 移除 Naive UI，UI 层完全自有：声明式节点改用 `Ui*`、认证/找回表单改用 `UiFormField` + 自研校验（`UiInput` 补 `blur`）、后台五张表格改用新增的 `UiTable`/`UiPagination`（泛型 SFC，保留 `colKey`/插槽/分页/行点击契约）；删掉 `naive-ui` 与 `NaiveConfig`/`naiveTheme`/`NaiveTable`。生产构建实测：`AdminView` chunk 579.82 kB → **106.00 kB**（gzip 154.64 → **24.35 kB**），全站产物 gzip 503.8 → **377.5 kB**；产品细节见《设计文档》§13.49。
-- 插件声明式渲染器的 `Select` 原先经 `MessageRow` 静态引入被拉进聊天首屏，现由 `DeclarativeSelect.vue` 挂载时动态 `import('naive-ui/es/select')` 取 `NSelect`，仅插件渲染 `select` 节点时加载，加载失败回退原生 `select`；首屏不再为罕见插件控件买单。
-- 2026-12-19 UI 组件库迁移：TDesign 全量移除（`tdesign-vue-next` / `tdesign-icons-vue-next`），改用 Naive UI（2.45.3）；`--td-*` 令牌由 `assets/tokens.css` 项目自有维护；图标改本地内联 SVG。生产构建实测：入口 `index` 5.35 KB gzip、`AuthView` 4.47 KB、`AdminView` 59.96 KB、声明式渲染器 8.06 KB、Naive 主题/配置共享 chunk 21.04 KB gzip（仅认证/后台/声明式加载），聊天入口不下载组件库；Vitest 33 文件 309 用例、`vue-tsc`、`oxlint`、`eslint`、`build` 全部通过。
+- 插件声明式渲染器的 `select` 节点曾导致 `NSelect` 被提前加载；2026-12-27 移除 Naive UI 后改为自研 `UiSelect` / 原生 select 回退，不再为插件控件加载第三方库。
+- 2027-01-02 首屏减重与渲染合帧：全局视频预览 `VideoPlayer` 改为按需异步加载、`uploadCache` 写入时动态加载 IndexedDB 模块，两者移出首屏静态预加载；「正在输入」改为独立 `typingTick`，不再触发整份 `displayItems` 重建与虚拟列表 diff；通话浮窗拖动 / 缩放按 `requestAnimationFrame` 合帧提交并同步落定持久化；单视频播放互斥跳过通话 `<video>`（`data-call-video`），本地预览与远端画面每秒心跳补播自愈。
+- 2026-12-19 UI 组件库迁移（历史）：TDesign 全量移除，中转 Naive UI 2.45.3 并在 2026-12-27 彻底移除；`--td-*` 令牌由 `assets/tokens.css` 项目自有维护；图标改本地内联 SVG。
 - 官网：三个页面改路由懒加载；`marked` 动态 import 并模块级缓存；页面 CSS（home/docs/market）由各自 View import，首屏 CSS 只留令牌/基础/外壳。取消被抬高的 `chunkSizeWarningLimit: 900`，让大包重新暴露。
 - 实测：官网首屏 JS 244KB 单包 → `index 34KB + vue-vendor 151KB`（vendor 可长期缓存），`marked 37KB` 仅文档页加载；首屏 CSS 37.6KB → 22.2KB。
 
@@ -589,7 +606,7 @@ UiDrawer  UiMessageHost  (+ SettingsRow / SettingsSegmented)
 
 **流式与传输**：媒体只走 URL + HTTP Range，不经 WS（上行帧上限 64KB，只够发 URL）。`/uploads/*` 由标准库 `FileServer` 提供 Range/206 与 `If-Modified-Since`；文件名随机不可变，缓存升级为 `private, max-age=31536000, immutable` 并补 ETag（mtime+size）。上传链路本身已是流式（multipart `MultipartReader` → `SaveStream` → 临时文件原子改名），无整文件 `io.ReadAll`。
 
-**延迟 / 按需加载**：语音 `preload="none"` + 首次点击才绑定 src，历史语音不预取元数据（波形同理，首次播放/拖动才解码）；视频用 `LazyVideo` 覆盖层，点击才加载并自动播放；合并转发的 audio/video 同样 `preload="none"`。@ 成员列表预热放 `requestIdleCallback`，不与首屏媒体争带宽。
+**延迟 / 按需加载**：语音 `preload="none"` + 首次点击才绑定 src，历史语音不预取元数据（波形同理，首次播放/拖动才解码）；视频用 `VideoPlayer` 覆盖层，点击才加载并自动播放；合并转发的 audio/video 同样 `preload="none"`。@ 成员列表预热放 `requestIdleCallback`，不与首屏媒体争带宽。
 
 **分层加载**：图片/表情先显示容器骨架底色，解码完成后只改 `opacity` 淡入（不触发重排）。视频固定 16:9 占位、语音气泡宽度用缓存时长预先确定，避免虚拟列表高度跳变。
 
@@ -632,7 +649,7 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 #### 14.3.2 端侧 Agent（P4）
 
 - **模型后端（2026-12-15 确认）**：默认使用浏览器内置 AI，不随包分发 WebGPU/WASM 权重；不可用时确定性回显。
-- `core/ondevice/envelope.ts` 定义加密前的 Agent 信封 `{v:1,kind:"agent",agent,text}`；`core/ondevice/agent.ts` 优先调用浏览器内置 AI（`window.ai.languageModel` / `LanguageModel`），不可用时退回确定性回显，全程不发网络请求。
+- `optional/agent/ondevice/envelope.ts` 定义加密前的 Agent 信封 `{v:1,kind:"agent",agent,text}`；`optional/agent/ondevice/agent.ts` 优先调用浏览器内置 AI（`window.ai.languageModel` / `LanguageModel`），不可用时退回确定性回显，全程不发网络请求。
 - `stores/conversations.ts` 的 `sendAgentLocal`：先以普通 E2EE 消息发送 prompt，再本地解密历史、生成回复、包信封、用 `wireContent` 加密后作为普通 `chat` 发送；`pushAgentEnvelope` 的乐观消息带 `senderKind='agent'` 与发送者快照，服务端回显密文时保留展示字段。
 - 解密路径统一走 `applyPlainToMessage`：解出信封则设置 `senderKind/senderAgentName/senderAgentAvatarColor`，否则按普通文本；`MessageRow` 的 `mine` 对 Agent 气泡返回 false，保证左侧展示。
 - **零明文硬约束**：`pushAgentEnvelope` 发送前强制检查 `isCipher(wire)`，失败则标记消息 failed 且不发帧；后端集成测试 `TestE2EEAgentEnvelopeStoresOnlyCiphertext` 断言 DB/搜索/预览均无明文。
@@ -640,6 +657,6 @@ Lighthouse 曾测到 CLS 0.751（FCP/LCP 0.5s、TBT 240ms）。根因不是图�
 
 #### 14.3.3 Agent 市场深链（P5）
 
-- `core/agentPreset.ts` 解析 `/app/chat?agent-name=&agent-prompt=`，裁剪到服务端上限；`ChatLayout` 在 `onMounted` 与 query 变化时消费，调用 `agents.openManager(preset)` 并清 query。
+- `optional/agent/preset.ts` 解析 `/app/chat?agent-name=&agent-prompt=`，裁剪到服务端上限；`ChatLayout` 在 `onMounted` 与 query 变化时消费，调用 `agents.openManager(preset)` 并清 query。
 - `stores/agents.ts` 的 `managerOpen/managerPreset` 是共享状态；`MessageComposer` 的 `AgentManagerDialog` 使用它，预填名称/系统提示词但不自动创建，用户点「创建」才落库并自动绑定当前会话。
 - 市场数据真源是 `plugins/agents.json`，由 `scripts/sync-plugins.mjs` 同步为 `website/public/content/plugins/agents.json`；`index.json` 保持插件-only。官网 `PluginsView` 分别拉取两个文件，Agent 区展示名称/描述/提示词并生成深链；深链不携带代码，只携带元数据。

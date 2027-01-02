@@ -127,8 +127,10 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `MYSQLDUMP_PATH` | `mysqldump` | 否 | `mysqldump` 可执行文件路径（不在 PATH 时填绝对路径） |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 空 | 否 | Web Push 密钥对；两项都配置才启用，未配置时推送静默跳过 |
 | `VAPID_SUBJECT` | `mailto:admin@localhost` | 否 | Web Push 联系邮箱（`mailto:` 前缀） |
-| `STUN_SERVER` | `stun:stun.l.google.com:19302` | 否 | 一对一 WebRTC 通话的 STUN 服务器，默认公开 STUN |
-| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | 空 | 否 | TURN 中继：三项都配才生效（对称 NAT / 严格防火墙下必需）。凭据只经登录后的 `/api/call/config` 下发，**严禁写入公开 `/api/site`**，也不要提交到仓库 |
+| `STUN_SERVER` | `stun:stun.l.google.com:19302` | 否 | 语音 / 视频通话 STUN 服务器（后台 `site.callStunServers` 可配多台，优先后台） |
+| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | 空 | 否 | 静态 TURN 中继（三项都配才生效，对称 NAT / 严格防火墙下必需；后台静态 TURN 优先）。凭据只经登录后的 `/api/call/config` 下发，**严禁写入公开 `/api/site`**，也不要提交到仓库 |
+| `VOICE_GW_URL` / `VOICE_GW_SECRET` | 空 | 否 | 语音凭据网关（签发 TURN 临时凭据，两项齐全才生效；后台 `site.callVoiceGwUrl` / `site.callVoiceGwSecret` 优先）。网关不可用时回落静态 TURN，原始错误只写服务端日志 |
+| `SFU_URL` | 空 | 否 | 视频通话 SFU 地址（如 `wss://video.example.com/websocket`；后台 `site.callSfuUrl` 优先）。SFU 与主站须共用 `JWT_SECRET` 作为房间令牌签名密钥；部署与端口见 [语音视频通话服务器配置](语音视频通话服务器配置.md) |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | 空 / 空 / `gpt-4o-mini` | 否 | OpenAI 兼容的 AI 网关（三项都非空才启用，用于 `/api/ai/chat` 代理与 Agent 运行时，完整 URL 例如 `https://api.openai.com/v1/chat/completions`）；相关 `AI_TIMEOUT_SECONDS=60`、`AI_ALLOW_PRIVATE=false` 见 `.env.example` |
 | `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | 空 / 空 / `15` | 否 | Agent WASM 沙箱独立进程 `agentd` 的地址（如 `127.0.0.1:8091`）、共享 Bearer token 与调用超时；未配置时 `sandbox_echo` 不可用。agentd 自身配置 `AGENTD_WASM_DIR` / `AGENTD_ALLOWED_TOOLS` / `AGENTD_MAX_MEMORY_MB` / `AGENTD_MAX_CONCURRENCY` 见 §10 |
 | `MCP_SERVERS` | 空 | 否 | MCP 外部工具源 JSON（≤64KB）：每项需 `name` / `url` / `allowedHosts`，`risk` 默认 `external` 且一律走审批；首跳与重定向都校验白名单，修改后需重启主服务。格式与示例见 §11 |
@@ -155,19 +157,22 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | 站点 | 开放注册 | 开 / 关（默认开） | 注册接口 403、登录页隐藏入口 |
 | 站点 | 维护模式 + 提示文案 | 默认关 | 非管理员 503 + 维护页（见下） |
 | 站点 | 语音 / 视频通话 | 开 / 关（默认开） | 关闭后：前端隐藏入口、`GET /api/call/config` 403、WS `call.*` 信令拒绝（即时生效，无需重启） |
+| 站点 | 语音 / 视频通话配置 | 独立分组：STUN 列表、静态 TURN（地址/账号/密码）、语音网关（地址/共享密钥）、强制全部走中继、SFU 地址（`callSfuUrl`）、语音月度时长（默认 300，0=不限）、视频月度时长（默认 60，0=不限） | 后台保存即时生效，覆盖对应环境变量；密钥字段只写不读、加密落库；`callSfuUrl` 必须是 `ws://` / `wss://` 地址 |
+| 站点 | 媒体域名白名单（`mediaDomains`） | 换行 / 逗号分隔，支持 `*.example.com`；空 = 不信任任何外部域名 | `/api/site` 下发，客户端据此放行外部图片 / 视频 / 音频地址 |
+| 站点 | 端到端加密开关（`e2ee.enabled`） | 默认开 | 关闭后全部会话按明文收发，`/api/site` 的 `e2eeEnabled` 同步 |
 | 站点 | 注册需邀请码 | 默认关 | 注册必须携带有效邀请码 |
-| 站点 | 注册需邮箱验证 | 默认开（需邮件服务） | 注册页出现邮箱（必填）+ 验证码；同邮箱 60 秒冷却、10 分钟有效、连错 5 次作废。**未配邮件服务时自动不要求验证码**（否则所有人都注册不了），后台保存该开关为开时会直接报错提示先配 SMTP / API / SES。首个账号免验证码但**仍必须填邮箱**（邮箱会保存，便于日后找回密码）。用户「改邮箱」同样走验证码（发往新邮箱），未配置邮件服务时该操作会被拒绝 |
+| 站点 | 注册需邮箱验证 | 默认开（需邮件服务） | 注册页出现邮箱（必填）+ 验证码；同邮箱 60 秒冷却、10 分钟有效、连错 5 次作废。**未配邮件服务时不再静默降级**：除首账号豁免外注册直接 503；后台在未配邮件服务时开启该开关会被 400 拒绝。首个账号免验证码但**仍必须填邮箱**（邮箱会保存，便于日后找回密码）。用户「改邮箱」同样走验证码（发往新邮箱），未配置邮件服务时该操作会被拒绝 |
 | 聊天 | 单条消息长度 | 100–5000，默认 1000 | WS 校验 + 输入框计数 |
 | 聊天 | 撤回时限 | 0–60 分钟，默认 2；**0 = 关闭撤回** | WS 校验 + 右键菜单 |
 | 聊天 | 群成员上限 | 2–2000，默认 200 | 入群事务校验 |
-| 上传 | 图片 / 语音 / 群文件 / 视频体积 | 1–32 / 1–32 / 1–200 / **1–100** MB，默认 8 / 5 / 20 / **30** | 上传接口（请求体中间件用 200 MB 天花板放宽） |
+| 上传 | 图片 / 语音 / 群文件 / 视频体积 | 1–32 / 1–32 / 1–200 / **1–100** MB，默认 8 / 5 / 20 / **30**；直传失败是否回落服务器中转（`uploadRelayFallback`，默认关） | 上传接口（请求体中间件用 200 MB 天花板放宽） |
 | 安全 | 登录失败次数阈值 | 0（关闭）或 2–20，默认 5 | 登录接口 429 |
 | 安全 | 锁定时长 | 1–1440 分钟，默认 15 | 同上 |
 
 **安全设计**：
 
-- **密钥类字段加密落库**（`smtp.pass` / `mail.apiKey` / `mail.sesSecretKey` / `redis.pass` / `storage.secretKey`），算法 AES-256-GCM，密钥由 `JWT_SECRET` 派生。
-- 接口**永不回显**密钥明文，只返回 `hasPass` / `hasApiKey` / `hasSesSecretKey: true/false`；提交时留空表示「不修改」。`mail.sesSecretId` 只是公开标识，会正常回显。
+- **密钥类字段加密落库**（`smtp.pass` / `mail.apiKey` / `mail.sesSecretKey` / `redis.pass` / `storage.secretKey` / `site.callVoiceGwSecret` / `site.callTurnPass`），算法 AES-256-GCM，密钥由 `JWT_SECRET` 派生。
+- 接口**永不回显**密钥明文，只返回 `hasPass` / `hasApiKey` / `hasSesSecretKey` / `hasCallVoiceGwSecret` / `hasCallTurnPass` 等布尔标记；提交时留空表示「不修改」。`mail.sesSecretId` 只是公开标识，会正常回显。
 - 所有保存与测试发信都会写入操作审计（`admin_audits`）。
 - 数值越界**直接返回 400**（不静默收敛）；读取时缺失 / 脏值回落默认，不会因一个错值卡死功能。
 
@@ -518,15 +523,15 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | `friends (friend_id, status)` 复合索引 | 只建索引，无数据变更；低峰执行即可（MySQL 8 Online DDL 不锁表） | 删索引即可，好友反查退回全表扫描（性能退化，无数据风险） |
 | `0032_user_avatar_thumb` | `users.avatar_thumb` 可空 TEXT 列 | 只加列，无数据变更；存量用户缩略图为空，前端回退到完整图 | 删列即可；存量缩略图不恢复，用户下次换头像会重新生成 |
 
-> 编号说明：仓库现存迁移从 0001 到 0049（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
+> 编号说明：仓库现存迁移从 0001 到 0052（含 0026 `legacy_migration`、0027 `twofa`，**0028–0030 无迁移文件**）。历史文档中的「0029 旧站迁移表 / 0030 群聊管理列」由旧站升级脚本记录在 `schema_migrations`，并非仓库文件，不新增占位迁移。`golang-migrate` 按版本号执行、不要求连续；新库以 `server/migrations/` 现有文件为准，执行顺序见下方。
 >
-> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=49`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
+> 从 2026-12-05 起迁移 SQL 通过 `go:embed` 编入二进制，不再依赖进程工作目录或外部 `migrations/` 目录。启动时若迁移源缺失、`schema_migrations` 版本低于代码期望（当前 `ExpectedVersion=52`）或处于 dirty 状态，服务会直接拒绝启动并打印明确错误；修复后再启动，不再“看起来成功但跑在旧 schema 上”。
 
 执行顺序：停写/低峰 → 备份（0025 建议整库）→ 0023 → 0024 → 0025 → 0031 → 0032 → 启动新版本（`MIGRATE=true` 会自动按序执行）。
 手工执行使用 `golang-migrate`，版本记录在 `schema_migrations`；回滚顺序相反（0032 → 0031 → 0025 → 0024 → 0023）。
 完整动机与验证项见 [安全与迁移指南.md](安全与迁移指南.md) §6。
 
-### 5.2 0033–0049 增量迁移概览
+### 5.2 0033–0052 增量迁移概览
 
 | 迁移 | 内容 | 运行影响 |
 |---|---|---|
@@ -541,8 +546,11 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0047_e2ee_escrow` | 会话密钥托管表；`conversations.e2ee_enabled` 默认值改为 1 并回填 | 存量会话一并切到 E2EE；托管密钥可让服务端代解，回滚需先确认没有已托管的会话 |
 | `0048_password_hash_length` | `users.password_hash` 放宽为 `VARCHAR(255)` | 只放宽列宽、不改数据；回滚到 `VARCHAR(60)` 会让已升级的哈希在严格模式下写入失败 |
 | `0049_e2ee_key_versions` | `e2ee_conv_secrets.key_id` 列 + `e2ee_conv_secret_versions` 表 | 会话密钥轮换保留历史版本用于解旧密文；回滚前需确认无 `enc2.` 密文与历史版本数据 |
+| `0050_call_quota` | `call_quota` 表（`user_id, period, used_seconds, updated_at`） | 语音 / 视频月度时长配额；新表，轻量无锁风险 |
+| `0051_call_quota_user_limit` | `call_quota.limit_minutes` 列（默认 0 沿用站点默认，-1 不限） | 只加列，向后兼容；回滚会丢失按用户配置的上限 |
+| `0052_call_quota_video` | `call_quota.video_used_seconds` 列 | 语音 / 视频已用时长拆分统计；存量行默认 0，回滚前视频已用数据会丢失 |
 
-> 0033–0049 均随 `MIGRATE=true` 自动执行（0047–0049 属于 `[未发布]` 批次，下一次发版后随发行包生效）；生产升级前请备份，若版本落后于 `ExpectedVersion=49` 或 dirty 会拒绝启动。
+> 0033–0052 均随 `MIGRATE=true` 自动执行（0047–0052 已随 0.19.0 正式版发布；下次发版新增的迁移以 `server/migrations/` 为准）；生产升级前请备份，若版本落后于 `ExpectedVersion=52` 或 dirty 会拒绝启动。
 
 > 禁止在生产库执行 `go test -tags integration ./tests/integration/`：集成测试会先 DELETE 全部业务表。
 
@@ -704,8 +712,8 @@ SES 官方 `SendEmail` 默认只接受模板发送。后台模板 ID 留空会�
 **Q8：后台进不去**
 `/admin` 需要 `role=admin`。只有**首个注册账号**是站长。若站长账号丢失，只能进库把 `users.role` 改为 `admin`。
 
-**Q9：跑集成测试全是 SKIP，却显示 ok**
-集成测试连不上 MySQL 时会 `t.Skip`，而 `go test` 对 SKIP 仍返回 `ok`——是**假通过**。正确做法：设置 `DB_DSN` 指向测试库（库需存在：`CREATE DATABASE modernchat_test`），并用 `scripts/coverage.sh`（Linux / macOS / Git Bash），脚本会检测 SKIP 并告警。
+**Q9：集成测试跑不起来 / 显示 SKIP**
+集成测试无可用 MySQL 时**默认直接失败**（已设 `DB_DSN` / `CI` 时连不上也失败），只有显式 `MC_ALLOW_DB_SKIP=true` 才 SKIP——不要靠它伪造绿色。正确做法：设置 `DB_DSN` 指向测试库（库需存在：`CREATE DATABASE modernchat_test`），并用 `scripts/coverage.sh`（Linux / macOS / Git Bash），脚本会检测 SKIP 并告警。
 
 **Q10：升级后页面还是旧的**
 nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否更新；浏览器强制刷新（Ctrl+F5）。前端是纯静态资源，重启后端不会刷新页面。
@@ -718,6 +726,14 @@ nginx 若缓存了静态资源，检查 `dist/assets` 的文件名哈希是否�
 
 **Q13：插件面板在聊天区不显示**
 插件需在「插件管理」里处于**启用**状态；被站长全局下架的插件即使启用也不下发。
+
+**Q14：语音 / 视频通话打不通或提示中转不可用**
+先看后台「系统设置 → 语音 / 视频通话配置」与 [语音视频通话服务器配置](语音视频通话服务器配置.md)：
+- 通话入口不显示：`site.callEnabled` 关闭，或未配置任何 STUN / TURN / 语音网关（`/api/site` 的 `call.configured=false`）。
+- 强制中继开启但拿不到 TURN：`GET /api/call/config` 会返回 `forceRelayUnavailable=true` 与 `forceRelayReason`（如 `voicegw_unreachable` / `voicegw_timeout` / `voicegw_rejected` / `turn_config_incomplete`），原始错误在服务端 WARN 日志（关键字 `force relay unavailable`）；前端会静默重试，配置了 SFU 时语音也会改走 SFU，否则提示原因并结束通话。
+- 视频走 SFU 失败：确认 `callSfuUrl`（或 `SFU_URL`）为 `wss://` 且 SFU 与主站共用同一个 `JWT_SECRET`（房间令牌签名密钥），并放行 SFU 信令端口与 ICE UDP 端口段；失败诊断经 `call.diag` 在通话浮窗提示。
+- 用户提示「本月通话时长已用尽」：查看后台用户管理「查看通话时长」或 `GET /api/admin/users/:id/call-quota`，可在同一弹窗调整上限或重置本月已用；语音 / 视频配额默认 300 / 60 分钟，0 表示不限制。
+- 需要断开某路通话或查看连接明细：后台「通话管理」页签（`GET /api/admin/call/connections`、`POST /api/admin/call/drop-conn`、`POST /api/admin/call/drop`）。
 
 ---
 

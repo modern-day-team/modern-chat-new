@@ -6,7 +6,8 @@ The `website/` app is the public marketing site, docs reader and plugin market. 
 
 ## Routes
 
-- `/` — landing page
+- `/` — landing page (v0.19.0 feature highlights, calls/E2EE/plugins/desktop client)
+- `/download` — desktop client download page: OS/arch detection, automatic speed test between direct GitHub and proxy endpoints, direct / proxy / release-page fallbacks and the full installer list
 - `/docs/:file?` — docs reader (filterable sidebar, on-page table of contents, heading anchors, code copy)
 - `/plugins` — plugin and Agent market (reads `index.json` and `agents.json`)
 
@@ -21,7 +22,7 @@ npm run lint         # oxlint + eslint, check-only
 
 ## Keeping docs in sync
 
-Chinese docs are copied from the repository root into `public/content/docs/` by `website/scripts/sync-docs.ps1` (Windows) or `sync-docs.sh` (Unix). When you add or rename a doc, update **three** places: the source file under `docs/`, both sync-script maps, and the `DOCS` table in `src/views/DocsView.vue`; run `node website/scripts/check-docs-sync.mjs` to verify mappings, Chinese mirrors and dead links. English mirrors under `public/content/docs/en/` need manual updates.
+Chinese docs are copied from the repository root into `public/content/docs/` by `website/scripts/sync-docs.ps1` (Windows) or `sync-docs.sh` (Unix). The mapping currently covers 26 docs (including `docs/ops/预发行版.md` → `prerelease.md` and `docs/ops/语音视频通话服务器配置.md` → `call-servers.md`). When you add or rename a doc, update **three** places: the source file under `docs/`, both sync-script maps, and the `DOCS` table in `src/views/DocsView.vue`; run `node website/scripts/check-docs-sync.mjs` to verify mappings, Chinese mirrors and dead links. English mirrors under `public/content/docs/en/` need manual updates.
 
 ## Docs reader behaviour
 

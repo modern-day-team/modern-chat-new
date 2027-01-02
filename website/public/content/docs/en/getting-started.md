@@ -16,6 +16,7 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | [docs/frontend/前端技术方案.md](docs/frontend/前端技术方案.md) | Frontend structure, state management, WS realtime pipeline, performance conventions, common pitfalls | Changing the frontend |
 | [docs/ops/运维手册.md](docs/ops/运维手册.md) | Full env-var table, admin-console configurable items, object storage, deployment, backup & upgrade, logs, troubleshooting FAQ | Deployment & operations |
 | [docs/ops/预发行版.md](docs/ops/预发行版.md) | Automatic pre-releases: triggers, version numbering, permissions & security, install/update and troubleshooting | Verifying merges / debugging the pre-release pipeline |
+| [docs/ops/语音视频通话服务器配置.md](docs/ops/语音视频通话服务器配置.md) | TURN / SFU server deployment, firewall ports, shared keys and admin-console settings | Deploying or troubleshooting voice / video calls |
 | [docs/backend/安全与迁移指南.md](docs/backend/安全与迁移指南.md) | Attachment authorization, logout & token_version, WS re-validation, plugin sandbox, upload pipeline, migrations 0023–0025, Docker parameters | Taking over the project / debugging security & data consistency |
 | [docs/frontend/UI设计方案.md](docs/frontend/UI设计方案.md) | Design tokens, motion conventions, component feel, acceptance criteria & implementation log | Changing styles / adding motion / adding controls |
 | [docs/plugins/插件开发.md](docs/plugins/插件开发.md) | User plugin SDK v5 and WASM server plugin ABI, permissions and examples | Writing plugins / integrating the plugin host |
@@ -56,7 +57,7 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | Emoji / forwarding | Personal sticker library (upload ≤2 MB, one tap to send, right-click to delete); right-click forwarding of a message to any conversation (single message, bubble marked "Forwarded") |
 | Group collaboration | Group announcement (published by the owner, collapsible bar at the top of the chat area + edited/revoked in the detail panel), group files (≤20 MB, members can upload, uploader or owner can delete), invite friends into a group, **group invite link** (any member can generate, valid for 0–30 days, landing page shows group info without login) |
 | Group management | Rename group, **group avatar** (uploaded by owner / admin, can be reset to default), **admins** (set / removed by the owner), **mute a member** (owner and admins, lifted automatically when it expires), **mute all** (owner/admins can still speak), invite friends into the group, kick members, transfer ownership (`owner_id` and member roles synced in one transaction; owners must transfer before leaving) |
-| Real-time calls | One-to-one **voice / video calls** (WebRTC): the server only relays `call.*` signaling and issues STUN/TURN config, media is P2P; incoming call popup, only the first device answers, 60s no-answer timeout, automatic hang-up on disconnect; the site admin can disable the entry |
+| Real-time calls | One-to-one **voice / video calls** and **group voice calls** (WebRTC + TURN): the server relays `call.*` signaling and issues temporary TURN credentials; video calls can use an **SFU** (Pion sfu-ws, short-lived room tokens bound to `callId`), and voice falls back to SFU when forced relay has no TURN; screen sharing, voice ↔ video switching, three quality tiers (360P default / 720P / 1080P admin-only, auto up/down), route display and call-record messages (tap to redial), movable/resizable/picture-in-picture call window, voice/video monthly quotas per user (0 = unlimited), admin call management (connection details, single/batch drop); incoming popup, first device answers, 60s timeout, hang-up on disconnect; site admin can disable the entry |
 | End-to-end encryption | **E2EE (enabled by default)**: per-conversation AES-256-GCM keys escrowed server-side with versioned rotation (`enc2.` + historical key versions; legacy X25519 identity wrapping remains as a compatibility path); text/chatcard bodies travel as ciphertext and degrade moderation/search/preview/@mentions/media ownership; images, voice, video and files are sent as plaintext URLs and are not end-to-end encrypted; disabling in a group requires owner/admin |
 | Agent / AI | **Agent runtime**: create/bind Agents, `@Agent` triggers OpenAI-compatible SSE streaming replies (aggregated and replayed by `(runId, seq)`); built-in `conv_search` (read) / `conv_send` (write, needs approval), `agentd` separate process for WASM sandbox tools; MCP external tool sources (Streamable HTTP + allowedHosts + approval); append-only hash-chain audit and verify endpoint; Agent market deep links; cross-conversation scheduled workflows; browser-side Agent in E2EE conversations (zero plaintext) |
 | Plugins | Upload / URL install (SSRF protection), permission-list confirmation, enable/disable, uninstall, same-name upload = upgrade, custom message-type rendering, full plugin pages, account-level data, server-side AI proxy, conversation/message/file APIs, admin global takedown; server plugins install JSON manifests / WASM with site-wide pages, APIs, events and jobs plus KV / controlled HTTP / AI / QR / message / conversation / user host capabilities; 22 declarative UI components (including safe `markdown` rich text); the website plugin and Agent markets support deep-link prefill (manual confirmation still required) |
@@ -67,7 +68,7 @@ A **frontend-backend separated, plugin-first** web chat platform. It works out o
 | Mail | Password recovery email (SMTP, 465 implicit TLS / 587 STARTTLS, QQ / 163 auth codes); link printed to server log when SMTP is not configured |
 | Ops | Structured logs (rotation + retention days), health check `/api/health`, version `/api/version`, Prometheus `/api/metrics` (`METRICS_TOKEN` optional protection, including outbox / Agent SLO / heap / DB pool metrics), three-tier rate limiting (optional Redis shared quota), WS Origin whitelist, **reliable message outbox** (same-transaction write, `SKIP LOCKED` worker, exponential backoff, dead-letter list & replay, 2-minute lease reclaim), multi-instance Redis Pub/Sub kick broadcast (cross-instance message fan-out remains phase 2), database backup (manual in the console / scheduled), orphan attachment cleanup, one-command install & online update for release builds (**Stable / Beta (prerelease) channels, auto-upgrade on new Releases**, `AUTO_UPDATE` off by default, admin-toggleable in the console, systemd-managed deployments only), coverage script (unit + integration merged) |
 
-**Not in this phase (v2)**: advanced permissions beyond group-admin muting, full horizontal scaling (Redis shared rate limiting and cross-instance kicks are supported, but outbox and message fan-out still run on a single instance, so extra replicas drop messages for users connected elsewhere — see ADR-0001), multi-select image preview & send, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented (signaling relayed by the server; call state in-process).
+**Not in this phase (v2)**: advanced permissions beyond group-admin muting, full horizontal scaling (Redis shared rate limiting and cross-instance kicks are supported, but outbox and message fan-out still run on a single instance, so extra replicas drop messages for users connected elsewhere — see ADR-0001), multi-select image preview & send, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one voice/video calls and group voice calls are implemented (WebRTC: media via P2P / TURN / SFU, never through the main business process; signaling and call state remain in single-instance memory).
 
 ## Tech Stack
 
@@ -110,33 +111,36 @@ modernchat-new/
 │   │   ├── model/ store/       # GORM models & views / data access + migration runner + secretbox + outbox
 │   │   ├── api/<domain>/       # HTTP transport: auth / admin / chat / plugin / upload / site / user / migrate
 │   │   ├── httpx/ middleware/  # Shared HTTP helpers / auth, rate-limit, maintenance, ban, CORS middleware
-│   │   ├── ws/                 # hub(64 shards) / serve / dispatch / presence / outbox / agent / call
+│   │   ├── ws/                 # hub(64 shards) / serve / dispatch / presence / outbox / agent / call (1:1 + group voice, connection details)
+│   │   ├── sfutoken/ voicegw/  # SFU room token signing / voice credential gateway (TURN credentials)
 │   │   ├── agentd/ agenttool/  # WASM sandbox client / Agent tool registry
 │   │   ├── mcp/ cluster/       # MCP Streamable HTTP client / Redis cross-instance event bus
 │   │   ├── plugin/ serverplugin/# User plugin manifest/transpile/SSRF / server plugin runtime
 │   │   ├── service/ bounded/   # mailer / storage(local+S3) / push / backup / updater / bounded async queue
 │   │   ├── logx/ metrics/      # Log rotation / Prometheus metrics
 │   │   └── router/             # All routes & middleware wiring
-│   ├── migrations/             # 0001_init … 0049_e2ee_key_versions (versioned SQL, ExpectedVersion=49)
+│   ├── migrations/             # 0001_init … 0052_call_quota_video (versioned SQL, ExpectedVersion=52)
 │   ├── tests/integration/      # Integration tests (-tags integration; needs MySQL, see server/README)
 │   └── Dockerfile
 ├── web/                        # Vue frontend
 │   └── src/
-│       ├── core/network/       # REST/WS transport & endpoint registry (http.ts / endpoints.ts / ws.ts)
-│       ├── core/crypto/        # E2EE: X25519 identity, conversation key wrapping, message envelope
-│       ├── core/ondevice/      # On-device Agent envelope & local model adapter
-│       ├── stores/             # auth / ws / conversations / friends / favorites / plugins / prefs / layout / site / e2ee / agents / badge
-│       ├── composables/        # useWebSocket, usePluginHost, notifications, announcement, localCache, useOverlay…
+│       ├── core/               # Kernel: transport primitives (network/http.ts, ws.ts, uuid, safeRedirect) + message envelope detection
+│       ├── api/                # Interface layer: domain REST use-cases + upload orchestration + types/paths
+│       ├── lib/                # App infrastructure (clientIdentity / messageRules / notice / storage/)
+│       ├── optional/           # Optional layer (dynamic import only): e2ee/ and agent/
+│       ├── stores/             # auth / ws / conversations(+indexing/drafts/members) / friends / favorites / plugins / prefs / layout / site / e2ee / agents / badge / callLauncher / groupCall / videoAutoLoad…
+│       ├── composables/        # useWebSocket, usePluginHost, notifications, announcement, localCache, useOverlay, videoPoster / singleVideoPlayback…
 │       ├── features/           # Business module boundaries (chat / contacts / settings)
 │       ├── components/
-│       │   ├── ui/             # 15 in-house Ui* controls (UiButton/UiInput/UiDialog/UiDrawer/…)
+│       │   ├── ui/             # 18 in-house Ui* controls + SettingsRow / SettingsSegmented
 │       │   ├── chat/           # icon rail / group pane / conversation list / message stream / composer / detail panel /
 │       │   │                   # plugin drawer / favorites drawer / notification drawer / E2EE panel / Agent manager & approval…
-│       │   ├── common/         # AuthScene / AvatarBadge / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox
-│       │   ├── call/           # WebRTC one-to-one call overlay
+│       │   ├── common/         # AuthScene / AvatarBadge / AppBackgroundPicker / PaneResizer / ContextMenu / ImageLightbox / VideoLightbox
+│       │   ├── call/           # CallOverlay / GroupCallOverlay / logic / quality / sfu
+│       │   ├── admin/          # OwnerTransferPanel
 │       │   └── declarative/    # Declarative-UI whitelist renderer (22 components incl. markdown) + plugin panels
 │       ├── types/proto.ts      # WS frames & business contracts (shared with backend)
-│       └── views/              # login/register / recovery / QR confirm / SSO callback / settings / legal / chat / invite / maintenance / admin
+│       └── views/              # auth / chat / settings / legal / admin (incl. call management)
 ├── docker-compose.yml          # MySQL + backend one-command environment
 └── bin/ dist-release/          # Local build artifacts / release package output (gitignored)
 ```
@@ -384,7 +388,7 @@ The example deliberately makes no network requests; for wiring a real API (`net`
 
 - **REST**: prefix `/api`; everything except register/login/logout/forgot/reset/health/version requires `Authorization: Bearer <token>`; errors are always `{ "error": "msg" }`. Login also sets a same-origin `mc_auth` cookie, used only for `/uploads` subresources and the WS handshake fallback; REST still only accepts the header. Full endpoints & fields: [Backend Spec §3](docs/backend/后端需求规格.md).
 - **Attachments**: `GET /uploads/**` requires login (`Authorization` or the `mc_auth` cookie), directory listing is forbidden, and caching is `private, max-age=3600`. In S3 mode new files are served by the bucket/CDN and access control is delegated there.
-- **WebSocket**: `GET /ws?token=<JWT>` (compatible with older clients; falls back to the `mc_auth` cookie when the token is missing), Origin whitelist check; **every frame** re-validates the ban and `token_version`, replying with an `error` frame and disconnecting on failure. Uplink frames include `chat / typing / read / delivered / recall / edit / reaction / ping`, plus `call.*` (WebRTC signaling) and `agent.invoke / agent.cancel / agent.approve`; downlink frames include `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`, plus `e2ee_state`, `call.*` and `agent_start / agent_delta / agent_end / agent_tool_call / agent_approval / agent_error`. Messages are deduplicated by `clientMsgId`, and a single uplink frame is capped at 64 KB. See [Design Doc §7](docs/architecture/设计文档.md) and [Backend Spec §3.3](docs/backend/后端需求规格.md).
+- **WebSocket**: `GET /ws?token=<JWT>` (compatible with older clients; falls back to the `mc_auth` cookie when the token is missing), Origin whitelist check; **every frame** re-validates the ban and `token_version`, replying with an `error` frame and disconnecting on failure. Uplink frames include `chat / typing / read / delivered / recall / edit / reaction / ping`, plus `call.*` (1:1 and group call signaling, media switching, connection details), `agent.invoke / agent.cancel / agent.approve`; downlink frames include `message / message_update / recall / reaction / message_delivered / message_admin_deleted / read / typing / presence / user_change / conv_change / kicked / pong / error`, plus `e2ee_state`, `call.*`, `agent_start / agent_delta / agent_end / agent_tool_call / agent_approval / agent_error`, `notice / disconnected / server_restart`. Messages are deduplicated by `clientMsgId`, and a single uplink frame is capped at 64 KB. Clients backfill read state with `GET /api/conversations/:id/read-cursors`. See [Design Doc §7](docs/architecture/设计文档.md) and [Backend Spec §3.3](docs/backend/后端需求规格.md).
 - **Version**: `GET /api/version` → `{version, commit, buildTime}`, used to verify an upgrade took effect. Release packages inject values via `-ldflags`; local builds can override the defaults with `VERSION` / `COMMIT` / `BUILD_TIME` in `server/.env`.
 
 ## Update & Upgrade

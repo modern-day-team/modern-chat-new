@@ -55,6 +55,8 @@
 - 进入主界面后建立连接；25s 发 `{"type":"ping"}`，服务端回 `pong`（读超时 60s）。
 - 帧格式见 `web/src/types/proto.ts` 的 `ClientFrame` / `ServerFrame`——**这是前后端唯一口径**，各端类型定义须逐字段对齐，不要凭猜测构造。
 - 幂等：发送文本消息必须带 `clientMsgId`（UUID）；重连后用游标 `/api/conversations/:id/messages?afterId=` 补齐增量。
+- 已读补齐：实时 `read` 帧只在 `MarkRead` 生效时广播，断线 / 重启期间错过的帧无法恢复；进入会话或重连后调用 `GET /api/conversations/:id/read-cursors`（返回 `{cursors:{"<userId>": lastReadMessageId}}`）合并历史游标，实时状态仍以 `read` 帧为准。
+- 通话：一对一与群聊通话信令帧（`call.*` / `call.group.*`）、配置与配额接口（`GET /api/call/config`、`GET /api/call/quota`、`POST /api/call/usage`）及通话记录消息（`msgType=call`，`content` 为 `{peerId, mediaType, seconds, callerName}`）均以 `proto.ts` 与后端需求规格 §3.3.1 为准；凭证（TURN / SFU 令牌）只在登录后的响应里下发。
 - 收到 `kicked` 帧表示被强制下线（封禁 / 重置密码 / 会话撤销），清 token 回登录页。
 - 后台刷新保留旧数据，不得切回 loading 空态；WS 事件优先局部更新。
 
@@ -71,7 +73,7 @@
 ## 7. 多端一致性检查清单
 
 1. REST 形状与 `docs/backend/后端需求规格.md` §3.2 对齐，错误体统一 `{"error":"中文"}`，401 统一清 token。
-2. WS 帧与 `proto.ts` 逐字段对齐；`clientMsgId` 幂等；重连增量补齐。
+2. WS 帧与 `proto.ts` 逐字段对齐；`clientMsgId` 幂等；重连增量补齐；已读状态用 `read-cursors` 补齐。
 3. i18n 中英双语文案同步；服务端中文错误由 `errors.ts` 映射。
 4. 界面入口遵循信息架构三层（L1 主界面 / L2 详情面板 / L3 设置页），新入口先判层再放。
-5. 版本更新后跑一遍：登录 → 会话列表 → 发消息 → 刷新 → 断线重连 → 附件加载。
+5. 版本更新后跑一遍：登录 → 会话列表 → 发消息 → 刷新 → 断线重连 → 附件加载；接入了通话的端再验证发起 / 接听 / 挂断与配额提示。
