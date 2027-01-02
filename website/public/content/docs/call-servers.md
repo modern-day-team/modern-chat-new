@@ -70,6 +70,7 @@ VOICE_DOMAIN=voice.example.com VIDEO_DOMAIN=video.example.com \
   - 输入 `n`：跳过放行并继续安装，**脚本最后**提示「请手动到云服务器厂商/服务器安全组开启：<端口列表> 端口」；
   - 加 `-y` 运行时自动按 `y` 处理。
 - **镜像测速**：GitHub 下载源测试「直连 GitHub / gh-proxy 加速 / ghproxy.net 加速」，apt 源测试官方源（archive.ubuntu.com / deb.debian.org）与国内镜像（阿里云、腾讯云、清华、中科大、华为云），都打印 HTTP 状态与耗时 / 下载速度后选最快的；apt 源切换前会备份到 `/var/backups/mc-apt-sources-*.tar.gz`。
+- **安全细节**：脚本开头 `umask 077`，新建的摘要 / 备份 / env 文件默认仅属主可读；密钥不打印到终端、不写入日志（只落在 `/root/mc-call-setup-summary.txt`，权限 600）；apt 换源只改主机名、保留发行版 GPG 签名校验（不使用 `trusted=yes`）。
 - **固定摘要校验**：加速镜像只是传输通道，脚本内置了各版本 `SHA256SUMS` 文件与每个资产文件的**固定 SHA256 摘要**（`PINNED_SUMS_SHA256_*` / `PINNED_ASSET_SHA256_*`）。下载完成后先校验校验和文件本身是否匹配固定摘要，再按固定摘要逐个校验资产；任一不符立即中止安装，不会执行来路不明的二进制。升级客户端版本时需人工核对该版本的摘要并更新这两张表。
 - **结果与排查**：每一步都打印实际命令结果（服务 `systemctl is-active`、健康检查 `/health`、SFU 无令牌握手 401、端口监听 `ss -lntup` 等）；完整日志在 `/var/log/mc-call-setup.log`，配置与密钥摘要写入 `/root/mc-call-setup-summary.txt`。
 
@@ -174,6 +175,9 @@ pinned_asset_sha256() { # pinned_asset_sha256 <版本> <架构>
 LOG_FILE="${LOG_FILE:-/var/log/mc-call-setup.log}"
 SUMMARY_FILE="/root/mc-call-setup-summary.txt"
 
+# 收紧默认权限：新建的摘要 / 备份 / env 文件默认 600，避免在 chmod 之前短暂可被其他用户读取
+umask 077
+
 # ---------------- 输出与日志 ----------------
 if [ -t 1 ]; then
   C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YLW=$'\033[33m'; C_CYN=$'\033[36m'; C_RST=$'\033[0m'
@@ -185,6 +189,7 @@ mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
 : >>"$LOG_FILE" 2>/dev/null || true
 
 ts() { date '+%F %T'; }
+# 日志只记录步骤与结论；密钥一律不写入日志（也不回显到终端），需要时从摘要文件读取
 log_raw() { printf '%s %s\n' "$(ts)" "$*" >>"$LOG_FILE" 2>/dev/null || true; }
 step() { printf '\n%s==> %s%s\n' "$C_CYN" "$*" "$C_RST"; log_raw "[STEP] $*"; }
 info() { printf '    %s\n' "$*"; log_raw "[INFO] $*"; }
@@ -351,6 +356,10 @@ if [ -n "$APT_HOST" ]; then
   mkdir -p /var/backups
   tar -czf "$BACKUP_FILE" /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null || true
   info "已备份原 apt 源到：$BACKUP_FILE"
+  # 只替换主机名，不改签名相关配置：
+  #   · 不写 trusted=yes / --allow-unauthenticated，apt 仍按发行版内置 GPG 公钥校验每个包的签名；
+  #   · 换源后立即 apt-get update 重新拉取签名索引，签名不符的包会被 apt 直接拒绝安装；
+  #   · 候选主机来自上面的固定白名单（官方源 + 公开镜像），不接受外部输入。
   shopt -s nullglob
   APT_FILES=( /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources )
   shopt -u nullglob
@@ -358,7 +367,7 @@ if [ -n "$APT_HOST" ]; then
     [ -f "$f" ] || continue
     sed -i -E "s#https?://([a-z0-9.-]+\.)?(ubuntu\.com|debian\.org)/#https://${APT_HOST}/#g" "$f"
   done
-  info "已把 apt 源主机名切换为 ${APT_HOST}"
+  info "已把 apt 源主机名切换为 ${APT_HOST}（保留 GPG 签名校验，未使用 trusted=yes）"
 fi
 
 # ---------------- 4. 交互配置 ----------------
@@ -974,6 +983,7 @@ if [ "$CONFIGURE_DOMAIN" = "1" ]; then
 fi
 ok "服务状态：${STATUS_LINES[*]}"
 
+install -m 600 /dev/null "$SUMMARY_FILE"
 cat > "$SUMMARY_FILE" <<EOF
 ModernChat 语音 / 视频通话服务器部署摘要
 生成时间：$(date '+%F %T')
@@ -1006,10 +1016,8 @@ printf '\n%s==================== 部署完成 ====================%s\n' "$C_GRN"
 printf '  公网 IP：%s\n' "$PUBLIC_IP"
 printf '  STUN 服务器：stun:%s:3478\n' "$PUBLIC_IP"
 printf '  语音网关地址：%s\n' "$GW_URL"
-printf '  语音网关共享密钥（API_SECRET）：%s\n' "$API_SECRET"
 printf '  视频通话 SFU 地址：%s\n' "$SFU_URL"
-printf '  TURN 共享密钥（TURN_SECRET）：%s\n' "$TURN_SECRET"
-printf '  SFU 令牌密钥（SFU_TOKEN_SECRET，须等于主站 JWT_SECRET）：%s\n' "$SFU_TOKEN_SECRET"
+printf '  语音网关共享密钥 / TURN 共享密钥 / SFU 令牌密钥：见摘要文件（不打印到终端与日志）\n'
 printf '  配置摘要已写入：%s（含全部密钥，权限 600）\n' "$SUMMARY_FILE"
 printf '  安装日志：%s\n' "$LOG_FILE"
 printf '%s================================================================%s\n\n' "$C_GRN" "$C_RST"

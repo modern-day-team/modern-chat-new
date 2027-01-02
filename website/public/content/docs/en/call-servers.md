@@ -70,6 +70,7 @@ The script lives in the repository as `scripts/install-call-server.en.sh` (Chine
   - `n`: skips opening and continues; at the very end prints "Please open these ports manually in your cloud provider / server security group: <list>";
   - `-y` auto-answers `y`.
 - **Mirror speed test**: tests GitHub download mirrors ("GitHub direct / gh-proxy mirror / ghproxy.net mirror") and apt mirrors (official archive.ubuntu.com / deb.debian.org plus domestic mirrors: Aliyun, Tencent Cloud, Tsinghua, USTC, Huawei Cloud), prints HTTP status and latency / download speed, then picks the fastest. The original apt sources are backed up to `/var/backups/mc-apt-sources-*.tar.gz` before switching.
+- **Security details**: the script sets `umask 077`, so newly created summary / backup / env files are owner-only from the start; secrets are never printed to the terminal nor written to the log (they live only in `/root/mc-call-setup-summary.txt`, mode 600); the apt mirror switch only rewrites the hostname and keeps the distro GPG signature verification (no `trusted=yes`).
 - **Pinned digests**: mirrors only transport bytes, so the script hard-codes the **pinned SHA256 digests** of the `SHA256SUMS` file and of every asset for each version (`PINNED_SUMS_SHA256_*` / `PINNED_ASSET_SHA256_*`). After downloading it first verifies the checksum file against its pinned digest and then verifies each asset against its pinned digest; any mismatch aborts the installation instead of running unverified binaries. Upgrading the client version requires manually verifying that version's digests and updating both tables.
 - **Results and troubleshooting**: every step prints real command output (`systemctl is-active`, `/health`, SFU tokenless handshake expecting 401, `ss -lntup` ...). Full log: `/var/log/mc-call-setup.log`; summary with secrets: `/root/mc-call-setup-summary.txt`.
 
@@ -177,6 +178,10 @@ pinned_asset_sha256() { # pinned_asset_sha256 <version> <arch>
 LOG_FILE="${LOG_FILE:-/var/log/mc-call-setup.log}"
 SUMMARY_FILE="/root/mc-call-setup-summary.txt"
 
+# Tighten default permissions: newly created summary / backup / env files are 600 from the
+# start, so they are never briefly readable by other users before the explicit chmod
+umask 077
+
 # ---------------- Output and logging ----------------
 if [ -t 1 ]; then
   C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YLW=$'\033[33m'; C_CYN=$'\033[36m'; C_RST=$'\033[0m'
@@ -188,6 +193,8 @@ mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || true
 : >>"$LOG_FILE" 2>/dev/null || true
 
 ts() { date '+%F %T'; }
+# The log records steps and outcomes only; secrets are never written to it (nor echoed to
+# the terminal) - read them from the summary file instead
 log_raw() { printf '%s %s\n' "$(ts)" "$*" >>"$LOG_FILE" 2>/dev/null || true; }
 step() { printf '\n%s==> %s%s\n' "$C_CYN" "$*" "$C_RST"; log_raw "[STEP] $*"; }
 info() { printf '    %s\n' "$*"; log_raw "[INFO] $*"; }
@@ -354,6 +361,13 @@ if [ -n "$APT_HOST" ]; then
   mkdir -p /var/backups
   tar -czf "$BACKUP_FILE" /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null || true
   info "Backed up the original apt sources to: $BACKUP_FILE"
+  # Only the hostname is rewritten, never the signature settings:
+  #   · no trusted=yes / --allow-unauthenticated, so apt keeps verifying every package with
+  #     the distro's built-in GPG public keys;
+  #   · apt-get update runs right after the switch, re-fetching the signed indexes; packages
+  #     whose signature does not match are refused by apt itself;
+  #   · the candidate hosts come from the fixed allowlist above (official + public mirrors),
+  #     never from user input.
   shopt -s nullglob
   APT_FILES=( /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources )
   shopt -u nullglob
@@ -361,7 +375,7 @@ if [ -n "$APT_HOST" ]; then
     [ -f "$f" ] || continue
     sed -i -E "s#https?://([a-z0-9.-]+\.)?(ubuntu\.com|debian\.org)/#https://${APT_HOST}/#g" "$f"
   done
-  info "Switched the apt source hostname to ${APT_HOST}"
+  info "Switched the apt source hostname to ${APT_HOST} (GPG signature verification kept, no trusted=yes)"
 fi
 
 # ---------------- 4. Configuration prompts ----------------
@@ -979,6 +993,7 @@ if [ "$CONFIGURE_DOMAIN" = "1" ]; then
 fi
 ok "Service status: ${STATUS_LINES[*]}"
 
+install -m 600 /dev/null "$SUMMARY_FILE"
 cat > "$SUMMARY_FILE" <<EOF
 ModernChat voice / video call server deployment summary
 Generated at: $(date '+%F %T')
@@ -1011,10 +1026,8 @@ printf '\n%s==================== Deployment complete ====================%s\n' "
 printf '  Public IP: %s\n' "$PUBLIC_IP"
 printf '  STUN server: stun:%s:3478\n' "$PUBLIC_IP"
 printf '  Voice gateway URL: %s\n' "$GW_URL"
-printf '  Voice gateway shared secret (API_SECRET): %s\n' "$API_SECRET"
 printf '  Video call SFU URL: %s\n' "$SFU_URL"
-printf '  TURN shared secret (TURN_SECRET): %s\n' "$TURN_SECRET"
-printf '  SFU token secret (SFU_TOKEN_SECRET, must equal main JWT_SECRET): %s\n' "$SFU_TOKEN_SECRET"
+printf '  Voice gateway / TURN / SFU token secrets: see the summary file (not printed to the terminal or the log)\n'
 printf '  Summary written to: %s (contains all secrets, mode 600)\n' "$SUMMARY_FILE"
 printf '  Install log: %s\n' "$LOG_FILE"
 printf '%s================================================================%s\n\n' "$C_GRN" "$C_RST"
