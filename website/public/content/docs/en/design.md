@@ -48,7 +48,7 @@ A **frontend-backend separated, plugin-first** web chat platform. Usable out of 
 - **Reliable message delivery**: `message_outbox` written in the same transaction + at-least-once background worker, dead-letter list & replay, bounded async queue; single-instance decision in ADR-0001
 
 **Out of scope (v2)**
-- Full horizontal scaling (Redis shared rate limiting and cross-instance kicks exist, but outbox fan-out remains single-instance — see ADR-0001), image multi-select, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one WebRTC voice and video calls are implemented.
+- Full horizontal scaling (Redis shared rate limiting and cross-instance kicks exist, but outbox fan-out remains single-instance — see ADR-0001), image multi-select, Agent monthly-partition archive / multi-tenant sandbox isolation. One-to-one voice / video calls and group voice calls are implemented (WebRTC: media via P2P / TURN / SFU; signaling and call state remain single-instance memory).
 - Advanced video capabilities: capture-and-send, frontend transcoding/compression, poster frame, playback progress memory
 - Horizontal scaling (single instance this phase, see §9)
 
@@ -156,27 +156,28 @@ modernchat-new/
 ├── docker-compose.yml      MySQL + backend one-command environment
 ├── server/
 │   ├── go.mod  .env.example  Dockerfile
-│   ├── migrations/                 versioned SQL (0001…0049, production, ExpectedVersion=49)
+│   ├── migrations/                 versioned SQL (0001…0052, production, ExpectedVersion=52)
 │   ├── tests/integration/          integration tests (//go:build integration)
 │   ├── data/uploads/               uploaded media (local storage; gitignored)
 │   ├── cmd/server/main.go / cmd/agentd/ (Go + wazero) / cmd/wsbench/
 │   └── internal/
 │       ├── config/ version/ model/ store/ httpx/ middleware/
 │       ├── api/<domain>/           auth/admin/chat/plugin/upload/site/user/migrate
-│       ├── ws/                     hub(64 shards)/serve/dispatch/presence/outbox/agent/call
+│       ├── ws/                     hub(64 shards)/serve/dispatch/presence/outbox/agent/call (1:1 + group voice, records, connection details)
+│       ├── sfutoken/ voicegw/      SFU room-token signing / voice credential gateway (short-lived TURN credentials)
 │       ├── agentd/ agenttool/ mcp/ cluster/ bounded/
 │       ├── plugin/ serverplugin/   user plugin + server plugin runtime
 │       ├── service/ logx/ metrics/ router/
 └── web/
     └── src/
-        ├── core/network/ core/codec/ core/message/ core/storage/  (kernel: sync-importable)
-        ├── optional/e2ee/ optional/agent/                           (optional layer: dynamic import only)
+        ├── core/network/ core/message/                              (kernel: transport primitives + envelope detection)
+        ├── api/ lib/ optional/e2ee/ optional/agent/                 (API layer / app infrastructure / optional layer: dynamic import only)
         ├── features/ (chat / contacts / settings)
-        ├── stores/ (auth/ws/conversations + indexing/drafts/members/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge)
-        ├── composables/ (useWebSocket/usePluginHost/plugin/notifications/announcement/localCache/useOverlay/format/clipboard)
-        ├── components/ ui (15 Ui* + 2 settings helpers) / chat / common / call / declarative (22 components incl. markdown) / admin
+        ├── stores/ (auth/ws/conversations + indexing/drafts/members/friends/favorites/plugins/prefs/layout/site/e2ee/agents/badge/callLauncher/groupCall/videoAutoLoad)
+        ├── composables/ (useWebSocket/usePluginHost/plugin/notifications/announcement/localCache/useOverlay/video*/call-window helpers)
+        ├── components/ ui (18 Ui* + 2 settings helpers) / chat / common / call (CallOverlay/GroupCallOverlay/logic/quality/sfu) / declarative (22 components incl. markdown) / admin
         ├── types/proto.ts
-        └── views/ (auth/settings/chat/legal/admin)
+        └── views/ (auth/settings/chat/legal/admin incl. call management)
 ```
 
 ---
@@ -354,7 +355,7 @@ modernchat-new/
 > with the key derived from `JWT_SECRET` (`store/secretbox.go`) — **changing `JWT_SECRET` makes these values undecryptable**.
 > Public APIs never echo secret plaintext and only return `hasPass` / `hasSecretKey`; an empty value on submit means "do not modify".
 
-### New tables and fields in migrations 0033–0049
+### New tables and fields in migrations 0033–0052
 
 | Migration | Table / field | Purpose |
 |---|---|---|
@@ -372,6 +373,9 @@ modernchat-new/
 | 0047 | `e2ee_conv_secrets` + `conversations.e2ee_enabled` default | server-managed conversation keys (E2EE on by default) |
 | 0048 | `users.password_hash` widened to `VARCHAR(255)` | holds ~97-char Argon2id PHC strings; a width of 60 truncates them into values that never verify |
 | 0049 | `e2ee_conv_secrets.key_id` + `e2ee_conv_secret_versions` | versioned CK rotation: `enc2.` envelope carries keyId; old keys archived for decrypting history |
+| 0050 | `call_quota` | monthly voice / video call quota (`(user_id, period)` PK, `used_seconds`) |
+| 0051 | `call_quota.limit_minutes` | per-user voice monthly cap: 0 = site default, -1 = unlimited, positive = minutes |
+| 0052 | `call_quota.video_used_seconds` | separate voice / video usage counters (`used_seconds` / `video_used_seconds`) |
 
 Full definitions follow `server/migrations/` and `server/internal/model/`.
 
@@ -778,18 +782,19 @@ Continues the §13.6 / §13.7 pattern of "consumer-defined narrow interfaces + s
 - **Conversation lifecycle moved into the kernel (same batch)**: added `service/conversation.go` (`ConversationService` plus five consumer-defined narrow interfaces: `convStore` / `convUserStore` / `convFriendStore` / `convBlockStore` / `convMessageStore`). Single-chat admission (self / friend / two-way block), group-name validation with creator-as-owner initialisation, invite-link validity (length / existence / expiry / revocation), the owner-cannot-leave guard plus cleanup, and inbox initialisation (new members get the latest message preview and read cursor advanced, without inheriting historical unread counts) all moved out of the handler. `ConversationHandler` gained a `ConversationManager` narrow interface; `initInboxes` / `leaveCleanup` / `validInvite` are thin wrappers so the remaining call sites (Join / Invite / Kick) are unchanged, and notification side effects (`InvalidateMembers` / `ToUsers`) stay in the handler because they depend on gin context. Added `service/conversation_test.go`.
 - **Still direct-store-heavy**: the remaining parts of `conversation.go`, plus `auth.go` and `admin.go`, continue as incremental work per §9.5.
 
-### One-to-one video calls (WebRTC)
-- Added `call.*` WS signaling frames for peer-to-peer audio/video calls. The server only relays signals, checks presence and friend/conversation membership, and keeps per-user busy state in Hub memory (60s invite timeout, 5-min state TTL); media flows end-to-end through browser `RTCPeerConnection` — no media is decoded, stored or logged server-side. Call state is not shared across instances (phase two, like presence); P2P media itself is unaffected.
-- ICE config is served by authenticated `GET /api/call/config` (`iceServers` with optional TURN credentials); the public `/api/site` exposes only `call.enabled`. Default STUN is public; TURN via environment variables. See backend spec §3.3.1 and frontend guide §4.1.
-- **Review fix**: the first design required clients to carry `toSid` on offer/answer/ICE, but the callee cannot know the caller's sid — answers were all dropped. The server now derives the target device from `callId` + sender identity; `callId` is de-duplicated, `setToSID` is idempotent (first answering device wins), and a disconnect ends that device's call and notifies the peer with `call.ended{reason:"disconnect"}`.
-- **Voice calls**: the same signaling carries `mediaType:"audio"`; the frontend requests microphone-only, shows the peer's avatar and plays the remote track through an `<audio>` element. The server normalizes unknown `mediaType` values to `audio`.
+### Realtime calls (WebRTC signaling, TURN / SFU)
+- `call.*` and `call.group.*` WS frames cover one-to-one voice / video calls and group voice calls (mesh, one call per group conversation, max 32 members). The server only relays signaling, issues ICE / SFU config and settles quota; media flows through browser `RTCPeerConnection` (direct / P2P / TURN / SFU) and is never decoded or stored. Call state lives in Hub memory (5-min TTL fallback, callId dedupe, 60s no-answer timeout) and is not shared across instances; a disconnect ends the call / removes the member immediately.
+- **ICE / SFU / forced relay**: `GET /api/call/config` assembles `iceServers` (voice-gateway short-lived TURN cached per user → static TURN → env TURN), `forceRelay` + `forceRelayUnavailable` + stable `forceRelayReason`, and `sfuUrl` (admin settings first, env fallback). When forced relay has no TURN, the client silently retries; with an SFU configured it falls back to SFU (voice too), otherwise it shows the reason and ends the call (never direct/P2P). Video with SFU uses short-lived `call.sfu` room tokens signed with `JWT_SECRET` (`internal/sfutoken`, bound to `callId` + user); SFU failures retry 10 times and exchange `call.diag` to decide responsibility.
+- **Switching, screen share, quality**: `call.switch / call.switched` and `call.video-state / call.peer-state`; both cameras off >60s auto-switch to voice, either on auto-switch to video; screen sharing replaces the video track. Quality tiers 360P (default, 800 kbps cap) / 720P (1.5 Mbps) / 1080P (3 Mbps, admin/owner only) with 4s `getStats()` sampling, upgrade after two passes, immediate downgrade + 20s cooldown, camera `contentHint='motion'`; applies to P2P and SFU without SDP renegotiation.
+- **Quota & records**: `call_quota` (voice default 300 min/month, video 60, 0 = unlimited; per-user voice override; admins/owners exempt) is checked on invite/accept/group join/switch; settlement subtracts `call.usage` / `POST /api/call/usage` reported seconds. Answered calls ≥1s write a `msgType=call` record message (`{peerId, mediaType, seconds, callerName}`, sender = caller). `call.transport` (every 3s) feeds the admin call connections list; admin drops send `call.ended{reason:"admin"}` + `notice`.
+- **Read cursors**: `GET /api/conversations/:id/read-cursors` lets clients backfill "read / sent" state after reconnect or restart.
 
 ### Docs and SDK contract alignment
 - **§8.3 SDK permission table updated to SDK v5**: added `ui:page` / `data` / `ai` / `conv:write` / `file:upload` and their APIs; the backend `ValidPermissions` (`server/internal/plugin/manifest.go`) is the install-validation source of truth and the frontend `web/src/composables/plugin/permissions.ts` is the call-mapping source of truth — both must stay in sync (a mismatch previously made the official power-kit example fail to install).
 - **Two plugin event buses are distinct**: browser-sandbox user plugins receive `message:new` / `message:recall` / `presence` / `ui:action` / `message:action` / `conv:open` with browser WS frame payloads (`from` is an object); server plugins (WASM / webhook) only receive `message:new` emitted by `ws/dispatch.go` with `from` as a numeric user ID and a manifest restricted to that single event. Same event name, different payload shape — cross-platform plugins must not assume a shared structure. `presence` exists only on the user-plugin side; `conv_change` is a client WS frame, not a plugin event.
 
 ### 13.10 Backend stability hardening (2026-12-05)
-- Migrations are embedded with `go:embed` via `server/migrations/embed.go`; `store.RunMigrations` uses an `iofs` source and fails startup on a missing source, dirty schema, or a version below `ExpectedVersion` (currently 39). `AutoMigrate` now includes the ownership-transfer table.
+- Migrations are embedded with `go:embed` via `server/migrations/embed.go`; `store.RunMigrations` uses an `iofs` source and fails startup on a missing source, dirty schema, or a version below `ExpectedVersion` (currently 52). `AutoMigrate` now includes the ownership-transfer table.
 - Recall marking and unread rollback share one transaction; duplicate `client_msg_id` conflicts replay the stored message. Role changes take a real row lock, and admin ban/unban/reset use field-level updates with an expression-incrementing `token_version`.
 - The in-memory limiter no longer clears all buckets every 10 minutes; WS handshakes use gin's proxy-aware `ClientIP()`. WASM uses a cross-runtime compilation cache plus a concurrency cap; the admin-configured AI timeout is honored. Mail guard fails closed and reset-link logging stores only a hash prefix.
 
@@ -1561,3 +1566,19 @@ No behavior change; `core/network/http.ts` only does transport now.
 - A new Node script scans `server/internal/**/*.go` (skipping `_test.go`, 214 files) against `server/internal/README.md`: `api/<domain>` must not import other api packages; `service` must not depend on Gin / api / router / middleware / ws; `store` must not depend on business layers or `gin` / `net/http`; `model` is a leaf; `httpx` must not depend on business / persistence / assembly layers; `ws` / `middleware` must not depend on `api` / `router`; platform packages (cluster / config / logx / metrics / textutil / version / passhash / bounded / avatar) must not depend on business / assembly layers. `router` is the composition root and is unrestricted.
 - Probe verification: `service` importing Gin, `api/chat` importing `api/admin`, and `store` importing `net/http` are all rejected (exit 1).
 - Wired into the CI `repo` job (`check-layers-server` step) and the `scripts/pre-push-check.sh` common group; `server/internal/README.md` updates the `ws/` dependency row (adds service / middleware) and records gate rule 7.
+
+### 14.21 Realtime call system: group voice, SFU, quality and call management (2027-01-01)
+
+- **Group voice calls (mesh)**: `call.group.join / leave / offer / answer / cand / relay / invite` uplink and `call.group.state / peer / relay / ended / invite` downlink; one call per group conversation, max 32 members, auto-closed after 60s with one participant; pairwise peer connections with a whole-group relay switch on failure; member quota settled by join duration.
+- **SFU relay**: `site.callSfuUrl` (`SFU_URL` fallback) and `internal/sfutoken` — short-lived tokens signed with `JWT_SECRET`, bound to `callId` + user (`call.sfu`), issued on accept / voice→video switch / forced-relay fallback. SFU tuning: no periodic forced keyframes (one on new subscription + forwarded PLI/FIR), camera `contentHint='motion'`, 800 kbps cap at 360P, low-latency RTCP; 10 failed retries exchange `call.diag` to attribute responsibility.
+- **Forced relay**: `GET /api/call/config` prefers short-lived voice-gateway TURN credentials cached per user until 5 minutes before expiry (`voicegw` uses fresh short connections and disables HTTP/2 to avoid stuck reused connections), then static TURN, then env TURN; failures return stable reason codes with raw errors only in logs, the client retries silently up to 4 times then falls back to SFU or ends the call with the reason (never direct / P2P).
+- **Switching, window, transport**: `call.switch / call.switched` + `call.video-state / call.peer-state` (both cameras off >60s auto voice, either on auto video); screen sharing via `getDisplayMedia` + `replaceTrack`; call window draggable / resizable / standalone Document PiP with persisted geometry; `call.transport` every 3s feeds admin connection details.
+- **Quality tiers**: 360P (640×360@24fps, 800 kbps cap, default) / 720P (1280×720@30fps, 1.5 Mbps) / 1080P (1920×1080@30fps, 3 Mbps, admin/owner only); applies to capture constraints and send bitrate caps (prefer `maintain-framerate`) for P2P and SFU; auto mode samples every 4s and upgrades after 2 consecutive passes, downgrades immediately with a 20s cooldown.
+- **Quota**: `call_quota` (migrations 0050–0052); voice 300 min / video 60 min per month by default (0 = unlimited), admin/owner exempt, per-user voice override; checks on invite / accept / group join / switch; settlement subtracts `call.usage` / `POST /api/call/usage` seconds; 30/10 minute reminders and a 10-minute countdown for video.
+- **Call records & admin management**: answered calls ≥1s write `msgType=call` (`{peerId, mediaType, seconds, callerName}`, sender = caller, `client_msg_id='call'+32 hex`); route display from `getStats()`; admin endpoints `/api/admin/call/{stats,connections,drop,drop-conn}`, `/api/admin/users/:id/call-quota`, `/api/admin/disconnect-all`; `site.mediaDomains` whitelist delivered via `/api/site`; `GET /api/conversations/:id/read-cursors` for offline read-cursor backfill; E2EE escrow upgraded to per-conversation HKDF `v2:` wrapping with `E2EE_MASTER_KEY_PREVIOUS` key ring.
+
+### 14.22 First-screen slimming, render coalescing and registry publishing (2027-01-02)
+
+- **Frontend**: global video preview `VideoPlayer` loaded on demand and `uploadCache` loads IndexedDB only on write (both removed from first-screen preload); typing indicator uses an independent `typingTick`; call window drag/resize coalesced with `requestAnimationFrame` and persisted; `VideoPlayer` auto-probe cancellation no longer produces unhandled rejections; single-video-playback guard skips call `<video>` (`data-call-video`) and both local and remote call previews self-heal playback.
+- **Backend resource bounds**: Web Push payload marshaled once per batch; `PushPreview` truncation no longer converts whole bodies to `[]rune`; attachment reference scanning paginates by message ID in batches of 500; `LimiterStore.Stop` reclaims the background sweep goroutine.
+- **Images & site**: `.github/workflows/docker-publish.yml` (called by `release.yml` / `prerelease.yml`, also `workflow_dispatch`) publishes multi-arch (`linux/amd64` + `linux/arm64`, cross-compiled via `$BUILDPLATFORM`) backend images to `ghcr.io/modern-day-team/modern-chat-new` (formal tags `vX.Y.Z` / `X.Y.Z` / `X.Y` / `latest`, prerelease `vX.Y.Z-pre.NNN` / `edge`, plus `sha-<short>`); backend only, non-root, port 8080. Website updated to v0.19.0 and added the desktop client `/download/` page (OS/arch detection, speed-test routing between direct GitHub and proxies); nginx uses `^~` locations for `/content/docs/` and `/docs` so doc mirrors are not blocked by sensitive-file regexes.

@@ -102,8 +102,10 @@ The backend reads all config from environment variables (`server/internal/config
 | `MYSQLDUMP_PATH` | `mysqldump` | no | `mysqldump` executable path (absolute path when not on PATH) |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | empty | no | Web Push key pair; enabled only when both are set, otherwise pushes are skipped silently |
 | `VAPID_SUBJECT` | `mailto:admin@localhost` | no | Web Push contact email (`mailto:` prefix) |
-| `STUN_SERVER` | `stun:stun.l.google.com:19302` | no | STUN server for one-to-one WebRTC calls; public STUN by default |
-| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | empty | no | TURN relay: active only when all three are set (needed for symmetric NAT / strict firewalls). Credentials are served only by authenticated `/api/call/config`, **never** on the public `/api/site`; do not commit them |
+| `STUN_SERVER` | `stun:stun.l.google.com:19302` | no | STUN server for voice / video calls (multiple STUN servers can be set in admin `site.callStunServers`, which takes precedence) |
+| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | empty | no | Static TURN relay (all three required; needed for symmetric NAT / strict firewalls; admin static TURN takes precedence). Credentials are served only by authenticated `/api/call/config`, **never** on the public `/api/site`; do not commit them |
+| `VOICE_GW_URL` / `VOICE_GW_SECRET` | empty | no | Voice credential gateway (issues short-lived TURN credentials; both required; admin `site.callVoiceGwUrl` / `site.callVoiceGwSecret` take precedence). Falls back to static TURN when unavailable; raw errors only go to server logs |
+| `SFU_URL` | empty | no | Video SFU URL (e.g. `wss://video.example.com/websocket`; admin `site.callSfuUrl` takes precedence). The SFU must share `JWT_SECRET` as room-token signing key; deployment and ports in [Voice / Video Call Server Setup](语音视频通话服务器配置.md) |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | empty / empty / `gpt-4o-mini` | no | OpenAI-compatible AI gateway (enabled only when all three are set; used by `/api/ai/chat` and the Agent runtime; full URL e.g. `https://api.openai.com/v1/chat/completions`). Related `AI_TIMEOUT_SECONDS=60`, `AI_ALLOW_PRIVATE=false` in `.env.example` |
 | `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | empty / empty / `15` | no | Agent WASM sandbox process `agentd` address (e.g. `127.0.0.1:8091`), shared Bearer token and call timeout; without `AGENTD_ADDR` `sandbox_echo` is unavailable. agentd-side `AGENTD_WASM_DIR` / `AGENTD_ALLOWED_TOOLS` / `AGENTD_MAX_MEMORY_MB` / `AGENTD_MAX_CONCURRENCY` are described in §10 |
 | `MCP_SERVERS` | empty | no | MCP external tool source JSON (≤64KB): each entry needs `name` / `url` / `allowedHosts`; `risk` defaults to `external` and always goes through approval; first hop and redirects are re-checked against the whitelist; restart required after edits. Format and examples in §11 |
@@ -130,8 +132,11 @@ So environment variables still act as a fallback (containerized deployments can 
 | Site | Open registration | on / off (default on) | register endpoint 403, login page hides the entry |
 | Site | Maintenance mode + notice text | default off | non-admins get 503 + maintenance page (see below) |
 | Site | Voice & video calls | on / off (default on) | when off: frontend hides both entries, `GET /api/call/config` returns 403, and `call.*` WS signaling is rejected (effective immediately, no restart) |
+| Site | Voice / video call settings | separate group: STUN list, static TURN (URL / user / password), voice gateway (URL / shared secret), force relay, SFU URL (`callSfuUrl`), voice monthly quota (default 300, 0 = unlimited), video monthly quota (default 60, 0 = unlimited) | admin save takes effect immediately and overrides env; secrets are write-only and encrypted; `callSfuUrl` must be `ws://` / `wss://` |
+| Site | Media domain allowlist (`mediaDomains`) | newline / comma separated, `*.example.com` supported; empty = trust no external domain | delivered by `/api/site`; clients allow external image / video / audio URLs accordingly |
+| Site | E2EE global switch (`e2ee.enabled`) | default on | when off every conversation uses plaintext; `/api/site` `e2eeEnabled` syncs |
 | Site | Registration requires invite code | default off | registration must carry a valid invite code |
-| Site | Registration requires email verification | default on (needs a mail transport) | register page shows email (required) + verification code; same email has a 60-second cooldown, is valid for 10 minutes, and is invalidated after 5 consecutive wrong attempts. **Without a mail transport configured, verification is automatically not required** (otherwise nobody could register); saving this switch as on in the admin console fails with a message to configure SMTP / API / SES first. The first account is exempt from the code but **must still provide an email** (it is saved so the password can be recovered later). A user's "change email" also goes through a verification code (sent to the new address); without a mail transport, that action is rejected |
+| Site | Registration requires email verification | default on (needs a mail transport) | register page shows email (required) + verification code; same email has a 60-second cooldown, is valid for 10 minutes, and is invalidated after 5 consecutive wrong attempts. **Without a mail transport there is no silent fallback any more**: registration fails with 503 except for the first account, and enabling this switch without a mail transport returns 400. The first account is exempt from the code but **must still provide an email** (it is saved so the password can be recovered later). A user's "change email" also goes through a verification code (sent to the new address); without a mail transport, that action is rejected |
 | Chat | Single message length | 100–5000, default 1000 | WS validation + input counter |
 | Chat | Recall window | 0–60 minutes, default 2; **0 = recall disabled** | WS validation + context menu |
 | Chat | Group member limit | 2–2000, default 200 | join transaction validation |
@@ -141,8 +146,8 @@ So environment variables still act as a fallback (containerized deployments can 
 
 **Security design**:
 
-- **Secret fields are encrypted at rest** (`smtp.pass` / `mail.apiKey` / `mail.sesSecretKey` / `redis.pass` / `storage.secretKey`) with AES-256-GCM; the key is derived from `JWT_SECRET`.
-- The API **never echoes secrets in plaintext**; it only returns `hasPass` / `hasApiKey` / `hasSesSecretKey: true/false`; leaving the field empty on submit means "do not modify". `mail.sesSecretId` is a public identifier and is echoed normally.
+- **Secret fields are encrypted at rest** (`smtp.pass` / `mail.apiKey` / `mail.sesSecretKey` / `redis.pass` / `storage.secretKey` / `site.callVoiceGwSecret` / `site.callTurnPass`) with AES-256-GCM; the key is derived from `JWT_SECRET`.
+- The API **never echoes secrets in plaintext**; it only returns `hasPass` / `hasApiKey` / `hasSesSecretKey` / `hasCallVoiceGwSecret` / `hasCallTurnPass` booleans; leaving the field empty on submit means "do not modify". `mail.sesSecretId` is a public identifier and is echoed normally.
 - Every save and test send is written to the audit log (`admin_audits`).
 - Out-of-range numbers **return 400 directly** (no silent clamping); missing / dirty values fall back to defaults on read, so one bad value never wedges a feature.
 
@@ -488,15 +493,15 @@ tar xzf uploads_2026-10-25.tar.gz -C server/data
 | `0031_friend_friend_index` | composite index `friends (friend_id, status)` | index only, no data changes; safe off-peak (Online DDL in MySQL 8 does not lock the table) | drop the index; friend reverse lookups fall back to a full scan (performance regression only, no data risk) |
 | `0032_user_avatar_thumb` | nullable `users.avatar_thumb` TEXT column | adds a column only, no data changes; legacy users have an empty thumb and the frontend falls back to the full image | drop the column; thumbs are not restored, regenerated on the user's next avatar change |
 
-> Numbering note: the repo contains migrations 0001–0049 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
+> Numbering note: the repo contains migrations 0001–0052 (including 0026 `legacy_migration` and 0027 `twofa`; there are no 0028–0030 files). The historical "0029 legacy-migration tables / 0030 group-management columns" references are records written by the legacy-site upgrade script into `schema_migrations`, not repository files, so no placeholder migrations are added. `golang-migrate` executes by version number and does not require consecutive versions; new databases follow the existing files in `server/migrations/`.
 >
-> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=49`) instead of appearing to succeed on an old schema.
+> Since 2026-12-05 the SQL is embedded into the binary with `go:embed`, so no external `migrations/` directory or specific working directory is required. Startup fails loudly if the schema is dirty or behind the expected version (currently `ExpectedVersion=52`) instead of appearing to succeed on an old schema.
 
 Execution order: stop writes / off-peak → backup (full database recommended for 0025) → 0023 → 0024 → 0025 → 0031 → 0032 → start the new version (`MIGRATE=true` runs them in order automatically).
 Run manually with `golang-migrate`; versions are recorded in `schema_migrations`; rollback order is reversed (0032 → 0031 → 0025 → 0024 → 0023).
 Full rationale and verification items: [Security & Migration Guide.md](安全与迁移指南.md) §6.
 
-### 5.2 Migrations 0033–0049 Overview
+### 5.2 Migrations 0033–0052 Overview
 
 | Migration | Content | Impact |
 |---|---|---|
@@ -511,8 +516,11 @@ Full rationale and verification items: [Security & Migration Guide.md](安全与
 | `0047_e2ee_escrow` | conversation-key escrow table; `conversations.e2ee_enabled` defaults to 1 and existing rows are backfilled | existing conversations switch to E2EE; the escrow lets the server decrypt, so confirm no escrowed conversations before rolling back |
 | `0048_password_hash_length` | widens `users.password_hash` to `VARCHAR(255)` | width-only change, no data touched; rolling back to `VARCHAR(60)` makes upgraded hashes fail on the next write under strict mode |
 | `0049_e2ee_key_versions` | adds `e2ee_conv_secrets.key_id` and `e2ee_conv_secret_versions` | preserves historical CKs for old ciphertext after rotation; before rollback confirm no `enc2.` messages/history rows |
+| `0050_call_quota` | `call_quota` table (`user_id, period, used_seconds, updated_at`) | monthly voice/video quota; lightweight new table |
+| `0051_call_quota_user_limit` | `call_quota.limit_minutes` column (0 = site default, -1 = unlimited) | additive; rolling back loses per-user limits |
+| `0052_call_quota_video` | `call_quota.video_used_seconds` column | splits voice/video usage; existing rows default to 0, video usage is lost on rollback |
 
-> All of 0033–0049 run automatically with `MIGRATE=true` (0047 / 0048 belong to the `[Unreleased]` batch and ship with the next release package); back up before upgrading. A schema behind `ExpectedVersion=49` or dirty refuses to start.
+> All of 0033–0052 run automatically with `MIGRATE=true` (0047–0052 shipped with 0.19.0; future migrations follow `server/migrations/`); back up before upgrading. A schema behind `ExpectedVersion=52` or dirty refuses to start.
 
 > Never run `go test -tags integration ./tests/integration/` against a production database: the integration tests DELETE all business tables first.
 
@@ -674,8 +682,8 @@ The system offers no username recovery. The site admin resets that user's passwo
 **Q8: Can't access the admin console**
 `/admin` requires `role=admin`. Only the **first registered account** is site admin. If the site admin account is lost, the only fix is flipping `users.role` to `admin` in the DB.
 
-**Q9: Integration tests all SKIP yet show ok**
-When integration tests can't reach MySQL they `t.Skip`, and `go test` still reports `ok` for skips — a **false green**. Correct approach: set `DB_DSN` to a test database (create it first: `CREATE DATABASE modernchat_test`), and use `scripts/coverage.sh` (Linux / macOS / Git Bash), which detects skips and warns.
+**Q9: Integration tests cannot run / show SKIP**
+Without reachable MySQL integration tests **fail by default** (also fail when `DB_DSN` / `CI` is set but unreachable); only explicit `MC_ALLOW_DB_SKIP=true` skips them — never use it for a fake green. Correct approach: set `DB_DSN` to a test database (create it first: `CREATE DATABASE modernchat_test`), and use `scripts/coverage.sh` (Linux / macOS / Git Bash), which detects skips and warns.
 
 **Q10: Pages still old after upgrade**
 If nginx caches static assets, check whether `dist/assets` filename hashes changed; hard refresh the browser (Ctrl+F5). The frontend is pure static — restarting the backend doesn't refresh pages.
@@ -688,6 +696,14 @@ The link domain comes from `FRONTEND_URL`. In production it must be the real dom
 
 **Q13: Plugin panel not showing in the chat area**
 The plugin must be **enabled** in "Plugin manager"; plugins taken down globally by the site admin never load even when enabled.
+
+**Q14: Voice / video calls fail or report relay unavailable**
+Check Admin → System settings → Voice / video call settings and [Voice / Video Call Server Setup](语音视频通话服务器配置.md):
+- No call entry: `site.callEnabled` is off, or no STUN / TURN / voice gateway is configured (`/api/site` shows `call.configured=false`).
+- Forced relay without TURN: `GET /api/call/config` returns `forceRelayUnavailable=true` plus `forceRelayReason` (`voicegw_unreachable` / `voicegw_timeout` / `voicegw_rejected` / `turn_config_incomplete` …); raw errors are in the server WARN log (`force relay unavailable`). The client silently retries; if an SFU is configured voice also falls back to SFU, otherwise the call is ended with the reason shown.
+- SFU video fails: verify `callSfuUrl` (or `SFU_URL`) is `wss://` and the SFU shares the same `JWT_SECRET` as the site (room-token signing key), and open the SFU signaling port and UDP ICE port range; retry diagnostics are shown on the call overlay via `call.diag`.
+- Users see "monthly call quota exhausted": check Admin → Users → call quota (`GET/PUT /api/admin/users/:id/call-quota`) to adjust or reset usage; voice / video defaults are 300 / 60 minutes (0 = unlimited).
+- Inspect or drop calls: Admin → Call management (`GET /api/admin/call/connections`, single drop, batch drop).
 
 ---
 

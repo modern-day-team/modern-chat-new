@@ -100,6 +100,8 @@ bash website/scripts/sync-docs.sh                # Linux / macOS / Git Bash
 | `docs/frontend/前端技术方案.md` | `content/docs/frontend-guide.md` |
 | `docs/frontend/UI设计方案.md` | `content/docs/ui-design.md` |
 | `docs/ops/运维手册.md` | `content/docs/ops-guide.md` |
+| `docs/ops/预发行版.md` | `content/docs/prerelease.md` |
+| `docs/ops/语音视频通话服务器配置.md` | `content/docs/call-servers.md` |
 | `docs/ops/客户端接入指南.md` | `content/docs/client-guide.md` |
 | `docs/architecture/项目组架构与集成.md` | `content/docs/ecosystem.md` |
 | `docs/architecture/旧站迁移方案.md` | `content/docs/legacy-migration.md` |

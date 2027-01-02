@@ -9,7 +9,7 @@
 | 第一次接触项目 | [架构总览](architecture/设计文档.md) → [本地启动](../README.md) → [接口契约](backend/后端需求规格.md) |
 | 后端开发 | [设计文档](architecture/设计文档.md) → [后端需求规格](backend/后端需求规格.md) → [API 文档](backend/API文档.md) → [安全与迁移](backend/安全与迁移指南.md) |
 | 前端开发 | [前端技术方案](frontend/前端技术方案.md) → [UI 设计方案](frontend/UI设计方案.md) → [接口契约](backend/后端需求规格.md) |
-| 运维 / 部署 | [运维手册](ops/运维手册.md) → [安全与迁移](backend/安全与迁移指南.md) → [对象存储](backend/storage-providers.md) |
+| 运维 / 部署 | [运维手册](ops/运维手册.md) → [安全与迁移](backend/安全与迁移指南.md) → [对象存储](backend/storage-providers.md)；要部署语音 / 视频通话服务器时再读 [语音视频通话服务器配置](ops/语音视频通话服务器配置.md) |
 | 插件作者 | [插件开发](plugins/插件开发.md) → [插件分发与开发体验](collaboration/插件分发与开发体验.md) → [接口契约](backend/后端需求规格.md) |
 | 外部客户端 / SSO | [客户端接入指南](ops/客户端接入指南.md) → [项目组架构与集成](architecture/项目组架构与集成.md) |
 | 参与协作 | [Git 开发与提交规范](collaboration/Git开发与提交规范.md) → [代码审查技能](collaboration/代码审查技能.md) |
@@ -50,7 +50,8 @@
 |---|---|
 | [运维手册](ops/运维手册.md) | 部署、环境变量、备份、升级、FAQ |
 | [预发行版](ops/预发行版.md) | 自动预发布流水线：触发路径、版本号与编号分配、安装更新与排障 |
-| [客户端接入指南](ops/客户端接入指南.md) | 桌面 / 移动 / SSO 客户端接入口径 |
+| [语音视频通话服务器配置](ops/语音视频通话服务器配置.md) | TURN / SFU 部署、需要放行的端口、与主站共用密钥与后台填写方式 |
+| [客户端接入指南](ops/客户端接入指南.md) | 桌面 / 移动 / SSO 客户端接入口径（含已读游标、E2EE、通话契约索引） |
 
 ### `plugins/` 插件
 

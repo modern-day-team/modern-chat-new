@@ -41,7 +41,7 @@ curl http://localhost:8080/api/version   # {"version":"dev","commit":"unknown",.
 | `JWT_SECRET` | ≥32 字节；release 模式缺省即拒绝启动；**更换会导致 secretbox 加密的 SMTP / SES / Redis / 对象存储凭据无法解密** |
 | `FRONTEND_URL` | 前端来源，逗号分隔；用于 WS Origin 白名单、CORS 与找回密码链接 |
 | `MIN_CLIENT_VERSION` | 最低客户端版本（如 `0.2.0`）；`GET /api/client/version` 据此提示升级，留空不限制 |
-| `MIGRATE` | `true` 走 `migrations/` 版本化 SQL（生产，`ExpectedVersion=49`）；`false` 用 AutoMigrate（开发） |
+| `MIGRATE` | `true` 走 `migrations/` 版本化 SQL（生产，`ExpectedVersion=52`）；`false` 用 AutoMigrate（开发） |
 | `DB_MAX_OPEN_CONNS` / `DB_MAX_IDLE_CONNS` / `DB_CONN_MAX_LIFETIME_MINUTES` | DB 连接池（默认 200 / 50 / 60min）；多实例之和须 ≤ MySQL `max_connections` 预算 |
 | `PLUGIN_MAX_SIZE` | 插件文件上限，默认 1MB |
 | `LOG_DIR` | 日志目录，默认 `logs`（相对运行目录）；留空则只输出 stdout |
@@ -59,7 +59,9 @@ curl http://localhost:8080/api/version   # {"version":"dev","commit":"unknown",.
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` / `AI_TIMEOUT_SECONDS` / `AI_ALLOW_PRIVATE` | OpenAI 兼容 AI 网关（三项非空才启用），供 `/api/ai/chat` 与 Agent 运行时使用；非流式/流式超时共用同一配置 |
 | `AGENTD_ADDR` / `AGENTD_TOKEN` / `AGENTD_TIMEOUT_SECONDS` | Agent WASM 工具沙箱独立进程（`cmd/agentd`）；未配置时 `sandbox_echo` 不可用，内置工具不受影响 |
 | `MCP_SERVERS` | MCP 外部工具源 JSON（≤64KB，每个 server 必须带 `allowedHosts`）；启动时发现工具，修改后需重启 |
-| `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | 一对一 WebRTC 通话的 TURN 中继（可选）；凭据只经登录后的 `/api/call/config` 下发 |
+| `SITE_URL` / `E2EE_MASTER_KEY` / `E2EE_MASTER_KEY_PREVIOUS` | 邮件模板 `{{siteUrl}}` 占位符（缺省回退 `FRONTEND_URL` 第一项）；E2EE 托管密钥主密钥（缺省由 `JWT_SECRET` 派生）与轮换旧主密钥环 |
+| `STUN_SERVER` / `TURN_SERVER` / `TURN_USER` / `TURN_PASS` | 语音 / 视频通话 STUN 与静态 TURN 中继（可选，后台配置优先）；TURN 凭据只经登录后的 `/api/call/config` 下发 |
+| `VOICE_GW_URL` / `VOICE_GW_SECRET` / `SFU_URL` | 语音凭据网关（签发临时 TURN 凭据）与视频 SFU 地址（`wss://...`，与 SFU 共用 `JWT_SECRET` 签名）；均可被后台「语音 / 视频通话配置」覆盖 |
 
 ## 日志
 
@@ -116,7 +118,7 @@ go vet ./... && gofmt -l .             # 静态检查
 
 集成测试覆盖：注册（首注册者=站长）→ 好友申请/同意 → 单聊幂等 → WS 收发 → `clientMsgId` 重发幂等 → 已读回执 → 撤回 → 未读数 → 群聊/加入/成员 → 封禁踢线 → 插件上传/同名升级/代码下发/SSRF 拒绝/全局下架；以及 outbox 死信/重放、E2EE 零明文断言、Agent 运行/审批/审计链等近期链路。
 
-> **坑**：集成测试连不上 MySQL 时会 `t.Skip`，而 `go test` 对 SKIP 仍返回 `ok` —— 看上去"通过"，实际一条都没跑（覆盖率接近 0）。用下面的脚本会自动检测并告警。
+> **集成测试无可用 MySQL 时默认直接失败**（已设 `DB_DSN` / `CI` 时连不上也失败）；只有显式 `MC_ALLOW_DB_SKIP=true` 才 `t.Skip`，不要靠它伪造绿色。用 `scripts/coverage.sh` 做单测 + 集成合并统计，脚本会自动检测并告警 SKIP。
 
 ### 覆盖率（单测 + 集成合并）
 
@@ -150,7 +152,9 @@ internal/api/<domain>     HTTP 传输层，按域拆包：
                           —— 领域边界见 internal/README.md
 internal/httpx            共享 HTTP 工具（fail/bind/parse/validate/notifier）
 internal/middleware       logger / jwt / ban / admin / limiter / maintenance / guard / cors
-internal/ws               hub(64 分片) / serve(握手+读写 pump，上行 64KB) / dispatch / presence / outbox / agent / call
+internal/ws               hub(64 分片) / serve(握手+读写 pump，上行 64KB) / dispatch / presence / outbox / agent / call（一对一、群语音、通话记录、连接明细）
+internal/sfutoken         SFU 短期房间令牌签发（绑定 callId 与用户，HMAC，密钥取自 JWT_SECRET）
+internal/voicegw          语音凭据网关客户端（签发临时 TURN 凭据）
 internal/agentd           独立进程客户端（WASM 工具执行）
 internal/agenttool        Agent 工具注册表与 OpenAI tool_calls 解析
 internal/mcp              MCP Streamable HTTP 客户端（tools/list / tools/call）
@@ -161,15 +165,15 @@ internal/serverplugin     服务端插件运行时（JSON manifest / WASM）
 internal/service          mailer / storage（本地+S3）/ push / backup / updater
 internal/logx metrics     日志轮转 / Prometheus 指标
 internal/router           全部路由与中间件装配
-migrations/               版本化 SQL（0001_init … 0049_e2ee_key_versions，ExpectedVersion=48）
+migrations/               版本化 SQL（0001_init … 0052_call_quota_video，ExpectedVersion=52）
 tests/integration/        集成测试（//go:build integration）
-Dockerfile                多阶段构建（含 migrations）
+Dockerfile                多阶段构建（含 migrations；支持 BUILDPLATFORM 交叉编译多架构）
 ```
 
 ## 与前端的契约
 
 - JSON 字段一律 camelCase；时间 ISO8601 UTC
-- REST 请求/响应形状：`docs/backend/后端需求规格.md` §3.2（与 `web/src/core/network/endpoints.ts` 逐项对齐）
+- REST 请求/响应形状：`docs/backend/后端需求规格.md` §3.2（与 `web/src/api/` 接口层逐项对齐，barrel `@/api`）
 - WS 帧：`web/src/types/proto.ts` 的 `ClientFrame` / `ServerFrame`（与 `contracts/ws-frames.json` 金样本同步）
 - 错误统一 `{"error": "<中文消息>"}`，401 会触发前端跳转登录
 - 插件上传/URL 安装命中同名时返回 `X-Plugin-Updated: true`（升级覆盖）

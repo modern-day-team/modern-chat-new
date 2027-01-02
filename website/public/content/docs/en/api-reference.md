@@ -88,6 +88,9 @@ curl https://site/api/conversations -H 'Authorization: Bearer <token>'
 | DELETE `/api/me/sessions/:id` | session ID in path | `{ok:true}`; revoke the session and kick that device's WS (with a `kicked` frame) |
 | GET `/api/version` | — | `{version, commit, buildTime}`; **no auth** |
 | GET `/api/client/version` | `?platform=&clientType=&appVersion=` | `{version, minVersion, upgradeRequired, message?}`; **no auth**. Desktop / mobile clients probe on startup; `MIN_CLIENT_VERSION` only warns, never blocks |
+| GET `/api/call/config` | — | `{enabled, iceServers:[{urls,username?,credential?}], forceRelay, forceRelayUnavailable, forceRelayReason?, sfuUrl}`; ICE / SFU configuration (TURN credentials and SFU URL only come from this authenticated endpoint). `site.callEnabled=false` → 403. When forced relay cannot obtain TURN: `forceRelay=false`, `forceRelayUnavailable=true`, `forceRelayReason` reason code (raw errors only in server logs); the client silently retries, falls back to SFU if configured, otherwise shows the reason and ends the call |
+| GET `/api/call/quota` | — | `{exempt, limitSeconds, usedSeconds, remainingSeconds, unlimited, voice:{limitMinutes,usedSeconds,remainingSeconds,unlimited}, video:{...}}`; current-month per-media quota and usage (admins / owners exempt; `unlimited=true` → `remainingSeconds=0`) |
+| POST `/api/call/usage` | `{seconds>0, mediaType:"audio"\|"video"}` | `{ok:true}`; reports elapsed seconds during a call (max 120 per request, unknown media treated as `audio`); settlement subtracts reported seconds |
 
 ---
 
@@ -223,19 +226,20 @@ The sandbox model and SDK are described in the plugin dev guide; below is the RE
 
 ### 8.2 End-to-end encryption (E2EE)
 
-E2EE is enabled for all conversations by default (`conversations.e2ee_enabled` defaults to 1; the admin global switch `e2ee.enabled` defaults to on and makes everything plaintext when explicitly `false`). Ciphertext is self-described by the `content` prefix `enc1.` — **message field names are unchanged**. The server uses **plan A escrowed conversation keys**: members fetch `key` and can send/receive immediately across devices; the server/admin can therefore decrypt (used for admin review). Toggle changes broadcast the `e2ee_state` downlink frame. Threat model and degradation matrix: design doc §13.28–§13.30.
+E2EE is enabled for all conversations by default (`conversations.e2ee_enabled` defaults to 1; the admin global switch `e2ee.enabled` defaults to on and makes everything plaintext when explicitly `false`). Ciphertext is self-described by the `content` prefix `enc2.` (carrying the keyId; `enc1.` stays supported) — **message field names are unchanged**. The server uses **plan A escrowed conversation keys** (v2 HKDF per-conversation wrapping, master-key ring rotation via `E2EE_MASTER_KEY_PREVIOUS`): members fetch `key` and can send/receive immediately across devices; the server/admin can therefore decrypt (used for admin review). Toggle changes broadcast the `e2ee_state` downlink frame. Threat model and degradation matrix: design doc §13.28–§13.30.
 
 | Method & path | Access | Request / response |
 |---|---|---|
 | PUT `/api/e2ee/identity` | signed in | `{publicKey, backup}`: base64url X25519 key (exactly 32 bytes), passphrase-encrypted private-key blob (≤8KB) |
 | GET `/api/e2ee/identity` | signed in | `{backup, publicKey, registered}` |
 | GET `/api/e2ee/identities?userIds=1,2` | signed in | `{identities:{userId:publicKey}}` (≤500 ids) |
-| GET `/api/e2ee/conversations/:id/key` | member | `{enabled, key?, found, fromPublicKey?, wrappedKey?}`; when enabled returns the escrowed conversation key `key` (base64url 32 bytes, generated and sealed if missing) |
+| GET `/api/e2ee/conversations/:id/key` | member | `{enabled, key?, keyId?, keys?:[{keyId,key}], found, fromPublicKey?, wrappedKey?}`; when enabled returns the current escrowed key + keyId and all historical versions for decrypting `enc1./enc2.` ciphertext |
+| POST `/api/e2ee/conversations/:id/rotate` | group owner/admin; direct member | `{ok:true, keyId}`; rotates the conversation key (old CK archived in `e2ee_conv_secret_versions`), broadcasts `e2ee_state`, audit `e2ee_rotate` |
 | PUT `/api/e2ee/conversations/:id/keys` | member | `{fromPublicKey, keys:[{toUserId,wrappedKey}]}`; `fromPublicKey` must match the caller's registered key, targets must be conversation members |
 | PUT `/api/e2ee/conversations/:id` | enable=member; disable=owner/admin | `{enabled}`; disabling keeps keys; writes `admin_audits` and broadcasts `e2ee_state` |
 | PUT `/api/e2ee/conversations/:id/protected-urls` | member | `{urls:[]}`: `/uploads/` URLs referenced by E2EE conversations join the orphan-GC protected set (≤100) |
 
-Degradation: moderation / chatcard deep validation / media ownership checks are skipped for ciphertext; mentions cleared; conversation lists return `lastMessageType:"encrypted"` with empty preview for encrypted last messages; message search excludes `enc1.%`. Clients encrypt with the CK before sending (`AES-256-GCM`, AAD `mc-e2ee|<convId>|<purpose>`, envelope `enc1.` + base64url(`[1][nonce12][ct]`)), decrypt `enc1.` on receive, never fall back to plaintext on encryption failure, and report decrypted media URLs via `protected-urls`. All endpoints share the per-UID `e2ee` rate limit (30/min).
+Degradation: moderation / chatcard deep validation / media ownership checks are skipped for ciphertext; mentions cleared; conversation lists return `lastMessageType:"encrypted"` with empty preview for encrypted last messages; message search excludes `enc1.%` / `enc2.%`. Clients encrypt with the CK before sending (`AES-256-GCM`, AAD `mc-e2ee|<convId>|<purpose>`, new messages use `enc2.` + base64url(`[2][keyId 4-byte BE][nonce12][ct]`), `enc1.` remains valid), decrypt by keyId on receive, never fall back to plaintext on encryption failure, and report decrypted media URLs via `protected-urls`. All endpoints share the per-UID `e2ee` rate limit (30/min).
 
 ### 8.3 Agent runtime & scheduled workflows
 
@@ -277,6 +281,13 @@ Degradation: moderation / chatcard deep validation / media ownership checks are 
 | POST `/api/admin/users/:id/ban` | `{days:0-3650, reason?}` | `{ok:true}`; 0 = permanent; tv+1 and pushes `kicked` |
 | POST `/api/admin/users/:id/unban` | — | `{ok:true}` |
 | POST `/api/admin/users/:id/reset-password` | — | `{newPassword}` (random 12 chars; tv+1 forces re-login) |
+| GET `/api/admin/users/:id/call-quota` | — | `{quota}`; user's monthly voice / video call usage and remaining time (`voice` / `video` / `remainingTotalSeconds` / `totalUnlimited`) |
+| PUT `/api/admin/users/:id/call-quota` | `{limitMinutes?: >=-1, reset?:bool}` | `{quota}`; `0` = site default, `-1` = unlimited, positive = voice monthly cap; `reset=true` clears usage keeping the limit; audit `set_call_quota` |
+| GET `/api/admin/call/stats` | — | `{voice, video}`; users currently in voice / video calls |
+| GET `/api/admin/call/connections` | — | `{connections}`; active call connections (`callId/mediaType/group/convId/userId/userName/peerId/peerName/fromUser*/toUser*/protocol/port/candidateType/relayKind/connectedAt`) |
+| POST `/api/admin/call/drop` | `{scope:"all"\|"audio"\|"video", message?}` | `{ok:true, voice, video, operator}`; batch drop; affected users get `call.ended{reason:"admin"}` plus a `notice` with the admin message; audit `drop_calls` |
+| POST `/api/admin/call/drop-conn` | `{callId, userId, message?}` | `{ok:true, operator}`; drop one connection (direct call ends; group call removes the member); 404 when absent; audit `drop_call_conn` |
+| POST `/api/admin/disconnect-all` | `{message?}` | `{ok:true, conns}`; disconnects all connections (WS + voice + video); clients show `disconnected` and auto-reconnect; audit `disconnect_all` |
 | POST `/api/admin/users/:id/role` | `{role:"user"\|"admin"}` | `{ok:true, changed}`; owner only; demoting the last admin→403; effective immediately |
 
 ### 9.2 Announcements / audits / settings / invites
@@ -287,8 +298,8 @@ Degradation: moderation / chatcard deep validation / media ownership checks are 
 | GET `/api/admin/audits` | `?page=&pageSize=` | `{audits, total, page, pageSize}`; operation audit, newest first |
 | GET `/api/admin/outbox/failed` | `?limit=20` (max 200) | `MessageOutbox[]` (redacted: `{id,messageId,conversationId,clientMsgId,status,attempts,lastError,createdAt,updatedAt}`, no member snapshots or plugin data) |
 | **POST** `/api/admin/outbox/:id/replay` | — | `{ok:true, replayed:true}`; only `failed` rows can be replayed (attempts reset and requeued, audit `outbox_replay`); non-failed returns `{ok:false,replayed:false}` |
-| GET `/api/admin/settings` | — | per-domain effective values; **secrets appear only as hasXxx, never echoed** |
-| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?}` | `{ok:true, redisNeedsRestart, storageApplied}`; empty secrets = unchanged; SMTP hot-applies, Redis needs a restart; out-of-range values→400; writes an audit |
+| GET `/api/admin/settings` | — | per-domain effective values; **secrets appear only as hasXxx, never echoed**; `site` includes `callEnabled/callForceRelay/callStunServers/callQuotaMinutes/callVideoQuotaMinutes/callVoiceGwUrl/hasCallVoiceGwSecret/callTurnUrl/callTurnUser/hasCallTurnPass/callSfuUrl/e2eeEnabled/mediaDomains` |
+| PUT `/api/admin/settings` | `{smtp?, redis?, storage?, site?, chat?, upload?, security?, uploadRelayFallback?}` | `{ok:true, redisNeedsRestart, storageApplied}`; empty secrets = unchanged; SMTP hot-applies, Redis needs a restart; `call*` / `e2eeEnabled` / `mediaDomains` omitted keep stored values; out-of-range values→400; writes an audit |
 | POST `/api/admin/settings/smtp/test` | `{to}` | `{ok:true}`; failure→400 with the mail server's original error; writes an audit |
 | GET `/api/admin/invites` | — | `InviteCode[]` |
 | POST `/api/admin/invites` | `{maxUses:1-1000, expiresDays:0-365, count:1-20}` | `InviteCode[]` |
@@ -343,10 +354,10 @@ Degradation: moderation / chatcard deep validation / media ownership checks are 
 | Method & path | Notes |
 |---|---|
 | GET `/api/health` | `{"status":"ok"}`; liveness probe |
-| GET `/api/site` | public site config: `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, call:{enabled}}`; `call.enabled` only drives UI entry visibility, **no TURN credentials**; still available in maintenance mode |
+| GET `/api/site` | public site config: `{name, allowRegister, maintenanceMode, maintenanceMessage, requireInviteCode, requireEmail, requireEmailVerify, maxMessageLength, recallMinutes, maxGroupMembers, maxImageMB, maxAudioMB, maxFileMB, maxVideoMB, uploadRelayFallback, call:{enabled,configured}, e2eeEnabled, mediaDomains}`; `call.enabled` only drives UI entry visibility, `call.configured` indicates whether any call server is configured, **no TURN credentials or SFU URL**; `mediaDomains` is the external media domain allowlist (empty = trust none); still available in maintenance mode |
 | GET `/api/metrics` | Prometheus text format; requires a Bearer token when `METRICS_TOKEN` is set |
 
-**One-to-one calls** (signaling over WS, media P2P): `GET /api/call/config` (auth required, listed under §3) → `{enabled, iceServers:[{urls,username?,credential?}]}`. Uplink frames `call.invite / accept / reject / offer / answer / ice / hangup` (18 total including the 8 message frames and 3 Agent frames), downlink `call.incoming / accepted / rejected / busy / offer / answer / ice / ended` (29 total). Offer/answer/ICE carry **no `toSid`** — the server derives the target from `callId` + sender identity. See backend spec §3.3.1. The server never handles media or stores calls.
+**Calls** (signaling over WS, media via P2P / TURN / SFU): `GET /api/call/config` (auth required, listed under §3) delivers ICE / SFU config, `GET /api/call/quota` and `POST /api/call/usage` handle monthly per-media quotas. One-to-one uplink frames: `call.invite / accept / reject / offer / answer / ice / hangup / usage / switch / video-state / transport / diag`; downlink additionally `call.sfu / switched / peer-state / diag / ended`. Group voice uplink: `call.group.join / leave / offer / answer / cand / relay / invite`; downlink `call.group.state / peer / relay / ended / invite`. Offer/answer/ICE carry **no `toSid`** — the server derives the target from `callId` + sender identity. Calls ending after being answered (≥1s) write a `msgType=call` record message (`{peerId, mediaType, seconds, callerName}`, sender = caller). See backend spec §3.3.1; the server never handles media.
 
 ### 10.1 Legacy-site migration (no auth, one-time tickets)
 
@@ -372,7 +383,7 @@ These endpoints have their own rate limit (120/min). See `旧站迁移方案.md`
 - **Every frame** is re-checked for ban & tv before routing (failures get an `error` frame and disconnect)
 - Uplink frame byte cap 64 KB; tv changes / bans / owner password resets push `kicked` then close
 
-### 11.2 Uplink frames (client → server, 18 kinds; incl. 7 call signaling and 3 Agent frames)
+### 11.2 Uplink frames (client → server; incl. one-to-one / group call signaling and Agent frames)
 
 | type | payload | notes |
 |---|---|---|
@@ -388,12 +399,23 @@ These endpoints have their own rate limit (120/min). See `旧站迁移方案.md`
 | `call.offer` / `call.answer` | `{callId, sdp}` | SDP exchange; **no toSid**, the server derives the target device from callId |
 | `call.ice` | `{callId, candidate}` | trickle ICE (one candidate per frame) |
 | `call.hangup` | `{callId}` | hang up; both sides get `call.ended` |
+| `call.usage` | `{callId, seconds}` | reported every 15s during a call; de-duplicated at settlement (quota also via `POST /api/call/usage`) |
+| `call.switch` | `{callId, mediaType:"audio"\|"video"}` | either side switches voice ↔ video; both quotas checked, elapsed time settled under the old media type; broadcasts `call.switched` |
+| `call.video-state` | `{callId, video:boolean}` | camera / screen-share state; peer gets `call.peer-state` (both off >60s auto voice; either on auto video) |
+| `call.transport` | `{callId, protocol:"udp"\|"tcp"\|"", port, candidateType, relayKind:"turn"\|"sfu"\|"none"\|""}` | every 3s for the admin connection list (SFU reports tcp/443) |
+| `call.diag` | `{callId, phase:"retry"\|"final", attempt, reason, hasRelay?, relayMs?, score?}` | SFU retry progress / final diagnosis (up to 10 retries); forwarded to the peer only, never stored |
+| `call.group.join` | `{callId, convId, mediaType:"audio"}` | start or join a group voice call (group conversations only; one call per conversation, max 32; closes after 60s with a single participant) |
+| `call.group.leave` | `{callId}` | leave the group call; broadcasts a new member snapshot and settles quota |
+| `call.group.offer` / `call.group.answer` | `{callId, toUserId, sdp}` | directed SDP exchange between group-call members |
+| `call.group.cand` | `{callId, toUserId, candidate}` | directed ICE candidate between group-call members |
+| `call.group.relay` | `{callId}` | ask the whole group to switch to relay and rebuild mesh connections |
+| `call.group.invite` | `{callId, toUserId}` | invite a group member (invitee gets a `call.group.invite` prompt) |
 | `agent.invoke` | `{convId, agentId, clientMsgId, content}` | trigger an Agent: content is persisted & broadcast as a normal chat first, then a streaming run starts; same `clientMsgId` replays idempotently |
 | `agent.cancel` | `{convId, runId}` | cancel a running Agent (caller or group owner/admin); unsaved partial reply is discarded |
 | `agent.approve` | `{convId, approvalId, decision:"approve"\|"reject"}` | approve write/external tools (caller or group owner/admin); idempotent; 2-minute timeout means not executed |
 | `ping` | — | heartbeat |
 
-### 11.3 Downlink frames (server → client, 29 kinds; incl. call signaling and Agent frames)
+### 11.3 Downlink frames (server → client; incl. one-to-one / group call signaling and Agent frames)
 
 | type | payload | when |
 |---|---|---|
@@ -421,7 +443,19 @@ These endpoints have their own rate limit (120/min). See `旧站迁移方案.md`
 | `call.rejected` / `call.busy` | `{callId}` | rejected / peer busy |
 | `call.offer` / `call.answer` | `{callId, sdp}` | peer SDP |
 | `call.ice` | `{callId, candidate}` | peer ICE candidate |
-| `call.ended` | `{callId, reason?}` | call ended (`hangup` / `timeout` / `disconnect` / `error`) |
+| `call.sfu` | `{callId, token}` | short-lived SFU room token (bound to `callId` + user, HMAC signed); issued for SFU video or forced-relay SFU fallback |
+| `call.switched` | `{callId, mediaType, by}` | call switched media type (`by` = initiating user id) |
+| `call.peer-state` | `{callId, video}` | peer camera / screen-share state (auto voice/video switching) |
+| `call.diag` | `{callId, fromUserId, phase, attempt, reason, hasRelay?, relayMs?, score?}` | peer SFU retry / final diagnosis |
+| `call.ended` | `{callId, reason?}` | call ended (`hangup` / `timeout` / `disconnect` / `error` / `rejected` / `accepted-elsewhere` / `admin`); admin batch drops also send `notice` |
+| `call.group.state` | `{callId, convId, mediaType, members:[{userId,nickname,avatar?}]}` | group-call member snapshot (after join / leave / disconnect) |
+| `call.group.peer` | `{callId, convId, fromUserId, peerType:"offer"\|"answer"\|"cand", sdp?, candidate?}` | directed group-call signaling |
+| `call.group.relay` | `{callId}` | everyone switches to relay and rebuilds connections |
+| `call.group.ended` | `{callId, reason?}` | group call ended (`timeout` / `admin` / `disconnect` etc.) |
+| `call.group.invite` | `{callId, convId, convName, inviterId, inviterName, mediaType}` | group-call invitation prompt |
+| `notice` | `{level?, message}` | admin message notice (e.g. batch disconnect); `level` ∈ `info` / `warning` |
+| `disconnected` | `{message?}` | admin disconnected all connections; clients notify and auto-reconnect without logging out |
+| `server_restart` | `{message}` | service restarting; all connections will be dropped |
 | `pong` | — | heartbeat reply |
 | `error` | `{reason, clientMsgId?}` | business rejection (validation failures etc.; with clientMsgId the client marks the optimistic message failed) |
 
@@ -474,4 +508,6 @@ SearchHit           { messageId, conversationId, convType, convName, senderId, s
 ```
 
 > `Conversation.type`: 1 = single chat, 2 = group, 3 = system announcement conversation (not shown in the list).
-> `Message.msgType`: built-in `text` / `image` / `audio` / `sticker` / `video` / `chatcard` (merged-forward card snapshot); anything else is a plugin-defined type (≤32 chars, `^[a-z0-9_-]+$`).
+> `Message.msgType`: built-in `text` / `image` / `audio` / `sticker` / `video` / `chatcard` (merged-forward card snapshot) / `call` (call record, `content` snapshot `{peerId, mediaType, seconds, callerName}`); anything else is a plugin-defined type (≤32 chars, `^[a-z0-9_-]+$`).
+
+> Call server deployment and ports: [Voice / Video Call Server Setup](../ops/语音视频通话服务器配置.md); signaling semantics and quota rules: [Backend Spec §3.3.1](后端需求规格.md).
