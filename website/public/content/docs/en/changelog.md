@@ -35,6 +35,11 @@ Released versions keep only a summary (categories + headline items) and an archi
 - Installers come from the `V0.2.0` release of `Modern-chat-new-Desktop`; unsupported systems (phones, tablets, …) only see "View on the release page →" pointing at the GitHub release
 - Navigation, footer and home page link to the download page; the page has its own title and description and uses design tokens only
 
+**One-click installer and rewritten docs for the voice / video call servers**: TURN / SFU / voice-gw are now installed from GitHub Release binaries - coturn is no longer installed via apt
+- `TURN_and_SFU_servers` releases now ship `turnserver-linux-amd64/arm64` (coturn 4.6.1 built from source with the OpenSSL 3 patch, static link preferred) alongside `sfu-ws-linux-*` and `voice-gw.pyz` in `v1.0.3`
+- Added Chinese / English one-click scripts `scripts/install-call-server.sh` / `scripts/install-call-server.en.sh`: detect the public IP -> speed-test GitHub and apt mirrors and pick the fastest -> ask for configuration (optional domains; abort with a clear message when DNS does not point here, and no CDN; the three shared secrets; ports) -> install base packages -> download and verify SHA-256 (with progress) -> ask and open firewall ports in ufw / firewalld (when declined, remind to open them in the cloud security group at the end) -> install and start coturn / voice-gw / sfu-ws -> with domains install nginx, request Let's Encrypt certificates and write the HTTPS / WSS reverse proxy -> print service status and the values for the admin panel (also written to `/root/mc-call-setup-summary.txt`); `-y` auto-agrees to every prompt
+- Rewrote `docs/ops/语音视频通话服务器配置.md` and its English mirror `en/call-servers.md` (embedded Chinese / English scripts, manual deployment, admin configuration table, checklist and troubleshooting); `website/scripts/check-docs-sync.mjs` now verifies that the embedded scripts match the files under `scripts/` byte for byte
+
 ### Fixed
 
 **Admin "Call management" reported a network error and stayed empty**: `/api/admin/call/connections` was stuck in a redirect loop by a stale CDN-cached 301

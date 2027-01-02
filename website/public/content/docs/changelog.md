@@ -35,6 +35,11 @@
 - 安装包取自 `Modern-chat-new-Desktop` 的 `V0.2.0` 发布；手机 / 平板等不支持的系统只显示「前往发布页查看 →」并指向 GitHub 发布页
 - 导航、页脚与首页加入客户端入口；下载页有独立标题与描述，样式只走设计令牌
 
+**语音 / 视频通话服务器一键安装脚本与文档重写**：TURN / SFU / voice-gw 改为从 GitHub Release 下载二进制，不再用 apt 安装 coturn
+- `TURN_and_SFU_servers` 的 Release 新增 `turnserver-linux-amd64/arm64`（coturn 4.6.1 源码构建 + OpenSSL 3 兼容补丁，优先静态链接），与 `sfu-ws-linux-*`、`voice-gw.pyz` 一起在 `v1.0.3` 发布
+- 新增中 / 英文一键脚本 `scripts/install-call-server.sh` / `scripts/install-call-server.en.sh`：探测公网 IP → GitHub 与 apt 镜像源测速选最快 → 询问配置（可选域名；DNS 未解析到本机公网 IP 时立即中止并提示勿套 CDN；三个共享密钥；端口）→ 安装基础软件 → 下载并校验 SHA-256（显示进度）→ 询问并在 ufw / firewalld 放行端口（选择不开启时在结束时提示手动到云安全组开启）→ 安装并启动 coturn / voice-gw / sfu-ws → 配置域名时安装 nginx、申请 Let's Encrypt 证书并写 HTTPS / WSS 反代 → 输出服务状态与主站后台填写值（写入 `/root/mc-call-setup-summary.txt`）；支持 `-y` 自动同意全部询问
+- 重写 `docs/ops/语音视频通话服务器配置.md` 与英文镜像 `en/call-servers.md`（内嵌中 / 英文脚本全文、手动部署说明、主站后台配置表、验收清单与排查）；`website/scripts/check-docs-sync.mjs` 新增「文档内嵌脚本必须与 `scripts/` 下文件逐字一致」的校验
+
 ### 修复
 
 **后台「通话管理」报「网络连接失败」、列表一直为空**：`/api/admin/call/connections` 被 CDN 缓存的旧 301 卡成重定向循环
