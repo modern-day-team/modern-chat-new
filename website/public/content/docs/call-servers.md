@@ -70,6 +70,7 @@ VOICE_DOMAIN=voice.example.com VIDEO_DOMAIN=video.example.com \
   - 输入 `n`：跳过放行并继续安装，**脚本最后**提示「请手动到云服务器厂商/服务器安全组开启：<端口列表> 端口」；
   - 加 `-y` 运行时自动按 `y` 处理。
 - **镜像测速**：GitHub 下载源测试「直连 GitHub / gh-proxy 加速 / ghproxy.net 加速」，apt 源测试官方源（archive.ubuntu.com / deb.debian.org）与国内镜像（阿里云、腾讯云、清华、中科大、华为云），都打印 HTTP 状态与耗时 / 下载速度后选最快的；apt 源切换前会备份到 `/var/backups/mc-apt-sources-*.tar.gz`。
+- **固定摘要校验**：加速镜像只是传输通道，脚本内置了各版本 `SHA256SUMS` 文件与每个资产文件的**固定 SHA256 摘要**（`PINNED_SUMS_SHA256_*` / `PINNED_ASSET_SHA256_*`）。下载完成后先校验校验和文件本身是否匹配固定摘要，再按固定摘要逐个校验资产；任一不符立即中止安装，不会执行来路不明的二进制。升级客户端版本时需人工核对该版本的摘要并更新这两张表。
 - **结果与排查**：每一步都打印实际命令结果（服务 `systemctl is-active`、健康检查 `/health`、SFU 无令牌握手 401、端口监听 `ss -lntup` 等）；完整日志在 `/var/log/mc-call-setup.log`，配置与密钥摘要写入 `/root/mc-call-setup-summary.txt`。
 
 ### 2.4 三个共享密钥对照
@@ -130,6 +131,46 @@ done
 TSF_REPO="modern-day-team/TURN_and_SFU_servers"
 TSF_VERSION="${TSF_VERSION:-v1.0.3}"
 TSF_BASE="https://github.com/${TSF_REPO}"
+
+# ----------------------------------------------------------------------------
+# 固定摘要（pinned digests）
+#
+# 下载走加速镜像时，镜像是可被替换的中转环节，所以「校验和」文件本身也必须是
+# 我们写死的期望值，而不是从同一个镜像里取回来再验自己。这里按版本固定
+# SHA256SUMS 文件的摘要与每个资产文件的摘要：镜像只负责传输，内容必须逐字节
+# 匹配固定值，否则一律拒绝安装。
+#
+# 升级客户端版本时：先手工下载该版本的 SHA256SUMS 并核对来源，然后更新下面两张表。
+#   sha256sum SHA256SUMS
+#   sha256sum turnserver-linux-amd64 sfu-ws-linux-amd64 voice-gw.pyz
+# ----------------------------------------------------------------------------
+PINNED_SUMS_SHA256_v1_0_3="bf07bc35a48092018f2b33161ebede2b2be05e516225ed38f109083c6f5fc9ba"
+PINNED_SUMS_SHA256_v1_0_2=""
+PINNED_ASSET_SHA256_v1_0_3_amd64="687567f23d76ba7fdba22d59e55e3e9cdb9c343bf3c8293300d6a3f75f7254c9  turnserver-linux-amd64
+7443bcee4e2046cf21ee625d001bcc5cf5006747e8aa42db1dfbe0132e9fff1e  sfu-ws-linux-amd64
+3cca5039afbf412efae8c9d832c072a855ec44ac7bed163fdbfd76c190398c77  voice-gw.pyz"
+PINNED_ASSET_SHA256_v1_0_3_arm64="e955459e04f59281d73ca4a2c504ab0283da31b776f8c095fd7752695a3c837d  turnserver-linux-arm64
+455adb9958482431f38c40a9adca123ee5d21dcebd2e1259a29464c6d8453224  sfu-ws-linux-arm64
+3cca5039afbf412efae8c9d832c072a855ec44ac7bed163fdbfd76c190398c77  voice-gw.pyz"
+
+# 按版本取固定摘要；未知版本返回空（脚本据此中止，除非显式允许）
+pinned_sums_sha256() {
+  case "$1" in
+    v1.0.3) printf '%s' "$PINNED_SUMS_SHA256_v1_0_3" ;;
+    v1.0.2) printf '%s' "$PINNED_SUMS_SHA256_v1_0_2" ;;
+    *) printf '' ;;
+  esac
+}
+
+pinned_asset_sha256() { # pinned_asset_sha256 <版本> <架构>
+  case "$1" in
+    v1.0.3)
+      if [ "$2" = "amd64" ]; then printf '%s' "$PINNED_ASSET_SHA256_v1_0_3_amd64"
+      else printf '%s' "$PINNED_ASSET_SHA256_v1_0_3_arm64"; fi
+      ;;
+    *) printf '' ;;
+  esac
+}
 LOG_FILE="${LOG_FILE:-/var/log/mc-call-setup.log}"
 SUMMARY_FILE="/root/mc-call-setup-summary.txt"
 
@@ -475,9 +516,30 @@ for asset in "turnserver-linux-${ARCH}" "sfu-ws-linux-${ARCH}" "voice-gw.pyz" "S
   download_asset "$asset"
 done
 
-info "校验 SHA256："
-( cd "$DL_DIR" && sha256sum -c SHA256SUMS --ignore-missing ) || die "SHA256 校验失败，文件可能损坏或被篡改"
-ok "二进制下载并校验通过"
+# 校验 1：SHA256SUMS 文件本身必须匹配固定摘要（镜像只是传输通道，不能自己说了算）
+PINNED_SUMS="$(pinned_sums_sha256 "$TSF_VERSION")"
+if [ -z "$PINNED_SUMS" ]; then
+  err "版本 ${TSF_VERSION} 没有内置的固定摘要，无法安全安装"
+  err "请先人工核对该版本的 SHA256SUMS 与各资产摘要，再把摘要写进本脚本（PINNED_SUMS_SHA256_* / PINNED_ASSET_SHA256_*）"
+  exit 1
+fi
+ACTUAL_SUMS="$(sha256sum "${DL_DIR}/SHA256SUMS" | awk '{print $1}')"
+if [ "$ACTUAL_SUMS" != "$PINNED_SUMS" ]; then
+  err "SHA256SUMS 校验失败：期望 ${PINNED_SUMS}，实际 ${ACTUAL_SUMS}"
+  die "校验和文件与固定摘要不一致（镜像被篡改或版本不对），已中止安装"
+fi
+ok "SHA256SUMS 匹配固定摘要（${PINNED_SUMS}）"
+
+# 校验 2：各资产必须匹配固定摘要（不依赖镜像里的校验和文件）
+PINNED_ASSETS="$(pinned_asset_sha256 "$TSF_VERSION" "$ARCH")"
+if [ -z "$PINNED_ASSETS" ]; then
+  err "版本 ${TSF_VERSION} / 架构 ${ARCH} 没有内置的资产摘要，无法安全安装"
+  exit 1
+fi
+printf '%s\n' "$PINNED_ASSETS" > "${DL_DIR}/pinned.sha256"
+info "按固定摘要校验资产："
+( cd "$DL_DIR" && sha256sum -c pinned.sha256 ) || die "资产 SHA256 校验失败：文件与固定摘要不一致，已中止安装"
+ok "二进制下载并按固定摘要校验通过"
 
 # ---------------- 7. 防火墙端口 ----------------
 step "7/10 防火墙端口（放行前询问）"

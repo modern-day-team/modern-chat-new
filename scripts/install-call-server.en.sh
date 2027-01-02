@@ -44,6 +44,49 @@ done
 TSF_REPO="modern-day-team/TURN_and_SFU_servers"
 TSF_VERSION="${TSF_VERSION:-v1.0.3}"
 TSF_BASE="https://github.com/${TSF_REPO}"
+
+# ----------------------------------------------------------------------------
+# Pinned digests
+#
+# Downloads may go through acceleration mirrors, and a mirror is a replaceable
+# relay - so the checksum file itself must be a value we hard-coded here, not
+# something fetched from the same mirror and then used to validate itself.
+# Both the SHA256SUMS file and every asset are verified against fixed digests:
+# the mirror only carries bytes, the content must match the pinned values.
+#
+# To upgrade the client version: download that version's SHA256SUMS manually,
+# verify its origin, then update the two tables below.
+#   sha256sum SHA256SUMS
+#   sha256sum turnserver-linux-amd64 sfu-ws-linux-amd64 voice-gw.pyz
+# ----------------------------------------------------------------------------
+PINNED_SUMS_SHA256_v1_0_3="bf07bc35a48092018f2b33161ebede2b2be05e516225ed38f109083c6f5fc9ba"
+PINNED_SUMS_SHA256_v1_0_2=""
+PINNED_ASSET_SHA256_v1_0_3_amd64="687567f23d76ba7fdba22d59e55e3e9cdb9c343bf3c8293300d6a3f75f7254c9  turnserver-linux-amd64
+7443bcee4e2046cf21ee625d001bcc5cf5006747e8aa42db1dfbe0132e9fff1e  sfu-ws-linux-amd64
+3cca5039afbf412efae8c9d832c072a855ec44ac7bed163fdbfd76c190398c77  voice-gw.pyz"
+PINNED_ASSET_SHA256_v1_0_3_arm64="e955459e04f59281d73ca4a2c504ab0283da31b776f8c095fd7752695a3c837d  turnserver-linux-arm64
+455adb9958482431f38c40a9adca123ee5d21dcebd2e1259a29464c6d8453224  sfu-ws-linux-arm64
+3cca5039afbf412efae8c9d832c072a855ec44ac7bed163fdbfd76c190398c77  voice-gw.pyz"
+
+# Fixed digests per version; an unknown version yields an empty value (the
+# installer then aborts unless the operator explicitly allows it)
+pinned_sums_sha256() {
+  case "$1" in
+    v1.0.3) printf '%s' "$PINNED_SUMS_SHA256_v1_0_3" ;;
+    v1.0.2) printf '%s' "$PINNED_SUMS_SHA256_v1_0_2" ;;
+    *) printf '' ;;
+  esac
+}
+
+pinned_asset_sha256() { # pinned_asset_sha256 <version> <arch>
+  case "$1" in
+    v1.0.3)
+      if [ "$2" = "amd64" ]; then printf '%s' "$PINNED_ASSET_SHA256_v1_0_3_amd64"
+      else printf '%s' "$PINNED_ASSET_SHA256_v1_0_3_arm64"; fi
+      ;;
+    *) printf '' ;;
+  esac
+}
 LOG_FILE="${LOG_FILE:-/var/log/mc-call-setup.log}"
 SUMMARY_FILE="/root/mc-call-setup-summary.txt"
 
@@ -389,9 +432,32 @@ for asset in "turnserver-linux-${ARCH}" "sfu-ws-linux-${ARCH}" "voice-gw.pyz" "S
   download_asset "$asset"
 done
 
-info "Verifying SHA256:"
-( cd "$DL_DIR" && sha256sum -c SHA256SUMS --ignore-missing ) || die "SHA256 verification failed; the file is corrupted or tampered with"
-ok "Binaries downloaded and verified"
+# Verification 1: the SHA256SUMS file itself must match the pinned digest
+# (a mirror only transports bytes, it does not get to define the truth)
+PINNED_SUMS="$(pinned_sums_sha256 "$TSF_VERSION")"
+if [ -z "$PINNED_SUMS" ]; then
+  err "Version ${TSF_VERSION} has no pinned digest, refusing to install"
+  err "Verify that version's SHA256SUMS and asset digests manually, then pin them in this script (PINNED_SUMS_SHA256_* / PINNED_ASSET_SHA256_*)"
+  exit 1
+fi
+ACTUAL_SUMS="$(sha256sum "${DL_DIR}/SHA256SUMS" | awk '{print $1}')"
+if [ "$ACTUAL_SUMS" != "$PINNED_SUMS" ]; then
+  err "SHA256SUMS verification failed: expected ${PINNED_SUMS}, got ${ACTUAL_SUMS}"
+  die "The checksum file does not match the pinned digest (tampered mirror or wrong version); installation aborted"
+fi
+ok "SHA256SUMS matches the pinned digest (${PINNED_SUMS})"
+
+# Verification 2: every asset must match the pinned digests (independent of the
+# checksum file that came through the same mirror)
+PINNED_ASSETS="$(pinned_asset_sha256 "$TSF_VERSION" "$ARCH")"
+if [ -z "$PINNED_ASSETS" ]; then
+  err "Version ${TSF_VERSION} / architecture ${ARCH} has no pinned asset digests, refusing to install"
+  exit 1
+fi
+printf '%s\n' "$PINNED_ASSETS" > "${DL_DIR}/pinned.sha256"
+info "Verifying assets against the pinned digests:"
+( cd "$DL_DIR" && sha256sum -c pinned.sha256 ) || die "Asset SHA256 verification failed: contents differ from the pinned digests; installation aborted"
+ok "Binaries downloaded and verified against the pinned digests"
 
 # ---------------- 7. Firewall ports ----------------
 step "7/10 Firewall ports (asks before opening)"
