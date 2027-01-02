@@ -59,6 +59,8 @@ let runId = 0
 
 const routeLabel = computed(() => (route.value === 'direct' ? t('dl.routeDirect') : t('dl.routeProxy')))
 const routeMs = computed(() => probes.value.find((p) => p.id === route.value)?.ms ?? 0)
+/** 选中的线路是否测速成功：全部失败时回退直连，提示文案要说明「测速未完成」而不是显示超时毫秒数 */
+const chosenOk = computed(() => probes.value.find((p) => p.id === route.value)?.ok ?? false)
 
 /** 测速：并发探测直连与两个加速代理，取首字节最快的那条；全部失败回退直连 */
 async function runSpeedTest() {
@@ -185,7 +187,11 @@ const installs = computed(() => [
             <p class="dl-card__status" role="status" aria-live="polite">
               <template v-if="phase === 'testing'">{{ t('dl.testingHint') }}</template>
               <template v-else-if="phase === 'ready'">
-                {{ t('dl.routeChosen', { route: routeLabel, ms: routeMs }) }}
+                {{
+                  chosenOk
+                    ? t('dl.routeChosen', { route: routeLabel, ms: routeMs })
+                    : t('dl.routeFallback')
+                }}
               </template>
               <template v-else>{{ t('dl.testingHint') }}</template>
             </p>
