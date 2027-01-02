@@ -145,3 +145,14 @@ jobs:
             echo "- 耗时=${elapsed} 事件=${GITHUB_EVENT_NAME} 提交=${GITHUB_SHA} 参考=${GITHUB_REF}"
             echo "- 运行: [${GITHUB_RUN_ID}#${GITHUB_RUN_ATTEMPT}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+  docker:
+    name: 构建并推送 Docker 镜像
+    needs: release
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      tag: ${{ github.ref_name }}
+      sha: ${{ github.sha }}
+    permissions:
+      contents: read
+      packages: write

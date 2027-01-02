@@ -464,6 +464,7 @@ curl -sI --http2 https://你的域名/ | grep -i alt-svc   # h3=":443"; ma=86400
 - **Docker Compose 后端探活**：`docker-compose.yml` 已为后端配置 `/api/health` 健康检查（busybox wget，10s 间隔、6 次重试、15s 启动宽限），`docker compose ps` 可据此判断后端是否就绪，异常容器由 compose 按策略重启。
 - **Docker 构建的版本号**：`docker compose` 把环境变量 `VERSION` / `COMMIT` / `BUILD_TIME` 作为 build args 传给 `server/Dockerfile`（未设置时回退 `dev` / `unknown`）；容器内 `curl http://127.0.0.1:8080/api/version` 可核对。
 - **Docker 构建镜像源可配置**：`GO_IMAGE` / `RUNTIME_IMAGE` / `GOPROXY` / `APK_MIRROR` 四个 build arg 默认均为官方源，不传参时行为不变；国内网络示例见 README 的 Docker 章节（第三方源需自行确认可信度）。
+- **预构建 Docker 镜像（GHCR）**：正式 tag 与预发行 tag 会由 `.github/workflows/docker-publish.yml`（由 `release.yml` / `prerelease.yml` 调用）构建 `linux/amd64` + `linux/arm64` 后端镜像并推送 `ghcr.io/modern-day-team/modern-chat-new`；tag 规则：正式版 `vX.Y.Z` / `X.Y.Z` / `X.Y` / `latest`，预发行版 `vX.Y.Z-pre.NNN` / `edge`，均附 `sha-<短哈希>`。仅含后端（不含 MySQL 与前端静态文件），容器内非 root、监听 8080；首次发布后需确认 Packages 可见性为 Public（工作流会尝试自动设置，权限不足时仅告警）。
 - **容器内的附件持久化**：`docker-compose.yml` 默认**没有**为 `DATA_DIR`（默认 `data`）挂载卷，`docker compose up -d --build` 重建容器后本地上传附件会丢失。生产必须挂持久卷，或改用 S3；`/uploads` 静态服务本身在容器内可正常工作。
 - `--no-restart`：只构建并原子替换产物。运行中的老进程继续跑老版本，下次执行 `update.sh`（不带参数）时再完成切换。
 

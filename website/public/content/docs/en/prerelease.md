@@ -21,7 +21,7 @@
 | Release title | The tag itself (no PR title appended) |
 | Release notes | Merge commit, baseline formal version, compare link, install / update commands for test environments (no PR title / author / link) |
 
-Artifacts are built by `scripts/package-release.sh "$TAG"`: frontend dist + backend binary with the tag injected as version + migration SQL + nginx template + update script; the binary version equals the pre-release tag.
+Artifacts are built by `scripts/package-release.sh "$TAG"`: frontend dist + backend binary with the tag injected as version + migration SQL + nginx template + update script; the binary version equals the pre-release tag. The same pre-release tag also builds and pushes `linux/amd64` + `linux/arm64` backend images to `ghcr.io/modern-day-team/modern-chat-new` via `.github/workflows/docker-publish.yml` (tags `vX.Y.Z-pre.NNN` / `edge` / `sha-<short>`, never overriding `latest`).
 
 ## Triggers
 

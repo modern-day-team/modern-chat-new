@@ -143,6 +143,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     concurrency:
       # 同一 PR / 提交重复触发时串行（幂等跳过）；不同 PR 并行，由原子创建 tag 保证编号唯一
       group: prerelease-${{ needs.resolve.outputs.pr || needs.resolve.outputs.sha }}
@@ -262,6 +264,8 @@ jobs:
             done
             if [ "$complete" = "1" ] && [ "$force" != "true" ]; then
               echo "预发行版 $tag 已存在且附件齐全，跳过（需要重打请用 workflow_dispatch 并勾选 force）"
+              # 仍需输出 tag：发布作业跳过时下游 Docker 镜像作业可据此补推 / 跳转
+              echo "tag=$tag" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
@@ -339,3 +343,15 @@ jobs:
             gh release create "$TAG_NAME" --repo "$REPO" --target "$SHA" --prerelease \
               --title "$title" --notes-file notes.md "${assets[@]}"
           fi
+
+  docker:
+    name: 构建并推送 Docker 镜像
+    needs: [resolve, publish]
+    if: needs.resolve.outputs.skip != 'true'
+    uses: ./.github/workflows/docker-publish.yml
+    with:
+      tag: ${{ needs.publish.outputs.tag }}
+      sha: ${{ needs.resolve.outputs.sha }}
+    permissions:
+      contents: read
+      packages: write

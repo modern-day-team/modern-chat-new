@@ -197,6 +197,16 @@ docker build --build-arg GOPROXY=https://goproxy.cn,direct \
 - `GOPROXY`：Go module 代理，默认 `https://proxy.golang.org,direct`
 - `APK_MIRROR`：Alpine 软件源域名（只填域名），默认 `dl-cdn.alpinelinux.org`
 
+云端预构建镜像（GitHub Container Registry）：每次 PR 合并生成的预发行版与正式 tag 会由 `.github/workflows/docker-publish.yml` 构建 `linux/amd64` + `linux/arm64` 双架构后端镜像并推送（仅后端，不含 MySQL 与前端静态文件）：
+
+```bash
+docker pull ghcr.io/modern-day-team/modern-chat-new:latest      # 最新正式版（同时有 :X.Y.Z / :vX.Y.Z / :X.Y）
+docker pull ghcr.io/modern-day-team/modern-chat-new:edge        # 最新预发行版（vX.Y.Z-pre.NNN 同时可精确拉取）
+docker pull ghcr.io/modern-day-team/modern-chat-new:sha-1a2b3c4 # 任意工作流构建的提交镜像
+```
+
+镜像内的 `VERSION` / `COMMIT` / `BUILD_TIME` 由工作流自动注入（`/api/version` 可查）；可在 Actions 页面手动触发 `Docker Publish`（只推 `sha-<短哈希>`，不覆盖 `latest` / `edge`）。首次发布后若无法匿名拉取，在组织 Packages 设置里把 `modern-chat-new` 可见性改为 Public（工作流会尝试自动设置，权限不足时仅告警）。本地开发仍可用下面的 `docker compose up -d --build` 从源码构建。
+
 ### 方式二：手动运行
 
 一条命令并行拉起后端与前端（后端带热重载：保存 `server/**/*.go` 自动重新编译并重启，编译失败时旧进程继续运行、错误直接打在终端）：
