@@ -400,7 +400,8 @@
     "dl.archive": "7z",
     "dl.note": "安装包来自官方 GitHub 仓库的 {version} 发布，本站只做系统识别与线路选择，不转存任何文件。",
     "dl.moreFeatures": "查看全部已有功能",
-    "dl.repo": "客户端源码仓库"
+    "dl.repo": "客户端源码仓库",
+    "dl.routeFallback": "测速未完成，已默认走直连 GitHub；若下载较慢，可点下方「加速下载」。"
   },
 
   "en": {
@@ -804,6 +805,7 @@
     "dl.archive": "7z",
     "dl.note": "Installers come from the official {version} release on GitHub; this site only detects your system and picks a route, it never hosts any files.",
     "dl.moreFeatures": "See all capabilities",
-    "dl.repo": "Client source repo"
+    "dl.repo": "Client source repo",
+    "dl.routeFallback": "Speed test did not finish, so direct GitHub is used by default — click \"Mirror download\" below if it is slow."
   }
 }
