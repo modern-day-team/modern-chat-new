@@ -108,6 +108,22 @@ server {
         try_files $uri $uri/ /index.html;
     }
 
+    # 官网文档镜像（website/dist/content/docs/**，公开内容）与文档站路由。
+    # ^~ 前缀优先于正则 location：若 server 里有「禁止访问敏感文件」类正则
+    # （宝塔面板默认规则大小写不敏感匹配 CHANGELOG.md / README.md / LICENSE），
+    # 会把 /content/docs/changelog.md、/content/docs/*-readme.md 与 /docs/changelog.md
+    # 拦成 404（文档页「文档加载失败」、刷新 404），这两个块用于绕开。
+    location ^~ /content/docs/ {
+        default_type text/plain;
+        charset utf-8;
+        charset_types text/plain text/markdown;
+        try_files $uri =404;
+    }
+
+    location ^~ /docs {
+        try_files $uri $uri/ /index.html;
+    }
+
     # ===== 聊天前端（web/dist 部署在站点根的 app/ 子目录）=====
     # /app/ 用普通前缀（非 ^~），让下面的 /app/assets/ 正则缓存规则优先生效。
     location /app/ {

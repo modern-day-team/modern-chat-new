@@ -20,6 +20,10 @@
 
 ### 修复
 
+**官网更新日志等文档加载失败、刷新 404**：宝塔「禁止访问敏感文件」正则误伤文档镜像
+- **原因**：站点配置里的 `location ~* (…|LICENSE|README\.md|CHANGELOG\.md|…)$` 大小写不敏感，把官网文档镜像（`/content/docs/` 下的 `changelog.md`、`*-readme.md` 等）以及文档站路由（`/docs/` 下同名的 `changelog.md` 等）一起拦成 404；文档正文由前端 `fetch('content/docs/*.md')` 读取，于是更新日志页显示「文档加载失败，请刷新重试。」，直接刷新路由也是 404
+- **修复**：nginx 增加 `location ^~ /content/docs/`（按静态文件返回，`text/plain; charset=utf-8`）与 `location ^~ /docs`（SPA 回退），`^~` 前缀优先于正则；`website/README.md` 部署段、`docs/ops/运维手册.md` §1.1 与 `deploy/nginx.conf.example` 同步补充这两个块与原因说明；站点根目录的 `CHANGELOG.md` / `README.md` / `LICENSE` / `.env` 仍按原规则 404
+
 **手机端视频通话里对方画面卡住不动、点一下页面才更新一帧**：全局「单视频播放」互斥把通话视频也管了进去
 - **原因**：`installSingleVideoPlayback()` 监听任意 `<video>` 的 `play` 事件并暂停页面上其它所有正在播放的视频；通话浮窗里同时有本地预览与远端画面两个 `<video>`，本地预览每次起播（包括每秒的播放自愈）都会把远端画面暂停，画面停在最后一帧；点一下画面触发远端重新 `play()` 后又被本地预览的 `play` 暂停，于是「点一次更新一帧又停住」
 - **修复**：通话里的两个 `<video>` 标记 `data-call-video`，`singleVideoPlayback` 既不会因普通视频开播去暂停它们，也不会因它们开播去暂停其它视频；通话每秒心跳同时对远端画面做播放自愈（被浏览器暂停时重新 `play()`）；补充对应单测

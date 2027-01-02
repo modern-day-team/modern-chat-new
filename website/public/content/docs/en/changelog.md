@@ -20,6 +20,10 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ### Fixed
 
+**Docs pages such as the changelog failed to load and returned 404 on refresh**: the panel's "sensitive files" regex blocked the docs mirror
+- **Cause**: the site's `location ~* (…|LICENSE|README\.md|CHANGELOG\.md|…)$` rule is case-insensitive and matched the docs mirror (`changelog.md`, `*-readme.md` under `/content/docs/`) as well as the docs route (`/docs/` with the same file names); the docs body is fetched by the SPA via `fetch('content/docs/*.md')`, so the changelog page showed "failed to load the document" and a direct refresh returned 404
+- **Fix**: nginx now has `location ^~ /content/docs/` (serves the public mirror as static files, `text/plain; charset=utf-8`) and `location ^~ /docs` (SPA fallback); the `^~` prefix takes precedence over regex locations. `website/README.md`, `docs/ops/运维手册.md` §1.1 and `deploy/nginx.conf.example` document both blocks and why; root-level `CHANGELOG.md` / `README.md` / `LICENSE` / `.env` stay blocked
+
 **On phones the peer's video in a call froze until the page was tapped (then updated one frame and froze again)**: the global "single video playback" guard was pausing call videos too
 - **Cause**: `installSingleVideoPlayback()` listens for `play` on any `<video>` and pauses every other playing video on the page; a call has both the local preview and the remote video as `<video>` elements, so every local-preview `play` (including the per-second playback self-heal) paused the remote video, leaving it on its last frame; tapping resumed the remote video, which was paused again by the local preview — one frame per tap
 - **Fix**: both call `<video>` elements are marked `data-call-video`; `singleVideoPlayback` neither pauses them when a normal video starts nor pauses other videos when they start; the per-second call heartbeat also resumes the remote video when the browser pauses it; unit tests added
