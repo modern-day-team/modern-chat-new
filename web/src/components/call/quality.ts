@@ -2,7 +2,8 @@
  * 视频通话画质档位与自适应选择（纯逻辑，便于单测）。
  *
  * 档位设计：
- *   - 360P：默认档位 / 自动模式基线，640×360@24fps，发送码率上限 500 kbps
+ *   - 360P：默认档位 / 自动模式基线，640×360@24fps，发送码率上限 800 kbps
+ *     （500 kbps 在有人物运动时不够用，编码器被迫压帧/糊画面；800 kbps 让运动画面更流畅）
  *   - 720P：普通用户可手动切换的最高档，1280×720@30fps，上限 1.5 Mbps
  *   - 1080P：仅管理员 / 站长可选，1920×1080@30fps，上限 3 Mbps
  *
@@ -26,7 +27,7 @@ export interface VideoTierSpec {
 }
 
 export const VIDEO_TIER_SPECS: Record<VideoTier, VideoTierSpec> = {
-  '360p': { tier: '360p', width: 640, height: 360, frameRate: 24, maxBitrate: 500_000 },
+  '360p': { tier: '360p', width: 640, height: 360, frameRate: 24, maxBitrate: 800_000 },
   '720p': { tier: '720p', width: 1280, height: 720, frameRate: 30, maxBitrate: 1_500_000 },
   '1080p': { tier: '1080p', width: 1920, height: 1080, frameRate: 30, maxBitrate: 3_000_000 },
 }

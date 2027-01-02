@@ -188,6 +188,19 @@ function ensureLocalPreviewPlaying(): void {
   if (el.paused) resumePlay(el)
 }
 
+/**
+ * 摄像头轨标记为 'motion'（contentHint）：弱网 / 限码率时让编码器优先保帧率与运动流畅度，
+ * 而不是把码率花在静态细节上——对方看到的画面更跟手、不卡顿。屏幕共享轨不标记（应优先清晰度）。
+ */
+function markMotionHint(track: MediaStreamTrack | undefined | null): void {
+  if (!track) return
+  try {
+    track.contentHint = 'motion'
+  } catch {
+    /* 旧浏览器不支持 contentHint：忽略 */
+  }
+}
+
 /** 把远端流绑到 <video>/<audio> 并尝试起播（幂等，可重复调用）。 */
 function attachRemoteStream(el: HTMLMediaElement | null, stream: MediaStream | null): void {
   if (!el || !stream) return
@@ -1007,6 +1020,8 @@ async function getMedia(): Promise<boolean> {
         video: mediaType.value === 'video' ? videoConstraintsFor(activeTier.value) : false,
       })
     }
+    // 摄像头轨标记为 'motion'：限码率时编码器优先保帧率 / 运动流畅，而不是抠静态细节
+    for (const track of localStream.value.getVideoTracks()) markMotionHint(track)
     if (localVideo.value) localVideo.value.srcObject = localStream.value
     if (pc) {
       for (const track of localStream.value.getTracks()) {
@@ -1147,6 +1162,7 @@ async function applySwitch(target: MediaType) {
       if (!localStream.value?.getVideoTracks().length) {
         const cam = await navigator.mediaDevices.getUserMedia({ video: videoConstraintsFor(activeTier.value) })
         const vt = cam.getVideoTracks()[0]
+        markMotionHint(vt)
         if (vt && localStream.value) localStream.value.addTrack(vt)
       }
       camOn.value = true
@@ -1468,6 +1484,7 @@ async function applyCaptureQuality(): Promise<boolean> {
       const cam = await navigator.mediaDevices.getUserMedia({ video: constraints })
       const next = cam.getVideoTracks()[0]
       if (!next) return false
+      markMotionHint(next)
       if (localStream.value) {
         for (const old of localStream.value.getVideoTracks()) {
           localStream.value.removeTrack(old)
@@ -1629,6 +1646,7 @@ async function stopScreenShare(restoreCamera = true) {
   try {
     const cam = await navigator.mediaDevices.getUserMedia({ video: videoConstraintsFor(activeTier.value) })
     const camTrack = cam.getVideoTracks()[0]
+    markMotionHint(camTrack)
     if (camTrack && localStream.value) {
       for (const old of localStream.value.getVideoTracks()) {
         localStream.value.removeTrack(old)
