@@ -149,16 +149,16 @@ describe('自动画质判定', () => {
 
   it('拿不到带宽估计时：当前档位已跑满（≥ 上限 75%）且无受限也允许试探升一档', () => {
     const noCap = healthy({ availableOutgoingBitrate: null, downlinkMbps: null })
-    // 当前 360P 上限 500kbps：实际发送 400kbps（80%）→ 可以试探升到 720P
-    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 400_000 }, '360p')).toBe(true)
-    // 只发了 200kbps（40%）：链路还没跑满当前档位，不升
+    // 当前 360P 上限 800kbps：实际发送 650kbps（81%）→ 可以试探升到 720P
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 650_000 }, '360p')).toBe(true)
+    // 只发了 200kbps（25%）：链路还没跑满当前档位，不升
     expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 200_000 }, '360p')).toBe(false)
     // 没有当前档位 / 没有实际码率（首次采样）时不升
-    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 400_000 })).toBe(false)
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 650_000 })).toBe(false)
     expect(canUpgradeTo('720p', noCap, '360p')).toBe(false)
     // 即使跑满，编码器受限 / 丢包 / RTT 差也不升
-    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 450_000, qualityLimit: 'bandwidth' }, '360p')).toBe(false)
-    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 450_000, lossRate: 0.05 }, '360p')).toBe(false)
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 650_000, qualityLimit: 'bandwidth' }, '360p')).toBe(false)
+    expect(canUpgradeTo('720p', { ...noCap, outboundVideoBitrate: 650_000, lossRate: 0.05 }, '360p')).toBe(false)
   })
 
   it('防御：目标档位必须严格高于当前档位（同档 / 降档直接拒绝）', () => {
