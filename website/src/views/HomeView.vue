@@ -6,7 +6,7 @@ import { RouterLink } from 'vue-router'
 import CodeCard from '@/components/CodeCard.vue'
 import ProductPreview from '@/components/ProductPreview.vue'
 import UiIcon from '@/components/UiIcon.vue'
-import { REPO } from '@/links'
+import { DESKTOP_VERSION, REPO, VERSION } from '@/links'
 
 // 首页样式随路由分包加载，不阻塞首屏 HTML 解析
 import '@/styles/home.css'
@@ -44,15 +44,25 @@ async function copyInstall() {
 
 const facts = computed(() => [t('hero.f1'), t('hero.f2'), t('hero.f3'), t('hero.f4')])
 
-/* ---------------- 能力 ---------------- */
+/* ---------------- 新版本亮点（v0.19.0） ---------------- */
+const news = computed(() => [
+  { icon: 'video', title: t('news.1t'), desc: t('news.1d') },
+  { icon: 'settings', title: t('news.2t'), desc: t('news.2d') },
+  { icon: 'lock', title: t('news.3t'), desc: t('news.3d') },
+  { icon: 'monitor', title: t('news.4t'), desc: t('news.4d') },
+  { icon: 'chat', title: t('news.5t'), desc: t('news.5d') },
+  { icon: 'shield', title: t('news.6t'), desc: t('news.6d') },
+])
+
+/* ---------------- 能力（目前已有功能，三组各 4 项） ---------------- */
 const capGroups = computed(() => [
   {
     title: t('cap.g1'),
     items: [
-      { icon: 'chat', title: t('cap.1t'), desc: t('cap.1d') },
-      { icon: 'users', title: t('cap.2t'), desc: t('cap.2d') },
-      { icon: 'layers', title: t('cap.3t'), desc: t('cap.3d') },
-      { icon: 'bolt', title: t('cap.4t'), desc: t('cap.4d') },
+      { icon: 'image', title: t('cap.1t'), desc: t('cap.1d') },
+      { icon: 'video', title: t('cap.2t'), desc: t('cap.2d') },
+      { icon: 'users', title: t('cap.3t'), desc: t('cap.3d') },
+      { icon: 'chat', title: t('cap.4t'), desc: t('cap.4d') },
     ],
   },
   {
@@ -60,17 +70,29 @@ const capGroups = computed(() => [
     items: [
       { icon: 'lock', title: t('cap.5t'), desc: t('cap.5d') },
       { icon: 'shield', title: t('cap.6t'), desc: t('cap.6d') },
-      { icon: 'settings', title: t('cap.7t'), desc: t('cap.7d') },
+      { icon: 'bolt', title: t('cap.7t'), desc: t('cap.7d') },
+      { icon: 'settings', title: t('cap.8t'), desc: t('cap.8d') },
     ],
   },
   {
     title: t('cap.g3'),
     items: [
-      { icon: 'terminal', title: t('cap.8t'), desc: t('cap.8d') },
-      { icon: 'refresh', title: t('cap.9t'), desc: t('cap.9d') },
-      { icon: 'cpu', title: t('cap.10t'), desc: t('cap.10d') },
+      { icon: 'terminal', title: t('cap.9t'), desc: t('cap.9d') },
+      { icon: 'refresh', title: t('cap.10t'), desc: t('cap.10d') },
+      { icon: 'puzzle', title: t('cap.11t'), desc: t('cap.11d') },
+      { icon: 'monitor', title: t('cap.12t'), desc: t('cap.12d') },
     ],
   },
+])
+
+/* ---------------- 桌面客户端区块 ---------------- */
+const deskFacts = computed(() => [
+  { icon: 'monitor', label: 'Windows' },
+  { icon: 'layers', label: 'macOS' },
+  { icon: 'terminal', label: 'Linux' },
+  { icon: 'cpu', label: 'x86_64 · arm64' },
+  { icon: 'puzzle', label: t('desk.f1') },
+  { icon: 'shield', label: t('desk.f2') },
 ])
 
 /** 快速开始：把长安装命令拆成三步，降低首次部署的心理门槛 */
@@ -325,6 +347,10 @@ onBeforeUnmount(() => {
               {{ t('hero.ctaStart') }}
               <UiIcon name="arrow-right" :size="16" />
             </a>
+            <RouterLink class="btn btn--ghost btn--lg" to="/download">
+              <UiIcon name="download" :size="16" />
+              {{ t('hero.ctaDownload') }}
+            </RouterLink>
             <RouterLink class="btn btn--ghost btn--lg" to="/docs">{{ t('hero.ctaDocs') }}</RouterLink>
           </div>
 
@@ -354,6 +380,31 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <!-- ============ 新版本亮点 ============ -->
+    <section id="whats-new" class="section section--tint">
+      <div class="mc-container">
+        <div class="news__head">
+          <div class="sec-head">
+            <p class="eyebrow">{{ t('news.eyebrow') }}</p>
+            <h2>{{ t('news.title', { version: VERSION }) }}</h2>
+            <p>{{ t('news.sub') }}</p>
+          </div>
+          <RouterLink class="btn btn--ghost" to="/docs/changelog.md">
+            {{ t('news.changelog') }}
+            <UiIcon name="arrow-right" :size="15" />
+          </RouterLink>
+        </div>
+
+        <ul class="news__list">
+          <li v-for="n in news" :key="n.title" class="news__item">
+            <span class="news__icon"><UiIcon :name="n.icon" :size="17" /></span>
+            <h3>{{ n.title }}</h3>
+            <p>{{ n.desc }}</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
     <!-- ============ 能力 ============ -->
     <section id="capabilities" class="section section--plain">
       <div class="mc-container cap">
@@ -380,6 +431,36 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 桌面客户端 ============ -->
+    <section id="desktop" class="section section--tint">
+      <div class="mc-container">
+        <div class="desk">
+          <div class="desk__text">
+            <p class="eyebrow">{{ t('desk.eyebrow') }}</p>
+            <h2>{{ t('desk.title', { version: DESKTOP_VERSION }) }}</h2>
+            <p>{{ t('desk.sub') }}</p>
+            <div class="desk__actions">
+              <RouterLink class="btn btn--primary" to="/download">
+                <UiIcon name="download" :size="16" />
+                {{ t('desk.cta') }}
+              </RouterLink>
+              <RouterLink class="link-arrow" to="/download">
+                {{ t('desk.more') }}
+                <UiIcon name="arrow-right" :size="15" />
+              </RouterLink>
+            </div>
+          </div>
+
+          <ul class="desk__facts">
+            <li v-for="f in deskFacts" :key="f.label">
+              <UiIcon :name="f.icon" :size="16" />
+              <span>{{ f.label }}</span>
+            </li>
+          </ul>
         </div>
       </div>
     </section>

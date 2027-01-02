@@ -12,6 +12,7 @@ const columns = [
     links: [
       { label: 'nav.capabilities', to: { path: '/', hash: '#capabilities' } },
       { label: 'nav.plugins', to: { path: '/', hash: '#plugins' } },
+      { label: 'nav.download', to: '/download' },
       { label: 'nav.deploy', to: { path: '/', hash: '#deploy' } },
       { label: 'nav.market', to: '/plugins' },
     ],

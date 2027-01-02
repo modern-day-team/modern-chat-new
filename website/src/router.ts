@@ -6,6 +6,8 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'home', component: () => import('@/views/HomeView.vue') },
+    // 桌面客户端下载页：/download 与 /download/ 都命中（Vue Router 默认非严格匹配）
+    { path: '/download', name: 'download', component: () => import('@/views/DownloadView.vue') },
     { path: '/docs/:file?', name: 'docs', component: () => import('@/views/DocsView.vue') },
     { path: '/plugins', name: 'plugins', component: () => import('@/views/PluginsView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },

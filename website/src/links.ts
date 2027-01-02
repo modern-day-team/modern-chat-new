@@ -10,6 +10,16 @@ export const BRANCH = 'main'
 export const RELEASES = `${REPO}/releases`
 export const LICENSE_URL = `${REPO}/blob/${BRANCH}/LICENSE`
 
+/**
+ * 桌面客户端（Electron + Rust 内核）仓库与当前发布版本。
+ * 升级客户端版本时只改 DESKTOP_VERSION：安装包文件名、下载地址与发布页链接都由它派生
+ * （文件命名规则见客户端仓库 README：Modern-chat-Desktop_{系统}_{架构}_{版本}）。
+ */
+export const DESKTOP_REPO = 'https://github.com/modern-day-team/Modern-chat-new-Desktop'
+export const DESKTOP_VERSION = 'V0.2.0'
+export const DESKTOP_RELEASE = `${DESKTOP_REPO}/releases/tag/${DESKTOP_VERSION}`
+export const DESKTOP_DOWNLOAD_BASE = `${DESKTOP_REPO}/releases/download/${DESKTOP_VERSION}`
+
 /** 生产服务器一键安装（无需 Go / Node / git） */
 export const INSTALL_CMD = `curl -fsSL ${REPO}/raw/${BRANCH}/scripts/install.sh | bash`
 
