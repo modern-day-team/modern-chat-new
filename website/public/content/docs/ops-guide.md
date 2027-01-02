@@ -84,6 +84,7 @@ https://chat.example.com/qiniu/<key> → 对象存储 CDN（私有空间，需�
 | `E2EE_MASTER_KEY` | 空（由 `JWT_SECRET` 派生） | 否（强烈建议设置） | E2EE 托管会话密钥的主密钥，32 字节 base64/hex；未设置时启动日志告警。**直接更换它或更换 `JWT_SECRET` 会导致旧托管密钥无法解封**（历史密文不可解）；轮换时先把旧值填入 `E2EE_MASTER_KEY_PREVIOUS`，读取旧封装时会自动重封为新主密钥 |
 | `E2EE_MASTER_KEY_PREVIOUS` | 空 | 否 | 旧 E2EE 主密钥环（逗号/分号/空白分隔，可多把），仅用于轮换过渡期解封历史托管密钥并惰性重封；确认全部旧封装已重封后可移除 |
 | `FRONTEND_URL` | `http://localhost:5173` | **是** | 允许的前端来源，逗号分隔。用于 **WS Origin 白名单 + CORS 白名单 + 找回密码链接**里的站点地址。多端接入时把各端来源都列入（如桌面端开发 `http://localhost:1420`、移动端调试地址）；漏配会导致该端 WS 握手被拒、REST 跨源被浏览器拦截 |
+| `SITE_URL` | 同 `FRONTEND_URL` 第一项 | 否 | 站点对外根地址，用于本地 HTML 邮件模板里的 `{{siteUrl}}` 占位符（重置密码 / 验证码 / 通知等模板的链接与页脚，模板不再写死域名）。未设置时回退 `FRONTEND_URL` 的第一个来源 |
 | `MIN_CLIENT_VERSION` | 空 | 否 | 最低客户端版本（如 `0.2.0`）。各端通过 `GET /api/client/version` 探测并提示升级；**空 = 不限制**，不阻断旧端登录 |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | 否 | 可信反向代理网段；**显式设为空串 = 不信任任何代理**（此时不使用 XFF 判定来源 IP） |
 | `PLUGIN_MAX_SIZE` | `1048576`（1 MB） | 否 | 插件上传大小上限（字节） |
