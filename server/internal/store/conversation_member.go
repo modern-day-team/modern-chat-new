@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/modern-day-team/modern-chat-new/server/internal/model"
@@ -305,6 +306,28 @@ func (s *ConversationStore) MemberWithConversation(convID, userID uint) (*model.
 		E2EEEnabled: row.ConvE2EE,
 	}
 	return member, conv, nil
+}
+
+// ReadCursors 返回会话各成员当前的已读游标（key 为用户 ID 字符串，value 为已读到的最大消息 ID）。
+// 游标存在 user_conversations.last_read_message_id（每人一行，由 MarkRead 只进不退地维护）；
+// 还没有收件箱行的成员不出现在结果里（按 0 处理）。客户端离线补齐「已读 / 已发送」用。
+func (s *ConversationStore) ReadCursors(convID uint) (map[string]uint64, error) {
+	var rows []struct {
+		UserID uint   `gorm:"column:user_id"`
+		Cursor uint64 `gorm:"column:cursor"`
+	}
+	err := s.db.Model(&model.UserConversation{}).
+		Select("user_id, COALESCE(last_read_message_id, 0) AS cursor").
+		Where("conversation_id = ?", convID).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]uint64, len(rows))
+	for _, r := range rows {
+		out[strconv.FormatUint(uint64(r.UserID), 10)] = r.Cursor
+	}
+	return out, nil
 }
 
 // CanBypassMuteAll 全员禁言豁免判定。

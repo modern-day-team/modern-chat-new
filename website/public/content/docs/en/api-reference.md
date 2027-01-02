@@ -122,6 +122,7 @@ curl https://site/api/conversations -H 'Authorization: Bearer <token>'
 | DELETE `/api/conversations/:id` | — | `{ok:true}`; deletes only my inbox row — does not leave the group nor delete messages |
 | PATCH `/api/conversations/:id/prefs` | `{pinned?, muted?, archived?}` | `{ok:true, pinned, muted, archived}`; personal settings, affecting only my own inbox row |
 | POST `/api/conversations/:id/read` | `{upToId}` | `{ok:true}`; clears unread & mention marks, pushes a `read` frame to online members; the cursor only moves forward (GREATEST) |
+| GET `/api/conversations/:id/read-cursors` | — | `{cursors: {"<userId>": <lastReadMessageId>}}`; each member's current read cursor (from `user_conversations.last_read_message_id`; members without an inbox row are omitted). Must be a member; clients backfill "read / sent" state after reconnect or restart, live updates still come from WS `read` frames |
 | POST `/api/conversations/:id/clear` | `{upToId?}` | `{ok:true, clearedBeforeId}`; clears my history, message bodies are kept |
 
 ### 5.2 Members & group management (type=2 only)

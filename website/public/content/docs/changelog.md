@@ -78,6 +78,11 @@
 
 ### 修复
 
+**客户端已读游标接入：新增 `GET /api/conversations/:id/read-cursors`**
+- **接口**：返回会话各成员当前的已读游标 `{"cursors": {"<userId>": <lastReadMessageId>}}`（读 `user_conversations.last_read_message_id`，没有收件箱行的成员不出现）；需登录且为会话成员（会话不存在 404、非成员 403、非法会话 id 400）
+- **用途**：实时 `read` 帧只在 `MarkRead` 生效时广播，桌面客户端重启或断线期间错过的 `read` 帧无法恢复，只能把历史消息显示为「已发送」；客户端进入会话时调用本接口合并历史游标即可补齐「已读 / 已发送」，实时状态仍以 `read` 帧为准
+- **实现**：`ConversationStore.ReadCursors` + `ConversationHandler.ReadCursors`，路由注册在已登录会话组；新增 store 与 handler 单测（成员 200、非成员 403 且不查询游标、会话不存在 404、非法 id 400），`API文档` 与 `后端需求规格` 同步
+
 **源码不再写死站点与通话服务器地址：改由环境变量注入**
 - **邮件模板站点地址环境变量化**：`docs/backend/email-templates/` 的 7 个 HTML 模板里的 `https://<主站域名>` / `https://<账号中心域名>` 全部替换为 `{{siteUrl}}` 占位符；`RenderMailTemplate` 自动注入该变量——优先环境变量 `SITE_URL`，未配置时回退 `FRONTEND_URL` 的第一个来源（新增单测）；`scripts/install.sh` 与 `docker-compose.yml` 写入 `SITE_URL`，运维手册补充该环境变量说明；模板文档同步说明「换域名只改环境变量」
 - **源码注释 / 单测示例里的真实地址清理**：配置注释与地址校验单测中出现的语音网关真实 IP、SFU 真实域名示例，统一改为 `example.com` 与文档保留网段 `203.0.113.10`；主站源码中不再出现真实服务器地址（域名只存在于历史更新日志与迁移文档中）

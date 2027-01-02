@@ -433,6 +433,8 @@ func New(d Deps) *gin.Engine {
 		authed.DELETE("/conversations/:id/messages", convH.Clear)
 		authed.PUT("/conversations/:id/mute-all", convH.SetMuteAll)
 		authed.PUT("/conversations/:id/read-cursor", convH.Read)
+		// 各成员当前已读游标（离线补齐「已读 / 已发送」；实时状态仍以 WS read 帧为准）
+		authed.GET("/conversations/:id/read-cursors", convH.ReadCursors)
 		// 旧动作端点（deprecated，保留兼容）
 		authed.POST("/conversations/:id/clear", convH.Clear)
 		authed.POST("/conversations/:id/mute-all", convH.SetMuteAll)

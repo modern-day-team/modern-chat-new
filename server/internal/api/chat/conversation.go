@@ -347,3 +347,25 @@ func (h *ConversationHandler) Members(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, rows)
 }
+
+// ReadCursors 会话各成员当前的已读游标（离线补齐用）。
+//
+// GET /api/conversations/:id/read-cursors —— 需登录且为会话成员。
+// 实时 read 帧只在 MarkRead 生效时广播，客户端重启 / 断线期间错过的 read 帧无法恢复，
+// 只能在进入会话时调用本接口拉一次历史游标并合并。
+// 响应：{"cursors": {"<userId>": <lastReadMessageId>, ...}}（来自 user_conversations.last_read_message_id）。
+func (h *ConversationHandler) ReadCursors(c *gin.Context) {
+	convID, ok := httpx.ParseConvID(c)
+	if !ok {
+		return
+	}
+	if !h.requireMember(c, convID) {
+		return
+	}
+	cursors, err := h.convs.ReadCursors(convID)
+	if err != nil {
+		httpx.Internal(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"cursors": cursors})
+}

@@ -24,6 +24,7 @@ func TestConversationMemberRESTfulRoutes(t *testing.T) {
 		`authed.DELETE("/conversations/:id/messages"`,
 		`authed.PUT("/conversations/:id/mute-all"`,
 		`authed.PUT("/conversations/:id/read-cursor"`,
+		`authed.GET("/conversations/:id/read-cursors"`,
 		`authed.DELETE("/conversations/:id/invite-links/:token"`,
 		`authed.PUT("/messages/:messageId/favorite"`,
 	}
