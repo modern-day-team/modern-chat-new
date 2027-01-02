@@ -1,0 +1,365 @@
+/* ============================================================
+   桌面客户端下载页（/download）
+   仅使用 tokens.css 的设计令牌：颜色、字号、圆角、动效都不写死。
+   ============================================================ */
+
+.dl-hero {
+  position: relative;
+  padding: var(--sp-16) 0 var(--sp-12);
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-page);
+}
+
+/* 底纹与首页首屏同款：56px 网格 + 顶部径向淡出 */
+.dl-hero__backdrop {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--line-soft) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line-soft) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse 78% 62% at 50% 0%, #000 30%, transparent 100%);
+  mask-image: radial-gradient(ellipse 78% 62% at 50% 0%, #000 30%, transparent 100%);
+  pointer-events: none;
+}
+
+.dl-hero .mc-container {
+  position: relative;
+}
+
+.dl-hero h1 {
+  margin: var(--sp-4) 0 var(--sp-3);
+  font-size: var(--fs-850);
+}
+
+.dl-hero__sub {
+  max-width: var(--mc-container-form);
+  color: var(--ink-2);
+  font-size: var(--fs-500);
+  line-height: 1.7;
+}
+
+/* ---------------- 下载卡片 ---------------- */
+.dl-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  max-width: var(--mc-container-form);
+  margin-top: var(--sp-8);
+  padding: var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--bg);
+  box-shadow: var(--elev-2);
+}
+
+.dl-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.dl-arch {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-sunken);
+}
+
+.dl-arch__btn {
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: var(--fs-300);
+  font-weight: 520;
+  white-space: nowrap;
+  transition:
+    color var(--dur-instant) var(--ease-out),
+    background var(--dur-instant) var(--ease-out),
+    box-shadow var(--dur-instant) var(--ease-out);
+}
+
+.dl-arch__btn:hover {
+  color: var(--ink);
+}
+
+.dl-arch__btn.is-on {
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: var(--elev-1);
+}
+
+.dl-card__btn {
+  align-self: flex-start;
+  height: 46px;
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-500);
+}
+
+.dl-card__status {
+  min-height: 20px;
+  color: var(--ink-3);
+  font-size: var(--fs-300);
+}
+
+.dl-card__file {
+  color: var(--ink-3);
+  font-size: var(--fs-200);
+  word-break: break-all;
+}
+
+.dl-card__started {
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: var(--fs-300);
+  line-height: 1.55;
+}
+
+.dl-card__alt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-5);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--line-soft);
+}
+
+.dl-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--brand);
+  font-size: var(--fs-300);
+  font-weight: 520;
+  transition: color var(--dur-instant) var(--ease-out);
+}
+
+.dl-link:hover {
+  color: var(--brand-hover);
+}
+
+/* ---------------- 不支持的系统 ---------------- */
+.dl-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6) 0;
+  text-align: center;
+}
+
+.dl-fallback__icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.dl-fallback h2 {
+  font-size: var(--fs-700);
+}
+
+.dl-fallback p {
+  max-width: var(--mc-container-form);
+  color: var(--ink-2);
+  font-size: var(--fs-400);
+  line-height: 1.7;
+}
+
+.dl-hero__note {
+  max-width: var(--mc-container-form);
+  margin-top: var(--sp-4);
+  color: var(--ink-3);
+  font-size: var(--fs-200);
+}
+
+/* ---------------- 支持的功能 ---------------- */
+.dl-feats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-4);
+  margin-top: var(--sp-10);
+  padding: 0;
+  list-style: none;
+}
+
+.dl-feat {
+  padding: var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+
+.dl-feat:hover {
+  border-color: var(--brand-line);
+  box-shadow: var(--elev-2);
+}
+
+.dl-feat__icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-bottom: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--ink-2);
+}
+
+.dl-feat h3 {
+  margin-bottom: 6px;
+  font-size: var(--fs-400);
+  font-weight: 600;
+}
+
+.dl-feat p {
+  color: var(--ink-2);
+  font-size: var(--fs-300);
+  line-height: 1.65;
+}
+
+.dl-web {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  margin-top: var(--sp-8);
+  padding: var(--sp-5) var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-sunken);
+}
+
+.dl-web h3 {
+  margin-bottom: 4px;
+  font-size: var(--fs-500);
+}
+
+.dl-web p {
+  color: var(--ink-2);
+  font-size: var(--fs-300);
+  line-height: 1.6;
+}
+
+.dl-web .btn {
+  flex: none;
+}
+
+/* ---------------- 安装说明 ---------------- */
+.dl-installs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+  margin-top: var(--sp-8);
+  padding: 0;
+  list-style: none;
+}
+
+.dl-install {
+  padding: var(--sp-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+}
+
+.dl-install__head {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+  color: var(--ink);
+  font-size: var(--fs-400);
+}
+
+.dl-install__head svg {
+  color: var(--ink-3);
+}
+
+.dl-install p {
+  color: var(--ink-2);
+  font-size: var(--fs-300);
+  line-height: 1.65;
+}
+
+/* ---------------- 全部版本 ---------------- */
+.dl-table {
+  margin-top: var(--sp-8);
+  overflow-x: auto;
+}
+
+.dl-table table.spec td:first-child {
+  font-family: inherit;
+  font-size: var(--fs-400);
+}
+
+.dl-table__size {
+  margin-left: 6px;
+  color: var(--ink-3);
+  font-size: var(--fs-200);
+  white-space: nowrap;
+}
+
+.dl-table__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-6);
+  margin-top: var(--sp-5);
+  font-size: var(--fs-300);
+}
+
+/* ---------------- 响应式 ---------------- */
+@media (max-width: 1023px) {
+  .dl-hero {
+    padding: var(--sp-12) 0 var(--sp-10);
+  }
+  .dl-feats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dl-installs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .dl-card {
+    padding: var(--sp-5);
+  }
+  .dl-card__btn {
+    align-self: stretch;
+  }
+  .dl-web {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .dl-feats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 479px) {
+  .dl-hero h1 {
+    font-size: var(--fs-800);
+  }
+  .dl-arch {
+    align-self: stretch;
+  }
+  .dl-arch__btn {
+    flex: 1;
+    text-align: center;
+  }
+}

@@ -27,6 +27,7 @@ function onLang() {
 const items = computed(() => [
   { key: 'capabilities', to: { path: '/', hash: '#capabilities' }, label: t('nav.capabilities') },
   { key: 'plugins', to: { path: '/', hash: '#plugins' }, label: t('nav.plugins') },
+  { key: 'download', to: { path: '/download' }, label: t('nav.download') },
   { key: 'deploy', to: { path: '/', hash: '#deploy' }, label: t('nav.deploy') },
   { key: 'docs', to: { path: '/docs' }, label: t('nav.docs') },
   { key: 'market', to: { path: '/plugins' }, label: t('nav.market') },
@@ -34,9 +35,14 @@ const items = computed(() => [
 
 const isDocs = computed(() => route.name === 'docs')
 const isMarket = computed(() => route.name === 'plugins')
+const isDownload = computed(() => route.name === 'download')
 
 function isCurrent(key: string) {
-  return (key === 'docs' && isDocs.value) || (key === 'market' && isMarket.value)
+  return (
+    (key === 'docs' && isDocs.value) ||
+    (key === 'market' && isMarket.value) ||
+    (key === 'download' && isDownload.value)
+  )
 }
 
 watch(

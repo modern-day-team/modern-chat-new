@@ -40,6 +40,8 @@ const PATHS: Record<string, string> = {
   cpu: 'M7 7h10v10H7zM4 10h3M4 14h3M17 10h3M17 14h3M10 4v3M14 4v3M10 17v3M14 17v3',
   wand: 'M15 4l1.2 2.8L19 8l-2.8 1.2L15 12l-1.2-2.8L11 8l2.8-1.2zM6 20l6-6M4 14l.8 1.8L7 16.5l-2.2.7L4 19l-.8-1.8L1 16.5l2.2-.7z',
   download: 'M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14',
+  video: 'M4 7h10v10H4zM14 10.5 20 7.5v9l-6-3z',
+  monitor: 'M4 5h16v11H4zM9 20h6M12 16v4',
   lifetime: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2',
 }
 

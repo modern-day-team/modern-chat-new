@@ -20,7 +20,8 @@ npm run lint       # oxlint + eslint 只检查
 
 | 路由 | 说明 |
 |---|---|
-| `/` | 落地页：Hero（一句话定位 + 一键安装命令 + 产品界面复刻）、核心能力（三组、按内核/治理/运维分层）、插件系统（沙箱模型 + 6 项权限表 + 代码示例）、部署（安装脚本 / Docker / 手动三 Tab + 运维清单）、生态（文档 / 插件市场 / 更新日志 / 源码）、收尾 CTA |
+| `/` | 落地页：Hero（一句话定位 + 一键安装命令 + 桌面客户端入口 + 产品界面复刻）、新版本亮点（当前版本新增功能 6 条）、核心能力（三组各 4 项，覆盖消息 / 通话 / 加密 / 治理 / 部署 / 插件 / 客户端）、桌面客户端区块、插件系统（沙箱模型 + 6 项权限表 + 代码示例）、部署（安装脚本 / Docker / 手动三 Tab + 运维清单）、生态（文档 / 插件市场 / 更新日志 / 源码）、收尾 CTA |
+| `/download` | 桌面客户端下载页（`/download/` 同样命中）：按 UA 识别 Windows / macOS / Linux 与架构，显示「下载 {系统} 版本」；自动测速直连 GitHub 与加速代理后选最快线路开始下载；手机 / 平板等不支持的系统只显示「前往发布页查看 →」（指向客户端 GitHub Release）；页面另列出客户端支持的功能、安装说明与全部 12 个安装包 |
 | `/docs/:file?` | 文档站：分组侧栏（可筛选）+ Markdown 渲染 + 右侧「本页目录」+ 标题锚点 + 代码块复制 + 上下篇；英文模式读 `public/content/docs/en/`，缺失时回退中文并提示 |
 | `/plugins` | 插件与 Agent 市场：插件搜索 + 分类 + 卡片（权限标签、下载 JS、源码链接）+ 一键深链装进应用 + Agent 区（读 `agents.json`，生成 `/app/chat?agent-name=&agent-prompt=` 深链） |
 
@@ -56,8 +57,11 @@ website/
     │   ├── ProductPreview.vue  # 产品界面复刻
     │   ├── CodeCard.vue        # 代码块（复制按钮）
     │   └── UiIcon.vue          # 内联 SVG 图标集
+    ├── lib/
+    │   └── desktopClient.ts    # 客户端下载：系统 / 架构识别、安装包映射、线路测速
     ├── views/
     │   ├── HomeView.vue        # 落地页
+    │   ├── DownloadView.vue    # 桌面客户端下载页
     │   ├── DocsView.vue        # 文档站
     │   └── PluginsView.vue     # 插件市场
     └── styles/
@@ -65,6 +69,7 @@ website/
         ├── base.css            # reset、排版、按钮、标签、代码块、表格
         ├── site.css            # 导航、页脚、产品界面复刻
         ├── home.css            # 落地页各区块
+        ├── download.css        # 客户端下载页（随路由分包）
         ├── docs.css            # 文档站与 Markdown 排版
         └── market.css          # 插件市场
 ```
@@ -133,9 +138,17 @@ bash website/scripts/sync-docs.sh                # Linux / macOS / Git Bash
 - 新增示例插件：源码写进 `plugins/examples/` → 跑 `node scripts/sync-plugins.mjs` → 在 `src/views/PluginsView.vue` 的 `PLUGINS` 表补中英文案（名称 / 版本 / 权限自动取自 manifest）。
 - Agent 区读取 `agents.json`，生成 `/app/chat?agent-name=&agent-prompt=` 深链；深链只预填管理弹窗元数据，不自动创建或安装代码。
 
+## 桌面客户端下载页（`/download`）
+
+- **版本与地址集中在 `src/links.ts`**：`DESKTOP_VERSION`（当前 `V0.2.0`）、`DESKTOP_REPO`、`DESKTOP_RELEASE`、`DESKTOP_DOWNLOAD_BASE`。客户端发新版本时只改 `DESKTOP_VERSION`，安装包文件名（`Modern-chat-Desktop_{系统}_{架构}_{版本}`）与下载地址都由它派生；若资产命名规则变化，同步改 `src/lib/desktopClient.ts` 的 `DESKTOP_ASSETS` 表（含体积）。
+- **系统识别**：`detectPlatform()` 从 UA / `navigator.platform` / `userAgentData.platform` 判断 Windows、macOS、Linux 与 x86_64 / arm64；手机、平板、ChromeOS 等判定为不支持，页面只显示「前往发布页查看 →」并指向 `DESKTOP_RELEASE`。macOS 的 UA 区分不了 Apple Silicon 与 Intel，先按 arm64 推断，Chromium 下再用 `getHighEntropyValues()` 纠正，页面上另有架构切换按钮。
+- **自动测速**：`probeRoute()` 对直连 GitHub 与两个加速代理（`gh-proxy.com`、`ghproxy.net`）并发发 `no-cors` 请求，收到响应头即中止并记录耗时，取最短的线路；全部失败回退直连。GitHub Release 与多数代理不带 CORS 头，读不到响应体，所以比的是首字节延迟（含 DNS / TLS / 302），也不会真的把安装包下载两遍。
+- **开始下载**：测速完成后主按钮变为「下载 {Windows/macOS/Linux} 版本」，点击用隐藏 `<a>` 触发浏览器下载；页面同时保留「直连下载 / 加速下载 / 发布页」三个兜底入口，以及全部 6 组安装包 + 7z 便携包表格。
+- 该页是前端路由，**服务器必须有 history fallback**（`try_files $uri $uri/ /index.html`），否则直接访问 `/download/` 会 404；上线后用 `curl -I https://<域名>/download/` 确认返回 200。
+
 ## 版本号
 
-版本号集中在 `src/links.ts` 的 `VERSION`，导航与页脚两处引用它。发版时与 `web/`、`website/package.json` 一起改，`sh scripts/check-version.sh` 会校验（基准是 `CHANGELOG.md` 最新正式版本，同时校验 `links.ts` 与两个 `package.json` / `package-lock.json`）。
+版本号集中在 `src/links.ts` 的 `VERSION`（产品版本，当前 `0.19.0`）与 `DESKTOP_VERSION`（桌面客户端版本，当前 `V0.2.0`），导航与页脚引用 `VERSION`。发版时与 `web/`、`website/package.json` 一起改，`sh scripts/check-version.sh` 会校验（基准是 `CHANGELOG.md` 最新正式版本，同时校验 `links.ts` 与两个 `package.json` / `package-lock.json`）；`DESKTOP_VERSION` 不参与该校验。
 
 ## 部署
 

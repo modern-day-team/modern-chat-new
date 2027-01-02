@@ -10,6 +10,14 @@ Released versions keep only a summary (categories + headline items) and an archi
 
 ## [Unreleased]
 
+### Added
+
+**Showcase site updated to v0.19.0 with a new desktop-client download page at `/download/`**
+- Home page rewrite: a "Download desktop app" entry in the hero; a "What's new in v0.19.0" section (voice / video calls, call admin panel, E2EE v2, desktop client V0.2.0, read-cursor endpoint, login and plugin hardening — 6 cards); capabilities regrouped into 3 groups of 4, adding voice / video calls, end-to-end encryption, the plugin system and the desktop client
+- New `/download` (`/download/`) page: matches the visitor's OS (Windows setup / macOS disk image / Linux AppImage) and architecture (x86_64 / arm64) and shows "Download for {OS}"; before downloading it probes direct GitHub and acceleration mirrors (`gh-proxy.com`, `ghproxy.net`) in parallel, picks the fastest route by time-to-first-byte and starts the download, with direct / mirror / release-page fallbacks and a table of all 12 installers
+- Installers come from the `V0.2.0` release of `Modern-chat-new-Desktop`; unsupported systems (phones, tablets, …) only see "View on the release page →" pointing at the GitHub release
+- Navigation, footer and home page link to the download page; the page has its own title and description and uses design tokens only
+
 ### Fixed
 
 **On phones the peer's video in a call froze until the page was tapped (then updated one frame and froze again)**: the global "single video playback" guard was pausing call videos too
