@@ -6,7 +6,7 @@
  * 把 startCall() 接到会话侧入口，并通过 send 事件上行。
  */
 import { uuid } from '@/core/network/uuid'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   CallIcon, CallOffIcon, MicrophoneIcon, SoundMuteIcon, CameraIcon, CameraOffIcon, DesktopIcon,
 } from '@/components/ui/icons'
@@ -142,6 +142,10 @@ watch(localVideo, (el) => {
   if (el && localStream.value) {
     el.srcObject = localStream.value
     resumePlay(el)
+    // 浮窗是条件渲染 + Teleport 出来的：挂载当下元素可能还没真正进入文档，play() 会被拒绝，
+    // 元素随后停在第一帧（小窗里就是一张不动的头像），而采集/发送不受影响（对方画面实时）。
+    // 等本次渲染结束（nextTick）后再兜底启动一次本地预览。
+    void nextTick(ensureLocalPreviewPlaying)
   }
 })
 
@@ -163,6 +167,27 @@ function resumePlay(el: HTMLMediaElement | null): void {
   }
 }
 
+/**
+ * 本地预览「播放自愈」：确保小窗里的本地 <video> 真正在播放，而不是只渲染了第一帧。
+ *
+ * 浮窗里的本地预览是条件渲染 + Teleport 出来的，刚挂载那一刻元素可能还没进入文档，
+ * 此时 play() 会被浏览器拒绝（Promise reject 被吞掉），元素就停在第一帧——看起来像
+ * 「自己的画面是一张不动的头像」，而摄像头采集与 SFU 发送都正常，对方看到的仍是实时画面。
+ * 因此由挂载后的 nextTick、接通（enterActive）、每秒计时器以及页面恢复可见时反复调用：
+ * 只要发现它处于暂停状态就重新 play()，成功后 paused 为 false，后续调用只是空检查。
+ */
+function ensureLocalPreviewPlaying(): void {
+  const el = localVideo.value
+  const stream = localStream.value
+  if (!el || !stream) return
+  // 本地预览必须静音（避免回声，也是浏览器允许自动播放的前提）
+  if (!el.muted) el.muted = true
+  el.playsInline = true
+  // 屏幕共享期间预览绑的是屏幕流，不能被本地摄像头流覆盖
+  if (el.srcObject !== stream && !screenSharing.value) el.srcObject = stream
+  if (el.paused) resumePlay(el)
+}
+
 /** 把远端流绑到 <video>/<audio> 并尝试起播（幂等，可重复调用）。 */
 function attachRemoteStream(el: HTMLMediaElement | null, stream: MediaStream | null): void {
   if (!el || !stream) return
@@ -180,6 +205,12 @@ watch(remoteAudio, (el) => {
 /** 点击远端画面：自动播放被浏览器拦截时，用这次手势恢复播放。 */
 function onRemoteVideoClick(): void {
   resumePlay(remoteVideo.value)
+}
+
+/** 点击本地小窗：浏览器策略拦截自动播放时，用这次手势恢复本地预览播放。 */
+function onLocalVideoClick(): void {
+  ensureLocalPreviewPlaying()
+  resumePlay(localVideo.value)
 }
 
 const statusText = computed(() => {
@@ -472,9 +503,13 @@ function enterActive() {
   state.value = 'active'
   elapsed.value = 0
   quotaReported = 0
+  // 接通后再兜底启动一次本地预览播放（防止元素挂载时 play 被拒绝后一直停在第一帧）
+  ensureLocalPreviewPlaying()
   elapsedTimer = setInterval(() => {
     elapsed.value += 1
     checkCallQuota()
+    // 视频通话每秒自检本地预览：被浏览器 / 系统暂停（切后台、自动播放策略等）时自动重新起播
+    if (mediaType.value === 'video') ensureLocalPreviewPlaying()
   }, 1000)
   if (quotaReportTimer) clearInterval(quotaReportTimer)
   quotaReportTimer = setInterval(reportCallUsageTick, 15_000)
@@ -1129,6 +1164,7 @@ async function applySwitch(target: MediaType) {
     /* 取摄像头失败时保留原状：下面连接会失败，走统一错误提示 */
   }
   if (localVideo.value) localVideo.value.srcObject = mediaType.value === 'video' ? localStream.value : null
+  if (mediaType.value === 'video') ensureLocalPreviewPlaying()
   // 语音切换需要最新的 ICE 配置（TURN 凭据），重新拉一次；强制中继不可用时按原因处理。
   // 站点强制中继开启（语音统一走 SFU）时不重复拉配置（网关慢时每次要等好几秒），沿用 SFU。
   if (target === 'audio' && !forceRelaySiteOn.value) {
@@ -1387,8 +1423,18 @@ function onDocPointerDown(e: PointerEvent): void {
   if (box && e.target instanceof Node && box.contains(e.target)) return
   qualityMenuOpen.value = false
 }
-onMounted(() => document.addEventListener('pointerdown', onDocPointerDown, true))
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDown, true))
+// 页面从后台切回可见：移动端浏览器会把后台期间的 <video> 暂停，回前台后自动续播本地预览
+function onDocVisibilityChange(): void {
+  if (document.visibilityState === 'visible' && mediaType.value === 'video') ensureLocalPreviewPlaying()
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointerDown, true)
+  document.addEventListener('visibilitychange', onDocVisibilityChange)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown, true)
+  document.removeEventListener('visibilitychange', onDocVisibilityChange)
+})
 const autoQuality = new AutoQualityController()
 let qualityTimer: ReturnType<typeof setInterval> | null = null
 /** 自动画质的采样周期（毫秒）：太短会被瞬时抖动带偏，太长跟随网络变化又太慢 */
@@ -1430,6 +1476,8 @@ async function applyCaptureQuality(): Promise<boolean> {
         localStream.value.addTrack(next)
       }
       if (localVideo.value) localVideo.value.srcObject = localStream.value
+      // 换了新摄像头轨后本地预览也要重新起播（旧轨已 stop，元素可能停在最后一帧）
+      ensureLocalPreviewPlaying()
       await replaceVideoTrack(next)
       return true
     } catch {
@@ -1589,6 +1637,8 @@ async function stopScreenShare(restoreCamera = true) {
       localStream.value.addTrack(camTrack)
     }
     if (localVideo.value) localVideo.value.srcObject = localStream.value
+    // 切回摄像头后本地预览重新起播（屏幕共享期间元素绑的是屏幕流）
+    ensureLocalPreviewPlaying()
     await replaceVideoTrack(camTrack ?? null)
   } catch {
     await replaceVideoTrack(null)
@@ -1814,7 +1864,7 @@ defineExpose({ handleFrame, startCall, onWsDisconnect })
       <!-- 视频通话：远端 + 本地预览 -->
       <div v-if="mediaType === 'video'" class="call-float__videos">
         <video ref="remoteVideo" class="call-float__remote" autoplay playsinline @click="onRemoteVideoClick" />
-        <video ref="localVideo" class="call-float__local" autoplay playsinline muted />
+        <video ref="localVideo" class="call-float__local" autoplay playsinline muted @click="onLocalVideoClick" />
       </div>
       <!-- 语音通话：无视频画面，展示对方头像 + 状态 -->
       <div v-else class="call-float__voice">
