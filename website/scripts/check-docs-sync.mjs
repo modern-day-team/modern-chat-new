@@ -108,9 +108,35 @@ for (const file of scan) {
   }
 }
 
+// 6. 文档内嵌的一键安装脚本必须与 scripts/ 下的脚本文件逐字一致（防止文档与脚本漂移）
+//    标记块格式：<!-- install-script:begin --> 换行 ```bash 换行 ...脚本... 换行 ``` 换行 <!-- install-script:end -->
+const SCRIPT_EMBEDS = [
+  { doc: 'docs/ops/语音视频通话服务器配置.md', script: 'scripts/install-call-server.sh' },
+  { doc: 'website/public/content/docs/en/call-servers.md', script: 'scripts/install-call-server.en.sh' },
+]
+for (const { doc, script } of SCRIPT_EMBEDS) {
+  const docPath = join(ROOT, doc)
+  const scriptPath = join(ROOT, script)
+  if (!existsSync(docPath) || !existsSync(scriptPath)) {
+    errors.push(`内嵌安装脚本：缺少 ${doc} 或 ${script}`)
+    continue
+  }
+  const docText = norm(readFileSync(docPath, 'utf8'))
+  const m = docText.match(/<!-- install-script:begin -->\n```bash\n([\s\S]*?)\n```\n<!-- install-script:end -->/)
+  if (!m) {
+    errors.push(`内嵌安装脚本：${doc} 缺少 install-script 标记块`)
+    continue
+  }
+  const embedded = m[1].replace(/\n+$/, '')
+  const actual = norm(readFileSync(scriptPath, 'utf8')).replace(/\n+$/, '')
+  if (embedded !== actual) {
+    errors.push(`内嵌安装脚本过期：${doc} 中的脚本与 ${script} 不一致（请同步更新文档内脚本）`)
+  }
+}
+
 if (errors.length) {
   console.error(`文档同步自检失败（${errors.length} 项）：`)
   for (const e of errors) console.error(`  - ${e}`)
   process.exit(1)
 }
-console.log(`文档同步自检通过：${ps1.size} 个映射，${checked.size} 个文档链接`)
+console.log(`文档同步自检通过：${ps1.size} 个映射，${checked.size} 个文档链接，${SCRIPT_EMBEDS.length} 个内嵌脚本`)
